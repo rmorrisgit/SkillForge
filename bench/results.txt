@@ -1,0 +1,10 @@
+build bench_namco.exe rc=0 
+build bench_pacman_c.exe rc=0 
+Intel64 Family 6 Model 151 Stepping 2, GenuineIntel
+[bench_pacman_c.exe rc=0] pacman.c : 51960000 game ticks in 3.00s = 17303546 ticks/s (288392x realtime), 62% active play | score=34 round=0 lives=1 
+[bench_namco.exe rc=0] namco.h  : 12000 frames in 3.04s = 3947 frames/s (66x realtime), 202.1M Z80 ticks/s | video decode 28.0 us/frame (11% of frame) 
+[bench_pacman_c.exe rc=0] pacman.c : 52020000 game ticks in 3.00s = 17327458 ticks/s (288791x realtime), 62% active play | score=40 round=0 lives=1 
+[bench_namco.exe rc=0] namco.h  : 11400 frames in 3.02s = 3771 frames/s (63x realtime), 193.1M Z80 ticks/s | video decode 27.3 us/frame (10% of frame) 
+[bench_pacman_c.exe rc=0] pacman.c : 51420000 game ticks in 3.00s = 17123010 ticks/s (285384x realtime), 62% active play | score=27 round=0 lives=2 
+[bench_namco.exe rc=0] namco.h  : 12000 frames in 3.11s = 3864 frames/s (64x realtime), 197.8M Z80 ticks/s | video decode 27.4 us/frame (11% of frame) 
+done

@@ -1,0 +1,17 @@
+build validate-O0.exe rc=0 
+--- validate-O0.exe rc=0 (15.9s)
+fixed   hash=90e89601e0d1382b game_ticks=1981824 games=568 pac_moves=821894 ghost_moves=3414531 dots=31820 max_score=750 deaths=1704 rounds_won=0 max_round=0 errors=0
+fixed2  hash=90e89601e0d1382b game_ticks=1981824 games=568 pac_moves=821894 ghost_moves=3414531 dots=31820 max_score=750 deaths=1704 rounds_won=0 max_round=0 errors=0
+fixed deterministic: yes
+bfs     hash=e11ae351e5f84a46 game_ticks=1991136 games=277 pac_moves=1163336 ghost_moves=3953619 dots=118461 max_score=11340 deaths=831 rounds_won=285 max_round=3 errors=0
+
+build validate-O2.exe rc=0 
+--- validate-O2.exe rc=0 (0.8s)
+fixed   hash=90e89601e0d1382b game_ticks=1981824 games=568 pac_moves=821894 ghost_moves=3414531 dots=31820 max_score=750 deaths=1704 rounds_won=0 max_round=0 errors=0
+fixed2  hash=90e89601e0d1382b game_ticks=1981824 games=568 pac_moves=821894 ghost_moves=3414531 dots=31820 max_score=750 deaths=1704 rounds_won=0 max_round=0 errors=0
+fixed deterministic: yes
+bfs     hash=e11ae351e5f84a46 game_ticks=1991136 games=277 pac_moves=1163336 ghost_moves=3953619 dots=118461 max_score=11340 deaths=831 rounds_won=285 max_round=3 errors=0
+
+[bench_pacman_c_O0.exe] pacman.c : 2580000 game ticks in 3.05s = 846596 ticks/s (14110x realtime), 62% active play | score=20 round=0 lives=2
+[bench_pacman_c.exe] pacman.c : 49980000 game ticks in 3.00s = 16654319 ticks/s (277572x realtime), 62% active play | score=29 round=0 lives=0
+done

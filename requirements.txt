@@ -1,0 +1,7 @@
+# Python dependencies for pacman_gym (versions used for the recorded validation results)
+gymnasium==1.4.0
+numpy==2.5.5
+# C compiler for the native and WASM builds (pacman_gym/build.py). build.py looks for it in bench/.zig;
+# bootstrap.py reads the pin below and runs:
+#   python -m pip install --target bench/.zig ziglang==0.17.1
+# Node 22+ is also required for the WASM parity and browser checks (not a pip package).
