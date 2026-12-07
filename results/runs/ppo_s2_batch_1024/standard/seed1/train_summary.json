@@ -1,0 +1,173 @@
+{
+  "total_timesteps": 1001472,
+  "wall_seconds": 378.3,
+  "steps_per_second": 2647.0,
+  "steps_per_second_excluding_eval": 3982.8,
+  "eval_seconds": 126.9,
+  "first_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": null
+  },
+  "first_reliable_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": null
+  },
+  "reliable_completion_definition": {
+    "completion_rate_at_least": 0.8,
+    "min_episodes": 10
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 760.0,
+        "median": 760,
+        "std": 0.0,
+        "min": 760,
+        "max": 760
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.2786885245901639,
+        "median": 0.2786885245901639,
+        "std": 0.0,
+        "min": 0.2786885245901639,
+        "max": 0.2786885245901639
+      },
+      "pellets_per_level": {
+        "mean": 68.0,
+        "median": 68,
+        "std": 0.0,
+        "min": 68,
+        "max": 68
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 678.0,
+        "median": 678,
+        "std": 0.0,
+        "min": 678,
+        "max": 678
+      },
+      "truncated_rate": 0.0
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 1685.0,
+        "median": 1525.0,
+        "std": 446.85381651423023,
+        "min": 940,
+        "max": 3280
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.5796448087431695,
+        "median": 0.5758196721311475,
+        "std": 0.0802322067086597,
+        "min": 0.36885245901639346,
+        "max": 0.7377049180327869
+      },
+      "pellets_per_level": {
+        "mean": 141.43333333333334,
+        "median": 140.5,
+        "std": 19.576658436912965,
+        "min": 90,
+        "max": 180
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 664.4666666666667,
+        "median": 670.5,
+        "std": 81.25094187488263,
+        "min": 453,
+        "max": 824
+      },
+      "truncated_rate": 0.0
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 994.6666666666666,
+        "median": 1130.0,
+        "std": 220.35930255431066,
+        "min": 760,
+        "max": 1210
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.33661202185792344,
+        "median": 0.38114754098360654,
+        "std": 0.05546919143365911,
+        "min": 0.2786885245901639,
+        "max": 0.430327868852459
+      },
+      "pellets_per_level": {
+        "mean": 82.13333333333334,
+        "median": 93.0,
+        "std": 13.534482709812822,
+        "min": 68,
+        "max": 105
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 688.4666666666667,
+        "median": 676.5,
+        "std": 18.012464819920922,
+        "min": 667,
+        "max": 714
+      },
+      "truncated_rate": 0.0
+    }
+  }
+}

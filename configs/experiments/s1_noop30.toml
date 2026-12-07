@@ -1,0 +1,61 @@
+# PPO baseline experiment S1, a one-factor variant of configs/comparison_v1.toml:
+# seeded random 0..30 no-op starts in the training envs (comparison_v1: deterministic starts).
+# Evaluation suites set their own start conditions, so the evaluation protocol is identical to comparison_v1.
+# Everything else is identical to comparison_v1 (checked by skillforge.check).
+name = "ppo_s1_noop30"
+
+[env]
+frame_skip = 4
+max_episode_steps = 10000
+noop_max = 30               # S1: the only change
+
+[ppo]
+learning_rate = 2.5e-4
+n_steps = 256
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.01
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[normalize]
+obs_keys = ["pacman", "ghosts", "stats"]
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 2_000_000
+n_envs = 8
+seeds = [1, 2, 3]
+checkpoint_freq = 100_000
+
+[eval]
+seed = 10_000
+freq = 100_000
+
+[[eval.suites]]
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"

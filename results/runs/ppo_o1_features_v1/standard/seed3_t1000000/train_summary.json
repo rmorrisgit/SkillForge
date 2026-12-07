@@ -1,0 +1,107 @@
+{
+  "total_timesteps": 1001472,
+  "wall_seconds": 422.8,
+  "steps_per_second": 2368.5,
+  "steps_per_second_excluding_eval": 4153.4,
+  "eval_seconds": 181.7,
+  "first_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": null
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 290.0,
+        "std": 0.0,
+        "min": 290,
+        "max": 290
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 561.0,
+        "std": 0.0,
+        "min": 561,
+        "max": 561
+      },
+      "truncated_rate": 0.0
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 1355.3333333333333,
+        "std": 442.4306599783619,
+        "min": 650,
+        "max": 2400
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 591.8666666666667,
+        "std": 140.29533927476785,
+        "min": 357,
+        "max": 887
+      },
+      "truncated_rate": 0.0
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 290.0,
+        "std": 0.0,
+        "min": 290,
+        "max": 290
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 548.5333333333333,
+        "std": 8.032157590308818,
+        "min": 533,
+        "max": 560
+      },
+      "truncated_rate": 0.0
+    }
+  }
+}

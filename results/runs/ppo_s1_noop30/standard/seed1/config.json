@@ -1,0 +1,82 @@
+{
+  "name": "ppo_s1_noop30",
+  "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 30
+  },
+  "ppo": {
+    "learning_rate": 0.00025,
+    "n_steps": 256,
+    "batch_size": 512,
+    "n_epochs": 4,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "clip_range_vf": null,
+    "normalize_advantage": true,
+    "ent_coef": 0.01,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "use_sde": false,
+    "sde_sample_freq": -1,
+    "rollout_buffer_class": null,
+    "rollout_buffer_kwargs": null,
+    "target_kl": null,
+    "stats_window_size": 100
+  },
+  "policy": {
+    "net_arch": [
+      256,
+      256
+    ]
+  },
+  "normalize": {
+    "obs_keys": [
+      "pacman",
+      "ghosts",
+      "stats"
+    ],
+    "reward": true,
+    "clip_obs": 10.0
+  },
+  "train": {
+    "total_timesteps": 2000000,
+    "n_envs": 8,
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "checkpoint_freq": 100000
+  },
+  "eval": {
+    "seed": 10000,
+    "freq": 100000,
+    "suites": [
+      {
+        "name": "det_fixed",
+        "deterministic": true,
+        "noop_max": 0,
+        "episodes": 1
+      },
+      {
+        "name": "sto_fixed",
+        "deterministic": false,
+        "noop_max": 0,
+        "episodes": 30
+      },
+      {
+        "name": "det_noop30",
+        "deterministic": true,
+        "noop_max": 30,
+        "episodes": 30
+      }
+    ]
+  },
+  "arm": "standard",
+  "action_mode": "primitive",
+  "skill_library": null,
+  "library_hash": null,
+  "seed": 1
+}

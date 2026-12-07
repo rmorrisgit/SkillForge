@@ -1,0 +1,39 @@
+{
+  "total_timesteps": 2000896,
+  "wall_seconds": 404.5,
+  "steps_per_second": 4946.2,
+  "steps_per_second_excluding_eval": 5061.9,
+  "eval_seconds": 9.2,
+  "first_completion_timesteps": null,
+  "final_eval": {
+    "episodes": 1,
+    "score": {
+      "mean": 290.0,
+      "std": 0.0,
+      "min": 290,
+      "max": 290
+    },
+    "levels_cleared": {
+      "mean": 0.0,
+      "std": 0.0,
+      "min": 0,
+      "max": 0
+    },
+    "completion_rate": 0.0,
+    "first_level_clear_ticks": null,
+    "level_clear_ticks": null,
+    "deaths": {
+      "mean": 3.0,
+      "std": 0.0,
+      "min": 3,
+      "max": 3
+    },
+    "steps": {
+      "mean": 561.0,
+      "std": 0.0,
+      "min": 561,
+      "max": 561
+    },
+    "truncated_rate": 0.0
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "format": "skillforge-monitor-summary/1",
+  "source": "monitor/env*.monitor.csv (training envs, not evaluation)",
+  "n_envs": 8,
+  "total_timesteps": 5001216,
+  "episodes": 6630,
+  "steps_in_completed_episodes": 4998501,
+  "score": {
+    "mean": 1814.6138763197587,
+    "median": 1920.0,
+    "std": 575.7339812124012,
+    "min": 240,
+    "max": 4450
+  },
+  "episodes_clearing_a_level": 0,
+  "first_level_completion_timesteps": null,
+  "level_completions": [],
+  "timesteps_definition": "env step count at episode end x n_envs (training timestep of that vector step)"
+}

@@ -1,0 +1,61 @@
+# PPO extended-training experiment E1: the provisional baseline (features_v1 observations, H4 ent_coef = 0.05)
+# trained for 5M steps. Base: configs/experiments/o1_features_v1.toml; the only change is train.total_timesteps
+# (checked by skillforge.check). Purpose: does learning continue past 1M steps, and when is a level first cleared?
+name = "ppo_e1_features_v1_5m"
+
+[env]
+frame_skip = 4
+max_episode_steps = 10000
+noop_max = 0
+policy_obs = "features_v1"
+
+[ppo]
+learning_rate = 2.5e-4
+n_steps = 256
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.05
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[normalize]
+obs_keys = []
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 5_000_000   # E1 (2_000_000 in O1)
+n_envs = 8
+seeds = [1, 2, 3]
+checkpoint_freq = 100_000
+
+[eval]
+seed = 10_000
+freq = 100_000
+
+[[eval.suites]]
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"

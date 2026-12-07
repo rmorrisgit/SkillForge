@@ -1,0 +1,17 @@
+{
+  "git_commit": "d59d359fde9a4f481a9821a2c06a8bf6799c8729",
+  "git_dirty": true,
+  "python": "3.13.17",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.15.0+cpu",
+  "torch_threads": 12,
+  "stable_baselines3": "2.9.2",
+  "gymnasium": "1.4.0",
+  "numpy": "2.5.5",
+  "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592",
+  "config_hash": "cbcb1d70505d1ea5",
+  "shared_config_hash": "9f04fc48258fa746",
+  "training_hash": "39dfd3a9d50a5577",
+  "eval_hash": "7d0bf23cd2c43538",
+  "started": "2026-12-06T13:24:58"
+}

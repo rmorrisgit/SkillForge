@@ -1,0 +1,63 @@
+# PPO observation experiment O1: the policy sees features_v1 instead of raw_v1 (skillforge/observations.py).
+# Base: configs/experiments/h4_ent_coef_005.toml. The one factor is the observation representation, which is two
+# settings: env.policy_obs, and normalize.obs_keys = [] because features_v1 is fixed-scale (running normalization
+# of binary grids would divide by a near-zero variance). Everything else, including the evaluation protocol, is
+# identical to H4 (checked by skillforge.check). Compare against H4 at the same budget, e.g. --timesteps 1000000.
+name = "ppo_o1_features_v1"
+
+[env]
+frame_skip = 4
+max_episode_steps = 10000
+noop_max = 0
+policy_obs = "features_v1"  # O1 (raw_v1 in H4)
+
+[ppo]
+learning_rate = 2.5e-4
+n_steps = 256
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.05
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[normalize]
+obs_keys = []               # O1 (["pacman", "ghosts", "stats"] in H4)
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 2_000_000
+n_envs = 8
+seeds = [1, 2, 3]
+checkpoint_freq = 100_000
+
+[eval]
+seed = 10_000
+freq = 100_000
+
+[[eval.suites]]
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"

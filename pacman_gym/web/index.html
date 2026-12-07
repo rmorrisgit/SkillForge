@@ -2,33 +2,67 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<title>pacman.c headless core - pathfinding baseline</title>
+<title>pacman.c headless core - pathfinding baseline and replays</title>
 <style>
   body { background: #000; color: #ddd; font: 14px monospace; text-align: center; }
   canvas { image-rendering: pixelated; width: 448px; height: 496px; margin-top: 8px; }
+  button, select { font: 13px monospace; }
+  #tabs button.active { background: #ff0; color: #000; }
+  #replay-panel { width: 600px; margin: 6px auto; text-align: left; }
+  #replay-panel > div { margin: 4px 0; }
+  #timeline { width: 100%; }
+  #probs { display: grid; grid-template-columns: 50px 1fr 50px; gap: 2px 6px; align-items: center; width: 420px; }
+  .bar { height: 10px; background: #22d; }
+  .bar.chosen { background: #ff0; }
+  .ok { color: #0f8; } .bad { color: #f44; } .dim { color: #888; }
 </style>
 </head>
 <body>
+<div id="tabs"><button id="mode-baseline">Pathfinding baseline</button> <button id="mode-replay">Replays</button></div>
 <div id="hud">loading...</div>
 <canvas id="c" width="224" height="248"></canvas>
-<div>Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
+<div id="baseline-panel">Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
   <label><input id="fast" type="checkbox"> 10x speed</label></div>
+<div id="replay-panel" hidden>
+  <div><select id="replay-select"></select> <label class="dim">or open a file <input id="replay-file" type="file" accept=".json"></label></div>
+  <div id="replay-meta" class="dim"></div>
+  <div>
+    <button id="play">Play</button> <button id="restart">Restart</button>
+    speed <select id="speed">
+      <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option>
+      <option value="2">2x</option><option value="4">4x</option><option value="10">10x</option><option value="20">20x</option>
+    </select> <span class="dim">(1x = real time, 15 steps/s)</span>
+  </div>
+  <div><input id="timeline" type="range" min="0" max="0" value="0"></div>
+  <div id="replay-action"></div>
+  <div id="probs"></div>
+  <div id="replay-verify" class="dim"></div>
+  <div id="replay-result"></div>
+</div>
 <script type="module">
-import { loadPacman, ROWS, COLS } from "./pacman_wasm.js";
+import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
+import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
 
-const game = await loadPacman(await (await fetch("pacman_core.wasm")).arrayBuffer());
+const wasm = await (await fetch("pacman_core.wasm")).arrayBuffer();
+const game = await loadPacman(wasm);          // pathfinding baseline
+const rgame = await loadPacman(wasm);         // replay playback
+const vgame = await loadPacman(wasm);         // whole-replay verification, independent of playback
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 const hud = document.getElementById("hud");
+const $ = (id) => document.getElementById(id);
 const GHOST_COLORS = ["#f00", "#fbb", "#0ff", "#fb5"];
 const BONUS_COLOR = "#0f8";
+const STEP_MS = 1000 / 15;
+const REPLAY_DIR = "../../results/replays/";  // when the repository root is served
 let obs = game.reset(), done = false, games = 1, best = 0, acc = 0, last = performance.now();
+let mode = new URLSearchParams(location.search).get("mode") === "replay" ? "replay" : "baseline";
 
-function draw() {
+function draw(o) {
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 224, 248);
     for (let y = 0; y < ROWS; y++) {
         for (let x = 0; x < COLS; x++) {
-            const t = obs.tiles[y * COLS + x];
+            const t = o.tiles[y * COLS + x];
             if (t === 1) { ctx.fillStyle = "#22d"; ctx.fillRect(x * 8 + 1, y * 8 + 1, 6, 6); }
             else if (t === 2) { ctx.fillStyle = "#fcb"; ctx.fillRect(x * 8 + 3, y * 8 + 3, 2, 2); }
             else if (t === 3) { ctx.fillStyle = "#fcb"; ctx.beginPath(); ctx.arc(x * 8 + 4, y * 8 + 4, 3, 0, 7); ctx.fill(); }
@@ -36,29 +70,162 @@ function draw() {
         }
     }
     // bonus item: generic diamond at the game's fixed bonus position (centre pixel 112,164; tile 14,20)
-    if (obs.fruitActive) {
+    if (o.fruitActive) {
         const bx = 112, by = 164 - 24;
         ctx.fillStyle = BONUS_COLOR; ctx.beginPath();
         ctx.moveTo(bx, by - 5); ctx.lineTo(bx + 5, by); ctx.lineTo(bx, by + 5); ctx.lineTo(bx - 5, by); ctx.fill();
     }
-    canvas.dataset.bonusActive = obs.fruitActive ? "1" : "0";  // exposed for automated checks
+    canvas.dataset.bonusActive = o.fruitActive ? "1" : "0";  // exposed for automated checks
     const circle = (x, y, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y - 24, 6, 0, 7); ctx.fill(); };
-    obs.ghosts.forEach((g, i) => circle(g.x, g.y, g.state === 4 ? "#fff" : g.frightened ? "#22f" : GHOST_COLORS[i]));
-    circle(obs.pacman.x, obs.pacman.y, "#ff0");
+    o.ghosts.forEach((g, i) => circle(g.x, g.y, g.state === 4 ? "#fff" : g.frightened ? "#22f" : GHOST_COLORS[i]));
+    circle(o.pacman.x, o.pacman.y, "#ff0");
+}
+
+function drawBaseline() {
+    draw(obs);
     hud.textContent = `game ${games}  score ${obs.score}  lives ${obs.lives}  level ${obs.level + 1}  ` +
         `dots ${obs.dotsEaten}/244  best ${best}` + (done ? "  GAME OVER" : "");
 }
 
-function frame(now) {
-    acc += Math.min(now - last, 100) * (document.getElementById("fast").checked ? 10 : 1);
-    last = now;
-    while (acc >= 1000 / 15) {
-        acc -= 1000 / 15;
-        if (done) { obs = game.reset(); done = false; games++; continue; }
-        ({ obs, done } = game.step(game.baselineAction(), 4));
-        best = Math.max(best, obs.score);
+// ---- replays -------------------------------------------------------------------------------------------------
+let replay = null, player = null, playing = false, ends = 0;
+
+function pelletsLeft(o) { let n = 0; for (const t of o.tiles) n += t === 2 || t === 3; return n; }
+
+function drawReplay() {
+    if (!player) { hud.textContent = "no replay loaded"; return; }
+    const o = player.obs;
+    draw(o);
+    hud.textContent = `step ${player.k}/${player.n}  score ${o.score}  lives ${o.lives}  level ${o.level + 1}  ` +
+        `pellets left ${pelletsLeft(o)}  deaths ${player.deaths()}` + (player.k === player.n ? "  END" : "");
+    $("timeline").value = player.k;
+    $("play").textContent = playing ? "Pause" : "Play";
+    // telemetry of the step just played (the policy's distribution before it chose that action)
+    const i = Math.max(0, player.k - 1), tel = replay.telemetry;
+    const chosen = replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
+    $("replay-action").textContent = player.k === 0 ? `next action: ${ACTIONS[chosen]}` :
+        `step ${i + 1}: ${ACTIONS[chosen]} (${how})` + (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "");
+    const probs = tel?.action_probs?.[i];
+    const box = $("probs");
+    box.replaceChildren();
+    if (!probs) { box.textContent = "no action-probability telemetry in this recording"; return; }
+    probs.forEach((p, a) => {
+        const name = document.createElement("span"); name.textContent = ACTIONS[a];
+        const bar = document.createElement("div"); bar.className = "bar" + (a === chosen ? " chosen" : ""); bar.style.width = `${(p * 100).toFixed(1)}%`;
+        const val = document.createElement("span"); val.textContent = p.toFixed(3);
+        box.append(name, bar, val);
+    });
+}
+
+async function reachedEnd() {
+    const r = await player.check();
+    ends++;
+    document.body.dataset.replayEnd = r.ok ? "match" : "mismatch";
+    document.body.dataset.replayEnds = String(ends);
+    const o = r.outcome;
+    $("replay-result").className = r.ok ? "ok" : "bad";
+    $("replay-result").textContent = r.ok
+        ? `Playback end matches the recording: score ${o.score}, pellets ${JSON.stringify(o.pellets_per_level)}, ` +
+          `levels cleared ${o.levels_cleared}, deaths ${o.deaths}, ${o.game_ticks} ticks, digest ${o.final_obs_digest}`
+        : `Playback end differs from the recording: ${r.problems.join("; ")}`;
+}
+
+async function loadReplay(data, name) {
+    if (data.format !== FORMAT) throw new Error(`${name}: unsupported format ${data.format}`);
+    replay = data; playing = false; acc = 0;
+    player = createPlayer(rgame, data).reset();
+    $("timeline").max = player.n;
+    const s = data.source ?? {};
+    $("replay-meta").textContent = `${data.note || name} | ${s.run ?? "?"} @ ${s.checkpoint ?? "?"} | suite ${s.suite ?? "?"} ` +
+        `episode ${s.episode ?? "?"} | ${player.n} actions, no-op start ${data.noop_start} | recorded: score ${data.outcome.score}, ` +
+        `pellets ${JSON.stringify(data.outcome.pellets_per_level)}`;
+    $("replay-result").textContent = "";
+    document.body.dataset.replayEnd = "";
+    const v = await verifyReplay(vgame, data);
+    $("replay-verify").className = v.ok ? "ok" : "bad";
+    $("replay-verify").textContent = v.ok ? `Recording verified in WASM (outcome and final state digest ${v.outcome.final_obs_digest})`
+                                          : `Recording does not verify in WASM: ${v.problems.join("; ")}`;
+    document.body.dataset.replayVerified = v.ok ? "ok" : "fail";
+    document.body.dataset.replayFile = name;
+    drawReplay();
+}
+
+async function loadList() {
+    const sel = $("replay-select");
+    try {
+        const index = await (await fetch(REPLAY_DIR + "index.json")).json();
+        for (const e of index.replays) {
+            const opt = document.createElement("option"); opt.value = e.file; opt.textContent = e.title; sel.append(opt);
+        }
+        const want = new URLSearchParams(location.search).get("replay");
+        if (want) sel.value = want;
+        document.body.dataset.replaysLoaded = String(index.replays.length);
+        await selectReplay();
+    } catch {
+        sel.hidden = true;
+        $("replay-meta").textContent = "Replay list not available. Serve the repository root (python -m http.server 8001 " +
+            "--bind 127.0.0.1) and open /pacman_gym/web/?mode=replay, or open a replay file.";
+        document.body.dataset.replaysLoaded = "0";
     }
-    draw();
+}
+
+async function selectReplay() {
+    const f = $("replay-select").value;
+    await loadReplay(await (await fetch(REPLAY_DIR + f)).json(), f);
+}
+
+$("replay-select").addEventListener("change", selectReplay);
+$("replay-file").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (file) await loadReplay(JSON.parse(await file.text()), file.name);
+});
+$("play").addEventListener("click", () => {
+    if (!player) return;
+    if (!playing && player.k === player.n) player.seek(0);
+    playing = !playing; acc = 0; drawReplay();
+});
+$("restart").addEventListener("click", () => { if (player) { player.seek(0); playing = true; acc = 0; drawReplay(); } });
+$("timeline").addEventListener("input", () => {
+    if (!player) return;
+    player.seek(Number($("timeline").value)); drawReplay();
+    if (player.k === player.n) { playing = false; reachedEnd(); }
+});
+
+// ---- modes and main loop -----------------------------------------------------------------------------------------
+let listLoaded = false;
+function setMode(m) {
+    mode = m;
+    $("mode-baseline").classList.toggle("active", m === "baseline");
+    $("mode-replay").classList.toggle("active", m === "replay");
+    $("baseline-panel").hidden = m !== "baseline";
+    $("replay-panel").hidden = m !== "replay";
+    last = performance.now(); acc = 0;
+    if (m === "replay" && !listLoaded) { listLoaded = true; loadList(); }
+}
+$("mode-baseline").addEventListener("click", () => setMode("baseline"));
+$("mode-replay").addEventListener("click", () => setMode("replay"));
+setMode(mode);
+
+function frame(now) {
+    const dt = Math.min(now - last, 100);
+    last = now;
+    if (mode === "baseline") {
+        acc += dt * ($("fast").checked ? 10 : 1);
+        while (acc >= STEP_MS) {
+            acc -= STEP_MS;
+            if (done) { obs = game.reset(); done = false; games++; continue; }
+            ({ obs, done } = game.step(game.baselineAction(), 4));
+            best = Math.max(best, obs.score);
+        }
+        drawBaseline();
+    } else {
+        if (playing && player) {
+            acc += dt * Number($("speed").value);
+            while (acc >= STEP_MS && player.k < player.n) { acc -= STEP_MS; player.step(); }
+            if (player.k === player.n) { playing = false; acc = 0; reachedEnd(); }
+        }
+        drawReplay();
+    }
     requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

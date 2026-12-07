@@ -1,0 +1,9 @@
+{
+  "format": "skillforge-replay-index/1",
+  "note": "Replays listed in the browser demo (pacman_gym/web/index.html?mode=replay). Must name every replay file in this directory (checked by python -m skillforge.check replay).",
+  "replays": [
+    {"file": "level_clear_x_features_v2_3m_seed1.json", "title": "First level clear (3M features_v2 final model)"},
+    {"file": "pellets243_s2_features_v2_seed3_800k.json", "title": "243-pellet episode (features_v2 seed 3, 800k)"},
+    {"file": "ghost_hunting_s2_features_v2_seed2_800k.json", "title": "Ghost-hunting episode (features_v2 seed 2, 800k)"}
+  ]
+}

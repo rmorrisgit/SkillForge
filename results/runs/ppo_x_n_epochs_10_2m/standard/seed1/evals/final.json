@@ -1,0 +1,1173 @@
+{
+  "policy": "ppo",
+  "run": "runs/ppo_x_n_epochs_10_2m/standard/seed1",
+  "checkpoint": null,
+  "timesteps": 2000896,
+  "shared_config_hash": "f27da767d7198715",
+  "training_hash": "2398129bcf239003",
+  "eval_hash": "7d0bf23cd2c43538",
+  "eval_protocol": {
+    "seed": 10000,
+    "freq": 200000,
+    "suites": [
+      {
+        "name": "det_fixed",
+        "deterministic": true,
+        "noop_max": 0,
+        "episodes": 1
+      },
+      {
+        "name": "sto_fixed",
+        "deterministic": false,
+        "noop_max": 0,
+        "episodes": 30
+      },
+      {
+        "name": "det_noop30",
+        "deterministic": true,
+        "noop_max": 30,
+        "episodes": 30
+      }
+    ]
+  },
+  "suites": {
+    "det_fixed": {
+      "summary": {
+        "episodes": 1,
+        "score": {
+          "mean": 1870.0,
+          "median": 1870,
+          "std": 0.0,
+          "min": 1870,
+          "max": 1870
+        },
+        "levels_cleared": {
+          "mean": 0.0,
+          "median": 0,
+          "std": 0.0,
+          "min": 0,
+          "max": 0
+        },
+        "completion_rate": 0.0,
+        "episodes_completing_first_level": 0,
+        "first_level_fraction": {
+          "mean": 0.7172131147540983,
+          "median": 0.7172131147540983,
+          "std": 0.0,
+          "min": 0.7172131147540983,
+          "max": 0.7172131147540983
+        },
+        "pellets_per_level": {
+          "mean": 175.0,
+          "median": 175,
+          "std": 0.0,
+          "min": 175,
+          "max": 175
+        },
+        "first_level_clear_ticks": null,
+        "level_clear_ticks": null,
+        "deaths": {
+          "mean": 3.0,
+          "median": 3,
+          "std": 0.0,
+          "min": 3,
+          "max": 3
+        },
+        "steps": {
+          "mean": 766.0,
+          "median": 766,
+          "std": 0.0,
+          "min": 766,
+          "max": 766
+        },
+        "truncated_rate": 0.0
+      },
+      "episodes": [
+        {
+          "score": 1870,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            175
+          ],
+          "first_level_fraction": 0.7172131147540983,
+          "deaths": 3,
+          "steps": 766,
+          "game_ticks": 3948,
+          "dots_eaten_final_level": 175,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        }
+      ]
+    },
+    "sto_fixed": {
+      "summary": {
+        "episodes": 30,
+        "score": {
+          "mean": 2036.0,
+          "median": 2070.0,
+          "std": 405.45941021677294,
+          "min": 920,
+          "max": 2880
+        },
+        "levels_cleared": {
+          "mean": 0.0,
+          "median": 0.0,
+          "std": 0.0,
+          "min": 0,
+          "max": 0
+        },
+        "completion_rate": 0.0,
+        "episodes_completing_first_level": 0,
+        "first_level_fraction": {
+          "mean": 0.698087431693989,
+          "median": 0.7336065573770492,
+          "std": 0.10685295980021159,
+          "min": 0.36065573770491804,
+          "max": 0.8688524590163934
+        },
+        "pellets_per_level": {
+          "mean": 170.33333333333334,
+          "median": 179.0,
+          "std": 26.072122191251626,
+          "min": 88,
+          "max": 212
+        },
+        "first_level_clear_ticks": null,
+        "level_clear_ticks": null,
+        "deaths": {
+          "mean": 3.0,
+          "median": 3.0,
+          "std": 0.0,
+          "min": 3,
+          "max": 3
+        },
+        "steps": {
+          "mean": 829.3666666666667,
+          "median": 827.0,
+          "std": 123.93290747640658,
+          "min": 470,
+          "max": 1049
+        },
+        "truncated_rate": 0.0
+      },
+      "episodes": [
+        {
+          "score": 1680,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            120
+          ],
+          "first_level_fraction": 0.4918032786885246,
+          "deaths": 3,
+          "steps": 612,
+          "game_ticks": 3453,
+          "dots_eaten_final_level": 120,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1760,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            164
+          ],
+          "first_level_fraction": 0.6721311475409836,
+          "deaths": 3,
+          "steps": 824,
+          "game_ticks": 4182,
+          "dots_eaten_final_level": 164,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2390,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            183
+          ],
+          "first_level_fraction": 0.75,
+          "deaths": 3,
+          "steps": 856,
+          "game_ticks": 4429,
+          "dots_eaten_final_level": 183,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2880,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            212
+          ],
+          "first_level_fraction": 0.8688524590163934,
+          "deaths": 3,
+          "steps": 1049,
+          "game_ticks": 5197,
+          "dots_eaten_final_level": 212,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1960,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            164
+          ],
+          "first_level_fraction": 0.6721311475409836,
+          "deaths": 3,
+          "steps": 705,
+          "game_ticks": 3766,
+          "dots_eaten_final_level": 164,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2130,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 747,
+          "game_ticks": 3933,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1840,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            172
+          ],
+          "first_level_fraction": 0.7049180327868853,
+          "deaths": 3,
+          "steps": 901,
+          "game_ticks": 4488,
+          "dots_eaten_final_level": 172,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2070,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            175
+          ],
+          "first_level_fraction": 0.7172131147540983,
+          "deaths": 3,
+          "steps": 729,
+          "game_ticks": 3862,
+          "dots_eaten_final_level": 175,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1450,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            137
+          ],
+          "first_level_fraction": 0.5614754098360656,
+          "deaths": 3,
+          "steps": 824,
+          "game_ticks": 4184,
+          "dots_eaten_final_level": 137,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2030,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            171
+          ],
+          "first_level_fraction": 0.7008196721311475,
+          "deaths": 3,
+          "steps": 910,
+          "game_ticks": 4587,
+          "dots_eaten_final_level": 171,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 920,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            88
+          ],
+          "first_level_fraction": 0.36065573770491804,
+          "deaths": 3,
+          "steps": 595,
+          "game_ticks": 3266,
+          "dots_eaten_final_level": 88,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1800,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            164
+          ],
+          "first_level_fraction": 0.6721311475409836,
+          "deaths": 3,
+          "steps": 914,
+          "game_ticks": 4542,
+          "dots_eaten_final_level": 164,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2320,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            180
+          ],
+          "first_level_fraction": 0.7377049180327869,
+          "deaths": 3,
+          "steps": 879,
+          "game_ticks": 4518,
+          "dots_eaten_final_level": 180,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1990,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            171
+          ],
+          "first_level_fraction": 0.7008196721311475,
+          "deaths": 3,
+          "steps": 817,
+          "game_ticks": 4212,
+          "dots_eaten_final_level": 171,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2390,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            183
+          ],
+          "first_level_fraction": 0.75,
+          "deaths": 3,
+          "steps": 763,
+          "game_ticks": 4058,
+          "dots_eaten_final_level": 183,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1850,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            173
+          ],
+          "first_level_fraction": 0.7090163934426229,
+          "deaths": 3,
+          "steps": 816,
+          "game_ticks": 4152,
+          "dots_eaten_final_level": 173,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2070,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            191
+          ],
+          "first_level_fraction": 0.7827868852459017,
+          "deaths": 3,
+          "steps": 908,
+          "game_ticks": 4516,
+          "dots_eaten_final_level": 191,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2300,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            194
+          ],
+          "first_level_fraction": 0.7950819672131147,
+          "deaths": 3,
+          "steps": 1036,
+          "game_ticks": 5088,
+          "dots_eaten_final_level": 194,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2270,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 994,
+          "game_ticks": 4925,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1900,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            178
+          ],
+          "first_level_fraction": 0.7295081967213115,
+          "deaths": 3,
+          "steps": 896,
+          "game_ticks": 4469,
+          "dots_eaten_final_level": 178,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2190,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            183
+          ],
+          "first_level_fraction": 0.75,
+          "deaths": 3,
+          "steps": 765,
+          "game_ticks": 4000,
+          "dots_eaten_final_level": 183,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2330,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 940,
+          "game_ticks": 4766,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2380,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            182
+          ],
+          "first_level_fraction": 0.7459016393442623,
+          "deaths": 3,
+          "steps": 793,
+          "game_ticks": 4179,
+          "dots_eaten_final_level": 182,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2190,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            187
+          ],
+          "first_level_fraction": 0.7663934426229508,
+          "deaths": 3,
+          "steps": 820,
+          "game_ticks": 4225,
+          "dots_eaten_final_level": 187,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1970,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            185
+          ],
+          "first_level_fraction": 0.7581967213114754,
+          "deaths": 3,
+          "steps": 914,
+          "game_ticks": 4540,
+          "dots_eaten_final_level": 185,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2540,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            162
+          ],
+          "first_level_fraction": 0.6639344262295082,
+          "deaths": 3,
+          "steps": 830,
+          "game_ticks": 4386,
+          "dots_eaten_final_level": 162,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1850,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            173
+          ],
+          "first_level_fraction": 0.7090163934426229,
+          "deaths": 3,
+          "steps": 775,
+          "game_ticks": 3987,
+          "dots_eaten_final_level": 173,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 1010,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            101
+          ],
+          "first_level_fraction": 0.4139344262295082,
+          "deaths": 3,
+          "steps": 470,
+          "game_ticks": 2768,
+          "dots_eaten_final_level": 101,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2480,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            192
+          ],
+          "first_level_fraction": 0.7868852459016393,
+          "deaths": 3,
+          "steps": 944,
+          "game_ticks": 4779,
+          "dots_eaten_final_level": 192,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        },
+        {
+          "score": 2140,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            182
+          ],
+          "first_level_fraction": 0.7459016393442623,
+          "deaths": 3,
+          "steps": 855,
+          "game_ticks": 4366,
+          "dots_eaten_final_level": 182,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 0
+        }
+      ]
+    },
+    "det_noop30": {
+      "summary": {
+        "episodes": 30,
+        "score": {
+          "mean": 1718.0,
+          "median": 1845.0,
+          "std": 443.0455206108435,
+          "min": 580,
+          "max": 2170
+        },
+        "levels_cleared": {
+          "mean": 0.0,
+          "median": 0.0,
+          "std": 0.0,
+          "min": 0,
+          "max": 0
+        },
+        "completion_rate": 0.0,
+        "episodes_completing_first_level": 0,
+        "first_level_fraction": {
+          "mean": 0.5991803278688524,
+          "median": 0.6413934426229508,
+          "std": 0.1354295821747601,
+          "min": 0.23770491803278687,
+          "max": 0.7418032786885246
+        },
+        "pellets_per_level": {
+          "mean": 146.2,
+          "median": 156.5,
+          "std": 33.04481805064147,
+          "min": 58,
+          "max": 181
+        },
+        "first_level_clear_ticks": null,
+        "level_clear_ticks": null,
+        "deaths": {
+          "mean": 3.0,
+          "median": 3.0,
+          "std": 0.0,
+          "min": 3,
+          "max": 3
+        },
+        "steps": {
+          "mean": 772.7333333333333,
+          "median": 744.0,
+          "std": 147.53099862590085,
+          "min": 506,
+          "max": 1036
+        },
+        "truncated_rate": 0.0
+      },
+      "episodes": [
+        {
+          "score": 1890,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            157
+          ],
+          "first_level_fraction": 0.6434426229508197,
+          "deaths": 3,
+          "steps": 826,
+          "game_ticks": 4270,
+          "dots_eaten_final_level": 157,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 5
+        },
+        {
+          "score": 1940,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            162
+          ],
+          "first_level_fraction": 0.6639344262295082,
+          "deaths": 3,
+          "steps": 794,
+          "game_ticks": 4184,
+          "dots_eaten_final_level": 162,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 16
+        },
+        {
+          "score": 2160,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            148
+          ],
+          "first_level_fraction": 0.6065573770491803,
+          "deaths": 3,
+          "steps": 625,
+          "game_ticks": 3553,
+          "dots_eaten_final_level": 148,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 12
+        },
+        {
+          "score": 2170,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 882,
+          "game_ticks": 4523,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 13
+        },
+        {
+          "score": 2030,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            171
+          ],
+          "first_level_fraction": 0.7008196721311475,
+          "deaths": 3,
+          "steps": 875,
+          "game_ticks": 4521,
+          "dots_eaten_final_level": 171,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 18
+        },
+        {
+          "score": 640,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            64
+          ],
+          "first_level_fraction": 0.26229508196721313,
+          "deaths": 3,
+          "steps": 506,
+          "game_ticks": 2979,
+          "dots_eaten_final_level": 64,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 17
+        },
+        {
+          "score": 970,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            89
+          ],
+          "first_level_fraction": 0.36475409836065575,
+          "deaths": 3,
+          "steps": 652,
+          "game_ticks": 3584,
+          "dots_eaten_final_level": 89,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 22
+        },
+        {
+          "score": 1810,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            169
+          ],
+          "first_level_fraction": 0.6926229508196722,
+          "deaths": 3,
+          "steps": 1036,
+          "game_ticks": 5051,
+          "dots_eaten_final_level": 169,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 6
+        },
+        {
+          "score": 2170,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 882,
+          "game_ticks": 4523,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 13
+        },
+        {
+          "score": 1890,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            157
+          ],
+          "first_level_fraction": 0.6434426229508197,
+          "deaths": 3,
+          "steps": 826,
+          "game_ticks": 4270,
+          "dots_eaten_final_level": 157,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 5
+        },
+        {
+          "score": 1420,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            134
+          ],
+          "first_level_fraction": 0.5491803278688525,
+          "deaths": 3,
+          "steps": 726,
+          "game_ticks": 3886,
+          "dots_eaten_final_level": 134,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 24
+        },
+        {
+          "score": 1420,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            134
+          ],
+          "first_level_fraction": 0.5491803278688525,
+          "deaths": 3,
+          "steps": 726,
+          "game_ticks": 3886,
+          "dots_eaten_final_level": 134,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 24
+        },
+        {
+          "score": 1880,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            156
+          ],
+          "first_level_fraction": 0.639344262295082,
+          "deaths": 3,
+          "steps": 726,
+          "game_ticks": 3856,
+          "dots_eaten_final_level": 156,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 2
+        },
+        {
+          "score": 2160,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            148
+          ],
+          "first_level_fraction": 0.6065573770491803,
+          "deaths": 3,
+          "steps": 625,
+          "game_ticks": 3553,
+          "dots_eaten_final_level": 148,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 12
+        },
+        {
+          "score": 580,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            58
+          ],
+          "first_level_fraction": 0.23770491803278687,
+          "deaths": 3,
+          "steps": 521,
+          "game_ticks": 3086,
+          "dots_eaten_final_level": 58,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 28
+        },
+        {
+          "score": 2170,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            181
+          ],
+          "first_level_fraction": 0.7418032786885246,
+          "deaths": 3,
+          "steps": 882,
+          "game_ticks": 4523,
+          "dots_eaten_final_level": 181,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 13
+        },
+        {
+          "score": 1940,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            162
+          ],
+          "first_level_fraction": 0.6639344262295082,
+          "deaths": 3,
+          "steps": 794,
+          "game_ticks": 4184,
+          "dots_eaten_final_level": 162,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 16
+        },
+        {
+          "score": 970,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            89
+          ],
+          "first_level_fraction": 0.36475409836065575,
+          "deaths": 3,
+          "steps": 651,
+          "game_ticks": 3584,
+          "dots_eaten_final_level": 89,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 23
+        },
+        {
+          "score": 1810,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            169
+          ],
+          "first_level_fraction": 0.6926229508196722,
+          "deaths": 3,
+          "steps": 1036,
+          "game_ticks": 5051,
+          "dots_eaten_final_level": 169,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 6
+        },
+        {
+          "score": 1810,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            169
+          ],
+          "first_level_fraction": 0.6926229508196722,
+          "deaths": 3,
+          "steps": 1036,
+          "game_ticks": 5051,
+          "dots_eaten_final_level": 169,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 6
+        },
+        {
+          "score": 1730,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            161
+          ],
+          "first_level_fraction": 0.6598360655737705,
+          "deaths": 3,
+          "steps": 916,
+          "game_ticks": 4564,
+          "dots_eaten_final_level": 161,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 4
+        },
+        {
+          "score": 1800,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            152
+          ],
+          "first_level_fraction": 0.6229508196721312,
+          "deaths": 3,
+          "steps": 628,
+          "game_ticks": 3490,
+          "dots_eaten_final_level": 152,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 9
+        },
+        {
+          "score": 970,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            89
+          ],
+          "first_level_fraction": 0.36475409836065575,
+          "deaths": 3,
+          "steps": 651,
+          "game_ticks": 3584,
+          "dots_eaten_final_level": 89,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 23
+        },
+        {
+          "score": 2060,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            154
+          ],
+          "first_level_fraction": 0.6311475409836066,
+          "deaths": 3,
+          "steps": 736,
+          "game_ticks": 4057,
+          "dots_eaten_final_level": 154,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 27
+        },
+        {
+          "score": 1970,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            165
+          ],
+          "first_level_fraction": 0.6762295081967213,
+          "deaths": 3,
+          "steps": 752,
+          "game_ticks": 3965,
+          "dots_eaten_final_level": 165,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 3
+        },
+        {
+          "score": 1800,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            152
+          ],
+          "first_level_fraction": 0.6229508196721312,
+          "deaths": 3,
+          "steps": 628,
+          "game_ticks": 3490,
+          "dots_eaten_final_level": 152,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 9
+        },
+        {
+          "score": 1880,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            156
+          ],
+          "first_level_fraction": 0.639344262295082,
+          "deaths": 3,
+          "steps": 726,
+          "game_ticks": 3856,
+          "dots_eaten_final_level": 156,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 2
+        },
+        {
+          "score": 1810,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            169
+          ],
+          "first_level_fraction": 0.6926229508196722,
+          "deaths": 3,
+          "steps": 1036,
+          "game_ticks": 5051,
+          "dots_eaten_final_level": 169,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 6
+        },
+        {
+          "score": 1890,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            157
+          ],
+          "first_level_fraction": 0.6434426229508197,
+          "deaths": 3,
+          "steps": 854,
+          "game_ticks": 4366,
+          "dots_eaten_final_level": 157,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 1
+        },
+        {
+          "score": 1800,
+          "levels_cleared": 0,
+          "level_clear_ticks": [],
+          "pellets_per_level": [
+            152
+          ],
+          "first_level_fraction": 0.6229508196721312,
+          "deaths": 3,
+          "steps": 628,
+          "game_ticks": 3490,
+          "dots_eaten_final_level": 152,
+          "terminated": true,
+          "truncated": false,
+          "noop_start": 9
+        }
+      ]
+    }
+  }
+}

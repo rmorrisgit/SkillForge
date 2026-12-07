@@ -1,0 +1,609 @@
+{
+ "format": "skillforge-models/1",
+ "models": [
+  {
+   "id": "ppo_s2_features_v2/seed1@800000",
+   "run": "runs/ppo_s2_features_v2/standard/seed1",
+   "checkpoint": 800000,
+   "timesteps": 800000,
+   "config_name": "ppo_s2_features_v2",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "4d96d7a91d2c77b9",
+    "shared_config_hash": "5a519581f2212153",
+    "training_hash": "c0191c61fa0bc6ab",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v2",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": null
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_s2_features_v2/standard/seed1/checkpoints/model_800000_steps.zip",
+     "sha256": "57147d499e0a9b0793b0da8d15fd67f9cc8742f92b3919e449354f51b353f492",
+     "bytes": 16706642
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_s2_features_v2/standard/seed1/checkpoints/model_vecnormalize_800000_steps.pkl",
+     "sha256": "e18cbb6577c4a109ab9db1b6ed07d2ccad03eb6474c3e93975dd4137c73c752b",
+     "bytes": 104167
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2460.0,
+     "first_level_fraction_mean": 0.9426,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2486.3,
+     "first_level_fraction_mean": 0.8255,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2501.0,
+     "first_level_fraction_mean": 0.9212,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_s2_features_v2/seed2@800000",
+   "run": "runs/ppo_s2_features_v2/standard/seed2",
+   "checkpoint": 800000,
+   "timesteps": 800000,
+   "config_name": "ppo_s2_features_v2",
+   "arm": "standard",
+   "seed": 2,
+   "hashes": {
+    "config_hash": "23ed9714ac128b30",
+    "shared_config_hash": "5a519581f2212153",
+    "training_hash": "c0191c61fa0bc6ab",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v2",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": 0.0
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_s2_features_v2/standard/seed2/checkpoints/model_800000_steps.zip",
+     "sha256": "1693d67e95ad8bf8ff676583d11df6c66559a381a0349c5ed368bda414686d03",
+     "bytes": 16706642
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_s2_features_v2/standard/seed2/checkpoints/model_vecnormalize_800000_steps.pkl",
+     "sha256": "a2e8e910a045bfd8766f9201494561d62e55629c7baecf650a0f68524be9fff1",
+     "bytes": 104165
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 3200.0,
+     "first_level_fraction_mean": 0.7541,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2377.7,
+     "first_level_fraction_mean": 0.7684,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 3029.0,
+     "first_level_fraction_mean": 0.7359,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_s2_features_v2/seed3@800000",
+   "run": "runs/ppo_s2_features_v2/standard/seed3",
+   "checkpoint": 800000,
+   "timesteps": 800000,
+   "config_name": "ppo_s2_features_v2",
+   "arm": "standard",
+   "seed": 3,
+   "hashes": {
+    "config_hash": "bcb9b8163369e554",
+    "shared_config_hash": "5a519581f2212153",
+    "training_hash": "c0191c61fa0bc6ab",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v2",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": 0.0
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_s2_features_v2/standard/seed3/checkpoints/model_800000_steps.zip",
+     "sha256": "02674144ddb05f965adfe1f645783af380e1224b31c64db624f580819d8364e9",
+     "bytes": 16706642
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_s2_features_v2/standard/seed3/checkpoints/model_vecnormalize_800000_steps.pkl",
+     "sha256": "70661798877d39541c2dfdaf93a2213c2d6cd62875d2aaa66d37cac8cc1f9428",
+     "bytes": 104167
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2430.0,
+     "first_level_fraction_mean": 0.9303,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2529.3,
+     "first_level_fraction_mean": 0.8579,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2552.3,
+     "first_level_fraction_mean": 0.8958,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_x_features_v2_3m/seed1@final",
+   "run": "runs/ppo_x_features_v2_3m/standard/seed1",
+   "checkpoint": "final",
+   "timesteps": 3000320,
+   "config_name": "ppo_x_features_v2_3m",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "9e25bb54efe67e4f",
+    "shared_config_hash": "09096185bab87520",
+    "training_hash": "e0e569cea4d168ca",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v2",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": 0.0
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_x_features_v2_3m/standard/seed1/model.zip",
+     "sha256": "eee674369c28b9dd8d1cf93101e013151aca9eadf05aa84165931899505826a7",
+     "bytes": 16706647
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_x_features_v2_3m/standard/seed1/vecnormalize.pkl",
+     "sha256": "7b45708fe250c5de98930d5ee52052abe113a792e5a7507300d215daaf0f02c5",
+     "bytes": 104167
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2350.0,
+     "first_level_fraction_mean": 0.8975,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2669.3,
+     "first_level_fraction_mean": 0.8717,
+     "completion_rate": 0.0333
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2426.0,
+     "first_level_fraction_mean": 0.8959,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_e1_features_v1_5m/seed1@3100000",
+   "run": "runs/ppo_e1_features_v1_5m/standard/seed1",
+   "checkpoint": 3100000,
+   "timesteps": 3100000,
+   "config_name": "ppo_e1_features_v1_5m",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "4d7dbedb3d263af7",
+    "shared_config_hash": "2c43fca8f15fc59f",
+    "training_hash": "6fc5c7eafece9653",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v1",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": null
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_3100000_steps.zip",
+     "sha256": "c41ffff4e2fc64fc4ce382ab85aad35cca97ae947c4b4f9dac08476ddbd191c2",
+     "bytes": 12918461
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_vecnormalize_3100000_steps.pkl",
+     "sha256": "f7f672df4945fa2cae663d40afaa8b17aab8f0000a50dc08dc6ab55669e8c41a",
+     "bytes": 78502
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2090.0,
+     "first_level_fraction_mean": 0.709,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2172.3,
+     "first_level_fraction_mean": 0.7135,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2062.0,
+     "first_level_fraction_mean": 0.6669,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_e1_features_v1_5m/seed1@3500000",
+   "run": "runs/ppo_e1_features_v1_5m/standard/seed1",
+   "checkpoint": 3500000,
+   "timesteps": 3500000,
+   "config_name": "ppo_e1_features_v1_5m",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "4d7dbedb3d263af7",
+    "shared_config_hash": "2c43fca8f15fc59f",
+    "training_hash": "6fc5c7eafece9653",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v1",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": null
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_3500000_steps.zip",
+     "sha256": "4ee24d09c92ed826e0c60a532fe4a4f3a7ae73793dc91bebbd798dac6af86265",
+     "bytes": 12918451
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_vecnormalize_3500000_steps.pkl",
+     "sha256": "b040e4a96aa5c39c6af4c18d809417ba4202db0ea407567ed486dd11f530b772",
+     "bytes": 78502
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2390.0,
+     "first_level_fraction_mean": 0.75,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2037.7,
+     "first_level_fraction_mean": 0.6706,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2294.0,
+     "first_level_fraction_mean": 0.6855,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "ppo_e1_features_v1_5m/seed1@3700000",
+   "run": "runs/ppo_e1_features_v1_5m/standard/seed1",
+   "checkpoint": 3700000,
+   "timesteps": 3700000,
+   "config_name": "ppo_e1_features_v1_5m",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "4d7dbedb3d263af7",
+    "shared_config_hash": "2c43fca8f15fc59f",
+    "training_hash": "6fc5c7eafece9653",
+    "eval_hash": "7d0bf23cd2c43538"
+   },
+   "policy_obs": "features_v1",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": null
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_3700000_steps.zip",
+     "sha256": "623bbfdc5f9d79bca478eb6e09c3cc1dbba8073b2955ef0e1265eeee86ca5466",
+     "bytes": 12918451
+    },
+    "vecnormalize": {
+     "path": "runs/ppo_e1_features_v1_5m/standard/seed1/checkpoints/model_vecnormalize_3700000_steps.pkl",
+     "sha256": "55d0326bc44e9caabd4d9c7d6db38b5b7d299d2154f62a177413bf1b4ebc299a",
+     "bytes": 78502
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 2650.0,
+     "first_level_fraction_mean": 0.6926,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 2173.7,
+     "first_level_fraction_mean": 0.7127,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 2505.3,
+     "first_level_fraction_mean": 0.6738,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  },
+  {
+   "id": "comparison_v1/seed1@final",
+   "run": "runs/comparison_v1/standard/seed1",
+   "checkpoint": "final",
+   "timesteps": 2000896,
+   "config_name": "comparison_v1",
+   "arm": "standard",
+   "seed": 1,
+   "hashes": {
+    "config_hash": "5154e1b5c7cef34e",
+    "shared_config_hash": "db4fb681b2ae7d8b",
+    "training_hash": null,
+    "eval_hash": null
+   },
+   "policy_obs": "raw_v1",
+   "action_mode": "primitive",
+   "normalization": {
+    "obs_keys": [
+     "pacman",
+     "ghosts",
+     "stats"
+    ],
+    "norm_reward": true,
+    "clip_obs": 10.0,
+    "gamma": 0.99,
+    "stats_file": "vecnormalize.pkl"
+   },
+   "net_arch": [
+    256,
+    256
+   ],
+   "env": {
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "noop_max": 0,
+    "life_penalty": null
+   },
+   "versions": {
+    "python": "3.13.17",
+    "torch": "2.15.0+cpu",
+    "stable_baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "numpy": "2.5.5",
+    "native_library_sha256": "f95939edda6b2f252edd065952a8536e2d174fed0848ad4e0851b3bd161d4592"
+   },
+   "files": {
+    "model": {
+     "path": "runs/comparison_v1/standard/seed1/model.zip",
+     "sha256": "49cb1361691d989ccfddc5356f5567cbf0dc6846e05032fbe10d4fddef0edf22",
+     "bytes": 7175836
+    },
+    "vecnormalize": {
+     "path": "runs/comparison_v1/standard/seed1/vecnormalize.pkl",
+     "sha256": "f57f19ce35c5a80b0eadf1cf26e7bffd6dccb428fabd0823c46f8a6731c003a1",
+     "bytes": 14686
+    }
+   },
+   "evaluation": {
+    "det_fixed": {
+     "episodes": 1,
+     "score_mean": 290.0,
+     "first_level_fraction_mean": null,
+     "completion_rate": 0.0
+    },
+    "sto_fixed": {
+     "episodes": 30,
+     "score_mean": 325.3,
+     "first_level_fraction_mean": null,
+     "completion_rate": 0.0
+    },
+    "det_noop30": {
+     "episodes": 30,
+     "score_mean": 290.0,
+     "first_level_fraction_mean": null,
+     "completion_rate": 0.0
+    }
+   },
+   "hosting": null
+  }
+ ]
+}

@@ -15,9 +15,12 @@ __pycache__/
 pacman_gym/check_results.txt
 pacman_gym/web_check_results.txt
 pacman_gym/web_demo_screenshot.png
+pacman_gym/web_demo_replay_screenshot.png
 pacman_gym/web/trace.json
 bench/results_latest.txt
 bench/validate_results_latest.txt
+# training runs, checkpoints and evaluation outputs (skillforge.train / skillforge.evaluate)
+/runs/
 # scratch space for local tests
 .tmp/
 # local secrets
@@ -25,3 +28,8 @@ bench/validate_results_latest.txt
 .env.*
 *.env
 !.env.example
+# Model files stay local (see results/models.json); guard results/ against accidentally archived binaries.
+# runs/ above already covers checkpoints; these patterns are anchored so they cannot exclude files elsewhere.
+/results/**/*.zip
+/results/**/*.pkl
+/models/

@@ -1,5 +1,6 @@
 """Full suite: build native + WASM core, scan builds for arcade data, serve the browser demo and load it
-in a headless browser, run baseline games in WASM, native/WASM parity, the Gymnasium checks and the C validator.
+in a headless browser (baseline mode, and replay mode playing every replay in results/replays/ to a matching end),
+run baseline games in WASM, native/WASM parity, the Gymnasium checks and the C validator.
 Needs Node. The browser check is optional: it is skipped (not failed) if no Edge or Chrome is found.
 Output: pacman_gym/web_check_results.txt, ending with a PASS/FAIL/SKIP summary.
 Exit code: 0 if every required check passed, 1 if any failed."""
@@ -81,6 +82,23 @@ def browser_problems(r):
     return p
 
 
+def replay_playback_problems(r):
+    """Every replay in results/replays/index.json verified and played to a matching end twice (from the start, and
+    after seeking to the middle)."""
+    import json
+    p = need(r, "page errors: none")
+    if r is None:
+        return p
+    files = [e["file"] for e in json.load(open(os.path.join(ROOT, "results", "replays", "index.json")))["replays"]]
+    for f in files:
+        line = next((l for l in r.stdout.splitlines() if l.startswith(f"replay {f}:")), None)
+        if line is None:
+            p.append(f"{f}: not played")
+        elif "recording verified=ok" not in line or "playback end=match" not in line or not re.search(r"after seek to \d+=match", line):
+            p.append(f"{f}: {line.split(':', 1)[1].strip()}")
+    return p
+
+
 def wasm_baseline_problems(r):
     p = rc_problems(r)
     if r is None:
@@ -118,7 +136,7 @@ def main():
     record("native and WASM builds", builds)
     if builds:  # never test stale binaries; check and the C validator below still run (they build their own)
         for name in ("WASM module loads in Node", "arcade-data scan", "demo files served", "browser demo",
-                     "WASM baseline games", "native vs WASM parity"):
+                     "browser replay playback", "WASM baseline games", "native vs WASM parity"):
             record(name, ["not run: build failed"])
     else:
         web_checks()
@@ -144,6 +162,9 @@ def web_checks():
     # 3. serve web/, fetch what the demo loads, and run the demo in a headless browser
     srv = subprocess.Popen([sys.executable, "-m", "http.server", "8001", "--bind", "127.0.0.1", "--directory", WEB],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # replay mode loads results/replays/, outside web/: a second server serves the repository root
+    srv_root = subprocess.Popen([sys.executable, "-m", "http.server", "8002", "--bind", "127.0.0.1", "--directory", ROOT],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
     try:
         served = []
@@ -154,19 +175,31 @@ def web_checks():
             except Exception as e:
                 log(f"GET /{f} ERROR {e}")
                 served.append(f"/{f}: {e}")
+        for f in ("pacman_gym/web/index.html", "pacman_gym/web/replay.mjs", "results/replays/index.json"):
+            try:
+                r = urllib.request.urlopen("http://127.0.0.1:8002/" + f, timeout=10)
+                log(f"GET :8002/{f} {r.status} {len(r.read())} bytes")
+            except Exception as e:
+                log(f"GET :8002/{f} ERROR {e}")
+                served.append(f":8002/{f}: {e}")
         record("demo files served", served)
         browser = find_browser()
         if browser is None:
             log("headless browser: none found, skipped")
             skip("browser demo", "no Edge or Chrome found")
+            skip("browser replay playback", "no Edge or Chrome found")
         else:
             shot = os.path.join(HERE, "web_demo_screenshot.png")
+            rshot = os.path.join(HERE, "web_demo_replay_screenshot.png")
             log(f"headless browser: {os.path.basename(browser)} (real time, DevTools protocol)")
             # the browser's own stdio is ignored by browser_check.mjs, so capturing node's output cannot hang
-            r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot], timeout=180)
+            r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot,
+                    "http://127.0.0.1:8002/pacman_gym/web/?mode=replay", rshot], timeout=400)
             record(f"browser demo ({os.path.basename(browser)})", browser_problems(r))
+            record(f"browser replay playback ({os.path.basename(browser)})", replay_playback_problems(r))
     finally:
         srv.terminate()
+        srv_root.terminate()
 
     # 4. baseline plays full games in WASM through the same JS module the page uses
     record("WASM baseline games", wasm_baseline_problems(sh(["node", "--input-type=module", "-e",

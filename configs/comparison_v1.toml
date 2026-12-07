@@ -1,0 +1,65 @@
+# Standard PPO vs hybrid PPO, comparison v1.
+# Every setting outside [arms.*] is shared by all arms. Arms may only set action_mode, skill_library and
+# library_hash, so the environment, budget, normalization and evaluation protocol are identical across arms.
+name = "comparison_v1"
+
+[env]
+frame_skip = 4              # 60 Hz game ticks per agent step
+max_episode_steps = 10000   # TimeLimit in agent steps (about 11 minutes of game time)
+noop_max = 0                # 0 = deterministic starts; N > 0 = seeded random 0..N no-op steps after each reset
+
+[ppo]                       # passed directly to stable_baselines3.PPO
+learning_rate = 2.5e-4
+n_steps = 256               # per env; rollout = n_steps * n_envs = 2048 steps
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.01
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]       # MultiInputPolicy MLP after the dictionary observation is flattened
+
+[normalize]                 # VecNormalize; saved and reloaded with every model
+obs_keys = ["pacman", "ghosts", "stats"]   # tiles (0..4) are left as-is
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 2_000_000 # agent steps per run; set the final budget from measured throughput
+n_envs = 8
+seeds = [1, 2, 3]           # every arm is trained with exactly these seeds
+checkpoint_freq = 100_000   # agent steps between checkpoints (model + VecNormalize)
+
+[eval]                      # evaluation protocol; normalization statistics are frozen, scores are raw game points
+seed = 10_000               # seeds each suite's env (no-op starts) and its RNG state (sampled actions)
+freq = 100_000              # agent steps between evaluations during training (matches checkpoint_freq)
+
+[[eval.suites]]             # the speedrun setting: fixed start, argmax actions -> one episode is exact
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]             # fixed start, sampled actions
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]             # seeded random no-op starts (0..30 steps), argmax actions: robustness to the start state
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"   # Discrete(5)
+
+# [arms.hybrid] is added in Milestone 2:
+# action_mode = "hybrid"
+# skill_library = "skill_libraries/v000"
+# library_hash = "..."

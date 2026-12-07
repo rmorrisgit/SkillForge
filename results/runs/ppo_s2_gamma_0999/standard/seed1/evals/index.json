@@ -1,0 +1,319 @@
+{
+  "format": "skillforge-episodes/1",
+  "fields": [
+    "score",
+    "levels_cleared",
+    "level_clear_ticks",
+    "pellets_per_level",
+    "first_level_fraction",
+    "deaths",
+    "steps",
+    "game_ticks",
+    "dots_eaten_final_level",
+    "terminated",
+    "truncated",
+    "noop_start"
+  ],
+  "eval_protocols": [
+    {
+      "seed": 10000,
+      "freq": 200000,
+      "suites": [
+        {
+          "name": "det_fixed",
+          "deterministic": true,
+          "noop_max": 0,
+          "episodes": 1
+        },
+        {
+          "name": "sto_fixed",
+          "deterministic": false,
+          "noop_max": 0,
+          "episodes": 30
+        },
+        {
+          "name": "det_noop30",
+          "deterministic": true,
+          "noop_max": 30,
+          "episodes": 30
+        }
+      ]
+    }
+  ],
+  "key_orders": [
+    [
+      "policy",
+      "run",
+      "checkpoint",
+      "timesteps",
+      "shared_config_hash",
+      "training_hash",
+      "eval_hash",
+      "eval_protocol",
+      "suites"
+    ]
+  ],
+  "suite_layouts": [
+    {
+      "episode_fields": [
+        "score",
+        "levels_cleared",
+        "level_clear_ticks",
+        "pellets_per_level",
+        "first_level_fraction",
+        "deaths",
+        "steps",
+        "game_ticks",
+        "dots_eaten_final_level",
+        "terminated",
+        "truncated",
+        "noop_start"
+      ],
+      "summary_shape": {
+        "episodes": null,
+        "score": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "levels_cleared": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "completion_rate": null,
+        "episodes_completing_first_level": null,
+        "first_level_fraction": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "pellets_per_level": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "first_level_clear_ticks": null,
+        "level_clear_ticks": null,
+        "deaths": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "steps": [
+          "mean",
+          "median",
+          "std",
+          "min",
+          "max"
+        ],
+        "truncated_rate": null
+      }
+    }
+  ],
+  "checkpoints_note": "suites: [name, episodes, suite_layouts position]; key_order, eval_protocol: positions",
+  "checkpoints": [
+    {
+      "label": "200000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 200000,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "400000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 400000,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "600000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 600000,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "800000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 800000,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1000000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 1000000,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "final",
+      "full_record": true,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/ppo_s2_gamma_0999/standard/seed1",
+        "checkpoint": null,
+        "timesteps": 1001472,
+        "shared_config_hash": "85d64eb5e4555d76",
+        "training_hash": "79d8f710b8567c26",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    }
+  ]
+}

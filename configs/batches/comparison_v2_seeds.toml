@@ -1,0 +1,13 @@
+# Remaining comparison_v2 standard-PPO runs. Seed 1 already exists as runs/ppo_x_features_v2_3m (identical training
+# and evaluation hashes), so it is not repeated. About 25 minutes per seed at ~2000 steps/s including evaluation.
+# Not started yet: run only after review.  python -m skillforge.batch configs/batches/comparison_v2_seeds.toml
+name = "comparison_v2_seeds"
+checks = true
+
+[[jobs]]
+config = "configs/comparison_v2.toml"
+arm = "standard"
+seeds = [2, 3]
+
+[[after]]
+command = ["python", "-m", "skillforge.report", "comparison_v2", "ppo_x_features_v2_3m", "--out", "runs/_logs/comparison_v2_report.md"]

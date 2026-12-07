@@ -1,0 +1,56 @@
+{
+  "format": "skillforge-monitor-summary/1",
+  "source": "monitor/env*.monitor.csv (training envs, not evaluation)",
+  "n_envs": 8,
+  "total_timesteps": 3000320,
+  "episodes": 3788,
+  "steps_in_completed_episodes": 2997750,
+  "score": {
+    "mean": 2448.1282998944034,
+    "median": 2470.0,
+    "std": 481.4199424010811,
+    "min": 380,
+    "max": 5500
+  },
+  "episodes_clearing_a_level": 4,
+  "first_level_completion_timesteps": 1337120,
+  "level_completions": [
+    {
+      "timesteps": 1337120,
+      "env": "env6",
+      "episode_in_env": 215,
+      "levels_cleared": 1,
+      "score": 5100,
+      "episode_steps": 1686,
+      "wall_seconds": 637.625453
+    },
+    {
+      "timesteps": 1962848,
+      "env": "env2",
+      "episode_in_env": 309,
+      "levels_cleared": 1,
+      "score": 3410,
+      "episode_steps": 1064,
+      "wall_seconds": 947.712309
+    },
+    {
+      "timesteps": 2379576,
+      "env": "env1",
+      "episode_in_env": 377,
+      "levels_cleared": 1,
+      "score": 4850,
+      "episode_steps": 1395,
+      "wall_seconds": 1147.605447
+    },
+    {
+      "timesteps": 2787896,
+      "env": "env3",
+      "episode_in_env": 439,
+      "levels_cleared": 1,
+      "score": 5500,
+      "episode_steps": 1339,
+      "wall_seconds": 1346.137462
+    }
+  ],
+  "timesteps_definition": "env step count at episode end x n_envs (training timestep of that vector step)"
+}

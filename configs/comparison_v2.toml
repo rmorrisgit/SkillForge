@@ -1,0 +1,70 @@
+# Standard PPO vs hybrid PPO, comparison v2: the provisional shared baseline after the standard-PPO experiments
+# (see results/EXPERIMENTS.md). features_v2 observations, H4 PPO settings (provisional: chosen before feature
+# engineering), gamma 0.99, unshaped reward, 3M training steps per seed.
+# Every setting outside [arms.*] is shared by all arms. Arms may only set action_mode, skill_library and
+# library_hash, so the environment, budget, normalization and evaluation protocol are identical across arms.
+# The training settings are identical to configs/experiments/x_features_v2_3m.toml (checked by skillforge.check).
+name = "comparison_v2"
+
+[env]
+frame_skip = 4              # 60 Hz game ticks per agent step
+max_episode_steps = 10000   # TimeLimit in agent steps
+noop_max = 0                # deterministic starts during training; eval suites set their own starts
+policy_obs = "features_v2"  # features_v1 + 11x11 egocentric window (skillforge/observations.py)
+life_penalty = 0.0          # unshaped reward: the game's score delta
+
+[ppo]                       # passed directly to stable_baselines3.PPO (H4 settings)
+learning_rate = 2.5e-4
+n_steps = 256               # per env; rollout = n_steps * n_envs = 2048 steps
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.05
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[normalize]                 # features_v2 is fixed-scale: no running observation normalization
+obs_keys = []
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 3_000_000
+n_envs = 8
+seeds = [1, 2, 3]
+checkpoint_freq = 100_000
+
+[eval]                      # evaluation protocol; normalization statistics are frozen, scores are raw game points
+seed = 10_000
+freq = 200_000
+
+[[eval.suites]]             # fixed start, argmax actions -> one episode is exact
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]             # fixed start, sampled actions
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]             # seeded random no-op starts (0..30 steps), argmax actions
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"   # Discrete(5)
+
+# [arms.hybrid] is added with hybrid PPO (Discrete(5 + N)); budgets stay in primitive steps:
+# action_mode = "hybrid"
+# skill_library = "skills/libraries/handwritten_v1"
+# library_hash = "..."

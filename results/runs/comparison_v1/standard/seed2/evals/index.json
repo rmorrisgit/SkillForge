@@ -1,0 +1,776 @@
+{
+  "format": "skillforge-episodes/1",
+  "fields": [
+    "score",
+    "levels_cleared",
+    "level_clear_ticks",
+    "deaths",
+    "steps",
+    "game_ticks",
+    "dots_eaten_final_level",
+    "terminated",
+    "truncated",
+    "noop_start"
+  ],
+  "eval_protocols": [
+    {
+      "seed": 10000,
+      "freq": 100000,
+      "suites": [
+        {
+          "name": "det_fixed",
+          "deterministic": true,
+          "noop_max": 0,
+          "episodes": 1
+        },
+        {
+          "name": "sto_fixed",
+          "deterministic": false,
+          "noop_max": 0,
+          "episodes": 30
+        },
+        {
+          "name": "det_noop30",
+          "deterministic": true,
+          "noop_max": 30,
+          "episodes": 30
+        }
+      ]
+    }
+  ],
+  "key_orders": [
+    [
+      "policy",
+      "run",
+      "checkpoint",
+      "timesteps",
+      "shared_config_hash",
+      "training_hash",
+      "eval_hash",
+      "eval_protocol",
+      "suites"
+    ]
+  ],
+  "suite_layouts": [
+    {
+      "episode_fields": [
+        "score",
+        "levels_cleared",
+        "level_clear_ticks",
+        "deaths",
+        "steps",
+        "game_ticks",
+        "dots_eaten_final_level",
+        "terminated",
+        "truncated",
+        "noop_start"
+      ],
+      "summary_shape": {
+        "episodes": null,
+        "score": [
+          "mean",
+          "std",
+          "min",
+          "max"
+        ],
+        "levels_cleared": [
+          "mean",
+          "std",
+          "min",
+          "max"
+        ],
+        "completion_rate": null,
+        "first_level_clear_ticks": null,
+        "level_clear_ticks": null,
+        "deaths": [
+          "mean",
+          "std",
+          "min",
+          "max"
+        ],
+        "steps": [
+          "mean",
+          "std",
+          "min",
+          "max"
+        ],
+        "truncated_rate": null
+      }
+    }
+  ],
+  "checkpoints_note": "suites: [name, episodes, suite_layouts position]; key_order, eval_protocol: positions",
+  "checkpoints": [
+    {
+      "label": "100000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 100000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "200000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 200000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "300000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 300000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "400000",
+      "full_record": true,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 400000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "500000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 500000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "600000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 600000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "700000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 700000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "800000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 800000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "900000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 900000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1000000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1000000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1100000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1100000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1200000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1200000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1300000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1300000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1400000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1400000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1500000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1500000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1600000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1600000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1700000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1700000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1800000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1800000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "1900000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 1900000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "2000000",
+      "full_record": false,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 2000000,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "final",
+      "full_record": true,
+      "header": {
+        "policy": "ppo",
+        "run": "runs/comparison_v1/standard/seed2",
+        "checkpoint": null,
+        "timesteps": 2000896,
+        "shared_config_hash": "918de02ce6bff1dc",
+        "training_hash": "21c3ce8fdd1c0c20",
+        "eval_hash": "7d0bf23cd2c43538"
+      },
+      "key_order": 0,
+      "eval_protocol": 0,
+      "suites": [
+        [
+          "det_fixed",
+          1,
+          0
+        ],
+        [
+          "sto_fixed",
+          30,
+          0
+        ],
+        [
+          "det_noop30",
+          30,
+          0
+        ]
+      ]
+    }
+  ]
+}

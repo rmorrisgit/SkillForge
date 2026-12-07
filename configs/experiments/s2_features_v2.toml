@@ -1,0 +1,60 @@
+# Stage 2b: features_v2 observations (features_v1 + 11x11 egocentric window) with the H4 PPO settings.
+# Base: configs/experiments/s2_base.toml; one setting changed (env.policy_obs).
+name = "ppo_s2_features_v2"
+
+[env]
+frame_skip = 4
+max_episode_steps = 10000
+noop_max = 0
+policy_obs = "features_v2" # changed from s2_base.toml
+
+[ppo]
+learning_rate = 2.5e-4
+n_steps = 256
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.05
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[normalize]
+obs_keys = []
+reward = true
+clip_obs = 10.0
+
+[train]
+total_timesteps = 1_000_000   # screening budget
+n_envs = 8
+seeds = [1, 2, 3]
+checkpoint_freq = 100_000
+
+[eval]
+seed = 10_000
+freq = 200_000                # screening evaluation interval (not part of eval_hash)
+
+[[eval.suites]]
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+
+[[eval.suites]]
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+
+[[eval.suites]]
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30
+
+[arms.standard]
+action_mode = "primitive"
