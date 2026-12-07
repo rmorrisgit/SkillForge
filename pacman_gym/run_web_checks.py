@@ -1,9 +1,12 @@
 """Full suite: build native + WASM core, scan builds for arcade data, serve the browser demo and load it
-in a headless browser, run baseline games in WASM, native/WASM parity, the Gymnasium checks and the C validator.
+in a headless browser (baseline mode; replay mode with the bundled list in web/replays/, which may be empty, a served
+list holding a generated test replay, and opened files: valid, tampered and invalid; each playable replay is played
+to a matching end),
+run baseline games in WASM, native/WASM parity, the Gymnasium checks and the C validator.
 Needs Node. The browser check is optional: it is skipped (not failed) if no Edge or Chrome is found.
 Output: pacman_gym/web_check_results.txt, ending with a PASS/FAIL/SKIP summary.
 Exit code: 0 if every required check passed, 1 if any failed."""
-import glob, os, re, shutil, subprocess, sys, time, urllib.request
+import glob, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WEB = os.path.join(HERE, "web")
@@ -81,6 +84,78 @@ def browser_problems(r):
     return p
 
 
+def replay_playback_problems(r):
+    """Replay mode: every bundled replay in web/replays/index.json (if any; otherwise the page must say there are
+    none), the listed test fixture and the uploaded fixture verified and played to a matching end twice (from the
+    start, and after seeking to the middle) with telemetry shown; the tampered upload fails verification; the
+    invalid upload is rejected with a message while the previous replay stays loaded."""
+    import json
+    p = need(r, "page errors: none")
+    if r is None:
+        return p
+    lines = r.stdout.splitlines()
+    line = lambda prefix: next((l for l in lines if l.startswith(prefix)), None)
+
+    def played(label, f, training):
+        """training: regex the training-hyperparameter line shown under the selector must match"""
+        l = line(f"{label} {f}:")
+        if l is None:
+            p.append(f"{label} {f}: not played")
+            return
+        if "recording verified=ok" not in l or "playback end=match" not in l or not re.search(r"after seek to \d+=match", l) \
+                or not re.search(r"telemetry bars=[1-9]", l):
+            p.append(f"{label} {f}: {l.split(':', 1)[1].strip()}")
+        t = lines[lines.index(l) + 1].strip() if lines.index(l) + 1 < len(lines) else ""
+        if not re.search(training, t):
+            p.append(f"{label} {f}: training metadata line: {t}")
+
+    # bundled replays carry source.training from their run config; the fixtures have none (older-file fallback)
+    recorded = r"^training: objective \w+ \| ent_coef [\d.e-]+ \| gamma [\d.]+ \| learning rate [\d.e-]+ \| life-loss penalty -?[\d.]+ \| mask \w+ \| seed \d+ \| "
+    fallback = r"^training: .*not recorded in this file$"
+    bundled = [e["file"] for e in json.load(open(os.path.join(WEB, "replays", "index.json")))["replays"]]
+    for f in bundled:
+        played("replay", f, recorded)
+    b = line("bundled replays:")
+    if b is None or (not bundled and ("list=empty" not in b or "No bundled replays" not in b)):
+        p.append(f"bundled list: {b}")
+    lay = line("layout:") or ""
+    widths = re.findall(r"(\d+)px: scrollWidth=(\d+) clientWidth=(\d+)", lay)
+    if len(widths) != 2 or any(int(sw) > int(cw) for _, sw, cw in widths):
+        p.append(f"horizontal overflow or no layout measurement: {lay}")
+    if bundled:
+        m = re.search(r"max label length=(\d+) meta lines=(\d+)", lay)
+        if not m or int(m.group(1)) > 40 or int(m.group(2)) < 4:
+            p.append(f"selector labels too long or metadata incomplete: {lay}")
+    if "list=ok, 1 played" not in (line("fixture list:") or ""):
+        p.append(f"fixture list: {line('fixture list:')}")
+    played("replay", "listed.json", fallback)
+    played("upload", "upload.json", fallback)
+    if "recording verified=fail" not in (line("upload tampered.json:") or ""):
+        p.append(f"tampered upload: {line('upload tampered.json:')}")
+    inv = line("upload invalid.json:") or ""
+    if "rejected=true" not in inv or "still loaded=tampered.json" not in inv or "cannot open replay" not in inv:
+        p.append(f"invalid upload: {inv}")
+    return p
+
+
+def make_fixture_site(base):
+    """A copy of the demo page with a replay list holding one test fixture (served on port 8002), and the files the
+    browser check opens through the page's file input. Returns (fixture directory, site directory)."""
+    import json
+    fixtures = os.path.join(base, "fixtures")
+    site = os.path.join(base, "site")
+    r = sh([PY, "-c", f"from skillforge.check import write_web_fixtures; write_web_fixtures(r'{fixtures}')"])
+    if r is None or r.returncode != 0:
+        raise RuntimeError("could not write replay fixtures")
+    os.makedirs(os.path.join(site, "replays"))
+    for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs"):
+        shutil.copy2(os.path.join(WEB, f), os.path.join(site, f))
+    shutil.copy2(os.path.join(fixtures, "listed.json"), os.path.join(site, "replays", "listed.json"))
+    with open(os.path.join(site, "replays", "index.json"), "w") as fh:
+        json.dump({"format": "skillforge-replay-index/1", "replays": [{"file": "listed.json", "title": "Listed test fixture"}]}, fh)
+    return fixtures, site
+
+
 def wasm_baseline_problems(r):
     p = rc_problems(r)
     if r is None:
@@ -118,7 +193,7 @@ def main():
     record("native and WASM builds", builds)
     if builds:  # never test stale binaries; check and the C validator below still run (they build their own)
         for name in ("WASM module loads in Node", "arcade-data scan", "demo files served", "browser demo",
-                     "WASM baseline games", "native vs WASM parity"):
+                     "browser replay playback", "WASM baseline games", "native vs WASM parity"):
             record(name, ["not run: build failed"])
     else:
         web_checks()
@@ -147,7 +222,7 @@ def web_checks():
     time.sleep(2)
     try:
         served = []
-        for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm"):
+        for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "replays/index.json"):
             try:
                 r = urllib.request.urlopen("http://127.0.0.1:8001/" + f, timeout=10)
                 log(f"GET /{f} {r.status} {r.headers.get('Content-Type')} {len(r.read())} bytes")
@@ -159,12 +234,27 @@ def web_checks():
         if browser is None:
             log("headless browser: none found, skipped")
             skip("browser demo", "no Edge or Chrome found")
+            skip("browser replay playback", "no Edge or Chrome found")
         else:
             shot = os.path.join(HERE, "web_demo_screenshot.png")
+            rshot = os.path.join(HERE, "web_demo_replay_screenshot.png")
             log(f"headless browser: {os.path.basename(browser)} (real time, DevTools protocol)")
-            # the browser's own stdio is ignored by browser_check.mjs, so capturing node's output cannot hang
-            r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot], timeout=180)
+            tmp = tempfile.mkdtemp(prefix="pm_web_fixtures_")
+            fixtures, site = make_fixture_site(tmp)
+            srv2 = subprocess.Popen([sys.executable, "-m", "http.server", "8002", "--bind", "127.0.0.1", "--directory", site],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(2)
+            try:
+                # the browser's own stdio is ignored by browser_check.mjs, so capturing node's output cannot hang
+                r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot,
+                        "http://127.0.0.1:8001/?mode=replay", "http://127.0.0.1:8002/?mode=replay", rshot,
+                        os.path.join(fixtures, "upload.json"), os.path.join(fixtures, "tampered.json"),
+                        os.path.join(fixtures, "invalid.json")], timeout=600)
+            finally:
+                srv2.terminate()
+                shutil.rmtree(tmp, ignore_errors=True)
             record(f"browser demo ({os.path.basename(browser)})", browser_problems(r))
+            record(f"browser replay playback ({os.path.basename(browser)})", replay_playback_problems(r))
     finally:
         srv.terminate()
 

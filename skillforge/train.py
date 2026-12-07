@@ -1,0 +1,207 @@
+"""Train PPO (Stable-Baselines3, MultiInputPolicy, CPU) on features_v2 with a configurable reward objective.
+
+    python -m skillforge.train                                     # configs/default.toml: score objective, 1M steps, seed 1
+    python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
+    python -m skillforge.train --set ppo.ent_coef=0.02 --set reward.presets.speedrun.pellet=5 --name my_run
+    python -m skillforge.train --mask stationary        # MaskablePPO with the stationary-only action mask
+
+Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritten):
+    config.json         resolved config, including the effective reward weights
+    meta.json           git commit, package versions, native library hash, training_hash, eval_hash, seed
+    model.zip           final model                 checkpoints/   model_<N>_steps.zip every train.checkpoint_freq steps
+    progress.csv        SB3 training log            monitor/       per-env training episodes (reward, score, level, ...)
+    evals.jsonl         one evaluation record per line (every eval.freq steps and the final model)
+    eval_history.csv    one row per evaluation, columns <suite>_<metric>
+    train_summary.json  wall time, throughput, final evaluation, first level clears in evaluation and in training"""
+import argparse, csv, glob, hashlib, json, os, platform, subprocess, sys, time
+
+from skillforge import config as config_mod
+from skillforge.envs import make_training_env
+from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
+                                 print_results, record)
+from skillforge.metrics import reliable
+
+ROOT = config_mod.ROOT
+
+
+def _version(package):
+    from importlib.metadata import version
+    return version(package)
+
+
+def _git(*args):
+    r = subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def run_metadata(cfg):
+    import gymnasium, numpy, stable_baselines3, torch
+    from pacman_gym.build import LIB
+    with open(LIB, "rb") as f:
+        lib_hash = hashlib.sha256(f.read()).hexdigest()
+    return {
+        "git_commit": _git("rev-parse", "HEAD"), "git_dirty": bool(_git("status", "--porcelain")),
+        "python": sys.version.split()[0], "platform": platform.platform(),
+        "torch": torch.__version__, "torch_threads": torch.get_num_threads(),
+        "stable_baselines3": stable_baselines3.__version__, "gymnasium": gymnasium.__version__, "numpy": numpy.__version__,
+        "native_library_sha256": lib_hash, "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
+        "action_mask": config_mod.mask_mode(cfg), "algorithm": algorithm(cfg).__name__,
+        "sb3_contrib": _version("sb3_contrib") if config_mod.mask_mode(cfg) != "none" else None,
+        "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+def training_level_clears(run_dir, n_envs):
+    """Training episodes from the Monitor logs. Vector envs step in lockstep, so an episode that ends after an
+    env's k-th step ends at training timestep k * n_envs."""
+    episodes, clears = 0, []
+    for path in sorted(glob.glob(os.path.join(run_dir, "monitor", "*.monitor.csv"))):
+        with open(path) as f:
+            next(f)                                     # '#{"t_start": ..., "env_id": ...}'
+            steps = 0
+            for row in csv.DictReader(f):
+                steps += int(row["l"])
+                episodes += 1
+                if int(float(row["level"])) > 0:
+                    clears.append({"timesteps": steps * n_envs, "levels_cleared": int(float(row["level"])),
+                                   "score": int(float(row["score"]))})
+    return {"episodes": episodes, "episodes_clearing_a_level": len(clears),
+            "level_clears": sorted(clears, key=lambda c: c["timesteps"])}
+
+
+def make_evaluator(cfg, run_dir):
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    class PeriodicEval(BaseCallback):
+        """Evaluate every eval.freq steps and the final model. Evaluation envs are separate and every suite runs
+        under an isolated RNG state, so evaluating does not change training and matches a later evaluation of the
+        saved checkpoint."""
+
+        def __init__(self):
+            super().__init__()
+            self.next_eval = cfg["eval"]["freq"]
+            self.eval_seconds = 0.0
+            self.first_completion = {s["name"]: None for s in cfg["eval"]["suites"]}
+            self.first_reliable = {s["name"]: None for s in cfg["eval"]["suites"]}
+            self.final = None
+
+        def _init_callback(self):
+            self.envs = make_eval_envs(cfg)
+            self.t0 = time.perf_counter()
+            with open(os.path.join(run_dir, "eval_history.csv"), "w", newline="") as f:
+                csv.writer(f).writerow(history_header(cfg))
+
+        def _on_step(self):
+            if self.num_timesteps >= self.next_eval:
+                while self.next_eval <= self.num_timesteps:
+                    self.next_eval += cfg["eval"]["freq"]
+                self.evaluate(str(self.num_timesteps))
+            return True
+
+        def _on_training_end(self):
+            # periodic evaluations happen during rollout collection, before that rollout's gradient update,
+            # so the final model always gets its own evaluation
+            self.final = self.evaluate("final")
+            close_all(self.envs)
+
+        def evaluate(self, label):
+            t = time.perf_counter()
+            results = evaluate_model(self.model, cfg, self.envs)
+            self.eval_seconds += time.perf_counter() - t
+            with open(os.path.join(run_dir, "evals.jsonl"), "a") as f:
+                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps)) + "\n")
+            with open(os.path.join(run_dir, "eval_history.csv"), "a", newline="") as f:
+                csv.writer(f).writerow(history_row(cfg, label, self.num_timesteps, round(time.perf_counter() - self.t0, 1), results))
+            for name, r in results.items():
+                s = r["summary"]
+                self.logger.record(f"eval/{name}_score", s["score"]["mean"])
+                self.logger.record(f"eval/{name}_first_level_fraction", s["first_level_fraction"]["mean"])
+                if self.first_completion[name] is None and s["completion_rate"] > 0:
+                    self.first_completion[name] = self.num_timesteps
+                if self.first_reliable[name] is None and reliable(s):
+                    self.first_reliable[name] = self.num_timesteps
+            print_results(f"[{self.num_timesteps}]" if label != "final" else f"[final {self.num_timesteps}]", results)
+            return results
+
+    return PeriodicEval()
+
+
+def default_name(cfg):
+    n = cfg["train"]["total_timesteps"]
+    budget = f"{n / 1e6:g}M" if n >= 1_000_000 else f"{n / 1e3:g}k"
+    noop = f"_noop{cfg['env']['noop_max']}" if cfg["env"]["noop_max"] else ""
+    mask = "" if config_mod.mask_mode(cfg) == "none" else f"_mask{config_mod.mask_mode(cfg)}"
+    return f"{cfg['reward']['objective']}_{budget}{noop}{mask}_seed{cfg['train']['seed']}"
+
+
+def train(cfg, run_dir):
+    """Train one run of a resolved config into run_dir (must be new or empty). Returns the training summary."""
+    from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback
+    from stable_baselines3.common.logger import configure
+
+    if os.path.isdir(run_dir) and os.listdir(run_dir):
+        raise FileExistsError(f"{run_dir} already exists; choose another --name")
+    os.makedirs(run_dir, exist_ok=True)
+    with open(os.path.join(run_dir, "config.json"), "w") as f:
+        json.dump(cfg, f, indent=2)
+    with open(os.path.join(run_dir, "meta.json"), "w") as f:
+        json.dump(run_metadata(cfg), f, indent=2)
+
+    t = cfg["train"]
+    venv = make_training_env(cfg, monitor_dir=os.path.join(run_dir, "monitor"))
+    model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
+                           policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
+    model.set_logger(configure(run_dir, ["csv"]))
+    checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
+                                     save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
+    evaluator = make_evaluator(cfg, run_dir)
+
+    t0 = time.perf_counter()
+    model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList([checkpoints, evaluator]))
+    wall = time.perf_counter() - t0
+    model.save(os.path.join(run_dir, "model.zip"))
+    venv.close()
+
+    steps = int(model.num_timesteps)
+    summary = {
+        "total_timesteps": steps, "wall_seconds": round(wall, 1), "steps_per_second": round(steps / wall, 1),
+        "steps_per_second_excluding_eval": round(steps / max(wall - evaluator.eval_seconds, 1e-9), 1),
+        "eval_seconds": round(evaluator.eval_seconds, 1),
+        "first_eval_completion_timesteps": evaluator.first_completion,
+        "first_eval_reliable_completion_timesteps": evaluator.first_reliable,
+        "training_episodes": training_level_clears(run_dir, t["n_envs"]),
+        "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
+    }
+    with open(os.path.join(run_dir, "train_summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+    print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
+    return summary
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="TOML config (default configs/default.toml)")
+    p.add_argument("--objective", choices=config_mod.OBJECTIVES, help="reward objective (reward.objective)")
+    p.add_argument("--timesteps", type=int, help="training budget (train.total_timesteps)")
+    p.add_argument("--seed", type=int, help="train.seed")
+    p.add_argument("--noop-max", type=int, help="random no-op starts during training (env.noop_max)")
+    p.add_argument("--mask", choices=config_mod.MASK_MODES, help="action mask (mask.mode): none = PPO, stationary = MaskablePPO")
+    p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE",
+                   help="override any config value, e.g. ppo.ent_coef=0.02 (repeatable)")
+    p.add_argument("--name", help="run name (directory under runs/)")
+    p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
+    a = p.parse_args(argv)
+    sets = list(a.sets)
+    for key, value in (("reward.objective", f'"{a.objective}"' if a.objective else None), ("train.total_timesteps", a.timesteps),
+                       ("train.seed", a.seed), ("env.noop_max", a.noop_max), ("mask.mode", f'"{a.mask}"' if a.mask else None)):
+        if value is not None:
+            sets.append(f"{key}={value}")
+    cfg = config_mod.load_config(a.config, sets)
+    run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
+    train(cfg, run_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

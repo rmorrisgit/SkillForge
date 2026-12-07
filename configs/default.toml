@@ -1,0 +1,78 @@
+# SkillForge run configuration. Override any value from the command line, e.g.
+#   python -m skillforge.train --objective speedrun --timesteps 2000000 --seed 2 --set ppo.ent_coef=0.02
+# The resolved values of every run are saved in runs/<run>/config.json.
+
+[env]
+frame_skip = 4              # 60 Hz game ticks per agent step
+max_episode_steps = 10000   # time limit in agent steps
+noop_max = 0                # training starts: 0 = deterministic; N = seeded random 0..N no-op steps after reset
+
+[reward]
+objective = "score"         # score | speedrun | balanced (--objective). The game score is never changed.
+# Training reward per agent step = sum of weight * term. Terms: score (game points gained), pellet (dots and power
+# pellets eaten), level_clear (levels completed), step (1 per step), life_loss (lives lost; negative = penalty).
+[reward.presets.score]      # used for all research results
+score = 1.0
+pellet = 0.0
+level_clear = 0.0
+step = 0.0
+life_loss = 0.0
+[reward.presets.speedrun]   # untested starting point: clear levels quickly, ignore ghost and fruit points
+score = 0.0
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = 0.0
+[reward.presets.balanced]   # untested starting point
+score = 1.0
+pellet = 0.0
+level_clear = 500.0
+step = -0.1
+life_loss = 0.0
+
+[ppo]                       # passed to stable_baselines3.PPO (best tested settings)
+learning_rate = 2.5e-4
+n_steps = 256               # per env; rollout = n_steps * n_envs = 2048 steps
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.05
+vf_coef = 0.5
+max_grad_norm = 0.5
+
+[policy]
+net_arch = [256, 256]
+
+[mask]                      # action masking (skillforge.masking; --mask)
+mode = "none"               # none: plain PPO, all 5 actions | stationary: MaskablePPO; when Pac-Man is stopped against
+                            # a wall, only directions that move him are allowed (all 5 while he moves)
+
+[normalize]
+reward = true               # VecNormalize reward scaling during training (observations are fixed-scale)
+
+[train]
+total_timesteps = 1_000_000 # --timesteps
+n_envs = 8
+seed = 1                    # --seed
+checkpoint_freq = 500_000   # checkpoints/model_<N>_steps.zip; the final model is always saved as model.zip
+
+[eval]                      # evaluation protocol; scores are raw game points
+seed = 10_000
+freq = 200_000              # during training, plus a final evaluation
+[[eval.suites]]             # fixed start, argmax actions: one episode is exact
+name = "det_fixed"
+deterministic = true
+noop_max = 0
+episodes = 1
+[[eval.suites]]             # fixed start, sampled actions
+name = "sto_fixed"
+deterministic = false
+noop_max = 0
+episodes = 30
+[[eval.suites]]             # seeded random no-op starts (0..30 steps), argmax actions
+name = "det_noop30"
+deterministic = true
+noop_max = 30
+episodes = 30

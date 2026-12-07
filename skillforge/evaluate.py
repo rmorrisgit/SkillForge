@@ -1,0 +1,243 @@
+"""Evaluate a trained run (final model or a checkpoint) or a reference policy on the evaluation suites.
+
+    python -m skillforge.evaluate runs/<run>                          # final model
+    python -m skillforge.evaluate runs/<run> --checkpoint 500000
+    python -m skillforge.evaluate --reference pathfinding             # or random; uses configs/default.toml
+
+Each suite fixes the start (noop_max), whether PPO actions are argmax (deterministic) or sampled, and the number of
+episodes. Every suite seeds its env with eval.seed and runs under its own seeded RNG state, so results are
+reproducible and evaluating during training does not change the training run. Metrics come from the game itself
+(skillforge.metrics), never from the training reward.
+
+Results are saved as runs/<run>/eval_<label>.json or runs/references/<eval_hash>/<policy>.json and never
+overwritten. Each record carries the training_hash and eval_hash (skillforge.config)."""
+import argparse, contextlib, glob, json, os, random, re, sys
+import numpy as np
+from stable_baselines3.common.vec_env import VecEnvWrapper
+
+from skillforge import config as config_mod
+from skillforge.config import mask_mode
+from skillforge.envs import base_env, make_vec_env, raw_observation, vec_action_masks
+from skillforge.masking import stood_still
+from skillforge.metrics import EpisodeTracker, summarize
+
+ROOT = config_mod.ROOT
+HISTORY_METRICS = ["score", "score_std", "score_max", "levels_cleared", "completion_rate", "first_level_fraction",
+                   "first_level_fraction_max", "pellets_per_level", "deaths", "steps", "first_level_clear_ticks",
+                   "stationary_pct", "longest_stop", "stall_deaths"]
+
+
+def reset_info(venv, index=0):
+    """The info returned by the latest reset of env `index`. VecEnvWrappers keep their own, never-filled
+    reset_infos list, so read it from the innermost VecEnv (which also refreshes it on auto-reset)."""
+    while isinstance(venv, VecEnvWrapper):
+        venv = venv.venv
+    return venv.reset_infos[index]
+
+
+def run_episodes(venv, act, episodes, seed):
+    """Play `episodes` episodes on a 1-env VecEnv. act(obs) -> np.ndarray of shape (1,)."""
+    venv.seed(seed)
+    obs = venv.reset()
+    tracker = EpisodeTracker(reset_info(venv))
+    inner = venv
+    while isinstance(inner, VecEnvWrapper):
+        inner = inner.venv
+    env = inner.envs[0]
+    raw = raw_observation(env)
+    results = []
+    while len(results) < episodes:
+        obs, _, dones, infos = venv.step(act(obs))
+        # on the last step of an episode the env has already been reset, so its stop state is not read
+        new = raw_observation(env)
+        tracker.update(infos[0], stopped=not dones[0] and stood_still(raw, new))
+        raw = new
+        if dones[0]:
+            results.append(tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False)))
+            tracker = EpisodeTracker(reset_info(venv))
+    return results
+
+
+@contextlib.contextmanager
+def isolated_rng(seed):
+    """Seed Python, NumPy and PyTorch RNGs for the block, then restore their previous states."""
+    import torch
+    states = random.getstate(), np.random.get_state(), torch.get_rng_state()
+    random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
+    try:
+        yield
+    finally:
+        random.setstate(states[0]); np.random.set_state(states[1]); torch.set_rng_state(states[2])
+
+
+def make_eval_envs(cfg):
+    """One 1-env VecEnv per suite, with the suite's no-op starts."""
+    return {s["name"]: make_vec_env(cfg, 1, noop_max=s["noop_max"]) for s in cfg["eval"]["suites"]}
+
+
+def close_all(envs):
+    for venv in envs.values():
+        venv.close()
+
+
+def evaluate_suites(cfg, envs, act_for_suite):
+    """Run every suite. act_for_suite(suite, venv) -> act(obs). Returns {suite: {"summary", "episodes"}}."""
+    ev, out = cfg["eval"], {}
+    for s in ev["suites"]:
+        venv = envs[s["name"]]
+        with isolated_rng(ev["seed"]):
+            eps = run_episodes(venv, act_for_suite(s, venv), s["episodes"], ev["seed"])
+        out[s["name"]] = {"summary": summarize(eps), "episodes": eps}
+    return out
+
+
+def policy_act(model, cfg, venv, deterministic):
+    """act(obs) for a trained model; masked runs (MaskablePPO) get the masks of venv's current observations."""
+    mode = mask_mode(cfg)
+    if mode == "none":
+        return lambda obs: model.predict(obs, deterministic=deterministic)[0]
+    return lambda obs: model.predict(obs, deterministic=deterministic, action_masks=vec_action_masks(venv, mode))[0]
+
+
+def evaluate_model(model, cfg, envs):
+    return evaluate_suites(cfg, envs, lambda s, venv: policy_act(model, cfg, venv, s["deterministic"]))
+
+
+def reference_act(policy, venv, seed):
+    if policy == "random":
+        rng = np.random.default_rng(seed)
+        return lambda obs: np.array([rng.integers(0, 5)])
+    if policy == "pathfinding":
+        env = base_env(venv)
+        return lambda obs: np.array([env.baseline_action()])
+    raise ValueError(policy)
+
+
+def record(cfg, policy, results, label=None, timesteps=None):
+    return {"policy": policy, "label": label, "timesteps": timesteps, "action_mask": mask_mode(cfg) if policy == "ppo" else None,
+            "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
+            "eval_protocol": {k: v for k, v in cfg["eval"].items() if k != "freq"}, "suites": results}
+
+
+def history_header(cfg):
+    return ["label", "timesteps", "wall_seconds"] + [f"{s['name']}_{m}" for s in cfg["eval"]["suites"] for m in HISTORY_METRICS]
+
+
+def history_row(cfg, label, timesteps, wall, results):
+    row = [label, timesteps, wall]
+    for s in cfg["eval"]["suites"]:
+        r = results[s["name"]]["summary"]
+        first = r["first_level_clear_ticks"]
+        row += [r["score"]["mean"], round(r["score"]["std"], 1), r["score"]["max"], r["levels_cleared"]["mean"],
+                r["completion_rate"], round(r["first_level_fraction"]["mean"], 4), round(r["first_level_fraction"]["max"], 4),
+                round(r["pellets_per_level"]["mean"], 1), r["deaths"]["mean"], r["steps"]["mean"], first["mean"] if first else "",
+                round(r["stationary_pct"]["mean"], 2), r["longest_stop"]["max"], r["stall_deaths"]["mean"]]
+    return row
+
+
+def print_results(label, results):
+    for name, r in results.items():
+        s, t = r["summary"], r["summary"]["first_level_clear_ticks"]
+        clear = f"{t['mean']:.0f}" if t else "-"
+        print(f"{label} {name}: episodes={s['episodes']} score={s['score']['mean']:.0f} "
+              f"pellet_fraction={s['first_level_fraction']['mean']:.3f} completion={s['completion_rate']:.2f} "
+              f"clear_ticks={clear} deaths={s['deaths']['mean']:.2f} steps={s['steps']['mean']:.0f} "
+              f"stationary={s['stationary_pct']['mean']:.1f}% longest_stop={s['longest_stop']['max']} "
+              f"stall_deaths={s['stall_deaths']['mean']:.2f}", flush=True)
+
+
+def write_new(path, obj):
+    if os.path.exists(path):
+        raise FileExistsError(f"{path} exists; results are never overwritten")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=1)
+
+
+# ---- runs and checkpoints ---------------------------------------------------------------------------------------
+
+def run_config(run_dir):
+    with open(os.path.join(run_dir, "config.json")) as f:
+        return json.load(f)
+
+
+def model_path(run_dir, checkpoint=None):
+    """checkpoint: None for the final model (model.zip), or the timestep of checkpoints/model_<N>_steps.zip."""
+    if checkpoint is None:
+        return os.path.join(run_dir, "model.zip")
+    return os.path.join(run_dir, "checkpoints", f"model_{checkpoint}_steps.zip")
+
+
+def list_checkpoints(run_dir):
+    found = (re.fullmatch(r"model_(\d+)_steps\.zip", os.path.basename(p)) for p in glob.glob(os.path.join(run_dir, "checkpoints", "*.zip")))
+    return sorted(int(m.group(1)) for m in found if m)
+
+
+def algorithm(cfg):
+    """PPO for unmasked runs, sb3_contrib's MaskablePPO for masked ones."""
+    if mask_mode(cfg) == "none":
+        from stable_baselines3 import PPO
+        return PPO
+    from sb3_contrib import MaskablePPO
+    return MaskablePPO
+
+
+def load_model(run_dir, checkpoint=None):
+    path = model_path(run_dir, checkpoint)
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} not found; checkpoints: {list_checkpoints(run_dir)}")
+    cfg_path = os.path.join(run_dir, "config.json")
+    cfg = run_config(run_dir) if os.path.exists(cfg_path) else {}
+    return algorithm(cfg).load(path, device="cpu")
+
+
+def evaluate_run(run_dir, checkpoint=None):
+    """Evaluate a run's final model or checkpoint with the run's own evaluation protocol. Returns the record."""
+    cfg = run_config(run_dir)
+    model = load_model(run_dir, checkpoint)
+    envs = make_eval_envs(cfg)
+    try:
+        results = evaluate_model(model, cfg, envs)
+    finally:
+        close_all(envs)
+    return record(cfg, "ppo", results, label="final" if checkpoint is None else str(checkpoint), timesteps=int(model.num_timesteps))
+
+
+def evaluate_reference(policy, cfg):
+    envs = make_eval_envs(cfg)
+    try:
+        results = evaluate_suites(cfg, envs, lambda s, venv: reference_act(policy, venv, cfg["eval"]["seed"]))
+    finally:
+        close_all(envs)
+    return record(cfg, policy, results)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("run", nargs="?", help="run directory written by skillforge.train")
+    p.add_argument("--checkpoint", type=int, help="timestep of checkpoints/model_<N>_steps.zip (default: final model)")
+    p.add_argument("--reference", choices=["random", "pathfinding"], help="evaluate a reference policy instead of a run")
+    p.add_argument("--config", help="config for --reference (default configs/default.toml)")
+    p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE", help="config override for --reference")
+    p.add_argument("--no-save", action="store_true", help="print results without writing them")
+    a = p.parse_args(argv)
+    if bool(a.run) == bool(a.reference):
+        p.error("give a run directory or --reference")
+    if a.reference:
+        cfg = config_mod.load_config(a.config, a.sets)
+        rec = evaluate_reference(a.reference, cfg)
+        path = os.path.join(ROOT, "runs", "references", rec["eval_hash"], f"{a.reference}.json")
+        label = a.reference
+    else:
+        rec = evaluate_run(a.run, a.checkpoint)
+        path = os.path.join(a.run, f"eval_{rec['label']}.json")
+        label = rec["label"]
+    print_results(label, rec["suites"])
+    if not a.no_save:
+        write_new(path, rec)
+        print(f"saved {path}")
+    return rec
+
+
+if __name__ == "__main__":
+    main()

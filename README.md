@@ -1,96 +1,172 @@
 # SkillForge
 
-## Project Overview
-
-A headless Pac-Man reinforcement-learning environment for [Gymnasium](https://gymnasium.farama.org/),
-built on [floooh/pacman.c](https://github.com/floooh/pacman.c). The same C core is compiled to a native
-library (used from Python via ctypes) and to WebAssembly (used by the browser demo); both produce identical
-game states.
+A headless Pac-Man reinforcement-learning environment for [Gymnasium](https://gymnasium.farama.org/), built on
+[floooh/pacman.c](https://github.com/floooh/pacman.c), with PPO training, evaluation and browser replays. The same C
+core is compiled to a native library (used from Python via ctypes) and to WebAssembly (used by the browser demo);
+both produce identical game states.
 
 ## Requirements
 
-- Python 3 (tested with 3.13)
+- Python 3.11 or newer (tested with 3.13)
 - Git
-- Node 22+ and Microsoft Edge or Google Chrome, only for the optional developer validation
+- Node 22+ and Microsoft Edge or Google Chrome, only for the WASM and browser checks
 
-The C compiler (Zig) is installed automatically; no system compiler is needed.
+The C compiler (Zig), Stable-Baselines3 (with sb3-contrib for MaskablePPO) and CPU PyTorch (about 130 MB) are installed automatically; no system
+compiler is needed. Tested on Windows. Linux and macOS are expected to work but are unverified; there, use
+`.venv/bin/python` instead of `.\.venv\Scripts\python`.
 
-Tested on Windows. Linux and macOS are expected to work for setup and the Python environment but are unverified.
-The commands below are for Windows (PowerShell or Command Prompt), run from the repository root; on Linux and
-macOS use `.venv/bin/python` instead of `.\.venv\Scripts\python`.
-
-## Quick Start
-
-Required setup:
+## Setup
 
 ```
 git clone https://github.com/rmorrisgit/SkillForge.git
 cd SkillForge
 python bootstrap.py
+.\.venv\Scripts\python -m skillforge.check --quick        # optional: confirm the install (about 1 minute)
 ```
 
-`bootstrap.py` creates `.venv`, installs `requirements.txt`, installs the pinned Zig compiler into `bench\.zig`,
-and builds the native (`pacman_gym\pacman_core.dll`) and WASM (`pacman_gym\web\pacman_core.wasm`) cores.
-Re-running it skips completed steps; `python bootstrap.py --rebuild` forces both builds.
-No venv activation is needed: the commands below call `.\.venv\Scripts\python` directly.
+`bootstrap.py` creates `.venv`, installs `requirements.txt`, installs the pinned Zig compiler into `bench\.zig`, and
+builds the native (`pacman_gym\pacman_core.dll`) and WASM (`pacman_gym\web\pacman_core.wasm`) cores. Re-running it
+skips completed steps; `python bootstrap.py --rebuild` forces both builds. No venv activation is needed.
 
-## Browser Demo
+## Train, evaluate, replay
+
+```
+.\.venv\Scripts\python -m skillforge.train                                  # score objective, 1M steps, seed 1 (~8 min)
+.\.venv\Scripts\python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
+.\.venv\Scripts\python -m skillforge.train --mask stationary                 # MaskablePPO, stationary-only mask
+.\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1                       # final model
+.\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1 --checkpoint 500000   # a checkpoint
+.\.venv\Scripts\python -m skillforge.evaluate --reference pathfinding                   # or random
+.\.venv\Scripts\python -m skillforge.replay record runs\score_1M_seed1 --suite sto_fixed --select max_pellets --title "Best episode"
+.\.venv\Scripts\python -m skillforge.replay verify pacman_gym\web\replays\<file>.json     # any replay files
+```
+
+Training writes `runs\<objective>_<budget>_seed<N>\` (git-ignored; `--name` chooses another name, existing runs are
+never overwritten): `config.json` (resolved settings, including the effective reward weights), `meta.json` (git
+commit, package versions, native library hash, seed, `training_hash`, `eval_hash`), `model.zip` (final model),
+`checkpoints\model_<N>_steps.zip` (every 500k steps), `progress.csv` (SB3 log), `monitor\` (training episodes),
+`evals.jsonl` and `eval_history.csv` (every 200k steps and the final model), and `train_summary.json` (wall time,
+steps/s with and without evaluation, the first timestep an evaluation cleared a level, training episodes that cleared
+a level and when, final evaluation). Resuming training from a checkpoint is not supported; checkpoints can be
+evaluated and replayed.
+
+## Configuration
+
+`configs\default.toml` holds every setting, with the best tested PPO settings. Common overrides have flags
+(`--objective`, `--timesteps`, `--seed`, `--noop-max`, `--mask`); any value can be overridden with
+`--set section.key=value` (repeatable), e.g. `--set ppo.ent_coef=0.02` or `--set reward.presets.speedrun.pellet=5`,
+or by passing another TOML file with `--config`.
+
+**Reward objectives.** The training reward per step is a weighted sum of five terms. The game score, observations and
+all evaluation metrics come from the game itself and do not depend on the objective.
+
+| Term | score | speedrun | balanced |
+|---|---:|---:|---:|
+| `score`: game points gained | 1 | 0 | 1 |
+| `pellet`: pellets eaten (dots and power pellets) | 0 | 10 | 0 |
+| `level_clear`: levels completed | 0 | 1000 | 500 |
+| `step`: per agent step | 0 | -0.5 | -0.1 |
+| `life_loss`: lives lost | 0 | 0 | 0 |
+
+`score` was used for all previous results. **speedrun and balanced are untested starting points.**
+
+**Training starts.** `env.noop_max = 0` (default) starts every training episode from the same state; `--noop-max N`
+adds seeded random 0..N no-op steps after each reset.
+
+**Action masking.** `mask.mode = "none"` (default) trains plain PPO with all five actions. `--mask stationary` trains
+sb3-contrib's MaskablePPO with a stationary-only mask (`skillforge\masking.py`): all five actions while Pac-Man moves
+(so early turns, the tunnel and all game mechanics are unchanged); when he is stopped against a wall, only
+directions that move him. Frozen phases (deaths, level transitions) are skipped inside a step and never masked, and a
+mask is never empty. Evaluation, checkpoint loading and replay recording use the run's own mask; the mask is recorded
+in `config.json`, `meta.json` (`action_mask`, `algorithm`), `training_hash` and every evaluation record. Masked run
+names end in `_maskstationary`. The mask is a pure function of the raw observation, so a hybrid policy can reuse it
+for its primitive actions.
+
+**Comparing runs.** Runs with the same `training_hash` used identical training settings (only the seed may differ);
+unmasked runs keep the hashes they had before masking existed. Evaluation results are comparable only when their
+`eval_hash` (evaluation protocol) matches.
+
+## Observations
+
+The policy sees **features_v2** (`skillforge\features.py`): binary pellet and power-pellet grids, Pac-Man's tile and
+in-tile offset, ghost positions relative to Pac-Man with direction and state, lives, level, pellet progress and fruit,
+plus an 11x11 egocentric window (walls, pellets, power pellets, dangerous and frightened ghosts). All values are
+fixed-scale. The raw structured observation (`tiles`, `pacman`, `ghosts`, `stats`; see `pacman_gym\env.py`) stays
+available: `skillforge.envs.raw_observation(env)` returns it for a training env, and `features_v2(raw)` is a pure
+function.
+
+## Evaluation
+
+Three suites, each seeded and run under its own RNG state so results are exactly reproducible:
+`det_fixed` (fixed start, argmax actions, 1 episode), `sto_fixed` (fixed start, sampled actions, 30 episodes) and
+`det_noop30` (30 seeded random no-op starts, argmax actions). Reported per suite: score (mean, median, std, min, max),
+levels cleared, first-level completion rate, fraction of the first level's 244 pellets eaten, pellets per level,
+level-clear time in game ticks, deaths, episode length, and stalls: `stationary_pct` (steps in which Pac-Man stood
+still against a wall), `longest_stop` (steps), `stalls` (runs of 5 or more such steps) and `stall_deaths` (lives
+lost right at the end of a stall).
+
+## Browser demo and replays
 
 ```
 .\.venv\Scripts\python -m http.server 8001 --bind 127.0.0.1 --directory pacman_gym\web
 ```
 
-Open http://127.0.0.1:8001/ to watch the pathfinding baseline play on the WASM core.
+Open http://127.0.0.1:8001/ to watch the pathfinding baseline, or the **Replays** tab
+(http://127.0.0.1:8001/?mode=replay) for recorded PPO episodes: replay selector, play/pause, restart, speed (0.25x to
+20x), timeline, score, lives, level, remaining pellets, and the policy's action probabilities and value estimate at
+each step. Each recording is verified in WASM when loaded, and at the end of playback the engine state is compared with
+the recorded outcome. No model runs in the browser. No replays are bundled at the moment: `replay record` adds new
+replays to `pacman_gym\web\replays\index.json` (and the selector), and any replay file can be opened with the file
+input; files that are not valid replays are rejected with a message. The earlier research replays are archived in
+`runs\_archive\research_replays\` (local), in commit `3784b31` and on the `research-baseline` branch.
 
-## Python API Example
-
-This shows how a Python agent interacts with the Gymnasium environment (reset, observe, act). It is not a
-training example; no PPO agent is included yet.
-
-```python
-import gymnasium as gym
-import pacman_gym  # registers PacmanC-v0
-
-env = gym.make("PacmanC-v0")
-obs, info = env.reset()
-obs, reward, terminated, truncated, info = env.step(env.unwrapped.baseline_action())
-```
-
-Run it from the repository root with `.\.venv\Scripts\python`. Actions: 0 no-op, 1 up, 2 down, 3 left, 4 right.
-See `pacman_gym\env.py` for the observation layout.
-
-## Developer Validation
-
-Optional; not needed to use the environment. Run from the repository root and pick the tier that matches your change.
-
-**Quick check** (about 5 seconds). Use during routine PPO development, when the environment itself is unchanged.
-Runs Gymnasium's `check_env` plus determinism, random-agent and baseline-agent checks.
+## Checks
 
 ```
-.\.venv\Scripts\python -m pacman_gym.check
+.\.venv\Scripts\python -m skillforge.check            # all (a few minutes; includes tiny PPO runs)
+.\.venv\Scripts\python -m skillforge.check --quick    # without training (about 1 minute)
 ```
 
-**Core checks** (under a minute). Use after changing the C core, `pacman_headless.h`, `env.py` or the
-observation layout. Adds the C game-logic validator. Needs no Node or browser.
+Covers: features_v2 exact against the raw observation at every step of a full game; reward objectives (weighted terms,
+game score and metrics unchanged); the stationary mask against the engine (stops, deaths, level clears, tunnel, early
+turns) and stall metrics; masked MaskablePPO training, reload and replays; config validation and hashes; evaluation metrics, reference policies and reset
+info; reproducible tiny training runs, checkpoints and reload; replay record/verify, tamper detection and WASM
+verification, using a generated test replay, so no bundled replays are needed. The browser check plays the bundled
+list (or confirms the page reports none), a served test replay and an opened file, and checks that tampered and
+invalid files are rejected.
+
+**Environment checks** (after changing the C core, `env.py`, the WASM build or the browser demo):
 
 ```
-.\.venv\Scripts\python pacman_gym\run_checks.py
+.\.venv\Scripts\python -m pacman_gym.check            # quick environment check (about 5 seconds)
+.\.venv\Scripts\python pacman_gym\run_checks.py       # adds the C game-logic validator (under a minute)
+.\.venv\Scripts\python pacman_gym\run_web_checks.py   # adds WASM build, parity, headless browser demo and replay playback
 ```
 
-**Full suite** (a few minutes, Windows only). Use before merging changes to the environment, the WASM build or
-the browser demo. Adds the WASM build, native vs WASM parity, WASM baseline games and a headless browser test of
-the demo. Needs Node; the browser test is skipped, not failed, if neither Edge nor Chrome is installed.
+All checks exit with code 0 only if everything passed. The runners write logs to `pacman_gym\check_results.txt` and
+`pacman_gym\web_check_results.txt`. Benchmarks live in `bench\` (`run.py`, `validate.py`; Windows only).
 
-```
-.\.venv\Scripts\python pacman_gym\run_web_checks.py
-```
+## Findings from the research phase
 
-All three exit with code 0 only if every required check passed. The two runners also print a PASS/FAIL/SKIP
-summary and write a full log to `pacman_gym\check_results.txt` or `pacman_gym\web_check_results.txt`.
+The full experiment history (configs, results and reports) is on the `research-baseline` branch.
 
-Benchmarks live in `bench\` (`run.py`, `validate.py`; Windows only). `bench\results.txt` and
-`bench\validate_results.txt` are the recorded reference results and are not overwritten.
+- The observation mattered most. With the same PPO settings at 1M steps (3 seeds each), vector features scored 1531
+  against 530 for raw observations, and features_v2 raised the first-level pellet fraction from .52 to .83.
+- The default PPO settings (entropy coefficient 0.05) were the most stable tested. Lower entropy collapsed, a KL limit
+  froze learning, 10 epochs per update gave no wall-clock gain, and gamma 0.995 was neutral.
+- A life-loss penalty of 250 did not reduce deaths. Most deaths are to a chasing ghost about one tile away; at the
+  final death a mean of 40 pellets remained.
+- With 3M steps the score objective reached a .87 pellet fraction and cleared level 1 in 1 of 30 sampled episodes;
+  4 of about 78,000 training episodes cleared a level.
 
-## Vendored Code
+## Architecture and next steps
+
+The planned design has four agents: three LLM agents (curriculum, programmer, critic) that share one configurable
+pretrained model and write and refine skills, and the PPO gameplay agent that learns when to use them. The skill
+library, validator, evaluator and orchestrator are ordinary components. Skills will be single-step (one primitive
+action per environment step) at first; a skill wrapper belongs between `RewardObjective` and `FeaturesV2` in
+`skillforge\envs.py`, where actions are primitive and observations raw.
+
+## Vendored code
 
 `pacman.c/` is an unmodified copy of floooh/pacman.c (MIT licence, see `pacman.c/LICENSE`). Do not edit it.

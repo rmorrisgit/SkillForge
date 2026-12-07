@@ -1,7 +1,13 @@
-# Python dependencies for pacman_gym (versions used for the recorded validation results)
+# Python dependencies (versions used for the recorded validation and training results)
 gymnasium==1.4.0
 numpy==2.5.5
+# PPO training (skillforge). stable-baselines3 2.9.2 requires torch>=2.8,<3, gymnasium<2.0, numpy<3.0.
+# On Windows the PyPI torch wheel is the CPU build. On Linux, PyPI's default torch wheel bundles CUDA; for a
+# smaller CPU-only install use: pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+stable-baselines3==2.9.2
+sb3-contrib==2.9.2          # MaskablePPO (only for masked runs, mask.mode = "stationary")
+torch==2.15.0
 # C compiler for the native and WASM builds (pacman_gym/build.py). build.py looks for it in bench/.zig;
 # bootstrap.py reads the pin below and runs:
 #   python -m pip install --target bench/.zig ziglang==0.17.1
-# Node 22+ is also required for the WASM parity and browser checks (not a pip package).
+# Node 22+ is also required for the WASM parity, replay and browser checks (not a pip package).
