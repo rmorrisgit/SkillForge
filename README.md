@@ -126,6 +126,30 @@ are marked "not recorded". `replay record` adds new replays to `pacman_gym\web\r
 input; files that are not valid replays are rejected with a message. The earlier research replays are archived in
 `runs\_archive\research_replays\` (local), in commit `3784b31` and on the `research-baseline` branch.
 
+## SkillForge Lab (training launcher and run comparison)
+
+```
+.\.venv\Scripts\python -m lab.server
+```
+
+Open http://127.0.0.1:8002/ (localhost only; the browser demo keeps port 8001). The Lab is a front end for the commands
+above: it runs `skillforge.train` and `skillforge.replay record` as subprocesses and reads the files they write, so a
+run started from the Lab is identical to one started from the command line. No extra packages are needed.
+
+- **Lab** (`/`): pick an objective, adjust the five reward weights (pre-filled from the preset in
+  `configs\default.toml`), timesteps, seed, run name and optional advanced settings. Settings are checked with
+  `skillforge.config.load_config` as you type, and the page shows the exact command, which you can copy. **Add to
+  queue** runs queued runs one at a time (reorder, remove, pause, stop) with live progress: timesteps, steps/s, ETA,
+  the latest evaluation and the training output. **Record a replay** records an episode of a finished run or a
+  checkpoint and links to the replay viewer, which the Lab also serves at `/viewer/?mode=replay`.
+- **Compare** (`/compare.html`): select runs from `runs\` to plot completion rate and first-level pellet fraction
+  (plus score, deaths and levels cleared) for any evaluation suite, see final results from `train_summary.json` and a
+  table of the settings that differ. It warns when runs have different `eval_hash` values.
+
+The queue lives in server memory, so it is lost when the server stops; runs on disk are kept. Ctrl+C stops the server
+and any running job. A stopped run leaves a partial `runs\<name>\` folder, which you have to delete before you can
+reuse the name. Each job's output is also saved in `lab\logs\` (git-ignored).
+
 ## Checks
 
 ```
