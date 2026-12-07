@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">SkillForge <span>Lab</span></div>
+    <nav>
+        <a href="/" class="active">Lab</a>
+        <a href="/compare.html">Compare</a>
+        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="grid">
+    <!-- left: configure a run -->
+    <div class="stack">
+        <section class="panel" id="new-run">
+            <h2>New training run</h2>
+            <label class="field">
+                <span class="lbl">Objective <small>reward preset from configs/default.toml</small></span>
+                <select id="objective"></select>
+            </label>
+
+            <div class="field">
+                <span class="lbl" style="display:flex;justify-content:space-between;font-weight:600;font-size:13px;margin-bottom:6px">
+                    Reward weights
+                    <button class="link small" id="reset-weights" type="button">Reset to preset</button>
+                </span>
+                <div class="weights" id="weights"></div>
+                <div class="hint">Reward per step = Σ weight × term. Only weights that differ from the preset are passed as <code>--set</code>.</div>
+            </div>
+
+            <div class="row" style="margin-top:12px">
+                <label class="field">
+                    <span class="lbl">Timesteps</span>
+                    <input type="number" id="timesteps" min="1" step="100000">
+                    <div class="chips" style="margin-top:6px">
+                        <button class="small chip-btn" type="button" data-steps="1000000">1M</button>
+                        <button class="small chip-btn" type="button" data-steps="3000000">3M</button>
+                        <button class="small chip-btn" type="button" data-steps="5000000">5M</button>
+                    </div>
+                </label>
+                <label class="field">
+                    <span class="lbl">Seed</span>
+                    <input type="number" id="seed" min="0" step="1">
+                </label>
+            </div>
+
+            <label class="field">
+                <span class="lbl">Run name <small>folder under runs/</small></span>
+                <div class="row" style="gap:8px">
+                    <input type="text" id="name" spellcheck="false" autocomplete="off">
+                    <button type="button" id="suggest-name" style="flex:0 0 auto">Suggest</button>
+                </div>
+            </label>
+
+            <details class="advanced" id="advanced">
+                <summary>Advanced settings</summary>
+                <div class="adv-grid" id="adv-grid"></div>
+                <label class="field" style="margin-top:12px">
+                    <span class="lbl">Extra <code>--set</code> lines <small>one <code>section.key=value</code> per line</small></span>
+                    <textarea id="extra-sets" spellcheck="false" placeholder="ppo.vf_coef=0.4"></textarea>
+                </label>
+            </details>
+
+            <div id="validation"></div>
+            <div class="hint">Command (runs from the repo root):</div>
+            <div class="cmd" id="command"><button type="button" id="copy-command">Copy</button><span></span></div>
+
+            <div class="actions">
+                <button class="primary" id="add-queue" type="button" disabled>Add to queue</button>
+                <button type="button" id="validate">Validate</button>
+            </div>
+        </section>
+
+        <section class="panel" id="replay-panel">
+            <h2>Record a replay</h2>
+            <div class="row">
+                <label class="field"><span class="lbl">Run</span><select id="rp-run"></select></label>
+                <label class="field"><span class="lbl">Model</span><select id="rp-checkpoint"></select></label>
+            </div>
+            <div class="row">
+                <label class="field"><span class="lbl">Suite</span><select id="rp-suite"></select></label>
+                <label class="field"><span class="lbl">Episode</span>
+                    <select id="rp-select">
+                        <option value="max_pellets">max_pellets (most pellets)</option>
+                        <option value="cleared">cleared (first that cleared a level)</option>
+                        <option value="max_score">max_score</option>
+                        <option value="index">index:&lt;i&gt;</option>
+                    </select>
+                </label>
+                <label class="field" id="rp-index-wrap" style="display:none;flex:0 0 80px"><span class="lbl">i</span>
+                    <input type="number" id="rp-index" min="0" value="0"></label>
+            </div>
+            <label class="field"><span class="lbl">Title <small>shown in the viewer's replay list</small></span>
+                <input type="text" id="rp-title"></label>
+            <div id="rp-msg"></div>
+            <div class="cmd" id="rp-command"><button type="button" id="rp-copy">Copy</button><span></span></div>
+            <div class="actions">
+                <button class="primary" id="rp-record" type="button" disabled>Record replay</button>
+                <a href="/viewer/?mode=replay" target="_blank">Open replay viewer</a>
+            </div>
+            <div id="replay-jobs" style="margin-top:12px"></div>
+        </section>
+    </div>
+
+    <!-- right: queue and live progress -->
+    <div class="stack">
+        <section class="panel">
+            <h2>Queue
+                <span class="right">
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
+                        <input type="checkbox" id="pause"> Pause queue</label>
+                    <button class="small" id="clear-finished" type="button">Clear finished</button>
+                </span>
+            </h2>
+            <div class="hint" style="margin-bottom:10px">Runs execute one at a time, in order. The queue lives in server memory; finished runs stay in <code>runs/</code>.</div>
+            <div id="queue"></div>
+        </section>
+    </div>
+</main>
+
+<script src="common.js"></script>
+<script src="linechart.js"></script>
+<script src="lab.js"></script>
+</body>
+</html>
