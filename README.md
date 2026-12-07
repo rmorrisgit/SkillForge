@@ -115,8 +115,14 @@ Open http://127.0.0.1:8001/ to watch the pathfinding baseline, or the **Replays*
 (http://127.0.0.1:8001/?mode=replay) for recorded PPO episodes: replay selector, play/pause, restart, speed (0.25x to
 20x), timeline, score, lives, level, remaining pellets, and the policy's action probabilities and value estimate at
 each step. Each recording is verified in WASM when loaded, and at the end of playback the engine state is compared with
-the recorded outcome. No model runs in the browser. No replays are bundled at the moment: `replay record` adds new
-replays to `pacman_gym\web\replays\index.json` (and the selector), and any replay file can be opened with the file
+the recorded outcome. No model runs in the browser. Five replays from the stationary-masked 1M-step runs are bundled:
+the score objective's highest-scoring episode, and level clears by speedrun (seeds 2 and 3), speedrun with
+`ppo.ent_coef=0.01` (seed 1, deterministic fixed start) and balanced (seed 1); titles
+give the objective, seed and checkpoint. Beneath the selector the page shows each replay's full metadata,
+including the recorded model's training settings (objective, `ent_coef`, `gamma`, learning rate, life-loss penalty,
+action mask, seed, checkpoint), which `replay record` reads from the run's `config.json`; older files without them
+are marked "not recorded". `replay record` adds new replays to `pacman_gym\web\replays\index.json`
+(and the selector), and any replay file can be opened with the file
 input; files that are not valid replays are rejected with a message. The earlier research replays are archived in
 `runs\_archive\research_replays\` (local), in commit `3784b31` and on the `research-baseline` branch.
 

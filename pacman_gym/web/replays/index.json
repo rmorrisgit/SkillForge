@@ -1,4 +1,25 @@
 {
   "format": "skillforge-replay-index/1",
-  "replays": []
+  "replays": [
+    {
+      "file": "score_seed1_final_sto_fixed_ep25.json",
+      "title": "score | seed 1 | 1,001,472 steps (final model) | sto_fixed ep 25 | highest score: score 4460, pellets [230]"
+    },
+    {
+      "file": "speedrun_seed3_600000_det_noop30_ep2.json",
+      "title": "speedrun | seed 3 | 600,000 steps (checkpoint) | det_noop30 ep 2 | level cleared: score 5940, pellets [244, 198], level cleared in 4129 ticks"
+    },
+    {
+      "file": "balanced_seed1_1000000_det_noop30_ep17.json",
+      "title": "balanced | seed 1 | 1,000,000 steps (checkpoint) | det_noop30 ep 17 | level cleared: score 5320, pellets [244, 216], level cleared in 4227 ticks"
+    },
+    {
+      "file": "speedrun_seed2_final_det_noop30_ep4.json",
+      "title": "speedrun | seed 2 | 1,001,472 steps (final model) | det_noop30 ep 4 | level cleared: score 4600, pellets [244, 192], level cleared in 4369 ticks"
+    },
+    {
+      "file": "speedrun_ent001_seed1_final_det_fixed_ep0.json",
+      "title": "speedrun, ent_coef 0.01 | seed 1 | 1,001,472 steps (final model) | det_fixed ep 0 | level cleared: score 5030, pellets [244, 191], level cleared in 4573 ticks"
+    }
+  ]
 }
