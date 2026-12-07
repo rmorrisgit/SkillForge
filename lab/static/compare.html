@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab · Compare</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">SkillForge <span>Lab</span></div>
+    <nav>
+        <a href="/">Lab</a>
+        <a href="/compare.html" class="active">Compare</a>
+        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="stack">
+    <section class="panel">
+        <h2>Runs <span class="hint" id="run-count"></span>
+            <span class="right"><button class="small" id="refresh" type="button">Refresh</button>
+                <button class="small" id="select-none" type="button">Clear selection</button></span></h2>
+        <div class="hint" style="margin-bottom:8px">Click rows to select two or more runs. Folders in <code>runs/</code>; finished = <code>train_summary.json</code> exists.</div>
+        <div class="table-wrap"><table class="data selectable" id="runs-table">
+            <thead><tr><th></th><th>Run</th><th>Status</th><th>Objective</th><th>Reward weights</th><th class="num">Timesteps</th>
+                <th class="num">Seed</th><th>Started</th><th>eval_hash</th></tr></thead>
+            <tbody></tbody>
+        </table></div>
+    </section>
+
+    <section class="panel" id="results" style="display:none">
+        <h2>Evaluation curves</h2>
+        <div class="controls">
+            <label class="field"><span class="lbl">Suite</span><select id="suite" style="width:auto"></select></label>
+            <div class="field"><span class="lbl" style="display:block;font-weight:600;font-size:13px;margin-bottom:6px">Charts</span>
+                <div class="checks" id="metric-checks"></div></div>
+        </div>
+        <div id="warnings"></div>
+        <div class="charts" id="charts"></div>
+    </section>
+
+    <section class="panel" id="final-panel" style="display:none">
+        <h2>Final results <span class="hint" id="final-suite"></span></h2>
+        <div class="hint" style="margin-bottom:8px">From <code>train_summary.json</code> → <code>final_eval</code>. Unfinished runs show their latest evaluation instead. Best value per column in bold.</div>
+        <div class="table-wrap"><table class="data" id="final-table"></table></div>
+    </section>
+
+    <section class="panel" id="diff-panel" style="display:none">
+        <h2>Settings that differ</h2>
+        <div class="hint" style="margin-bottom:8px">From each run's <code>config.json</code> (and hashes / commit from <code>meta.json</code>). Identical settings are hidden.</div>
+        <div class="table-wrap"><table class="data" id="diff-table"></table></div>
+    </section>
+</main>
+
+<script src="common.js"></script>
+<script src="linechart.js"></script>
+<script src="compare.js"></script>
+</body>
+</html>
