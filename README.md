@@ -34,6 +34,7 @@ skips completed steps; `python bootstrap.py --rebuild` forces both builds. No ve
 .\.venv\Scripts\python -m skillforge.train                                  # score objective, 1M steps, seed 1 (~8 min)
 .\.venv\Scripts\python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
 .\.venv\Scripts\python -m skillforge.train --mask stationary                 # MaskablePPO, stationary-only mask
+.\.venv\Scripts\python -m skillforge.train --live                            # also feed the Lab's Live page
 .\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1                       # final model
 .\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1 --checkpoint 500000   # a checkpoint
 .\.venv\Scripts\python -m skillforge.evaluate --reference pathfinding                   # or random
@@ -49,6 +50,12 @@ commit, package versions, native library hash, seed, `training_hash`, `eval_hash
 steps/s with and without evaluation, the first timestep an evaluation cleared a level, training episodes that cleared
 a level and when, final evaluation). Resuming training from a checkpoint is not supported; checkpoints can be
 evaluated and replayed.
+
+`--live` also writes `live.json` (about 10 times a second; `--live-hz` changes the rate) for the Lab's Live page: the
+current game of every training env with every move since the previous frame, the policy's action probabilities and
+value, and per-env episode counters. It
+reads what training already computed and does not change training: the same seed gives the same model with or
+without it. A frame that cannot be written (for example while the file is being read) is skipped.
 
 ## Configuration
 
@@ -145,6 +152,22 @@ run started from the Lab is identical to one started from the command line. No e
 - **Compare** (`/compare.html`): select runs from `runs\` to plot completion rate and first-level pellet fraction
   (plus score, deaths and levels cleared) for any evaluation suite, see final results from `train_summary.json` and a
   table of the settings that differ. It warns when runs have different `eval_hash` values.
+- **Live** (`/live.html`): watch every training env of a run at once (8 games with the default `n_envs`), updated
+  about 10 times a second. Each game shows score, lives, level, pellets this episode, the value estimate and the
+  action probabilities (the chosen action highlighted, masked actions struck through). Click a game to enlarge it
+  with ghost states; arrow keys switch games, Esc closes. **Show** picks which games are drawn (for example 2 or 4
+  of them; remembered, and kept in the URL as `?games=2,5`), and **Fit to window** sizes them so they all fit on
+  screen, switching to compact cards (one line of stats) when full ones would be too small. **Speed** plays every
+  move of the games smoothly (0.25× to 8×; 1× is real game time, 15 steps/s). Training runs faster than that, so
+  playback jumps to the latest moment every 4 seconds; **Max** shows only the latest moment, with all five action
+  probabilities (below Max, only the chosen action's probability is known for each move). Above the games: timesteps, steps/s, ETA, finished
+  episodes, mean score, levels cleared and deaths; below them, the score of every finished training episode. Runs
+  queued from the Lab use `--live` unless you untick **Live view**; a running job has a **Watch live** link. Only
+  runs trained with `--live` appear, and a finished run shows its last frame. **Hybrid runs** (a `[hybrid]` skill
+  manifest, where PPO picks one of the 5 moves or one of the skills each step) show the skills too: skill
+  probabilities under the moves, a pick as "⚙ skill → the move it made", and a **Skills** panel with how often each
+  move and skill was picked and allowed (last 2,000 steps of every game, and since the start), how often a skill is
+  picked when it is allowed, and skills never picked. Skill names come from the manifest.
 
 The queue lives in server memory, so it is lost when the server stops; runs on disk are kept. Ctrl+C stops the server
 and any running job. A stopped run leaves a partial `runs\<name>\` folder, which you have to delete before you can
@@ -160,7 +183,9 @@ reuse the name. Each job's output is also saved in `lab\logs\` (git-ignored).
 Covers: features_v2 exact against the raw observation at every step of a full game; reward objectives (weighted terms,
 game score and metrics unchanged); the stationary mask against the engine (stops, deaths, level clears, tunnel, early
 turns) and stall metrics; masked MaskablePPO training, reload and replays; config validation and hashes; evaluation metrics, reference policies and reset
-info; reproducible tiny training runs, checkpoints and reload; replay record/verify, tamper detection and WASM
+info; reproducible tiny training runs, checkpoints and reload; `--live` leaves training unchanged and its
+snapshot holds every env (PPO and MaskablePPO), and the Lab adds and serves it; the live view's hybrid-run
+bookkeeping (skill names, the move a skill made, selection counts) against stand-ins for the hybrid wrapper; replay record/verify, tamper detection and WASM
 verification, using a generated test replay, so no bundled replays are needed. The browser check plays the bundled
 list (or confirms the page reports none), a served test replay and an opened file, and checks that tampered and
 invalid files are rejected.

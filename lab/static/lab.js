@@ -16,7 +16,7 @@ function spec() {
     for (const a of INFO.advanced) advanced[a.key] = $(`adv-${a.key}`).value;
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
-        name: $("name").value.trim(), weights, advanced, extra_sets: $("extra-sets").value,
+        name: $("name").value.trim(), weights, advanced, extra_sets: $("extra-sets").value, live: $("live").checked,
     };
 }
 
@@ -221,7 +221,9 @@ function renderRunning(job, old) {
 
     const node = el("div", { class: "job running" },
         el("div", { class: "head" }, el("span", { class: "badge running" }, "running"), el("span", { class: "name" }, job.name),
-           el("span", { class: "meta" }, jobMeta(job)), jobButtons(job, "train")),
+           el("span", { class: "meta" }, jobMeta(job)),
+           job.command.includes("--live") ? el("a", { class: "btn", href: `/live.html?run=${encodeURIComponent(job.name)}` }, "Watch live") : null,
+           jobButtons(job, "train")),
         el("div", { class: "cmdline" }, job.command));
     node.append(el("div", { class: "progress" }, el("div", { style: `width:${(100 * (p.fraction || 0)).toFixed(1)}%` })));
     node.append(el("div", { class: "stats" },

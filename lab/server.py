@@ -30,6 +30,7 @@ LOG_DIR = os.path.join(LAB_DIR, "logs")
 RUNS_DIR = os.path.join(ROOT, "runs")
 WEB_DIR = os.path.join(ROOT, "pacman_gym", "web")
 HOST, DEFAULT_PORT = "127.0.0.1", 8002
+LIVE_FILE = "live.json"                              # written by skillforge.live during training with --live
 DISPLAY_PYTHON = r".\.venv\Scripts\python" if os.name == "nt" else ".venv/bin/python"
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -204,6 +205,8 @@ def build_run(spec):
             "--seed", str(seed if seed is not None else ""), "--name", name]
     for s in sets:
         args += ["--set", s]
+    if spec.get("live", True) is not False:
+        args.append("--live")                       # live.json for the Live page; does not change training
 
     resolved = None
     if not input_errors:
@@ -578,6 +581,33 @@ def compare(names):
             "eval_hash_mismatch": len(set(hashes.values())) > 1}
 
 
+def live_runs():
+    """Runs that have a live view (trained with --live), running ones first, then newest."""
+    out = []
+    for name in run_names():
+        path = os.path.join(RUNS_DIR, name, LIVE_FILE)
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            continue
+        out.append({"name": name, "status": run_status(name), "updated": mtime, "age": time.time() - mtime})
+    return sorted(out, key=lambda r: (r["status"] != "running", -r["updated"]))
+
+
+def live_snapshot(name):
+    if name not in run_names():
+        raise ApiError(404, f"unknown run {name!r}")
+    path = os.path.join(RUNS_DIR, name, LIVE_FILE)
+    snap = cached(path, read_json)
+    if snap is None:
+        raise ApiError(404, f"runs/{name} has no live view (it was trained without --live)")
+    try:
+        age = time.time() - os.stat(path).st_mtime
+    except OSError:
+        age = None
+    return {"name": name, "status": run_status(name), "age": age, "snapshot": snap}
+
+
 def live_progress(job):
     d = os.path.join(RUNS_DIR, job.name)
     prog = cached(os.path.join(d, "progress.csv"), read_progress)
@@ -803,6 +833,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return {"ok": True}
             if method == "POST" and action in ("up", "down"):
                 return {"ok": worker.move(job_id, -1 if action == "up" else 1)}
+        if route == ("GET", "live") and len(parts) == 1:
+            return {"runs": live_runs()}
+        if route == ("GET", "live") and len(parts) == 2:
+            return live_snapshot(parts[1])
         if route == ("GET", "runs") and len(parts) == 1:
             return {"runs": [run_info(n) for n in run_names()]}
         if route == ("GET", "compare"):
