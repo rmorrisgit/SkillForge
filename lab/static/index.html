@@ -12,6 +12,7 @@
     <nav>
         <a href="/" class="active">Lab</a>
         <a href="/compare.html">Compare</a>
+        <a href="/live.html">Live</a>
         <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
     </nav>
     <div class="spacer"></div>
@@ -69,6 +70,10 @@
                     <textarea id="extra-sets" spellcheck="false" placeholder="ppo.vf_coef=0.4"></textarea>
                 </label>
             </details>
+
+            <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer">
+                <input type="checkbox" id="live" checked> Live view: watch all training games on the <a href="/live.html">Live</a> page
+                (<code>--live</code>; does not change training)</label>
 
             <div id="validation"></div>
             <div class="hint">Command (runs from the repo root):</div>

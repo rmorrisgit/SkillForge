@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab · Live</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">SkillForge <span>Lab</span></div>
+    <nav>
+        <a href="/">Lab</a>
+        <a href="/compare.html">Compare</a>
+        <a href="/live.html" class="active">Live</a>
+        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="live-main">
+    <section class="panel">
+        <div class="controls">
+            <label class="field" style="min-width:280px"><span class="lbl">Run <small>trained with <code>--live</code></small></span>
+                <select id="run"></select></label>
+            <label class="inline speed" title="Speed: plays every move of the games smoothly; 1× is real game time. Training runs faster than that, so the games jump to the latest moment every few seconds. Max shows the latest moment only, with all action probabilities.">Speed
+                <select id="speed">
+                    <option value="max">Max (latest)</option>
+                    <option value="8">8×</option>
+                    <option value="4">4×</option>
+                    <option value="2">2×</option>
+                    <option value="1">1× real time</option>
+                    <option value="0.5">0.5×</option>
+                    <option value="0.25">0.25×</option>
+                </select></label>
+            <div class="checks">
+                <label><input type="checkbox" id="paused"> Pause view</label>
+                <label><input type="checkbox" id="follow" checked> Follow the running job</label>
+            </div>
+            <span class="hint" id="play-note"></span>
+            <div class="spacer" style="flex:1"></div>
+            <span id="run-badge"></span>
+        </div>
+        <div id="empty" class="empty" style="display:none"></div>
+        <div id="summary">
+            <div class="progress"><div id="bar" style="width:0%"></div></div>
+            <div class="stats live-stats" id="stats"></div>
+            <div class="game-controls">
+                <span class="lbl">Show</span>
+                <div class="chips" id="game-picks"></div>
+                <button class="small" type="button" id="games-all">All</button>
+                <button class="small" type="button" id="games-none">None</button>
+                <span class="spacer" style="flex:1"></span>
+                <label class="inline"><input type="checkbox" id="fit" checked> Fit to window</label>
+                <label class="inline">Cards
+                    <select id="details">
+                        <option value="auto">Auto</option>
+                        <option value="full">Full</option>
+                        <option value="compact">Compact</option>
+                    </select></label>
+            </div>
+        </div>
+    </section>
+
+    <div id="boards-empty" class="empty" hidden>No games selected. Pick the games to show above.</div>
+    <section class="boards" id="boards"></section>
+
+    <section class="panel" id="skills-panel" hidden>
+        <h2>Skills <span class="right hint" id="skills-note"></span></h2>
+        <div class="hint">This run is a hybrid: each step PPO picks one of the 5 moves or one of the skills (a skill then
+            makes one move for it). Recent rates cover the last 2,000 steps of every game. A skill is only allowed where
+            it applies; "picked when allowed" shows whether PPO uses it when it can.</div>
+        <div class="stats" id="skills-stats"></div>
+        <div class="table-wrap"><table class="data compact" id="skills-table"></table></div>
+    </section>
+
+    <section class="panel" id="curve-panel">
+        <h2>Training episodes <span class="right hint" id="curve-note"></span></h2>
+        <div id="curve"></div>
+    </section>
+
+    <div class="hint" style="margin-top:12px">
+        The Live page shows snapshots, not every frame: training runs far faster than real time, and the trainer writes
+        <code>runs/&lt;name&gt;/live.json</code> about 10 times per second without ever waiting for this page.
+        Action probabilities are the policy's distribution for the observation the last action was chosen from
+        (masked actions are crossed out). Click a game to enlarge it. <b>Show</b> picks which games are drawn;
+        <b>Fit to window</b> sizes them so they all fit on screen, and compact cards (one line of stats instead of the
+        probability bars) are used automatically when full cards would be too small.
+    </div>
+</main>
+
+<div class="zoom" id="zoom" style="display:none"></div>
+
+<script src="common.js"></script>
+<script src="linechart.js"></script>
+<script src="live.js"></script>
+</body>
+</html>

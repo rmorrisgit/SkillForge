@@ -4,6 +4,7 @@
     python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
     python -m skillforge.train --set ppo.ent_coef=0.02 --set reward.presets.speedrun.pellet=5 --name my_run
     python -m skillforge.train --mask stationary        # MaskablePPO with the stationary-only action mask
+    python -m skillforge.train --live                   # also write live.json for the Lab's Live page (skillforge.live)
 
 Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritten):
     config.json         resolved config, including the effective reward weights
@@ -12,7 +13,8 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     progress.csv        SB3 training log            monitor/       per-env training episodes (reward, score, level, ...)
     evals.jsonl         one evaluation record per line (every eval.freq steps and the final model)
     eval_history.csv    one row per evaluation, columns <suite>_<metric>
-    train_summary.json  wall time, throughput, final evaluation, first level clears in evaluation and in training"""
+    train_summary.json  wall time, throughput, final evaluation, first level clears in evaluation and in training
+    live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, platform, subprocess, sys, time
 
 from skillforge import config as config_mod
@@ -135,8 +137,10 @@ def default_name(cfg):
     return f"{cfg['reward']['objective']}_{budget}{noop}{mask}_seed{cfg['train']['seed']}"
 
 
-def train(cfg, run_dir):
-    """Train one run of a resolved config into run_dir (must be new or empty). Returns the training summary."""
+def train(cfg, run_dir, live_hz=None):
+    """Train one run of a resolved config into run_dir (must be new or empty). Returns the training summary.
+    live_hz: write runs/<name>/live.json this many times per second (skillforge.live); None = no live view.
+    The live view does not change training, so it is not part of the config or its hashes."""
     from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback
     from stable_baselines3.common.logger import configure
 
@@ -156,9 +160,13 @@ def train(cfg, run_dir):
     checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
                                      save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
     evaluator = make_evaluator(cfg, run_dir)
+    callbacks = [checkpoints, evaluator]
+    if live_hz:
+        from skillforge.live import LiveView
+        callbacks.append(LiveView(run_dir, live_hz, total_timesteps=t["total_timesteps"]))
 
     t0 = time.perf_counter()
-    model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList([checkpoints, evaluator]))
+    model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList(callbacks))
     wall = time.perf_counter() - t0
     model.save(os.path.join(run_dir, "model.zip"))
     venv.close()
@@ -191,6 +199,8 @@ def main(argv=None):
                    help="override any config value, e.g. ppo.ent_coef=0.02 (repeatable)")
     p.add_argument("--name", help="run name (directory under runs/)")
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
+    p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Live page")
+    p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
     a = p.parse_args(argv)
     sets = list(a.sets)
     for key, value in (("reward.objective", f'"{a.objective}"' if a.objective else None), ("train.total_timesteps", a.timesteps),
@@ -199,7 +209,9 @@ def main(argv=None):
             sets.append(f"{key}={value}")
     cfg = config_mod.load_config(a.config, sets)
     run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
-    train(cfg, run_dir)
+    if a.live and not a.live_hz > 0:
+        p.error("--live-hz must be > 0")
+    train(cfg, run_dir, live_hz=a.live_hz if a.live else None)
     return 0
 
 

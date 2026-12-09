@@ -10,6 +10,8 @@
     evaluation   metrics of the known pathfinding game, reference policies, evaluator reset info
     training     tiny PPO runs (score and speedrun) and a tiny MaskablePPO run: reproducible, checkpoints saved, reload
                  and checkpoint evaluate exactly as during training, metadata written       (skipped with --quick)
+    live         --live training (PPO and MaskablePPO) gives identical parameters to the same run without it; live.json
+                 snapshot contents; the Lab adds --live by default and serves the snapshot     (skipped with --quick)
     replays      a fixture replay (seeded sticky-random game, no model needed): build, verify, reject tampering, WASM
                  verification (if Node is installed), index updates; recorded replays of the tiny runs (unmasked and
                  masked); pacman_gym/web/replays/index.json matches the bundled files, which are verified (may be none)"""
@@ -388,6 +390,138 @@ def check_training(tmp):
     return d, m
 
 
+def check_live(tmp, runs):
+    """The live view (skillforge.live) must not change training, and its snapshot must hold what the Live page draws."""
+    from stable_baselines3 import PPO
+    from sb3_contrib import MaskablePPO
+    from skillforge.train import train
+    d, m = runs
+    live = {"a": os.path.join(tmp, "live_a"), "m": os.path.join(tmp, "live_m")}
+    train(tiny_config("score"), live["a"], live_hz=1000)                       # a snapshot after nearly every step
+    train(tiny_config("score", mask="stationary"), live["m"], live_hz=1000)
+    same = lambda cls, x, y: all((p == q).all() for p, q in zip(cls.load(os.path.join(x, "model.zip"), device="cpu").policy.state_dict().values(),
+                                                                 cls.load(os.path.join(y, "model.zip"), device="cpu").policy.state_dict().values()))
+    evals = lambda r: [json.loads(l)["suites"] for l in open(os.path.join(r, "evals.jsonl"))]
+    check("--live does not change training: identical parameters and evaluations (PPO and MaskablePPO)",
+          same(PPO, d, live["a"]) and same(MaskablePPO, m, live["m"]) and evals(d) == evals(live["a"]) and evals(m) == evals(live["m"]))
+    check("without --live no live.json is written", not os.path.exists(os.path.join(d, "live.json")))
+    snaps = {k: json.load(open(os.path.join(r, "live.json"))) for k, r in live.items()}
+    a, ma = snaps["a"], snaps["m"]
+
+    def env_ok(e, masked):
+        return (len(e["tiles"]) == 31 and all(len(r) == 28 and set(r) <= set("01234") for r in e["tiles"])
+                and len(e["pacman"]) == 3 and len(e["ghosts"]) == 4 and all(len(g) == 5 for g in e["ghosts"])
+                and abs(sum(e["probs"]) - 1) < 1e-3 and 0 <= e["action"] <= 4 and e["lives"] >= 0 and e["episode"] >= 1
+                and (len(e["mask"]) == 5 and e["mask"][e["action"]] if masked else e["mask"] is None))
+    check("live.json: final snapshot with every training env (tiles, actors, stats, probabilities, value, mask)",
+          a["version"] == 1 and a["finished"] and a["timesteps"] == 256 and a["total_timesteps"] == 256 and len(a["envs"]) == 2
+          and all(env_ok(e, False) for e in a["envs"]) and ma["mask"] and all(env_ok(e, True) for e in ma["envs"])
+          and a["actions"] == ["noop", "up", "down", "left", "right"] and a["hybrid"] is None and ma["hybrid"] is None,
+          json.dumps({k: v for k, v in a["envs"][0].items() if k != "tiles"}))
+    def trail_ok(e):
+        """Frames numbered consecutively, the last one is the snapshot's state, and undoing every tile change from
+        the snapshot's tiles backwards is consistent (each change's 'new' value is what the tile holds)."""
+        from skillforge.live import FRAME_FIELDS
+        tr = e["trail"]
+        tiles = [int(c) for row in e["tiles"] for c in row]
+        for f in reversed(tr):
+            for k, old, new in f[FRAME_FIELDS.index("changes")]:
+                if tiles[k] != new:
+                    return False
+                tiles[k] = old
+        return (len(tr) > 0 and all(len(f) == len(FRAME_FIELDS) for f in tr)
+                and [f[0] for f in tr] == list(range(tr[0][0], tr[0][0] + len(tr)))
+                and tr[-1][1:4] == e["pacman"] and tr[-1][24] == e["score"] and tr[-1][30] == e["action"]
+                and all(f[FRAME_FIELDS.index("move")] == f[30] for f in tr))           # a standard run: the move is the action
+    check("live.json: move-by-move trail per env (consecutive frames, matches the snapshot, consistent tile changes)",
+          all(trail_ok(e) for s in (a, ma) for e in s["envs"]), str([len(e["trail"]) for e in a["envs"]]))
+    episodes = sum(e["episodes_done"] for e in a["envs"])
+    check("live.json: finished training episodes counted per env and listed (timesteps, score, levels, steps)",
+          episodes == len(a["recent_episodes"]) and all(len(r) == 4 for r in a["recent_episodes"]), f"{episodes} episodes")
+
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from lab import server as lab
+    spec = {"objective": "score", "timesteps": "1000", "seed": "1", "name": "check_live_name"}
+    on, off = lab.build_run(spec), lab.build_run(dict(spec, live=False))
+    old = lab.RUNS_DIR
+    try:
+        lab.RUNS_DIR = tmp
+        listed = [r["name"] for r in lab.live_runs()]
+        served = lab.live_snapshot("live_a")
+        try:
+            lab.live_snapshot(os.path.basename(d))
+            no_live = False
+        except lab.ApiError as e:
+            no_live = e.status == 404
+    finally:
+        lab.RUNS_DIR = old
+    check("Lab: --live added by default and omitted when unticked; /api/live lists runs with a snapshot and serves it",
+          on["ok"] and on["args"][-1] == "--live" and "--live" not in off["args"] and set(listed) == {"live_a", "live_m"}
+          and served["snapshot"]["timesteps"] == 256 and served["status"] == "finished" and no_live, str(listed))
+
+    check_live_hybrid(tmp)
+
+
+def check_live_hybrid(tmp):
+    """A hybrid run (skills work: PPO picks among 5 moves and N skills) is recognized by duck typing. Stand-ins with the
+    same attributes as its HybridActions wrapper check the bookkeeping without the skills code."""
+    import gymnasium as gym
+    from skillforge.live import LiveView, find_hybrid
+
+    class Space:
+        n_primitive, size, manifest_hash = 5, 7, "fake"
+        action_name = staticmethod(lambda i: ["noop", "up", "down", "left", "right", "skill_001@v1", "skill_002@v1"][i])
+
+    class Telemetry:
+        def __init__(self):
+            self.steps, self.chosen, self.available = 0, np.zeros(7, np.int64), np.zeros(7, np.int64)
+            self.skill_primitive_actions = np.zeros(5, np.int64)
+
+        def record(self, index, mask, move):           # what the real wrapper counts when it executes an action
+            self.steps += 1
+            self.chosen[index] += 1
+            self.available += mask
+            if index >= 5:
+                self.skill_primitive_actions[move] += 1
+
+    class Base(gym.Env):
+        observation_space, action_space = gym.spaces.Discrete(1), gym.spaces.Discrete(7)
+
+    class Hybrid(gym.Wrapper):
+        def __init__(self, env):
+            super().__init__(env)
+            self.space, self.telemetry = Space(), Telemetry()
+
+    run = os.path.join(tmp, "live_hybrid")
+    os.makedirs(os.path.join(run, "lib"), exist_ok=True)
+    manifest = os.path.join(run, "lib", "m.json")
+    json.dump({"skills": [{"action_index": 5, "name": "first_neighbour"}, {"action_index": 6, "name": "always_up"}]}, open(manifest, "w"))
+    json.dump({"hybrid": {"manifest": manifest}}, open(os.path.join(run, "config.json"), "w"))
+    envs = [gym.wrappers.TimeLimit(Hybrid(Base()), 10) for _ in range(2)]
+    lv = LiveView(run)
+    lv.stats = [{"episode_skill_steps": 0} for _ in envs]
+    lv.setup_hybrid(envs)
+    masks = np.array([[1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 0]])
+    moves = []
+    for actions, made in (([5, 2], [3, 2]), ([6, 6], [1, 1]), ([0, 5], [0, 4])):
+        for i, h in enumerate(lv.hybrid):
+            h.telemetry.record(actions[i], masks[i], made[i])
+        lv.locals = {"action_masks": masks}
+        moves.append(lv.hybrid_step(np.array(actions)))
+    lv.locals = {"action_masks": masks, "infos": [{"primitive_action": 2}, {}]}    # the wrapper's own report wins when given
+    for i, (a, m) in enumerate(((6, 1), (5, 3))):
+        lv.hybrid[i].telemetry.record(a, masks[i], m)
+    moves.append(lv.hybrid_step(np.array([6, 5])))
+    summary = lv.hybrid_summary()
+    check("live view, hybrid runs: skills found by duck typing, named from the manifest, the move each skill made, selection counts",
+          find_hybrid(envs[0]) is envs[0].env and find_hybrid(gym.wrappers.TimeLimit(Base(), 10)) is None
+          and lv.action_names[5:] == ["skill_001@v1", "skill_002@v1"] and summary["skill_names"] == ["first_neighbour", "always_up"]
+          and moves == [[3, 2], [1, 1], [0, 4], [2, 3]] and [s["episode_skill_steps"] for s in lv.stats] == [3, 3]
+          and summary["recent"] == {"decisions": 8, "chosen": [1, 0, 1, 0, 0, 3, 3], "available": [8, 8, 8, 8, 8, 8, 4]}
+          and summary["total"] == summary["recent"],
+          json.dumps({"moves": moves, "summary": summary}))
+
+
 # ---- replays -------------------------------------------------------------------------------------------------------
 
 def node_verify(paths):
@@ -529,6 +663,8 @@ def main(argv=None):
         else:
             print("== training", flush=True)
             runs = check_training(tmp)
+            print("== live", flush=True)
+            check_live(tmp, runs)
         print("== replays", flush=True)
         check_replays(tmp, runs)
     finally:
