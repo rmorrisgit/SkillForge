@@ -15,8 +15,20 @@ File fields: format, engine (source hash, native library hash, frame_skip, max_e
 checkpoint, objective, hashes, suite, episode, ...; optional source.training: objective, reward weights incl.
 life_loss, ent_coef, gamma, learning_rate, action mask, seed, checkpoint and timesteps, read from the run's config),
 title, noop_start, actions (0 noop, 1 up, 2 down, 3 left,
-4 right), telemetry {action_probs, value} or null, outcome (episode metrics + final_obs_digest: the first 16 hex
-chars of the SHA-1 of the final 942-byte pm_obs_t, as in pacman_gym/parity.py)."""
+4 right), telemetry {action_probs, value, ...} or null, outcome (episode metrics + final_obs_digest: the first 16 hex
+chars of the SHA-1 of the final 942-byte pm_obs_t, as in pacman_gym/parity.py).
+
+Optional telemetry fields, read by the browser Activity panel (files without them stay valid and the panel omits what is missing;
+every series has one entry per action, i.e. per policy decision, not counting the no-op start):
+    action_probs  per step, the policy's distribution (masked, as the action was drawn from it); 5 entries, or 5 + N for a hybrid run
+    value         per step, the value estimate
+    action_mask   per step, an integer whose bit i is set when action i was available to the policy (masked runs only)
+    decisions     hybrid runs only: the hybrid action index the policy chose (0..4 primitive, 5 + k = skill k); `actions` stays the
+                  primitive action that was executed
+    hybrid        hybrid runs only: {n_primitive, steps_per_selection, manifest_hash, action_map, skills: [{index, skill_id, version,
+                  name, sha256}]}
+Skills are one environment step each (steps_per_selection 1): the policy decides again every step, so no skill activation,
+termination, commitment length or termination reason exists to record. Recording only reads what the evaluation already computed."""
 import argparse, hashlib, json, os, sys
 
 from skillforge import config as config_mod
@@ -33,6 +45,46 @@ OBS_DATA_BYTES = 942                       # pm_obs_t without trailing padding (
 ENGINE_SOURCES = ["pacman.c/pacman.c", "pacman_gym/pacman_core.c", "pacman_gym/pacman_headless.h"]
 OUTCOME_KEYS = ["score", "levels_cleared", "level_clear_ticks", "pellets_per_level", "deaths", "steps", "game_ticks",
                 "terminated", "truncated", "noop_start"]
+
+
+try:                                       # hybrid runs exist only where skillforge/skills/hybrid_env.py does
+    from skillforge.skills.hybrid_env import find_hybrid, build_space
+except ImportError:
+    def find_hybrid(env):
+        return None
+
+    def build_space(cfg):
+        return None
+
+
+def mask_bits(mask):
+    """A boolean action mask as an integer: bit i is set when action i was available to the policy."""
+    return sum(1 << i for i, m in enumerate(mask) if m)
+
+
+def hybrid_info(cfg):
+    """telemetry.hybrid of a hybrid run (None otherwise): the action order and the frozen skills with their registered names."""
+    space = build_space(cfg)
+    if space is None:
+        return None
+    meta = space.training_metadata()
+    library = None
+    try:
+        from skillforge.skills.library import Library
+        library = Library(cfg["hybrid"]["library"])
+    except Exception:
+        pass
+    skills = []
+    for k, ((sid, version), s) in enumerate(zip(space.skill_ids, meta["skills"])):
+        name = None
+        if library is not None:
+            try:
+                name = library.get(sid, version)[0].get("name")
+            except Exception:
+                name = None
+        skills.append({"index": space.n_primitive + k, "skill_id": sid, "version": version, "name": name, "sha256": s["sha256"]})
+    return {"n_primitive": space.n_primitive, "steps_per_selection": meta["steps_per_selection"],
+            "manifest_hash": meta["manifest_hash"], "action_map": meta["action_map"], "skills": skills}
 
 
 def obs_digest(pacman_env):
@@ -60,6 +112,7 @@ def play(run_dir, checkpoint, suite_name):
     mode = config_mod.mask_mode(cfg)
     envs = make_eval_envs(cfg)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
+    hybrid = find_hybrid(venv.envs[0]) is not None
     out = []
     try:
         with isolated_rng(seed):
@@ -69,23 +122,38 @@ def play(run_dir, checkpoint, suite_name):
                 info0 = reset_info(venv)
                 tracker = EpisodeTracker(info0)
                 ep = {"noop_start": int(info0["noop_start"]), "actions": [], "telemetry": {"action_probs": [], "value": []}}
+                if mode != "none":
+                    ep["telemetry"]["action_mask"] = []
+                if hybrid:
+                    ep["telemetry"]["decisions"] = []
                 act = policy_act(model, cfg, venv, suite["deterministic"])
                 while True:
+                    # Everything below only reads: the mask is the one the action is drawn from, the distribution is computed
+                    # without sampling, and a hybrid selection is resolved from the evaluation the environment already made.
                     with torch.no_grad():
                         t, _ = model.policy.obs_to_tensor(obs)
                         if mode == "none":
+                            mask = None
                             dist = model.policy.get_distribution(t)
                         else:                           # the masked distribution the action is drawn from
-                            dist = model.policy.get_distribution(t, vec_action_masks(venv, mode))
+                            mask = vec_action_masks(venv, mode)
+                            dist = model.policy.get_distribution(t, mask)
                         probs = dist.distribution.probs[0]
                         value = model.policy.predict_values(t)[0, 0]
                     ep["telemetry"]["action_probs"].append([round(float(p), 4) for p in probs])
                     ep["telemetry"]["value"].append(round(float(value), 4))
+                    if mask is not None:
+                        ep["telemetry"]["action_mask"].append(mask_bits(mask[0]))
                     action = act(obs)
+                    executed = int(action[0])
+                    if hybrid:                          # the policy's index is a hybrid action; the engine runs one primitive
+                        env0 = find_hybrid(venv.envs[0])
+                        ep["telemetry"]["decisions"].append(executed)
+                        executed = int(env0._resolution.resolve(executed).primitive_action)
                     raw = raw_observation(venv.envs[0])
                     obs, _, dones, infos = venv.step(action)
                     tracker.update(infos[0], stopped=not dones[0] and stood_still(raw, raw_observation(venv.envs[0])))
-                    ep["actions"].append(int(action[0]))
+                    ep["actions"].append(executed)
                     if dones[0]:
                         ep["metrics"] = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
                         out.append(ep)
@@ -165,6 +233,9 @@ def record(run_dir, suite_name, how="index:0", checkpoint=None, title=""):
               "eval_hash": meta.get("eval_hash"), "suite": suite_name, "deterministic": suite["deterministic"],
               "eval_seed": cfg["eval"]["seed"], "episode": index, "selected_by": how,
               "training": training_params(run_dir, checkpoint, int(model.num_timesteps))}
+    info = hybrid_info(cfg)
+    if info is not None:
+        ep["telemetry"]["hybrid"] = info
     return build(ep["noop_start"], ep["actions"], source, title=title, telemetry=ep["telemetry"], frame_skip=cfg["env"]["frame_skip"],
                  max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
                  expect=ep["metrics"])
@@ -207,9 +278,45 @@ def verify(replay):
     if digest != replay["outcome"]["final_obs_digest"]:
         problems.append("final observation digest differs")
     n = len(replay["actions"])
-    for name, series in (replay.get("telemetry") or {}).items():
-        if series is not None and len(series) != n:
+    tel = replay.get("telemetry") or {}
+    for name, series in tel.items():
+        if name != "hybrid" and series is not None and len(series) != n:
             problems.append(f"telemetry {name} has {len(series)} entries for {n} actions")
+    problems += telemetry_problems(replay, tel)
+    return problems
+
+
+def telemetry_problems(replay, tel):
+    """Consistency of the optional activity telemetry (action_mask, decisions, hybrid) with the recorded actions."""
+    problems, n = [], len(replay["actions"])
+    probs, mask, decisions, hybrid = tel.get("action_probs"), tel.get("action_mask"), tel.get("decisions"), tel.get("hybrid")
+    size = (hybrid["n_primitive"] + len(hybrid["skills"])) if hybrid else 5
+    if probs and any(len(p) != size for p in probs):
+        problems.append(f"telemetry action_probs rows must have {size} entries")
+    if mask is not None and len(mask) == n:
+        bad = [i for i, m in enumerate(mask) if not isinstance(m, int) or not 0 <= m < (1 << size)]
+        if bad:
+            problems.append(f"telemetry action_mask has invalid entries (first at step {bad[0]})")
+        elif decisions is None:
+            off = [i for i, (m, a) in enumerate(zip(mask, replay["actions"])) if not m >> a & 1]
+            if off:
+                problems.append(f"action {replay['actions'][off[0]]} was masked out at step {off[0]}")
+    if hybrid is None:
+        if decisions is not None:
+            problems.append("telemetry decisions without telemetry hybrid")
+    elif decisions is None:
+        problems.append("telemetry hybrid without decisions")
+    elif len(decisions) == n:
+        for i, (d, a) in enumerate(zip(decisions, replay["actions"])):
+            if not isinstance(d, int) or not 0 <= d < size:
+                problems.append(f"decision {d!r} at step {i} is outside the {size} hybrid actions")
+                break
+            if d < hybrid["n_primitive"] and d != a:
+                problems.append(f"primitive decision {d} at step {i} but action {a} was executed")
+                break
+            if mask is not None and len(mask) == n and not mask[i] >> d & 1:
+                problems.append(f"decision {d} was masked out at step {i}")
+                break
     return problems
 
 

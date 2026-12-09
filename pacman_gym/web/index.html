@@ -22,11 +22,64 @@
   .bar { height: 10px; background: #22d; }
   .bar.chosen { background: #ff0; }
   .ok { color: #0f8; } .bad { color: #f44; } .dim { color: #888; }
+  /* layout: the game in the centre column, exactly as centred as without the panel; the Activity panel in the right column, so
+     showing, collapsing or hiding it never moves the game. Below 1152px the side column is too narrow and the panel stacks under the game. */
+  #main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 600px) minmax(0, 1fr); column-gap: 16px; align-items: start; }
+  #stage { grid-column: 2; min-width: 0; }
+  #activity { grid-column: 3; justify-self: start; width: 100%; max-width: 300px; box-sizing: border-box; margin-top: 8px; text-align: left;
+              border: 1px solid #262640; background: #05050c; }
+  @media (max-width: 1151px) {
+    #main { display: block; }
+    #activity { width: auto; max-width: 600px; margin: 12px auto 0; }
+  }
+  #activity[hidden] { display: none; }
+  #act-head { display: flex; align-items: center; justify-content: space-between; padding: 3px 8px; background: #11112a; }
+  #act-head b { color: #ff0; }
+  #act-toggle { padding: 0 6px; font-size: 12px; }
+  #activity.collapsed #act-body { display: none; }
+  #act-body { padding: 5px 7px; }
+  #act-about { font-size: 11px; color: #888; }
+  #act-about summary { cursor: pointer; overflow-wrap: anywhere; }
+  #act-info { margin: 3px 0 0 10px; overflow-wrap: anywhere; }
+  #act-info div { margin: 1px 0; }
+  #act-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(62px, 1fr)); gap: 3px; margin: 5px 0; }
+  #act-summary > div { border: 1px solid #1c1c30; padding: 1px 4px; min-width: 0; }
+  #act-summary .k { color: #888; font-size: 10px; } #act-summary .v { color: #ddd; font-size: 13px; }
+  #act-modes { display: flex; flex-wrap: wrap; gap: 3px; margin: 5px 0 3px; }
+  #act-modes button { font-size: 12px; padding: 1px 5px; }
+  #act-modes button.active { background: #ff0; color: #000; }
+  #act-modes button[disabled] { color: #777; background: #1a1a22; border: 1px solid #333; }
+  #act-note { font-size: 10px; color: #777; margin: 2px 0 3px; overflow-wrap: anywhere; }
+  #act-feed { max-height: min(64vh, 540px); overflow-y: auto; border-top: 1px solid #1c1c30; position: relative; }
+  .arow.move { padding: 2px 6px 2px 7px; }               /* rows wrap rather than cut off a note (the note qualifies the move) */
+  .arow .note, .arow .main { white-space: nowrap; }
+  .arow.move.noop .sel { color: #aab; } .arow.move.weak .sel { color: #998; }
+  .arow .n { color: #ccc; margin-left: 4px; } .arow .note { color: #778; margin-left: 5px; font-size: 11px; }
+  .arow.compact { padding: 2px 6px 2px 7px; }
+  #act-latest { position: sticky; bottom: 4px; float: right; margin-right: 4px; }
+  #act-latest[hidden] { display: none; }
+  #act-earlier { display: block; width: 100%; margin: 2px 0; }
+  .arow { padding: 3px 6px 3px 8px; border-left: 3px solid #223; border-bottom: 1px solid #12121c; cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+  .arow:hover, .arow:focus { background: #14142c; outline: none; }
+  .arow.latest { background: #1a1a38; }
+  .arow.skill { border-left-color: #0ff; }
+  .arow.event { border-left-color: #fb5; }
+  .arow.event.life_lost { border-left-color: #f44; } .arow.event.level_complete, .arow.event.fruit { border-left-color: #0f8; }
+  .arow.event.ghost_eaten { border-left-color: #0ff; } .arow.event.power_pellet { border-left-color: #fcb; }
+  .arow .t { color: #888; } .arow .sel { color: #ff0; } .arow.skill .sel { color: #0ff; }
+  .arow .pp { color: #ff0; }
+  .arow .exec { color: #999; margin-top: 1px; }
+  .chip { display: inline-block; font-size: 10px; padding: 0 4px; border: 1px solid #446; color: #99a; margin-left: 4px; }
+  .chip.skill { border-color: #0ff; color: #0ff; }
+  .src { color: #667; font-size: 10px; margin-left: 4px; font-style: italic; }
+  .afoot { color: #667; font-size: 11px; padding: 3px 6px; }
 </style>
 </head>
 <body>
 <div id="tabs"><button id="mode-baseline">Pathfinding baseline</button> <button id="mode-replay">Replays</button></div>
 <div id="hud">loading...</div>
+<div id="main">
+<div id="stage">
 <canvas id="c" width="224" height="248"></canvas>
 <div id="baseline-panel">Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
   <label><input id="fast" type="checkbox"> 10x speed</label></div>
@@ -46,9 +99,26 @@
   <div id="replay-verify" class="dim"></div>
   <div id="replay-result"></div>
 </div>
+</div>
+<aside id="activity" hidden aria-label="Replay activity">
+  <div id="act-head"><b>Activity</b> <button id="act-toggle" aria-expanded="true" title="Collapse or expand the activity panel">hide</button></div>
+  <div id="act-body">
+    <details id="act-about"><summary id="act-info-line"></summary><div id="act-info"></div></details>
+    <div id="act-summary"></div>
+    <div id="act-modes" role="tablist">
+      <button id="act-mode-moves" data-mode="moves" role="tab" title="the chosen moves, with repeats grouped">Moves</button>
+      <button id="act-mode-moments" data-mode="moments" role="tab">Key moments</button>
+      <button id="act-mode-skills" data-mode="skills" role="tab">Skills</button>
+    </div>
+    <div id="act-note"></div>
+    <div id="act-feed" tabindex="-1"><button id="act-earlier" hidden>show earlier entries</button><div id="act-rows"></div><div id="act-empty" class="afoot"></div><button id="act-latest" hidden>jump to latest</button></div>
+  </div>
+</aside>
+</div>
 <script type="module">
 import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
 import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
+import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS } from "./activity.mjs";
 
 const wasm = await (await fetch("pacman_core.wasm")).arrayBuffer();
 const game = await loadPacman(wasm);          // pathfinding baseline
@@ -99,25 +169,280 @@ let replay = null, player = null, playing = false, ends = 0;
 
 function pelletsLeft(o) { let n = 0; for (const t of o.tiles) n += t === 2 || t === 3; return n; }
 
+// ---- activity panel ------------------------------------------------------------------------------------------------
+// The whole activity log of the loaded replay is computed once (activity.mjs); the panel only shows the entries the replay has
+// reached (entry.k <= player.k), so seeking, restarting and any playback speed give the same feed.
+let analysis = null, analysisError = "", loadToken = 0, feedMode = "moves", actStick = true;
+const ROW_WINDOW = 300;                         // rows kept in the page; older ones are fetched with "show earlier entries"
+const feed = { mode: null, analysis: null, start: 0, end: 0, latest: null };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const pct = (p) => `${(p * 100).toFixed(p > 0 && p < 0.1 ? 1 : 0)}%`;
+const arrow = (a) => (a < ARROWS.length ? ARROWS[a] : "◆");
+const MOVE_ARROW = { up: "▲", down: "▼", left: "◀", right: "▶" };
+
+function eventRow(e) {
+    const row = el("div", `arow event ${e.type}`);
+    row.append(el("span", "t", `${e.tick !== undefined ? tickText(e.tick) : ""} · step ${e.k}  `), el("b", "", e.label ?? ""), ` ${e.text}`, el("span", "src", e.source));
+    return row;
+}
+function tickText(t) { const s = t / 60, m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; }
+
+function skillRow(s, A) {
+    const row = el("div", "arow skill");
+    if (s.subtype === "selected") {
+        row.append(el("span", "t", `step ${s.k}  `), el("span", "sel", s.skill.label), el("span", "pp", s.p !== null ? `  ${pct(s.p)}` : ""),
+            el("span", "chip skill", s.newStreak ? "selected" : `re-selected ×${s.runLength}`),
+            el("div", "exec", `skill executed ${arrow(s.executed)} ${actionLabel(A, s.executed)}`));
+        row.lastChild.append(el("span", "src", "recorded"));
+    } else {
+        const acts = s.actions.map((x) => `${x.action}${x.count > 1 ? "×" + x.count : ""}`).join(" ");
+        row.append(el("span", "t", `steps ${s.startStep}–${s.endStep}  `), el("span", "sel", s.skill.label), el("span", "chip", `run of ${s.length}`),
+            el("div", "exec", `consecutive selections ended: ${acts}` + (s.next ? `; next decision: ${s.next.label}` : `; ${s.reason}`)));
+        row.lastChild.append(el("span", "src", "reconstructed from the recorded selections"));
+    }
+    return row;
+}
+
+// Moves view: one line per move, shown as of position k (a move still in progress shows only the steps played so far).
+// Wording never claims a movement that did not happen: a requested direction that Pac-Man did not take is marked as such.
+function moveRow(m, A, k) {
+    const s = moveSummary(A, m, k), dirArrow = (dir) => MOVE_ARROW[dir] ?? "";
+    const row = el("div", `arow move ${m.type}` + (m.type === "skill" ? " skill" : "") + (s.outcome === "blocked" || s.outcome === "not_taken" ? " weak" : ""));
+    const main = el("span", "main");                 // kept on one line; only the notes after it wrap
+    main.append(el("span", "t", s.time), " ", el("span", "sel", `${arrow(s.selected)} ${actionLabel(A, s.selected)}`));
+    if (s.p !== null) main.append(" ", el("span", "pp", pct(s.p)));
+    if (s.chosen > 1) main.append(el("span", "n", `×${s.chosen}`));
+    row.append(main);
+    let note = "";
+    if (m.type === "direction") {
+        note = s.outcome === "blocked" ? "blocked"
+            : s.outcome === "not_taken" ? `not taken, kept ${dirArrow(s.lastOtherDir)}`
+            : s.outcome === "delayed" ? `taken after ${s.delay}`
+            : s.outcome === "partly" ? `taken ${s.taken}/${s.chosen - s.reset}` : "";
+    } else if (m.type === "noop") {
+        note = s.outcome === "stopped" ? "stood still" : s.outcome === "partly_stopped" ? `stood still on ${s.stopped}` : "kept moving";
+    } else {
+        note = "ran " + s.executed.map((x) => `${arrow(x.action)}${x.count > 1 ? "×" + x.count : ""}`).join(" ");
+    }
+    if (note) row.append(el("span", "note", note));
+    if (s.routineNoops) row.append(el("span", "note", `+${s.routineNoops} noop`));
+    const pr = s.pMin !== null && s.chosen > 1 ? `; probability ${pct(s.pMin)}–${pct(s.pMax)} over the ${s.chosen} choices` : "";
+    const how = { blocked: "Pac-Man did not move on any of these steps", not_taken: `Pac-Man did not turn ${actionLabel(A, s.selected)}; he kept moving ${s.lastOtherDir}`,
+        delayed: `Pac-Man kept going for ${s.delay} step${s.delay === 1 ? "" : "s"}, then moved ${actionLabel(A, s.selected)}`,
+        partly: `Pac-Man moved ${actionLabel(A, s.selected)} on ${s.taken} of ${s.chosen - s.reset} steps` }[s.outcome];
+    row.title = `steps ${s.step}–${s.endStep}: the policy chose ${actionLabel(A, s.selected)} ${s.chosen}×` +
+        (s.p !== null ? ` (recorded probability ${pct(s.p)} at step ${s.step}${pr})` : " (probabilities not recorded)") +
+        (s.routineNoops ? `; ${s.routineNoops} routine noop decision${s.routineNoops > 1 ? "s" : ""} while Pac-Man kept moving` : "") +
+        (how ? `. ${how}` : "") + `. Movement reconstructed from the game state. Click to go to step ${s.step}.`;
+    row.dataset.rk = String(s.endStep);
+    return row;
+}
+
+function compactEventRow(e) {
+    const row = el("div", `arow event compact ${e.type}`);
+    row.append(el("span", "t", e.tick !== undefined ? tickText(e.tick) : ""), " ", el("b", "", e.text));
+    row.title = `step ${e.k}: ${e.label} (${e.source === "recorded" ? "recorded outcome" : "reconstructed from the game state"}). Click to go there.`;
+    return row;
+}
+
+function makeRow(entry, A, k) {
+    const row = entry.kind === "move" ? moveRow(entry, A, k)
+        : entry.kind === "event" ? (feed.mode === "moves" ? compactEventRow(entry) : eventRow(entry)) : skillRow(entry, A);
+    row.dataset.k = String(entry.k);
+    row._entry = entry;
+    row.tabIndex = 0; row.setAttribute("role", "button");
+    if (!row.title) row.title = `go to step ${entry.k}`;
+    return row;
+}
+
+// A move row shows the move as of the position; re-render it when the part played changed (only the newest move can be in progress).
+function refreshRow(row, A, k) {
+    const e = row?._entry;
+    if (!e || e.kind !== "move" || !row.isConnected) return row;
+    if (row.dataset.rk === String(Math.min(e.i1, k - 1) + 1)) return row;
+    const fresh = makeRow(e, A, k);
+    row.replaceWith(fresh);
+    return fresh;
+}
+
+function seekTo(k) {                             // used by activity entries: jump there and pause, like scrubbing the timeline
+    if (!player) return;
+    player.seek(k); playing = false; acc = 0;
+    drawReplay();
+    if (player.k === player.n) reachedEnd();
+}
+
+function resetFeed() {
+    $("act-rows").replaceChildren();
+    Object.assign(feed, { mode: null, analysis: null, start: 0, end: 0, latest: null, prevLast: null, expanded: false });
+    actStick = true;
+}
+
+function renderInfo() {
+    const A = analysis, box = $("act-info");
+    box.replaceChildren();
+    const line = (t, cls) => box.append(el("div", cls, t));
+    if (!A) {
+        const msg = analysisError || (player ? "analysing the replay…" : "no replay loaded");
+        line(msg, analysisError ? "bad" : ""); $("act-info-line").textContent = msg; return;
+    }
+    line(A.deterministic === null ? "evaluation: deterministic or sampled is not recorded in this file"
+        : A.deterministic ? "evaluation: deterministic (argmax of the policy)" : "evaluation: stochastic (actions sampled from the policy)");
+    line(!A.hasProbs ? "action probabilities: not recorded in this file"
+        : "action probabilities: recorded, the distribution the action was chosen from" + (A.hasMask ? " (masked)" : ""));
+    line(A.hasMask ? "action mask: recorded for every decision"
+        : A.maskMode && A.maskMode !== "none" ? `action mask: this run used "${A.maskMode}" masking; the per-step mask is not recorded in this file`
+        : A.maskMode === "none" ? "action mask: none (all actions available)" : "action mask: not recorded");
+    line(`${A.n} policy decisions` + (A.noopStart ? `, after a no-op start of ${A.noopStart} steps (not decisions)` : ""));
+    line("Moves and gameplay events are reconstructed by replaying the recorded actions on the engine; the chosen actions, their probabilities, the mask and skill selections are recorded.");
+    for (const note of A.notes) line(note, "bad");
+    // one-line summary shown while the details are closed
+    $("act-info-line").textContent = [A.deterministic === null ? "eval mode not recorded" : A.deterministic ? "deterministic" : "sampled",
+        A.hasProbs ? "probabilities recorded" : "no probabilities", A.hasMask ? "mask recorded" : "mask not recorded",
+        A.isHybrid ? "hybrid" : null].filter(Boolean).join(" · ") + (A.notes.length ? " · telemetry problems" : "");
+}
+
+function renderSummary(k) {
+    const A = analysis, box = $("act-summary");
+    box.replaceChildren();
+    if (!A) return;
+    const s = summaryAt(A, k);
+    const cell = (label, value, title) => { const c = el("div", "", ""); c.append(el("div", "k", label), el("div", "v", value)); if (title) c.title = title; box.append(c); };
+    cell("decisions", String(s.decisions), "policy decisions played so far (the no-op start is not counted)");
+    if (s.hybrid) {                                  // for a standard replay every decision is primitive, so the count would repeat "decisions"
+        cell("primitive", String(s.primitive), "decisions that chose a primitive action");
+        cell("skills", String(s.skill), "decisions that chose a skill");
+        cell("skill % decisions", s.skillDecisionPct === null ? "–" : `${s.skillDecisionPct.toFixed(1)}%`, "share of policy decisions that selected a skill");
+        cell("skill % env steps", s.skillStepPct === null ? "–" : `${s.skillStepPct.toFixed(1)}%`,
+            `share of environment steps executed by a skill (one decision covers ${A.stepsPerSelection} step${A.stepsPerSelection === 1 ? "" : "s"}, so the two shares match here)`);
+    }
+    cell("pellets", String(s.pellets), "pellets collected by the decisions so far, reconstructed from the game state" + (A.startPellets ? ` (${A.startPellets} more were eaten during the no-op start)` : ""));
+    cell("lives lost", String(s.livesLost), "reconstructed from the game state");
+}
+
+function setModeButtons() {
+    const A = analysis;
+    for (const b of document.querySelectorAll("#act-modes button")) {
+        const m = b.dataset.mode, off = m === "skills" && !(A && A.isHybrid);
+        b.disabled = off || !A; b.classList.toggle("active", m === feedMode);
+        b.title = off ? "only hybrid replays carry skill telemetry" : "";
+    }
+    $("act-note").textContent = feedMode === "skills" && A?.isHybrid
+        ? "A skill runs for one environment step; the policy decides again at every step. Runs of repeated selections are reconstructed from the recorded choices; skill commitment and termination are not recorded and do not exist in this setup."
+        : feedMode === "moves" ? "Repeated choices are grouped (×n); the probability is the first choice's. Noops while Pac-Man keeps moving are counted inside the move. Hover a row for details."
+        : feedMode === "moments" ? "Pellet-by-pellet collection is not listed; see the summary."
+        : "";
+}
+
+function renderFeed(k) {
+    const A = analysis, rows = $("act-rows"), box = $("act-feed");
+    if (!A) { if (feed.analysis !== null || feed.end) resetFeed(); $("act-empty").textContent = ""; return; }
+    if (feedMode === "skills" && !A.isHybrid) feedMode = "moves";
+    if (feed.analysis !== A || feed.mode !== feedMode) { resetFeed(); feed.analysis = A; feed.mode = feedMode; }
+    const entries = feedEntries(A, feedMode), count = visibleCount(entries, k);
+    const before = rows.childElementCount;
+    // The rows shown depend only on the position: the latest ROW_WINDOW entries up to it (more only after "show earlier entries"
+    // or while the user reads further back), however the position was reached.
+    const target = Math.max(0, count - ROW_WINDOW);
+    if (count < feed.start || count - feed.end > ROW_WINDOW) { rows.replaceChildren(); feed.start = feed.end = target; }
+    while (feed.end > count) { rows.lastChild.remove(); feed.end--; }          // seeking back: drop the rows of the future
+    while (feed.end < count) { rows.append(makeRow(entries[feed.end], A, k)); feed.end++; }
+    if (actStick && !feed.expanded) while (feed.start < target) { rows.firstChild.remove(); feed.start++; }
+    if (feed.start > target) {                   // after seeking back, refill the earlier rows of the window
+        const h = box.scrollHeight;
+        rows.prepend(...entries.slice(target, feed.start).map((e) => makeRow(e, A, k)));
+        feed.start = target;
+        if (!actStick) box.scrollTop += box.scrollHeight - h;
+    }
+    // the move that was newest at the last render may have finished since, and the newest one may have grown or shrunk
+    refreshRow(feed.prevLast, A, k);
+    const last = refreshRow(rows.lastChild, A, k);
+    feed.prevLast = last;
+    // highlight the newest entry: the move or event the replay is at
+    if (feed.latest) feed.latest.classList.remove("latest");
+    feed.latest = last && (feed.mode === "moves" || Number(last.dataset.k) === k) ? last : null;
+    feed.latest?.classList.add("latest");
+    $("act-earlier").hidden = feed.start === 0;
+    $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
+    if (actStick && rows.childElementCount !== before) box.scrollTop = box.scrollHeight;
+    $("act-latest").hidden = actStick || count === 0;
+    document.body.dataset.activityMode = feedMode;
+    document.body.dataset.activityShown = String(count);
+    document.body.dataset.activityRows = String(rows.childElementCount);
+    document.body.dataset.activityTotal = String(entries.length);
+}
+
+let renderedK = -1, renderedAnalysis = null, renderedMode = null;
+function renderActivity() {
+    const panel = $("activity");
+    if (mode !== "replay") return;
+    const k = player ? player.k : 0;
+    if (renderedAnalysis !== analysis) { renderedAnalysis = analysis; renderedK = -1; renderInfo(); setModeButtons(); }
+    if (renderedK !== k || renderedMode !== feedMode) {
+        renderedK = k; renderedMode = feedMode;
+        renderSummary(k);
+        if (!panel.classList.contains("collapsed")) renderFeed(k);
+        document.body.dataset.activityK = String(k);
+    }
+}
+
+$("act-modes").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-mode]");
+    if (!b || b.disabled) return;
+    feedMode = b.dataset.mode; setModeButtons(); renderedK = -1; actStick = true; renderActivity();
+});
+$("act-toggle").addEventListener("click", () => {
+    const collapsed = $("activity").classList.toggle("collapsed");
+    $("act-toggle").textContent = collapsed ? "show" : "hide";
+    $("act-toggle").setAttribute("aria-expanded", String(!collapsed));
+    try { localStorage.setItem("skillforge.activity.collapsed", collapsed ? "1" : "0"); } catch { /* storage may be unavailable */ }
+    renderedK = -1; renderActivity();
+});
+try { if (localStorage.getItem("skillforge.activity.collapsed") === "1") { $("activity").classList.add("collapsed"); $("act-toggle").textContent = "show"; $("act-toggle").setAttribute("aria-expanded", "false"); } } catch { /* ignore */ }
+$("act-feed").addEventListener("scroll", () => {
+    const box = $("act-feed");
+    actStick = box.scrollHeight - box.scrollTop - box.clientHeight < 30;         // following the latest entry until the user scrolls back
+    $("act-latest").hidden = actStick || feed.end === 0;
+});
+$("act-latest").addEventListener("click", () => { actStick = true; feed.expanded = false; renderedK = -1; renderActivity(); const box = $("act-feed"); box.scrollTop = box.scrollHeight; $("act-latest").hidden = true; });
+$("act-earlier").addEventListener("click", () => {
+    if (!analysis || feed.start === 0) return;
+    const entries = feedEntries(analysis, feedMode), box = $("act-feed"), rows = $("act-rows"), h = box.scrollHeight;
+    const from = Math.max(0, feed.start - ROW_WINDOW);
+    rows.prepend(...entries.slice(from, feed.start).map((e) => makeRow(e, analysis, player ? player.k : 0)));
+    feed.start = from; feed.expanded = true;
+    box.scrollTop += box.scrollHeight - h;
+    $("act-earlier").hidden = feed.start === 0;
+});
+$("act-rows").addEventListener("click", (ev) => { const r = ev.target.closest(".arow"); if (r) seekTo(Number(r.dataset.k)); });
+$("act-rows").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const r = ev.target.closest(".arow");
+    if (r) { ev.preventDefault(); seekTo(Number(r.dataset.k)); }
+});
+
 function drawReplay() {
-    if (!player) { hud.textContent = "no replay loaded"; return; }
+    if (!player) { hud.textContent = "no replay loaded"; renderActivity(); return; }
     const o = player.obs;
     draw(o);
+    renderActivity();
     hud.textContent = `step ${player.k}/${player.n}  score ${o.score}  lives ${o.lives}  level ${o.level + 1}  ` +
         `pellets left ${pelletsLeft(o)}  deaths ${player.deaths()}` + (player.k === player.n ? "  END" : "");
     $("timeline").value = player.k;
     $("play").textContent = playing ? "Pause" : "Play";
     // telemetry of the step just played (the policy's distribution before it chose that action)
     const i = Math.max(0, player.k - 1), tel = replay.telemetry;
-    const chosen = replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
-    $("replay-action").textContent = player.k === 0 ? `next action: ${ACTIONS[chosen]}` :
-        `step ${i + 1}: ${ACTIONS[chosen]} (${how})` + (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "");
+    // a hybrid replay's `actions` are the executed primitive actions; the policy's own choice is the activity analysis' `selected`
+    const chosen = analysis?.decisions[i]?.selected ?? replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
+    const nameOf = (a) => (analysis ? actionLabel(analysis, a) : ACTIONS[a] ?? `action ${a}`);
+    $("replay-action").textContent = player.k === 0 ? `next action: ${nameOf(chosen)}` :
+        `step ${i + 1}: ${nameOf(chosen)} (${how})` + (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "");
     const probs = tel?.action_probs?.[i];
     const box = $("probs");
     box.replaceChildren();
     if (!probs) { box.textContent = "no action-probability telemetry in this recording"; return; }
     probs.forEach((p, a) => {
-        const name = document.createElement("span"); name.textContent = ACTIONS[a];
+        const name = document.createElement("span"); name.textContent = nameOf(a);
         const bar = document.createElement("div"); bar.className = "bar" + (a === chosen ? " chosen" : ""); bar.style.width = `${(p * 100).toFixed(1)}%`;
         const val = document.createElement("span"); val.textContent = p.toFixed(3);
         box.append(name, bar, val);
@@ -221,6 +546,8 @@ function showMeta(data, name) {
 async function loadReplay(data, name) {
     const p = createPlayer(rgame, data).reset();     // may throw; the current replay stays loaded then
     replay = data; player = p; playing = false; acc = 0;
+    const token = ++loadToken;                       // a newer load makes this one's late results obsolete
+    analysis = null; analysisError = ""; resetFeed();
     $("timeline").max = player.n;
     showMeta(data, name);
     $("replay-result").textContent = "";
@@ -231,6 +558,11 @@ async function loadReplay(data, name) {
                                           : `Recording does not verify in WASM: ${v.problems.join("; ")}`;
     document.body.dataset.replayVerified = v.ok ? "ok" : "fail";
     document.body.dataset.replayFile = name;
+    if (token === loadToken) {
+        try { analysis = analyzeReplay(vgame, data); }       // after the verification above, on the same independent engine instance
+        catch (e) { analysis = null; analysisError = `activity log unavailable: ${e.message}`; }
+        document.body.dataset.activity = analysis ? (analysis.isHybrid ? "hybrid" : "ok") : "error";
+    }
     drawReplay();
 }
 
@@ -292,7 +624,7 @@ $("play").addEventListener("click", () => {
     if (!playing && player.k === player.n) player.seek(0);
     playing = !playing; acc = 0; drawReplay();
 });
-$("restart").addEventListener("click", () => { if (player) { player.seek(0); playing = true; acc = 0; drawReplay(); } });
+$("restart").addEventListener("click", () => { if (player) { player.seek(0); playing = true; acc = 0; actStick = true; drawReplay(); } });
 $("timeline").addEventListener("input", () => {
     if (!player) return;
     player.seek(Number($("timeline").value)); drawReplay();
@@ -307,6 +639,8 @@ function setMode(m) {
     $("mode-replay").classList.toggle("active", m === "replay");
     $("baseline-panel").hidden = m !== "baseline";
     $("replay-panel").hidden = m !== "replay";
+    $("activity").hidden = m !== "replay";
+    renderedK = -1;
     last = performance.now(); acc = 0;
     if (m === "replay" && !listLoaded) { listLoaded = true; loadList(); }
 }

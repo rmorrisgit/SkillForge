@@ -84,6 +84,13 @@ def browser_problems(r):
     return p
 
 
+def activity_problems(r):
+    p = need(r)
+    if r is not None:
+        p += [l for l in r.stdout.splitlines() if l.startswith("FAIL")][:5]
+        if not re.search(r"^PASS: \d+ checks passed, 0 failed", r.stdout, re.M):
+            p.append("no all-passed summary")
+    return p
 def replay_playback_problems(r):
     """Replay mode: every bundled replay in web/replays/index.json (if any; otherwise the page must say there are
     none), the listed test fixture and the uploaded fixture verified and played to a matching end twice (from the
@@ -132,6 +139,15 @@ def replay_playback_problems(r):
     played("upload", "upload.json", fallback)
     if "recording verified=fail" not in (line("upload tampered.json:") or ""):
         p.append(f"tampered upload: {line('upload tampered.json:')}")
+    # the Activity panel, exercised on every replay played above, on a synthetic hybrid replay and on one without telemetry
+    act = [l for l in lines if l.startswith("activity ")]
+    for l in act:
+        if "failed=[]" not in l:
+            p.append(l[:600])
+    want = [f"activity replay {f}:" for f in bundled] + ["activity replay listed.json:", "activity upload upload.json:", "activity hybrid hybrid.json:", "activity no-telemetry plain.json:"]
+    if bundled:
+        want.append("activity layout:")
+    p += [f"no activity result: {w}" for w in want if not any(l.startswith(w) for l in act)]
     inv = line("upload invalid.json:") or ""
     if "rejected=true" not in inv or "still loaded=tampered.json" not in inv or "cannot open replay" not in inv:
         p.append(f"invalid upload: {inv}")
@@ -148,7 +164,7 @@ def make_fixture_site(base):
     if r is None or r.returncode != 0:
         raise RuntimeError("could not write replay fixtures")
     os.makedirs(os.path.join(site, "replays"))
-    for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs"):
+    for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs"):
         shutil.copy2(os.path.join(WEB, f), os.path.join(site, f))
     shutil.copy2(os.path.join(fixtures, "listed.json"), os.path.join(site, "replays", "listed.json"))
     with open(os.path.join(site, "replays", "index.json"), "w") as fh:
@@ -213,6 +229,8 @@ def web_checks():
         "console.log('exports:',JSON.stringify(WebAssembly.Module.exports(m).map(e=>e.name)));",
         os.path.join(WEB, "pacman_core.wasm")])))
 
+    # the Activity log (decisions, events, skills) on the WASM engine: bundled replays, a synthetic hybrid fixture, missing and corrupt telemetry
+    record("activity log (Node)", activity_problems(sh(["node", os.path.join(WEB, "activity_check.mjs")])))
     # 2. which embedded arcade data arrays are in the builds
     record("arcade-data scan", rc_problems(sh([PY, "-m", "pacman_gym.scan_arcade_data"])))
 
@@ -222,7 +240,7 @@ def web_checks():
     time.sleep(2)
     try:
         served = []
-        for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "replays/index.json"):
+        for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "replays/index.json"):
             try:
                 r = urllib.request.urlopen("http://127.0.0.1:8001/" + f, timeout=10)
                 log(f"GET /{f} {r.status} {r.headers.get('Content-Type')} {len(r.read())} bytes")
@@ -249,7 +267,8 @@ def web_checks():
                 r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot,
                         "http://127.0.0.1:8001/?mode=replay", "http://127.0.0.1:8002/?mode=replay", rshot,
                         os.path.join(fixtures, "upload.json"), os.path.join(fixtures, "tampered.json"),
-                        os.path.join(fixtures, "invalid.json")], timeout=600)
+                        os.path.join(fixtures, "invalid.json"), os.path.join(fixtures, "hybrid.json"),
+                        os.path.join(fixtures, "plain.json")], timeout=900)
             finally:
                 srv2.terminate()
                 shutil.rmtree(tmp, ignore_errors=True)
