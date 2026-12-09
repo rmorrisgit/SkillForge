@@ -13,6 +13,7 @@
         <a href="/" class="active">Lab</a>
         <a href="/compare.html">Compare</a>
         <a href="/live.html">Live</a>
+        <a href="/library.html">Library</a>
         <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
     </nav>
     <div class="spacer"></div>
@@ -24,6 +25,7 @@
     <div class="stack">
         <section class="panel" id="new-run">
             <h2>New training run</h2>
+            <div id="loaded" class="msg info loaded" hidden></div>
             <label class="field">
                 <span class="lbl">Objective <small>reward preset from configs/default.toml</small></span>
                 <select id="objective"></select>
@@ -74,6 +76,9 @@
             <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer">
                 <input type="checkbox" id="live" checked> Live view: watch all training games on the <a href="/live.html">Live</a> page
                 (<code>--live</code>; does not change training)</label>
+            <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer"
+                   title="After the run finishes successfully, record one replay of the final model on the replay queue: a level-completing episode if there is one, otherwise the episode with the most pellets. A recording failure never marks the training as failed.">
+                <input type="checkbox" id="auto-replay" checked> Automatically save replay after training (one, of the final model)</label>
 
             <div id="validation"></div>
             <div class="hint">Command (runs from the repo root):</div>
@@ -116,8 +121,19 @@
         </section>
     </div>
 
-    <!-- right: queue and live progress -->
+    <!-- right: example experiments, queue and live progress -->
     <div class="stack">
+        <section class="panel examples" id="examples">
+            <h2>Example experiments
+                <span class="hint" id="examples-count"></span>
+                <span class="right">
+                    <a href="/library.html">Browse Library</a>
+                    <button class="small" id="examples-toggle" type="button" aria-expanded="true" aria-controls="examples-body">Hide</button>
+                </span>
+            </h2>
+            <div id="examples-body"></div>
+        </section>
+
         <section class="panel">
             <h2>Queue
                 <span class="right">
@@ -135,5 +151,6 @@
 <script src="common.js"></script>
 <script src="linechart.js"></script>
 <script src="lab.js"></script>
+<script src="examples.js"></script>
 </body>
 </html>

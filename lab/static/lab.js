@@ -17,6 +17,7 @@ function spec() {
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
         name: $("name").value.trim(), weights, advanced, extra_sets: $("extra-sets").value, live: $("live").checked,
+        auto_replay: $("auto-replay").checked,
     };
 }
 
@@ -102,6 +103,7 @@ function showValidation(plan) {
     }
     $("command").querySelector("span").textContent = plan.command || "";
     $("add-queue").disabled = !(plan.ok && !plan.name_queued);
+    if (loadedCtx) renderLoaded(plan.ok ? plan : null);
 }
 
 async function addToQueue() {
@@ -140,6 +142,10 @@ function jobButtons(job, kind) {
         b.push(stop);
     } else {
         if (kind === "train" && job.status === "done") {
+            if (job.replay?.file) {
+                b.push(el("a", { class: "small btn", href: `/viewer/?mode=replay&replay=${encodeURIComponent(job.replay.file)}`, target: "_blank", rel: "noopener",
+                                 title: "the replay recorded automatically after training" }, "Watch replay"));
+            }
             b.push(el("a", { class: "small btn", href: `/compare.html?runs=${encodeURIComponent(job.name)}` }, "Compare"));
             b.push(el("button", { class: "small", onclick: () => prefillReplay(job.name) }, "Record replay"));
         }
@@ -191,6 +197,15 @@ function jobMeta(job) {
     return bits.join(" · ");
 }
 
+// the automatic replay of a finished training run: its own job, so a failure here says nothing about the training
+function replayLine(r) {
+    if (r.status === "queued" || r.status === "running") return el("div", { class: "hint", style: "margin-top:6px" }, `Recording a replay of the final model (${r.status})…`);
+    if (r.file) return el("div", { class: "hint", style: "margin-top:6px" }, `Replay saved as ${r.file} and listed in the `, el("a", { href: "/library.html" }, "Library"), ".");
+    if (r.status === "dismissed") return null;
+    return el("div", { class: "hint", style: "margin-top:6px;color:var(--warn)" },
+        `Training finished successfully, but the automatic replay was not saved (${r.status === "not_started" ? "not started" : r.status}${r.error ? ": " + r.error : ""}). You can record one under Record a replay.`);
+}
+
 function renderJob(job, paused) {
     const status = job.status === "queued" && paused ? "queued (paused)" : job.status;
     const node = el("div", { class: `job ${job.status}` },
@@ -198,6 +213,7 @@ function renderJob(job, paused) {
            el("span", { class: "meta" }, jobMeta(job)), jobButtons(job, "train")),
         el("div", { class: "cmdline" }, job.command),
         job.error ? el("div", { class: "err" }, job.error) : null,
+        job.status === "done" && job.replay ? replayLine(job.replay) : null,
         job.status === "stopped" ? el("div", { class: "hint", style: "margin-top:6px" },
             `Stopped. The partial folder runs/${job.name} stays on disk (no train_summary.json); delete it before reusing the name.`) : null);
     if (openLogs.has(job.id)) node.append(el("pre", { class: "log" }, "loading…"));
@@ -387,6 +403,80 @@ function renderReplayJobs(jobs) {
     }
 }
 
+
+// ---- loading settings from the experiment library --------------------------------------------------------------
+// Fills the form from a stored experiment configuration. It never queues or starts anything: the user reviews and edits
+// the settings, then presses Add to queue. Retraining always starts a new model from scratch.
+
+let loadedCtx = null;       // the /api/library/settings answer the form was last filled from
+
+async function loadSettingsFromLibrary(id, replay, budget) {
+    let fs;
+    try {
+        fs = await api(`library/settings?id=${encodeURIComponent(id)}&replay=${encodeURIComponent(replay || "")}&budget=${encodeURIComponent(budget || "original")}`);
+    } catch (e) { toast(e.message); return false; }
+    applySpec(fs.spec);
+    loadedCtx = fs;
+    renderLoaded(null);
+    await validate();
+    $("new-run").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+}
+
+function applySpec(s) {
+    $("objective").value = s.objective;
+    for (const t of INFO.reward_terms) {
+        $(`w-${t}`).value = s.weights[t];
+        $(`wp-${t}`).textContent = `preset ${INFO.presets[s.objective][t]}`;
+    }
+    $("timesteps").value = s.timesteps;
+    $("seed").value = s.seed;
+    for (const a of INFO.advanced) $(`adv-${a.key}`).value = s.advanced[a.key] ?? a.default;
+    $("extra-sets").value = s.extra_sets || "";
+    $("live").checked = s.live !== false;
+    $("name").value = s.name;
+    nameAuto = false;
+    $("advanced").open = true;
+    markChanged();
+}
+
+function renderLoaded(plan) {
+    const box = $("loaded");
+    if (!loadedCtx) { box.hidden = true; return; }
+    const fs = loadedCtx, b = fs.budget;
+    const cur = plan?.training_hash;
+    const orig = fs.original_training_hash;
+    let hashLine;
+    if (!cur) hashLine = "Current settings are not valid yet.";
+    else if (orig && cur === orig) hashLine = `Training hash ${cur} matches the original experiment's: these settings reproduce it (the trained weights and gameplay will still differ).`;
+    else hashLine = `Training hash ${cur} differs from the original experiment's ${orig || "(unknown)"}: this is a different experiment, not a reproduction.`;
+    box.hidden = false;
+    box.replaceChildren(
+        el("div", { class: "loaded-head" },
+            el("b", {}, `Loaded settings: ${fs.entry.name}`),
+            el("button", { class: "small", type: "button", onclick: () => { loadedCtx = null; renderLoaded(null); } }, "Dismiss")),
+        el("div", {}, `${b.label}${fs.replay ? ` · from the ${fs.replay.title.split(" | ")[2] || "recorded replay"}` : ""}`),
+        el("div", { class: "hint loaded-hash" }, hashLine),
+        el("ul", {}, fs.notes.map((n) => el("li", {}, n))),
+        el("div", { class: "hint" }, "Nothing is queued. Change any setting you like, then press Add to queue."));
+}
+
+function handleQuery() {
+    const q = new URLSearchParams(location.search);
+    const load = q.get("load"), record = q.get("record");
+    if (!load && !record) return Promise.resolve();
+    history.replaceState(null, "", location.pathname);
+    if (record) {
+        $("rp-run").value = record;
+        titleAuto = true;
+        fillReplayRun();
+        if (q.get("checkpoint")) { $("rp-checkpoint").value = q.get("checkpoint"); suggestTitle(); planReplay(); }
+        $("replay-panel").scrollIntoView({ block: "start" });
+        return Promise.resolve();
+    }
+    return loadSettingsFromLibrary(load, q.get("replay"), q.get("budget"));
+}
+
 // ---- start -----------------------------------------------------------------------------------------------------
 
 async function start() {
@@ -397,6 +487,7 @@ async function start() {
     $("pause").addEventListener("change", async () => { await api("pause", { paused: $("pause").checked }); refreshState(); });
     $("clear-finished").addEventListener("click", async () => { await api("clear", {}); openLogs.clear(); refreshState(); });
     await loadRuns();
+    await handleQuery();
     validate();
     refreshState();
     setInterval(refreshState, 2000);

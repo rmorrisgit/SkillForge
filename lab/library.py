@@ -1,0 +1,1308 @@
+"""SkillForge experiment library: one catalogue of experiments for the Lab page, the Library page and Compare.
+
+Three collections share one entry format (see Library.entries):
+    bundled   the replays listed in pacman_gym/web/replays/index.json, grouped by the run that produced them, with the
+              complete training configuration stored beside them in configs/examples/<run>.json. Read-only.
+    local     run folders under runs/ (config.json, meta.json, train_summary.json, eval_history.csv, model.zip, ...).
+    imported  experiment packages exported by teammates, stored under runs/_library/imported/<id>/. Never overwritten.
+
+Entries hold environment-independent information (identity, algorithm, configuration, budget, seed, hashes, evaluation
+history, artifact manifest, provenance) at the top level. Anything that only makes sense for one game (reward terms,
+observation, replay format, gameplay metrics) is described by ENVIRONMENTS[entry["environment"]] and, in replay and
+evaluation records, by the fields the game's own tools write. A second environment needs a new ENVIRONMENTS entry and
+its own replay/metric renderers; the catalogue, export/import and Compare code stay the same.
+
+Configuration provenance, in priority order (config_status.kind):
+    original       the run's own config.json, or a copy of it bundled with an example
+    bundled        a complete configuration shipped with an example
+    exported       a complete configuration from an imported package (the exporter's claim; hashes are re-checked here)
+    reconstructed  replay metadata combined with explicitly listed defaults (config_status.assumed)
+    partial        some settings could not be recovered
+Every configuration is re-hashed with skillforge.config.training_hash / eval_hash and compared with the stored hashes
+(verification: match | mismatch | unverified). A training hash covers env, reward, ppo, policy, normalize, mask, the
+training budget and n_envs. It does not cover the seed, checkpoint frequency, evaluation frequency or logging, and a
+match never guarantees identical weights or gameplay.
+
+Standard library only (skillforge.config is imported for the hash functions; stable_baselines3 is not needed).
+
+    python -m lab.library check                          verify every bundled example (hashes, files)
+    python -m lab.library freeze <replay.json> [...]     write configs/examples/<run>.json for a new bundled replay"""
+import argparse, copy, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, time, tomllib, zipfile
+
+LAB_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(LAB_DIR)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from skillforge import config as config_mod          # noqa: E402
+from skillforge import experiment_meta               # noqa: E402
+
+RUNS_DIR = os.path.join(ROOT, "runs")
+REPLAY_DIR = os.path.join(ROOT, "pacman_gym", "web", "replays")
+EXAMPLES_DIR = os.path.join(ROOT, "configs", "examples")
+
+FORMAT_ENTRY = "skillforge-experiment/1"             # experiment.json inside packages and imported folders
+FORMAT_PACKAGE = "skillforge-experiment-package/1"   # manifest.json of an exported .zip
+FORMAT_EXAMPLE = "skillforge-example/1"              # configs/examples/<run>.json
+FORMAT_REPLAY = "skillforge-replay/1"
+EVALUATION_FORMAT = "skillforge-example-evaluation/1"   # configs/examples/<run>.evaluation.json
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json$")
+CHECKPOINT_RE = re.compile(r"^model_(\d+)_steps\.zip$")
+SOURCES = ("bundled", "local", "imported")
+TRAINING_HASH_COVERS = ("env, reward, ppo, policy, normalize, mask, training budget and n_envs. It does not cover the "
+                        "seed, checkpoint frequency, evaluation frequency or logging, and it does not guarantee identical "
+                        "trained weights or gameplay.")
+
+# Environment-specific vocabulary, looked up by entry["environment"]. Only Pac-Man exists today.
+ENVIRONMENTS = {
+    "pacman": {
+        "label": "Pac-Man",
+        "reward_terms": list(config_mod.REWARD_TERMS),
+        "observation": {"id": "features_v2", "description": "egocentric feature vector plus an 11x11 local window "
+                        "(skillforge/features.py); fixed by the code, not by the configuration"},
+        "actions": ["no-op", "up", "down", "left", "right"],
+        "replay_format": FORMAT_REPLAY,
+        "metrics": ["score", "completion_rate", "first_level_fraction", "deaths", "levels_cleared", "steps",
+                    "first_level_clear_ticks"],
+        # Skill Library vocabulary (lab/skills.py reads it; a new environment supplies its own). Names are the ones the discovery evaluators write.
+        "skill_api": {"version": "2", "language": "skillforge-restricted-python-1", "entry": "def skill(state)",
+                      "returns": "one primitive action index, or None when the skill does not apply",
+                      "helpers": ["is_walkable", "moves", "neighbors", "step", "opposite", "action_between", "distance_map", "maze_distance", "shortest_path",
+                                  "first_action", "nearest", "find_tiles", "danger_tiles", "is_danger_tile", "danger_distance", "manhattan"],
+                      "doc": "docs/SKILL_API.md"},
+        "situations": ["any", "danger_near", "frightened_present", "power_pellet_present"],
+        "requirement_labels": {
+            "pellet_advantage": ("Pellet advantage over the reference policy", "Objective effect"),
+            "survival": ("Survival against the controller", "Gameplay"), "death_rate": ("Death rate against the controller", "Gameplay"),
+            "game_over_rate": ("Game-over rate", "Gameplay"), "score": ("Game score", "Gameplay"), "pellets": ("Pellets eaten", "Gameplay"),
+            "level_completion": ("First-level completion", "Gameplay"), "stationary": ("Time standing still", "Gameplay"),
+        },
+    },
+}
+
+# ---- package limits (imports are untrusted) --------------------------------------------------------------------
+
+MAX_PACKAGE_BYTES = 256 * 1024 * 1024          # the uploaded .zip
+MAX_TOTAL_BYTES = 512 * 1024 * 1024            # all files, uncompressed
+MAX_FILES = 200
+MAX_TEXT_BYTES = 32 * 1024 * 1024              # json / csv / jsonl members
+MAX_REPLAY_BYTES = 16 * 1024 * 1024
+MAX_MODEL_BYTES = 200 * 1024 * 1024
+MAX_REPLAY_ACTIONS = 200_000
+PACKAGE_FILES = {                              # allowed member name -> (kind, size limit)
+    "manifest.json": ("text", MAX_TEXT_BYTES), "experiment.json": ("text", MAX_TEXT_BYTES),
+    "config.json": ("text", MAX_TEXT_BYTES), "meta.json": ("text", MAX_TEXT_BYTES),
+    "train_summary.json": ("text", MAX_TEXT_BYTES), "eval_history.csv": ("text", MAX_TEXT_BYTES),
+    "evals.jsonl": ("text", MAX_TEXT_BYTES), "model.zip": ("model", MAX_MODEL_BYTES),
+    "hybrid_eval.jsonl": ("text", MAX_TEXT_BYTES), "hybrid_telemetry.json": ("text", MAX_TEXT_BYTES),
+}
+REPLAY_MEMBER_RE = re.compile(r"^replays/([A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json)$")
+CHECKPOINT_MEMBER_RE = re.compile(r"^checkpoints/(model_\d{1,12}_steps\.zip)$")
+
+
+class LibraryError(ValueError):
+    """A problem with a request or an import, safe to show to the user."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+# ---- reading files (shared with lab.server) --------------------------------------------------------------------
+
+_cache = {}
+
+
+def cached(path, parse):
+    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _cache.get(path)
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        value = parse(path)
+    except (OSError, ValueError, KeyError, TypeError, csv.Error, UnicodeDecodeError):
+        return hit[1] if hit else None
+    _cache[path] = (key, value)
+    return value
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def number(text):
+    if text is None or text == "":
+        return None
+    try:
+        v = float(text)
+    except ValueError:
+        return text
+    return int(v) if v.is_integer() and "." not in text and "e" not in text.lower() else v
+
+
+def _history_from_reader(reader):
+    header = next(reader, None)
+    if not header:
+        raise ValueError("empty history")
+    rows = []
+    for r in reader:
+        if len(r) != len(header):
+            continue                                       # partial last line while training writes it
+        rows.append({h: (v if h == "label" else number(v)) for h, v in zip(header, r)})
+    return {"columns": header, "rows": rows}
+
+
+def read_history(path):
+    """eval_history.csv -> {"columns": [...], "rows": [{column: value}]}"""
+    with open(path, newline="", encoding="utf-8") as f:
+        return _history_from_reader(csv.reader(f))
+
+
+def parse_history(text):
+    """The same from the text of an eval_history.csv (bundled evaluations store it inline)."""
+    return _history_from_reader(csv.reader(io.StringIO(text, newline="")))
+
+
+def read_progress(path):
+    """progress.csv -> the last row with a timestep (SB3 rewrites the header when new keys appear)."""
+    with open(path, newline="", encoding="utf-8") as f:
+        last = None
+        for row in csv.DictReader(f):
+            if row.get("time/total_timesteps"):
+                last = row
+    if last is None:
+        return None
+    keys = {"time/total_timesteps": "timesteps", "time/fps": "fps", "time/time_elapsed": "elapsed",
+            "rollout/ep_rew_mean": "ep_rew_mean", "rollout/ep_len_mean": "ep_len_mean"}
+    return {short: number(last.get(k)) for k, short in keys.items()}
+
+
+def read_progress_curve(path, max_points=240):
+    """progress.csv -> [{timesteps, ep_rew_mean, ep_len_mean}], thinned to at most max_points."""
+    pts = []
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            t, r = number(row.get("time/total_timesteps")), number(row.get("rollout/ep_rew_mean"))
+            if isinstance(t, (int, float)) and isinstance(r, (int, float)):
+                pts.append({"timesteps": t, "ep_rew_mean": r, "ep_len_mean": number(row.get("rollout/ep_len_mean"))})
+    if len(pts) > max_points:
+        step = len(pts) / max_points
+        pts = [pts[min(len(pts) - 1, int(i * step))] for i in range(max_points)] + [pts[-1]]
+    return pts
+
+
+def trimmed_summary(summary):
+    """train_summary.json without the long list of training level clears (kept: the first one)."""
+    if not summary:
+        return None
+    s = dict(summary)
+    te = dict(s.get("training_episodes") or {})
+    clears = te.pop("level_clears", None) or []
+    te["first_level_clear_timesteps"] = clears[0]["timesteps"] if clears else None
+    s["training_episodes"] = te
+    return s
+
+
+def get_path(d, dotted):
+    for k in dotted.split("."):
+        if not isinstance(d, dict) or k not in d:
+            return None
+        d = d[k]
+    return d
+
+
+def leaves(obj, prefix=""):
+    """dict -> {"a.b.c": value}; lists are values."""
+    out = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.update(leaves(v, f"{prefix}{k}."))
+    else:
+        out[prefix[:-1]] = obj
+    return out
+
+
+def fmt_steps(n):
+    if not isinstance(n, int):
+        return "unknown"
+    if n >= 1_000_000 and n % 1_000_000 == 0:
+        return f"{n // 1_000_000}M"
+    if n >= 1000 and n % 1000 == 0:
+        return f"{n // 1000}K"
+    return f"{n:,}"
+
+
+def clip(value, limit=200):
+    return value[:limit] if isinstance(value, str) else value
+
+
+def raw_defaults(path=None):
+    with open(path or config_mod.DEFAULT, "rb") as f:
+        return tomllib.load(f)
+
+
+# ---- configuration: hashes, verification, reconstruction -------------------------------------------------------
+
+def config_hashes(cfg):
+    """(training_hash, eval_hash) of a resolved config via skillforge.config; None where it cannot be computed."""
+    out = []
+    for fn in (config_mod.training_hash, config_mod.eval_hash):
+        try:
+            out.append(fn(cfg))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            out.append(None)
+    return tuple(out)
+
+
+def hash_check(stored, computed):
+    if computed is None:
+        status = "not_computable"
+    elif not stored:
+        status = "not_stored"
+    else:
+        status = "match" if stored == computed else "mismatch"
+    return {"stored": stored or None, "computed": computed, "status": status}
+
+
+KIND_LABELS = {"original": "Original configuration available", "bundled": "Complete bundled configuration",
+               "exported": "Complete exported configuration", "reconstructed": "Reconstructed configuration",
+               "partial": "Partially reconstructed configuration"}
+
+
+def config_status(cfg, kind, detail, stored_training, stored_eval, assumed=None, missing=None, notes=None):
+    """Provenance and verification of a configuration. The hashes are always recomputed here, never trusted."""
+    th, eh = config_hashes(cfg) if cfg else (None, None)
+    t, e = hash_check(stored_training, th), hash_check(stored_eval, eh)
+    unsup = experiment_meta.unsupported_sections(cfg) if cfg else []
+    if unsup and t["status"] == "mismatch":
+        # The stored hash was computed by a branch whose configuration has more sections than this one hashes, so a
+        # difference is not evidence of a wrong configuration. Report it as not comparable, never as verified.
+        t = {**t, "status": "not_comparable", "note": f"computed here from the sections this branch knows, without {', '.join(unsup)}; "
+                                                       "the stored hash was computed by another branch's algorithm"}
+    elif unsup and t["status"] == "match":
+        t = {**t, "note": f"matches for the sections this branch hashes; {', '.join(unsup)} are not covered by this hash"}
+    states = {t["status"], e["status"]}
+    if cfg is None:
+        verification, level, label = "none", "warn", "No configuration available"
+    elif "mismatch" in states:
+        verification, level, label = "mismatch", "bad", "Configuration hash mismatch"
+    elif unsup and t["status"] != "match":
+        verification, level = "unsupported_schema", "warn"
+        label = (f"Unsupported configuration schema: sections {', '.join(unsup)} come from another branch, so the training hash "
+                 f"cannot be verified here" + (" (evaluation hash matches)" if e["status"] == "match" else ""))
+    elif "match" in states:
+        verification = "match"
+        which = "training and evaluation hashes match" if states == {"match"} else "stored hash matches"
+        label = f"{KIND_LABELS[kind]}, {which}" if kind in ("reconstructed", "partial") else f"{KIND_LABELS[kind]} · {which}"
+        level = "warn" if kind == "partial" or unsup else "ok"
+        if unsup:
+            label += f" (sections {', '.join(unsup)} are not covered by this branch's hash)"
+    else:
+        verification, level = "unverified", "warn"
+        label = f"{KIND_LABELS[kind]} · no stored hashes to check"
+    return {"kind": kind if cfg else "none", "detail": detail, "verification": verification, "level": level, "label": label,
+            "training_hash": t, "eval_hash": e, "covers": TRAINING_HASH_COVERS, "assumed": assumed or {},
+            "unsupported_sections": unsup, "missing": missing or [], "notes": notes or []}
+
+
+def hybrid_summary(cfg, meta):
+    """Hybrid PPO configuration and skill provenance as stored in a run's config.json / meta.json (skill-discovery branch),
+    reduced to scalars and short lists. None for ordinary runs. Read only: nothing here depends on the discovery code."""
+    hy = cfg.get("hybrid") if isinstance(cfg, dict) and isinstance(cfg.get("hybrid"), dict) else None
+    hm = meta.get("hybrid") if isinstance(meta, dict) and isinstance(meta.get("hybrid"), dict) else None
+    if hy is None and hm is None:
+        return None
+    hy, hm = hy or {}, hm or {}
+    skills = [{"skill_id": clip(s.get("skill_id"), 80), "version": s.get("version"), "sha256": clip(s.get("sha256"), 80)}
+              for s in (hm.get("skills") or []) if isinstance(s, dict)][:50]
+    amap = hm.get("action_map")
+    feats = cfg.get("features") if isinstance(cfg, dict) and isinstance(cfg.get("features"), dict) else None
+    return {"enabled": bool(hy.get("manifest")), "manifest": clip(hy.get("manifest"), 300), "library": clip(hy.get("library"), 300),
+            "allow_non_production": hy.get("allow_non_production"), "manifest_hash": clip(hm.get("manifest_hash"), 100),
+            "api_version": clip(hm.get("api_version"), 20), "action_space_size": hm.get("action_space_size"),
+            "n_primitive": hm.get("n_primitive"), "steps_per_selection": hm.get("steps_per_selection"),
+            "mask_mode": clip(hm.get("mask_mode"), 40),
+            "timer_features": hm.get("timer_features") if hm.get("timer_features") is not None else (meta or {}).get("timer_features"),
+            "skill_information": clip(hm.get("skill_information"), 800),
+            "action_map": [clip(a, 80) for a in amap][:64] if isinstance(amap, list) else None, "skills": skills,
+            "features": {k: v for k, v in feats.items() if isinstance(v, (bool, int, float, str))} if feats else None}
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def reconstruct_config(source, budget=None, defaults_path=None):
+    """Rebuild a training config from a replay's embedded metadata (source and source.training) and a defaults file.
+    Returns (cfg or None, assumed, missing, notes): assumed maps every setting taken from the defaults (not from the
+    metadata) to its value, so nothing is substituted silently. budget: the original training budget; when None the
+    defaults' train.total_timesteps is used and listed as assumed. Values are applied to the parsed TOML, never
+    interpolated into text, so untrusted metadata cannot inject settings."""
+    source = source if isinstance(source, dict) else {}
+    t = source.get("training") if isinstance(source.get("training"), dict) else {}
+    raw = raw_defaults(defaults_path)
+    known, missing, notes = set(), [], []
+    objective = t.get("objective", source.get("objective"))
+    if objective in config_mod.OBJECTIVES:
+        raw["reward"]["objective"] = objective
+        known.add("reward.objective")
+    else:
+        missing.append("reward.objective")
+    weights = t.get("reward_weights")
+    if objective in config_mod.OBJECTIVES and isinstance(weights, dict) and set(weights) == set(config_mod.REWARD_TERMS) \
+            and all(_number(v) for v in weights.values()):
+        raw["reward"]["presets"][objective] = {k: float(weights[k]) for k in config_mod.REWARD_TERMS}
+        known.update(f"reward.weights.{k}" for k in config_mod.REWARD_TERMS)
+    else:
+        missing.append("reward weights")
+    for key, name in (("ent_coef", "ppo.ent_coef"), ("gamma", "ppo.gamma"), ("learning_rate", "ppo.learning_rate")):
+        if _number(t.get(key)):
+            raw["ppo"][key] = t[key]
+            known.add(name)
+        else:
+            missing.append(name)
+    mask = t.get("action_mask", source.get("action_mask"))
+    if mask in config_mod.MASK_MODES:
+        raw["mask"]["mode"] = mask
+        known.add("mask.mode")
+    else:
+        missing.append("mask.mode")
+    seed = t.get("seed", source.get("seed"))
+    if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0:
+        raw["train"]["seed"] = seed
+        known.add("train.seed")
+    else:
+        missing.append("train.seed")
+    if isinstance(budget, int) and budget >= 1:
+        raw["train"]["total_timesteps"] = budget
+        known.add("train.total_timesteps")
+    try:
+        cfg = config_mod.resolve(raw)
+    except config_mod.ConfigError as e:
+        return None, {}, missing, [f"the recovered settings do not form a valid configuration: {e}"]
+    assumed = {k: v for k, v in leaves(cfg).items() if k not in known}
+    if "train.total_timesteps" not in known:
+        notes.append("the training budget is not recorded in the replay; the defaults file value is assumed")
+    ts = source.get("timesteps")
+    if isinstance(ts, int) and isinstance(budget, int) and ts != budget and source.get("checkpoint") == "final":
+        notes.append(f"the replay's {ts:,} timesteps are the steps actually taken (training rounds up to whole "
+                     f"rollouts), not the {budget:,}-step budget")
+    return cfg, assumed, missing, notes
+
+
+# ---- slim replay metadata --------------------------------------------------------------------------------------
+
+def parse_replay(path):
+    d = read_json(path)
+    if not isinstance(d, dict) or d.get("format") != FORMAT_REPLAY or not isinstance(d.get("actions"), list):
+        raise ValueError("not a skillforge-replay/1 file")
+    exp = d.get("experiment") if isinstance(d.get("experiment"), dict) else None     # absent in replays recorded earlier
+    errors, warnings = experiment_meta.validate_experiment(d) if exp is not None else ([], [])
+    return {"title": d.get("title"), "engine": d.get("engine"), "source": d.get("source"), "noop_start": d.get("noop_start"),
+            "n_actions": len(d["actions"]), "outcome": d.get("outcome"), "experiment": exp,
+            "experiment_problems": errors, "experiment_warnings": warnings}
+
+
+def experiment_summary(x, parsed):
+    """The embedded experiment record reduced to what the pages show: budgets, checkpoint identity, the aggregate evaluation
+    of that checkpoint (never mixed up with the replay's single episode), file references and validation results."""
+    t = x.get("training") if isinstance(x.get("training"), dict) else {}
+    pol = x.get("policy") if isinstance(x.get("policy"), dict) else {}
+    ev = x.get("evaluation") if isinstance(x.get("evaluation"), dict) else {}
+    art = x.get("artifacts") if isinstance(x.get("artifacts"), dict) else {}
+    problems = parsed.get("experiment_problems") or []
+    ext = x.get("extensions") if isinstance(x.get("extensions"), dict) else {}
+    return {"schema": clip(x.get("schema"), 60), "requested_budget": t.get("requested_budget"),
+            "trained_timesteps": t.get("trained_timesteps"), "checkpoint_timesteps": t.get("checkpoint_timesteps"),
+            "checkpoint_freq": t.get("checkpoint_freq"), "complete": t.get("complete"),
+            "algorithm": clip(pol.get("algorithm"), 40), "observation": pol.get("observation") if isinstance(pol.get("observation"), dict) else None,
+            "aggregate": None if problems else (ev.get("aggregate") if isinstance(ev.get("aggregate"), dict) else None),
+            "aggregate_unavailable": clip(ev.get("aggregate_unavailable"), 200),
+            "references": {"run": clip(art.get("run"), 200), "files": art.get("files") if isinstance(art.get("files"), dict) else {},
+                           "model": art.get("model") if isinstance(art.get("model"), dict) else None},
+            "extensions": sorted(clip(k, 40) for k in ext if isinstance(k, str))[:20],
+            "problems": [clip(p, 300) for p in problems][:10], "warnings": [clip(p, 300) for p in (parsed.get("experiment_warnings") or [])][:10]}
+
+
+def replay_summary(file, title, parsed, url):
+    s = parsed.get("source") if isinstance(parsed.get("source"), dict) else {}
+    o = parsed.get("outcome") if isinstance(parsed.get("outcome"), dict) else {}
+    pellets = o.get("pellets_per_level") if isinstance(o.get("pellets_per_level"), list) else []
+    ticks = o.get("level_clear_ticks") if isinstance(o.get("level_clear_ticks"), list) else []
+    return {
+        "file": file, "title": clip(title or parsed.get("title") or file, 300), "url": url, "kind": "single_episode",
+        "checkpoint": s.get("checkpoint"), "timesteps": s.get("timesteps"), "suite": s.get("suite"),
+        "deterministic": s.get("deterministic"), "episode": s.get("episode"), "selected_by": s.get("selected_by"),
+        "eval_seed": s.get("eval_seed"), "eval_hash": s.get("eval_hash"), "training_hash": s.get("training_hash"),
+        "noop_start": parsed.get("noop_start"), "actions": parsed.get("n_actions"), "engine": parsed.get("engine"),
+        "experiment": experiment_summary(parsed["experiment"], parsed) if parsed.get("experiment") else None,
+        "outcome": {"score": o.get("score"), "levels_cleared": o.get("levels_cleared"), "level_clear_ticks": ticks,
+                    "pellets_total": sum(p for p in pellets if _number(p)), "pellets_per_level": pellets,
+                    "deaths": o.get("deaths"), "steps": o.get("steps"), "game_ticks": o.get("game_ticks"),
+                    "terminated": o.get("terminated"), "truncated": o.get("truncated")},
+    }
+
+
+def checkpoint_label(ck):
+    return "final model" if ck == "final" else f"{fmt_steps(ck)} checkpoint" if isinstance(ck, int) else "unknown checkpoint"
+
+
+def budget_options(entry, replay=None):
+    """The training budgets offered when retraining from an entry. 'original' reproduces the experiment's settings;
+    'checkpoint' (only when the replay's checkpoint timestep differs from the budget) trains a different experiment."""
+    orig = entry.get("training_budget")
+    if not isinstance(orig, int):
+        return []
+    opts = [{"key": "original", "timesteps": orig, "reproduces_original": True,
+             "label": f"Original training budget ({fmt_steps(orig)})"}]
+    ck = replay.get("checkpoint") if replay else None
+    if isinstance(ck, int) and ck != orig:
+        opts.append({"key": "checkpoint", "timesteps": ck, "reproduces_original": False,
+                     "label": f"Train a new model for {fmt_steps(ck)} steps (the recorded checkpoint timestep)",
+                     "note": f"Not the original experiment: its budget was {fmt_steps(orig)}, so its training hash differs, and "
+                             f"the result is not the same model as the {fmt_steps(ck)} checkpoint of the original run."})
+    return opts
+
+
+# ---- the library -----------------------------------------------------------------------------------------------
+
+class Library:
+    """The experiment catalogue over a set of directories (defaults: this repository). running: a callable returning
+    the names of runs being trained right now."""
+
+    def __init__(self, runs_dir=None, replay_dir=None, examples_dir=None, import_dir=None, running=None, defaults_path=None):
+        self.runs_dir = runs_dir if runs_dir is not None else RUNS_DIR
+        self.replay_dir = replay_dir if replay_dir is not None else REPLAY_DIR
+        self.examples_dir = examples_dir if examples_dir is not None else EXAMPLES_DIR
+        self.import_dir = import_dir if import_dir is not None else os.path.join(self.runs_dir, "_library", "imported")
+        self.running = running or (lambda: set())
+        self.defaults_path = defaults_path
+        self.problems = []                                    # files that were skipped, with the reason
+
+    # -- replays ------------------------------------------------------------------------------------------------
+
+    def replay_index(self):
+        """[(file, title, parsed)] for the replays listed in the replay index; unreadable ones are skipped."""
+        index = cached(os.path.join(self.replay_dir, "index.json"), read_json)
+        out = []
+        for e in (index or {}).get("replays", []) if isinstance(index, dict) else []:
+            f = e.get("file") if isinstance(e, dict) else None
+            if not isinstance(f, str) or not FILE_RE.match(f):
+                continue
+            parsed = cached(os.path.join(self.replay_dir, f), parse_replay)
+            if parsed is None:
+                self.problems.append(f"replay {f} is missing or not a valid replay")
+                continue
+            out.append((f, e.get("title"), parsed))
+        return out
+
+    # -- shared pieces ------------------------------------------------------------------------------------------
+
+    def _notable(self, cfg):
+        """Training settings that differ from the current defaults, excluding reward, seed, budget and masking."""
+        if not cfg:
+            return []
+        defaults = raw_defaults(self.defaults_path)
+        out = []
+        for key, value in leaves({s: cfg.get(s) for s in ("env", "ppo", "policy", "normalize", "train") if s in cfg}).items():
+            if key in ("train.total_timesteps", "train.seed", "train.checkpoint_freq"):
+                continue
+            default = get_path(defaults, key)
+            if default is not None and default != value:
+                out.append({"key": key, "value": value, "default": default})
+        return out
+
+    def _artifacts(self, d, replays, model=None, checkpoints=None):
+        has = lambda f: os.path.exists(os.path.join(d, f)) if d else False
+        hist = cached(os.path.join(d, "eval_history.csv"), read_history) if d else None
+        if checkpoints is None:
+            checkpoints = []
+            ck_dir = os.path.join(d, "checkpoints") if d else None
+            if ck_dir and os.path.isdir(ck_dir):
+                checkpoints = sorted(int(m.group(1)) for f in os.listdir(ck_dir) if (m := CHECKPOINT_RE.match(f)))
+        files = []
+        if d and os.path.isdir(d):
+            for name, kind, export in (("config.json", "configuration", "default"), ("meta.json", "provenance", "default"),
+                                       ("train_summary.json", "training summary", "default"), ("eval_history.csv", "evaluation history", "default"),
+                                       ("evals.jsonl", "evaluation records", "optional"), ("progress.csv", "training log", "not exported"),
+                                       ("model.zip", "final model", "optional (weights)"),
+                                       ("hybrid_eval.jsonl", "hybrid evaluation records", "optional"),
+                                       ("hybrid_telemetry.json", "skill usage telemetry", "optional")):
+                if has(name):
+                    files.append({"name": name, "bytes": os.path.getsize(os.path.join(d, name)), "kind": kind, "export": export})
+            for n in checkpoints:
+                p = os.path.join(d, "checkpoints", f"model_{n}_steps.zip")
+                if os.path.isfile(p):
+                    files.append({"name": f"checkpoints/model_{n}_steps.zip", "bytes": os.path.getsize(p), "kind": "checkpoint", "export": "optional (weights)"})
+        return {"files": files, "config": has("config.json"), "meta": has("meta.json"), "model": has("model.zip") if model is None else model,
+                "checkpoints": checkpoints, "training_progress": has("progress.csv"),
+                "evaluation_history": bool(hist and hist["rows"]), "training_summary": has("train_summary.json"),
+                "replays": len(replays), "live": has("live.json")}
+
+    def _header(self, cfg, meta, summary, name, source, entry_id):
+        reward = (cfg or {}).get("reward") or {}
+        mask = config_mod.mask_mode(cfg) if cfg and isinstance(cfg.get("mask", {}), dict) else None
+        budget = get_path(cfg, "train.total_timesteps") if cfg else None
+        return {
+            "format": FORMAT_ENTRY, "id": entry_id, "source": source, "name": name, "environment": "pacman",
+            "objective": reward.get("objective", (meta or {}).get("objective")),
+            "weights": reward.get("weights"), "seed": get_path(cfg, "train.seed") if cfg else (meta or {}).get("seed"),
+            "training_budget": budget if isinstance(budget, int) else None,
+            "n_envs": get_path(cfg, "train.n_envs") if cfg else None,
+            "algorithm": (meta or {}).get("algorithm") or (("MaskablePPO" if mask == "stationary" else "PPO") if mask else None),
+            "action_mask": mask or (meta or {}).get("action_mask"),
+            "timesteps_done": (summary or {}).get("total_timesteps"),
+        }
+
+    def _provenance(self, meta, status, replays, export=None, imported=None, original_name=None):
+        meta = meta if isinstance(meta, dict) else {}
+        engine = next((r["engine"] for r in replays if isinstance(r.get("engine"), dict)), None)
+        ck = next((r for r in replays if r.get("checkpoint") is not None), None)
+        ckx = (ck or {}).get("experiment") or {}
+        versions = {k: clip(meta.get(k), 60) for k in ("python", "torch", "stable_baselines3", "sb3_contrib", "gymnasium", "numpy")
+                    if meta.get(k) is not None}
+        prov = {
+            "original_name": clip(original_name, 200), "git_commit": clip(meta.get("git_commit"), 64),
+            "git_dirty": meta.get("git_dirty") if isinstance(meta.get("git_dirty"), bool) else None,
+            "versions": versions or None, "started": clip(meta.get("started"), 40),
+            "native_library_sha256": clip(meta.get("native_library_sha256") or (engine or {}).get("native_library_sha256"), 80),
+            "engine": ({k: engine.get(k) for k in ("engine_source_sha256", "native_library_sha256", "frame_skip", "max_episode_steps")}
+                       if engine else None),
+            "checkpoint": ({"checkpoint": ck["checkpoint"], "timesteps": ck["timesteps"], "trained_timesteps": ckx.get("trained_timesteps"),
+                            "requested_budget": ckx.get("requested_budget")} if ck else None),
+            "export": export, "import": imported,
+        }
+        prov["unavailable"] = [k for k in ("git_commit", "versions", "started", "engine", "checkpoint", "export", "import")
+                               if prov[k] is None]
+        return prov
+
+    def _finish(self, e, cfg, cs, replays, artifacts, meta, summary, hist, extra_prov=None):
+        e.update({"config_status": cs, "artifacts": artifacts, "replays": replays, "notable": self._notable(cfg),
+                  "hashes": {"training": cs["training_hash"]["computed"], "evaluation": cs["eval_hash"]["computed"],
+                             "stored_training": cs["training_hash"]["stored"], "stored_evaluation": cs["eval_hash"]["stored"]},
+                  "has_config": cfg is not None})
+        e["provenance"] = self._provenance(meta, e.get("status"), replays, **(extra_prov or {}))
+        e["hybrid"] = hybrid_summary(cfg, meta)
+        e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist}
+        return e
+
+    # -- bundled ------------------------------------------------------------------------------------------------
+
+    def bundled(self):
+        groups = {}
+        for f, title, parsed in self.replay_index():
+            s = parsed.get("source") if isinstance(parsed.get("source"), dict) else {}
+            run = s.get("run") if isinstance(s.get("run"), str) and NAME_RE.match(s["run"]) else f[:-5]
+            groups.setdefault(run, []).append((f, title, parsed))
+        out = []
+        for run, items in groups.items():
+            # Replays recorded with embedded experiment metadata of a run that exists locally belong to that local run
+            # (shown there); only replays that carry their own configuration (or have a stored sidecar) stand alone.
+            has_sidecar = os.path.isfile(os.path.join(self.examples_dir, f"{run}.json"))
+            if not has_sidecar and all(p.get("experiment") for _, _, p in items) and \
+                    os.path.isfile(os.path.join(self.runs_dir, run, "config.json")):
+                continue
+            replays = [replay_summary(f, t, p, f"/viewer/?mode=replay&replay={f}") for f, t, p in items]
+            first = items[0][2]["source"] if isinstance(items[0][2].get("source"), dict) else {}
+            side = cached(os.path.join(self.examples_dir, f"{run}.json"), read_json)
+            if isinstance(side, dict) and side.get("format") == FORMAT_EXAMPLE and isinstance(side.get("config"), dict):
+                cfg = side["config"]
+                src = side.get("config_source") if isinstance(side.get("config_source"), dict) else {}
+                kind = src.get("kind") if src.get("kind") in ("original", "bundled", "reconstructed", "partial") else "bundled"
+                cs = config_status(cfg, kind, src.get("detail") or "configs/examples sidecar",
+                                   first.get("training_hash") or (side.get("hashes") or {}).get("training"),
+                                   first.get("eval_hash") or (side.get("hashes") or {}).get("evaluation"),
+                                   assumed=side.get("reconstruction", {}).get("assumed") if kind != "original" else None,
+                                   notes=[n for n in (side.get("notes") or []) if not str(n).startswith("The training hash covers")])
+                cs["reconstruction"] = side.get("reconstruction")
+                cs["sidecar"] = os.path.relpath(os.path.join(self.examples_dir, f"{run}.json"), ROOT).replace(os.sep, "/")
+                meta = side.get("provenance")
+            elif (emb := next((p["experiment"] for _, _, p in items if p.get("experiment") and not p["experiment_problems"]
+                               and isinstance(p["experiment"].get("config"), dict)), None)) is not None:
+                cfg = emb["config"]
+                src = emb.get("config_source") if isinstance(emb.get("config_source"), dict) else {}
+                h = emb.get("hashes") if isinstance(emb.get("hashes"), dict) else {}
+                cs = config_status(cfg, "bundled", f"embedded in the replay: copy of {clip(src.get('from'), 120) or 'the run config.json'}"
+                                   f" (sha256 {str(src.get('sha256'))[:12]})", h.get("training") or first.get("training_hash"),
+                                   h.get("evaluation") or first.get("eval_hash"))
+                meta = emb.get("provenance") if isinstance(emb.get("provenance"), dict) else None
+            else:
+                cfg, assumed, missing, notes = reconstruct_config(first, budget=None, defaults_path=self.defaults_path)
+                kind = "partial" if missing else "reconstructed"
+                notes = notes + ["no configs/examples sidecar for this run: rebuilt from the replay metadata and the current "
+                                 "configs/default.toml, so a later change to the defaults changes this reconstruction. Run "
+                                 "`python -m lab.library freeze` to store a complete configuration."]
+                cs = config_status(cfg, kind, "replay metadata + configs/default.toml", first.get("training_hash"),
+                                   first.get("eval_hash"), assumed=assumed, missing=missing, notes=notes)
+                meta = None
+            bev = self._bundled_evaluation(run, cs)
+            summary = bev["summary"] if bev else None
+            hist = bev["history"] if bev else None
+            e = self._header(cfg, meta, summary, "", "bundled", f"bundled:{run}")
+            e["name"] = self.display_name(e, cfg)
+            e["status"] = "finished" if summary else "replay_only"
+            e["original_run"] = run
+            e["suites"] = [s.get("name") for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict)]
+            e["bundled_evaluation"] = bev["info"] if bev else None
+            art = self._artifacts(None, replays, model=False, checkpoints=[])
+            art["config"] = cfg is not None
+            if bev:
+                art["evaluation_history"] = bool(hist and hist["rows"])
+                art["training_summary"] = True
+                art["files"] = [{"name": bev["info"]["file"], "bytes": bev["info"]["bytes"], "kind": "bundled evaluation (aggregate)",
+                                 "export": "default"}]
+            ent = self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov={"original_name": run})
+            ent["_detail"]["evaluation_records"] = bev["records"] if bev else None
+            ent["_detail"]["history_csv"] = bev["csv"] if bev else None
+            out.append(ent)
+        return out
+
+    def _bundled_evaluation(self, run, cs):
+        """The lightweight evaluation of the original run stored with a bundled example (configs/examples/<run>.evaluation.json):
+        training summary, evaluation history and per-checkpoint suite summaries, copied from the run's own files. Per-episode
+        results, training logs and model weights are not part of it. None when absent or inconsistent with the configuration."""
+        path = os.path.join(self.examples_dir, f"{run}.evaluation.json")
+        ev = cached(path, read_json)
+        if ev is None:
+            return None
+        try:
+            if ev.get("format") != EVALUATION_FORMAT or ev.get("run") != run or not isinstance(ev.get("train_summary"), dict) \
+                    or not isinstance(ev.get("records"), list):
+                raise ValueError("unrecognised layout")
+            history = parse_history(ev["eval_history_csv"])
+            for rec in ev["records"]:
+                for key, got in (("training_hash", cs["training_hash"]["stored"]), ("eval_hash", cs["eval_hash"]["stored"])):
+                    if rec.get(key) is not None and got is not None and rec[key] != got:
+                        raise ValueError(f"record {rec.get('label')} has a different {key} than the example's configuration")
+            labels = [str(r.get("label")) for r in ev["records"]]
+            if [str(r["label"]) for r in history["rows"]] != labels:
+                raise ValueError("the history and the evaluation records list different checkpoints")
+        except (ValueError, KeyError, TypeError) as exc:
+            self.problems.append(f"{os.path.basename(path)} ignored: {exc}")
+            return None
+        src = ev.get("source") if isinstance(ev.get("source"), dict) else {}
+        return {"summary": ev["train_summary"], "history": history, "records": ev["records"], "csv": ev["eval_history_csv"],
+                "info": {"file": os.path.relpath(path, ROOT).replace(os.sep, "/") if path.startswith(ROOT) else os.path.basename(path),
+                         "bytes": os.path.getsize(path), "created": clip(ev.get("created"), 20),
+                         "source_files": src.get("files") if isinstance(src.get("files"), dict) else {},
+                         "omitted": [clip(x, 120) for x in (src.get("omitted") or [])][:10], "records": len(ev["records"])}}
+
+    def display_name(self, entry, cfg):
+        parts = [f"seed {entry['seed']}"]
+        ent = get_path(cfg, "ppo.ent_coef") if cfg else None
+        default_ent = get_path(raw_defaults(self.defaults_path), "ppo.ent_coef")
+        if ent is not None and ent != default_ent:
+            parts.append(f"entropy coefficient {ent:g}")
+        return f"{str(entry['objective']).capitalize()} — " + ", ".join(parts)
+
+    def examples(self):
+        """One row per bundled replay: the compact list shown on the Lab page."""
+        rows = []
+        for e in self.bundled():
+            for r in e["replays"]:
+                rows.append({
+                    "id": e["id"], "replay_file": r["file"], "name": f"{e['name']}, {checkpoint_label(r['checkpoint'])}",
+                    "objective": e["objective"], "seed": e["seed"], "training_budget": e["training_budget"],
+                    "checkpoint": r["checkpoint"], "recorded_timesteps": r["timesteps"], "notable": e["notable"],
+                    "action_mask": e["action_mask"], "replay": r, "config_status": e["config_status"],
+                    "budgets": budget_options(e, r), "can_load": e["has_config"], "watch_url": r["url"],
+                    "details_url": f"/library.html?id={e['id']}&replay={r['file']}", "ent_coef": get_path(e["_detail"]["config"], "ppo.ent_coef"),
+                })
+        return rows
+
+    # -- local --------------------------------------------------------------------------------------------------
+
+    def _run_replays(self, run):
+        out = []
+        for f, title, parsed in self.replay_index():
+            s = parsed.get("source")
+            if isinstance(s, dict) and s.get("run") == run:
+                out.append(replay_summary(f, title, parsed, f"/viewer/?mode=replay&replay={f}"))
+        return out
+
+    def local(self):
+        out = []
+        if not os.path.isdir(self.runs_dir):
+            return out
+        running = set(self.running())
+        for name in sorted(os.listdir(self.runs_dir)):
+            d = os.path.join(self.runs_dir, name)
+            if name[0] in "_." or not NAME_RE.match(name) or not os.path.isdir(d):
+                continue
+            cfg = cached(os.path.join(d, "config.json"), read_json)
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("train"), dict) or not isinstance(cfg.get("reward"), dict):
+                continue                                       # not an experiment folder (references/, discovery runs, ...)
+            out.append(self._run_dir_entry(f"local:{name}", "local", name, d, cfg, running=running,
+                                           replays=self._run_replays(name)))
+        out.sort(key=lambda e: e["provenance"].get("started") or "", reverse=True)
+        return out
+
+    def _run_dir_entry(self, entry_id, source, name, d, cfg, running=(), replays=(), exp=None, imported=None):
+        meta = cached(os.path.join(d, "meta.json"), read_json)
+        meta = meta if isinstance(meta, dict) else None
+        summary = cached(os.path.join(d, "train_summary.json"), read_json)
+        hist = cached(os.path.join(d, "eval_history.csv"), read_history)
+        replays = list(replays)
+        if source == "local":
+            cs = config_status(cfg, "original", "runs/%s/config.json" % name, (meta or {}).get("training_hash"),
+                               (meta or {}).get("eval_hash"))
+        else:
+            claimed = (exp.get("config_source") or {}) if isinstance(exp, dict) and isinstance(exp.get("config_source"), dict) else {}
+            hashes = (exp.get("hashes") or {}) if isinstance(exp, dict) and isinstance(exp.get("hashes"), dict) else {}
+            detail = f"exporter says: {clip(claimed.get('kind'), 40) or 'unspecified'}" + \
+                     (f" ({clip(claimed.get('detail'), 160)})" if claimed.get("detail") else "")
+            cs = config_status(cfg, "exported", detail, (meta or {}).get("training_hash") or hashes.get("training"),
+                               (meta or {}).get("eval_hash") or hashes.get("evaluation"))
+        e = self._header(cfg, meta, summary, name, source, entry_id)
+        if source == "local":
+            e["status"] = "finished" if summary else "running" if name in running else "incomplete"
+        else:
+            e["status"] = "finished" if summary else "incomplete"
+        if e["timesteps_done"] is None and hist and hist["rows"]:
+            e["timesteps_done"] = hist["rows"][-1].get("timesteps")
+        if e["timesteps_done"] is None and e["status"] == "running":
+            prog = cached(os.path.join(d, "progress.csv"), read_progress)
+            e["timesteps_done"] = prog["timesteps"] if prog else None
+        e["suites"] = [s.get("name") for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict)]
+        e["started"] = (meta or {}).get("started")
+        art = self._artifacts(d, replays)
+        extra = {"original_name": name}
+        if source == "imported":
+            extra.update(export=(exp or {}).get("origin") if isinstance((exp or {}).get("origin"), dict) else None, imported=imported)
+            e["models_inert"] = True
+        e["folder"] = os.path.relpath(d, ROOT).replace(os.sep, "/") if d.startswith(ROOT) else d
+        return self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov=extra)
+
+    # -- imported -----------------------------------------------------------------------------------------------
+
+    def imported(self):
+        out = []
+        if not os.path.isdir(self.import_dir):
+            return out
+        for name in sorted(os.listdir(self.import_dir)):
+            d = os.path.join(self.import_dir, name)
+            if name[0] in "._" or not NAME_RE.match(name) or not os.path.isdir(d):
+                continue
+            exp = cached(os.path.join(d, "experiment.json"), read_json)
+            if not isinstance(exp, dict) or exp.get("format") != FORMAT_ENTRY:
+                self.problems.append(f"imported folder {name} has no valid experiment.json")
+                continue
+            cfg = cached(os.path.join(d, "config.json"), read_json)
+            cfg = cfg if isinstance(cfg, dict) else None
+            imp = cached(os.path.join(d, "import.json"), read_json)
+            imp = imp if isinstance(imp, dict) else None
+            replays = []
+            rdir = os.path.join(d, "replays")
+            if os.path.isdir(rdir):
+                for f in sorted(os.listdir(rdir)):
+                    parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
+                    if parsed:
+                        replays.append(replay_summary(f, parsed.get("title"), parsed,
+                                                      f"/viewer/?mode=replay&replay_url=/api/library/replay/{name}/{f}"))
+            e = self._run_dir_entry(f"imported:{name}", "imported", clip(exp.get("name"), 120) or name, d, cfg,
+                                    replays=replays, exp=exp, imported=imp)
+            e["import_folder_id"] = name
+            e["notes"] = clip(exp.get("notes"), 2000) if isinstance(exp.get("notes"), str) else None
+            e["environment"] = exp.get("environment") if exp.get("environment") in ENVIRONMENTS else "pacman"
+            e["environment_claimed"] = clip(exp.get("environment"), 40)
+            out.append(e)
+        out.sort(key=lambda e: (e["provenance"].get("import") or {}).get("imported_at") or "", reverse=True)
+        return out
+
+    # -- catalogue ----------------------------------------------------------------------------------------------
+
+    def all(self):
+        return self.bundled() + self.local() + self.imported()
+
+    def entries(self):
+        """All experiments, without the heavy fields (configuration and histories); see get() for those."""
+        return [self.public(e) for e in self.all()]
+
+    @staticmethod
+    def public(e, detail=False):
+        out = {k: v for k, v in e.items() if k != "_detail"}
+        if not detail:
+            return out
+        d = e["_detail"]
+        out["config"] = d["config"]
+        out["history"] = d["history"]
+        out["summary"] = trimmed_summary(d["summary"])
+        return out
+
+    def find(self, entry_id):
+        if not isinstance(entry_id, str) or ":" not in entry_id:
+            raise LibraryError(f"bad experiment id {entry_id!r}", 400)
+        source, _, name = entry_id.partition(":")
+        if source not in SOURCES or not NAME_RE.match(name):
+            raise LibraryError(f"bad experiment id {entry_id!r}", 400)
+        entry = next((e for e in {"bundled": self.bundled, "local": self.local, "imported": self.imported}[source]()
+                      if e["id"] == entry_id), None)
+        if entry is None:
+            raise LibraryError(f"no experiment {entry_id!r}", 404)
+        return entry
+
+    def get(self, entry_id):
+        e = self.find(entry_id)
+        out = self.public(e, detail=True)
+        d = e["_detail"]
+        if e["source"] in ("local", "imported"):
+            folder = os.path.join(self.runs_dir, e["name"]) if e["source"] == "local" else os.path.join(self.import_dir, e["import_folder_id"])
+            out["progress_curve"] = cached(os.path.join(folder, "progress.csv"), read_progress_curve) or []
+        else:
+            out["progress_curve"] = []
+        out["environment_info"] = ENVIRONMENTS.get(e["environment"])
+        out["evaluation_records"] = d.get("evaluation_records")
+        return out
+
+    def config_download(self, entry_id):
+        e = self.find(entry_id)
+        cfg = e["_detail"]["config"]
+        if cfg is None:
+            raise LibraryError("this experiment has no configuration to download", 404)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", e["name"])[:80].strip("._-") or "experiment"
+        return f"{name}.config.json", (json.dumps(cfg, indent=2) + "\n").encode()
+
+    def replay_file(self, entry_id, file):
+        """Path of a replay of an imported experiment (the only replays not served from the replay index)."""
+        e = self.find(entry_id)
+        if e["source"] != "imported" or not FILE_RE.match(file or "") or not any(r["file"] == file for r in e["replays"]):
+            raise LibraryError("no such replay", 404)
+        return os.path.join(self.import_dir, e["import_folder_id"], "replays", file)
+
+    def model_actions(self, entry):
+        """Which model-dependent actions an entry supports, and why not."""
+        a = entry["artifacts"]
+        unsup = (entry.get("config_status") or {}).get("unsupported_sections")
+        if unsup:
+            why = (f"This experiment's configuration has sections ({', '.join(unsup)}) written by another branch; this branch cannot "
+                   "load or evaluate its model. Use the branch that trained it.")
+            return {"record_replay": {"ok": False, "why": why}, "evaluate": {"ok": False, "why": why}}
+        if entry["source"] != "local":
+            why = ("Imported model weights are stored but never loaded automatically. To use them, review the package and "
+                   "copy the files into a new runs/<name> folder yourself." if entry["source"] == "imported" and
+                   (a["model"] or a["checkpoints"]) else
+                   "Needs a local run with model weights; this is a replay-only bundled example." if entry["source"] == "bundled"
+                   else "Needs model weights, which this imported package does not contain.")
+            return {"record_replay": {"ok": False, "why": why}, "evaluate": {"ok": False, "why": why}}
+        ok = a["model"] or bool(a["checkpoints"])
+        why = None if ok else "runs/%s has no model.zip or checkpoints yet." % entry["name"]
+        return {"record_replay": {"ok": ok, "why": why}, "evaluate": {"ok": ok, "why": why}}
+
+    # -- export -------------------------------------------------------------------------------------------------
+
+    def export_package(self, entry_id, fileobj, include_models=False, include_evaluations=False):
+        """Write an experiment package (.zip) to fileobj and return its manifest. Model weights and the full evaluation
+        records (evals.jsonl) are optional because they are large; the configuration, summaries, evaluation history, replays
+        (with their embedded configuration and provenance) and hashes are always included."""
+        e = self.find(entry_id)
+        d = e["_detail"]
+        files = {}                                              # member name -> bytes | path
+        if d["config"] is not None:
+            files["config.json"] = (json.dumps(d["config"], indent=2) + "\n").encode()
+        folder = None
+        if e["source"] == "local":
+            folder = os.path.join(self.runs_dir, e["name"])
+        elif e["source"] == "imported":
+            folder = os.path.join(self.import_dir, e["import_folder_id"])
+        if folder:
+            for f in ("meta.json", "train_summary.json", "eval_history.csv") + \
+                     (("evals.jsonl", "hybrid_eval.jsonl", "hybrid_telemetry.json") if include_evaluations else ()):
+                if os.path.isfile(os.path.join(folder, f)):
+                    files[f] = os.path.join(folder, f)
+            if include_models:
+                if os.path.isfile(os.path.join(folder, "model.zip")):
+                    files["model.zip"] = os.path.join(folder, "model.zip")
+                for n in e["artifacts"]["checkpoints"]:
+                    files[f"checkpoints/model_{n}_steps.zip"] = os.path.join(folder, "checkpoints", f"model_{n}_steps.zip")
+        elif d["meta"]:
+            files["meta.json"] = (json.dumps(d["meta"], indent=2) + "\n").encode()
+        if e["source"] == "bundled":                           # the bundled evaluation travels as ordinary run files
+            if d["summary"] is not None:
+                files["train_summary.json"] = (json.dumps(d["summary"], indent=2) + "\n").encode()
+            if d.get("history_csv"):
+                files["eval_history.csv"] = d["history_csv"].encode()
+        for r in e["replays"]:
+            if e["source"] == "imported":
+                path = os.path.join(self.import_dir, e["import_folder_id"], "replays", r["file"])
+            else:
+                path = os.path.join(self.replay_dir, r["file"])
+            if os.path.isfile(path):
+                files[f"replays/{r['file']}"] = path
+        cs = e["config_status"]
+        exp = {"format": FORMAT_ENTRY, "name": e["name"], "environment": e["environment"], "algorithm": e["algorithm"],
+               "config_source": {"kind": cs["kind"], "detail": cs["detail"]},
+               "hashes": {"training": e["hashes"]["training"], "evaluation": e["hashes"]["evaluation"]},
+               "replays": [{"file": r["file"], "title": r["title"]} for r in e["replays"] if f"replays/{r['file']}" in files],
+               "origin": {"id": e["id"], "source": e["source"], "name": e["name"], "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                          "exporter": "skillforge-lab", "includes_model_weights": bool(include_models and any(
+                              k == "model.zip" or k.startswith("checkpoints/") for k in files))},
+               "notes": e.get("notes")}
+        if e["source"] == "bundled" and d["meta"]:
+            exp["provenance"] = d["meta"]
+        files["experiment.json"] = (json.dumps(exp, indent=2) + "\n").encode()
+        manifest = {"format": FORMAT_PACKAGE, "created": exp["origin"]["exported_at"], "files": {}}
+        with zipfile.ZipFile(fileobj, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, src in sorted(files.items()):
+                if isinstance(src, bytes):
+                    data = src
+                else:
+                    with open(src, "rb") as f:
+                        data = f.read()
+                manifest["files"][name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                zf.writestr(name, data)
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+        return manifest
+
+    # -- import -------------------------------------------------------------------------------------------------
+
+    def import_package(self, data):
+        """Validate an uploaded package and store it as a new imported experiment. Raises LibraryError and stores
+        nothing when anything is wrong. Never overwrites, extracts by fixed names only, never loads a model."""
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise LibraryError("the upload is empty")
+        if len(data) > MAX_PACKAGE_BYTES:
+            raise LibraryError(f"package is larger than {MAX_PACKAGE_BYTES // 2**20} MiB", 413)
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile:
+            raise LibraryError("not a zip file")
+        with zf:
+            members = self._check_members(zf)
+            blobs = {}
+            total = 0
+            for name, info in members.items():
+                limit = self._limit(name)
+                blob = zf.open(info).read(limit + 1)             # bounded read: the header sizes are not trusted
+                if len(blob) > limit:
+                    raise LibraryError(f"{name} is larger than {limit // 2**20} MiB")
+                total += len(blob)
+                if total > MAX_TOTAL_BYTES:
+                    raise LibraryError("package is too large when unpacked")
+                blobs[name] = blob
+        manifest = self._json(blobs, "manifest.json")
+        if manifest is None or manifest.get("format") != FORMAT_PACKAGE or not isinstance(manifest.get("files"), dict):
+            raise LibraryError(f"manifest.json missing or not a {FORMAT_PACKAGE} manifest")
+        listed = manifest["files"]
+        for name in blobs:
+            if name == "manifest.json":
+                continue
+            m = listed.get(name)
+            if not isinstance(m, dict) or m.get("sha256") != hashlib.sha256(blobs[name]).hexdigest() or m.get("size") != len(blobs[name]):
+                raise LibraryError(f"{name} does not match the checksum in manifest.json")
+        for name in listed:
+            if name not in blobs:
+                raise LibraryError(f"manifest.json lists {name}, which is not in the package")
+        exp = self._json(blobs, "experiment.json")
+        if exp is None or exp.get("format") != FORMAT_ENTRY:
+            raise LibraryError(f"experiment.json missing or not a {FORMAT_ENTRY} file")
+        if not isinstance(exp.get("name"), str) or not exp["name"].strip() or len(exp["name"]) > 120:
+            raise LibraryError("experiment.json: name must be a non-empty string of at most 120 characters")
+        env = exp.get("environment")
+        if not isinstance(env, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", env):
+            raise LibraryError("experiment.json: environment must be a short lowercase identifier")
+        warnings = []
+        if env not in ENVIRONMENTS:
+            warnings.append(f"environment {env!r} is not known to this Lab; it is shown as Pac-Man data and may not render")
+        cfg = self._json(blobs, "config.json") if "config.json" in blobs else None
+        if "config.json" in blobs and (cfg is None or not {"train", "reward"} <= set(cfg) or
+                                       not all(re.fullmatch(r"[a-z][a-z0-9_]{0,31}", k) and isinstance(v, dict) for k, v in cfg.items())):
+            # sections other branches add (hybrid, features) are accepted as data; the Library reports them as unsupported
+            raise LibraryError("config.json is not a SkillForge configuration (needs train and reward sections, every section a table)")
+        for name in ("meta.json", "train_summary.json"):
+            if name in blobs and self._json(blobs, name) is None:
+                raise LibraryError(f"{name} is not a JSON object")
+        for jl in ("evals.jsonl", "hybrid_eval.jsonl"):
+            if jl in blobs:
+                try:
+                    for line in blobs[jl].decode("utf-8", "strict").splitlines():
+                        if line.strip() and not isinstance(json.loads(line), dict):
+                            raise ValueError
+                except (ValueError, UnicodeDecodeError, RecursionError):
+                    raise LibraryError(f"{jl} must hold one JSON object per line")
+        if "hybrid_telemetry.json" in blobs:
+            try:
+                json.loads(blobs["hybrid_telemetry.json"].decode("utf-8", "strict"))
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                raise LibraryError("hybrid_telemetry.json is not valid JSON")
+        if "eval_history.csv" in blobs:
+            self._check_history(blobs["eval_history.csv"])
+        for name in blobs:
+            if REPLAY_MEMBER_RE.match(name):
+                self._check_replay(name, blobs[name])
+        for name in blobs:
+            if name in ("model.zip",) or CHECKPOINT_MEMBER_RE.match(name):
+                if not blobs[name].startswith(b"PK"):
+                    raise LibraryError(f"{name} is not a zip archive")
+        missing = [n for n in ("config.json", "meta.json", "train_summary.json", "eval_history.csv") if n not in blobs]
+        if missing:
+            warnings.append("not in the package: " + ", ".join(missing))
+        if not any(n == "model.zip" or n.startswith("checkpoints/") for n in blobs):
+            warnings.append("no model weights in the package (replays, configuration and retraining still work)")
+        os.makedirs(self.import_dir, exist_ok=True)
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", exp["name"])[:60].strip("._-") or "experiment"
+        slug = re.sub(r"^[^A-Za-z0-9]+", "", slug) or "experiment"
+        stage = tempfile.mkdtemp(prefix=".incoming-", dir=self.import_dir)
+        try:
+            for name, blob in blobs.items():
+                path = os.path.join(stage, *name.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "xb") as f:
+                    f.write(blob)
+            imp = {"imported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "package_sha256": hashlib.sha256(data).hexdigest(),
+                   "package_format": FORMAT_PACKAGE, "package_created": clip(manifest.get("created"), 40),
+                   "includes_model_weights": any(n == "model.zip" or n.startswith("checkpoints/") for n in blobs)}
+            with open(os.path.join(stage, "import.json"), "x", encoding="utf-8") as f:
+                json.dump(imp, f, indent=2)
+            final, k = slug, 1
+            while True:                                           # never overwrite: os.rename onto a non-empty dir fails
+                target = os.path.join(self.import_dir, final)
+                if not os.path.exists(target):
+                    try:
+                        os.rename(stage, target)
+                        break
+                    except OSError:
+                        if not os.path.exists(target):
+                            raise
+                k += 1
+                final = f"{slug}-{k}"
+        except BaseException:
+            _rmtree(stage)
+            raise
+        entry = self.find(f"imported:{final}")
+        if entry["config_status"]["verification"] == "mismatch":
+            warnings.append("the configuration's hashes do not match the stored hashes; see the experiment's configuration status")
+        return {"id": entry["id"], "name": entry["name"], "warnings": warnings}
+
+    @staticmethod
+    def _limit(name):
+        if name in PACKAGE_FILES:
+            return PACKAGE_FILES[name][1]
+        return MAX_REPLAY_BYTES if name.startswith("replays/") else MAX_MODEL_BYTES
+
+    @staticmethod
+    def _check_members(zf):
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        if len(infos) > MAX_FILES:
+            raise LibraryError(f"package has more than {MAX_FILES} files")
+        members = {}
+        for i in infos:
+            n = i.filename
+            if n in members:
+                raise LibraryError(f"duplicate entry {n!r}")
+            if "\\" in n or n.startswith("/") or ".." in n.split("/") or ":" in n or "\x00" in n:
+                raise LibraryError(f"unsafe path {n!r}")
+            if n not in PACKAGE_FILES and not REPLAY_MEMBER_RE.match(n) and not CHECKPOINT_MEMBER_RE.match(n):
+                raise LibraryError(f"unexpected file {n!r} (allowed: {', '.join(sorted(PACKAGE_FILES))}, replays/*.json, checkpoints/model_<N>_steps.zip)")
+            if i.flag_bits & 0x1:
+                raise LibraryError(f"{n!r} is encrypted")
+            if stat.S_ISLNK(i.external_attr >> 16):
+                raise LibraryError(f"{n!r} is a symbolic link")
+            if i.file_size > Library._limit(n):
+                raise LibraryError(f"{n!r} is larger than {Library._limit(n) // 2**20} MiB")
+            members[n] = i
+        for need in ("manifest.json", "experiment.json"):
+            if need not in members:
+                raise LibraryError(f"package has no {need}")
+        return members
+
+    @staticmethod
+    def _json(blobs, name):
+        try:
+            v = json.loads(blobs[name].decode("utf-8", "strict"))
+        except (KeyError, ValueError, UnicodeDecodeError, RecursionError):
+            return None
+        return v if isinstance(v, dict) else None
+
+    @staticmethod
+    def _check_history(blob):
+        try:
+            rows = list(csv.reader(io.StringIO(blob.decode("utf-8", "strict"))))
+        except (csv.Error, UnicodeDecodeError):
+            raise LibraryError("eval_history.csv is not valid CSV")
+        if not rows or "timesteps" not in rows[0] or "label" not in rows[0]:
+            raise LibraryError("eval_history.csv needs label and timesteps columns")
+
+    @staticmethod
+    def _check_replay(name, blob):
+        try:
+            d = json.loads(blob.decode("utf-8", "strict"))
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            raise LibraryError(f"{name} is not valid JSON")
+        acts = d.get("actions") if isinstance(d, dict) else None
+        if not isinstance(d, dict) or d.get("format") != FORMAT_REPLAY or not isinstance(acts, list) \
+                or not isinstance(d.get("outcome"), dict) or not isinstance(d.get("source"), dict):
+            raise LibraryError(f"{name} is not a {FORMAT_REPLAY} replay")
+        if len(acts) > MAX_REPLAY_ACTIONS or any(type(a) is not int or not 0 <= a <= 4 for a in acts):
+            raise LibraryError(f"{name}: actions must be at most {MAX_REPLAY_ACTIONS} integers from 0 to 4")
+
+
+def _rmtree(path):
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
+
+# ---- contributing bundled examples -----------------------------------------------------------------------------
+
+PROVENANCE_KEYS = ("git_commit", "git_dirty", "python", "torch", "stable_baselines3", "sb3_contrib", "gymnasium", "numpy",
+                   "native_library_sha256", "algorithm", "started")
+
+
+def freeze_example(replay_path, original_config=None, original_meta=None, budget=None, examples_dir=None, defaults_path=None):
+    """Write configs/examples/<run>.json for a replay. With original_config (the run's config.json) the stored config is
+    that file; otherwise it is reconstructed from the replay metadata + the defaults + budget. Either way the result is
+    checked against the replay's stored hashes and an independent reconstruction is recorded. Never overwrites."""
+    replay = read_json(replay_path)
+    src = replay.get("source") or {}
+    run = src.get("run")
+    if not isinstance(run, str) or not NAME_RE.match(run):
+        raise LibraryError("the replay has no source.run")
+    out_dir = examples_dir or EXAMPLES_DIR
+    path = os.path.join(out_dir, f"{run}.json")
+    if os.path.exists(path):
+        raise LibraryError(f"{path} exists; examples are never overwritten")
+    stored_t, stored_e = src.get("training_hash"), src.get("eval_hash")
+    recon, assumed, missing, notes = reconstruct_config(src, budget=budget, defaults_path=defaults_path)
+    rt, re_ = config_hashes(recon) if recon else (None, None)
+    record = {"method": "replay source.training + configs/default.toml (at freeze time) + budget "
+                        + (f"{budget:,}" if budget else "from defaults"),
+              "training_hash_match": rt == stored_t, "evaluation_hash_match": re_ == stored_e,
+              "assumed": assumed, "missing": missing, "notes": notes}
+    if original_config:
+        cfg = read_json(original_config)
+        source = {"kind": "original", "detail": f"copy of runs/{run}/config.json made when the example was bundled",
+                  "from": f"runs/{run}/config.json"}
+        if recon:
+            a, b = leaves(cfg), leaves(recon)
+            record["differs_from_original"] = {k: {"original": a.get(k), "reconstructed": b.get(k)}
+                                               for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
+    else:
+        if recon is None or missing:
+            raise LibraryError("cannot reconstruct a complete configuration from this replay (missing: %s); pass --original-config"
+                               % ", ".join(missing or ["valid settings"]))
+        cfg, source = recon, {"kind": "reconstructed", "detail": "replay metadata + configs/default.toml at freeze time"}
+    ct, ce = config_hashes(cfg)
+    if ct != stored_t or ce != stored_e:
+        raise LibraryError(f"the configuration hashes ({ct}, {ce}) do not match the replay's ({stored_t}, {stored_e}); not written")
+    meta = read_json(original_meta) if original_meta else None
+    side = {"format": FORMAT_EXAMPLE, "run": run, "created": time.strftime("%Y-%m-%d"), "config_source": source, "config": cfg,
+            "hashes": {"training": ct, "evaluation": ce}, "reconstruction": record,
+            "provenance": {k: meta[k] for k in PROVENANCE_KEYS if k in meta} if meta else None,
+            "notes": ["The training hash covers " + TRAINING_HASH_COVERS,
+                      "The configuration is stored in full so a later change to configs/default.toml does not change it."]}
+    os.makedirs(out_dir, exist_ok=True)
+    with open(path, "x", encoding="utf-8") as f:
+        json.dump(side, f, indent=1)
+        f.write("\n")
+    return path, side
+
+
+def freeze_evaluation(run_dir, examples_dir=None):
+    """Write configs/examples/<run>.evaluation.json from a finished run's own artifacts: train_summary.json (verbatim),
+    eval_history.csv (verbatim text) and, from evals.jsonl, each checkpoint's per-suite summary (the per-episode lists, which
+    make that file about 150 KB, are left out and the file's sha256 is recorded). Nothing is re-evaluated; every record must
+    carry the hashes of the run's configuration. Never overwrites."""
+    run = os.path.basename(os.path.normpath(run_dir))
+    if not NAME_RE.match(run):
+        raise LibraryError(f"bad run folder name {run!r}")
+    out_dir = examples_dir or EXAMPLES_DIR
+    path = os.path.join(out_dir, f"{run}.evaluation.json")
+    if os.path.exists(path):
+        raise LibraryError(f"{path} exists; examples are never overwritten")
+    need = {n: os.path.join(run_dir, n) for n in ("config.json", "meta.json", "train_summary.json", "eval_history.csv", "evals.jsonl")}
+    missing = [n for n, p in need.items() if not os.path.isfile(p)]
+    if missing:
+        raise LibraryError(f"{run_dir} lacks {', '.join(missing)}")
+    cfg, meta, summary = (read_json(need[n]) for n in ("config.json", "meta.json", "train_summary.json"))
+    if experiment_meta.unsupported_sections(cfg):
+        raise LibraryError("this run's configuration has sections this branch does not know; it cannot be bundled as an example here")
+    th, eh = config_hashes(cfg)
+    if (meta.get("training_hash"), meta.get("eval_hash")) != (th, eh):
+        raise LibraryError("the run's stored hashes do not match its configuration; not bundling")
+    with open(need["eval_history.csv"], encoding="utf-8", newline="") as f:
+        csv_text = f.read()
+    records = []
+    with open(need["evals.jsonl"], encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("training_hash") != th or rec.get("eval_hash") != eh:
+                raise LibraryError(f"evaluation record {rec.get('label')} has other hashes than the configuration; not bundling")
+            records.append({**{k: rec.get(k) for k in ("label", "timesteps", "policy", "action_mask", "training_hash", "eval_hash", "eval_protocol")},
+                            "suites": {name: {"summary": s["summary"]} for name, s in rec["suites"].items()}})
+    history = parse_history(csv_text)
+    if [str(r["label"]) for r in history["rows"]] != [str(r["label"]) for r in records]:
+        raise LibraryError("eval_history.csv and evals.jsonl list different checkpoints; not bundling")
+    doc = {"format": EVALUATION_FORMAT, "run": run, "created": time.strftime("%Y-%m-%d"),
+           "source": {"run_folder": f"runs/{run}", "files": {n: experiment_meta.file_ref(p) for n, p in need.items()},
+                      "omitted": ["per-episode results of every evaluation (evals.jsonl keeps them)", "training log (progress.csv, monitor/)",
+                                  "model weights and checkpoints"]},
+           "train_summary": summary, "eval_history_csv": csv_text, "records": records}
+    os.makedirs(out_dir, exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="") as f:
+        json.dump(doc, f, separators=(",", ":"))
+        f.write("\n")
+    return path, doc
+
+
+def check_bundled(lib=None):
+    """Problems with the bundled examples (empty list = all good)."""
+    lib = lib or Library()
+    problems = []
+    for e in lib.bundled():
+        cs = e["config_status"]
+        if cs["verification"] != "match":
+            problems.append(f"{e['id']}: {cs['label']}")
+        if not e["has_config"]:
+            problems.append(f"{e['id']}: no configuration")
+        elif not os.path.exists(os.path.join(lib.examples_dir, f"{e['original_run']}.json")):
+            problems.append(f"{e['id']}: no sidecar in {lib.examples_dir}")
+    return problems + lib.problems
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check", help="verify the bundled examples")
+    f = sub.add_parser("freeze", help="write configs/examples/<run>.json for a bundled replay")
+    f.add_argument("replay", help="replay file in pacman_gym/web/replays/")
+    f.add_argument("--original-config", help="the run's config.json (preferred when you have it)")
+    f.add_argument("--meta", help="the run's meta.json, for provenance")
+    f.add_argument("--budget", type=int, help="the original training budget (train.total_timesteps) when reconstructing")
+    fe = sub.add_parser("freeze-evaluation", help="write configs/examples/<run>.evaluation.json from a finished local run")
+    fe.add_argument("run_dir", help="runs/<run>")
+    a = p.parse_args(argv)
+    if a.cmd == "freeze-evaluation":
+        try:
+            path, doc = freeze_evaluation(a.run_dir)
+        except (LibraryError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"wrote {path}: {os.path.getsize(path):,} bytes, {len(doc['records'])} checkpoint evaluations")
+        return 0
+    if a.cmd == "check":
+        problems = check_bundled()
+        for q in problems:
+            print("PROBLEM", q)
+        print("bundled examples OK" if not problems else f"{len(problems)} problem(s)")
+        return 1 if problems else 0
+    try:
+        path, side = freeze_example(a.replay, a.original_config, a.meta, a.budget)
+    except LibraryError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"wrote {path}: {side['config_source']['kind']} config, training hash {side['hashes']['training']}, "
+          f"evaluation hash {side['hashes']['evaluation']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

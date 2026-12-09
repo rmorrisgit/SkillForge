@@ -133,7 +133,7 @@ are marked "not recorded". `replay record` adds new replays to `pacman_gym\web\r
 input; files that are not valid replays are rejected with a message. The earlier research replays are archived in
 `runs\_archive\research_replays\` (local), in commit `3784b31` and on the `research-baseline` branch.
 
-## SkillForge Lab (training launcher and run comparison)
+## SkillForge Lab (training launcher, run comparison and experiment library)
 
 ```
 .\.venv\Scripts\python -m lab.server
@@ -148,10 +148,25 @@ run started from the Lab is identical to one started from the command line. No e
   `skillforge.config.load_config` as you type, and the page shows the exact command, which you can copy. **Add to
   queue** runs queued runs one at a time (reorder, remove, pause, stop) with live progress: timesteps, steps/s, ETA,
   the latest evaluation and the training output. **Record a replay** records an episode of a finished run or a
-  checkpoint and links to the replay viewer, which the Lab also serves at `/viewer/?mode=replay`.
-- **Compare** (`/compare.html`): select runs from `runs\` to plot completion rate and first-level pellet fraction
-  (plus score, deaths and levels cleared) for any evaluation suite, see final results from `train_summary.json` and a
-  table of the settings that differ. It warns when runs have different `eval_hash` values.
+  checkpoint and links to the replay viewer, which the Lab also serves at `/viewer/?mode=replay`. **Automatically save replay after training** (ticked by default) records one
+  replay of each successfully trained run's final model on the replay queue (a level-completing episode if there is one, else the most
+  pellets), lists it in the Library and puts a **Watch replay** link on the finished queue entry; a recording failure never marks the
+  training as failed. The collapsible
+  **Example experiments** panel above the queue lists the five bundled replays; **Load settings** fills the whole
+  form (reward weights, budget, seed and every advanced setting, including action masking, reward normalization,
+  GAE lambda, frame skip and evaluation settings) from the example's stored configuration, suggests a unique run name
+  and shows the hash of the result. It never queues or starts anything, and it trains a new model from scratch.
+- **Compare** (`/compare.html`): select experiments (local runs in `runs\`, bundled examples and imported packages) to
+  plot completion rate and first-level pellet fraction (plus score, deaths and levels cleared) for any evaluation
+  suite, see final results from `train_summary.json` and a table of the settings that differ. Results are only shown
+  together when their `eval_hash` matches; otherwise the page shows one evaluation protocol at a time and says which
+  experiments it left out. Replay-only entries show their settings and their individual replays, never invented curves.
+- **Library** (`/library.html`): browse, search and filter bundled examples, local runs and imported experiments;
+  see configuration (with where it came from and whether its hashes verify), training and evaluation, replays and
+  provenance; and export, import, download configurations or retrain. Replays recorded from now on embed their run's
+  configuration, provenance, hashes, requested and trained budgets and checkpoint identity, validated when recorded.
+  The five bundled examples include the original runs' evaluation history and checkpoint results (146 KB in total), so their learning
+  curves and comparisons work on a fresh clone without model weights. See `docs\experiment-library.md`.
 - **Live** (`/live.html`): watch every training env of a run at once (8 games with the default `n_envs`), updated
   about 10 times a second. Each game shows score, lives, level, pellets this episode, the value estimate and the
   action probabilities (the chosen action highlighted, masked actions struck through). Click a game to enlarge it
@@ -176,6 +191,8 @@ reuse the name. Each job's output is also saved in `lab\logs\` (git-ignored).
 ## Checks
 
 ```
+.\.venv\Scripts\python -W ignore -m unittest tests.test_library tests.test_replay_metadata tests.test_bundled_evaluation tests.test_auto_replay   # experiment library, replay metadata, bundled evaluation, hybrid schema, automatic replay (a few seconds)
+node tests\lab_browser_check.mjs "<path to msedge.exe or chrome.exe>" http://127.0.0.1:8002 .tmp   # Lab pages in a headless browser (start the Lab first)
 .\.venv\Scripts\python -m skillforge.check            # all (a few minutes; includes tiny PPO runs)
 .\.venv\Scripts\python -m skillforge.check --quick    # without training (about 1 minute)
 ```

@@ -1,14 +1,17 @@
-// SkillForge Lab compare page: pick runs, plot their evaluation curves, final results and settings diff.
+// SkillForge Lab compare page: pick experiments (local runs, bundled examples, imported packages), plot their evaluation
+// curves, final results and settings diff. Only results with the same evaluation protocol (eval_hash) are shown together.
 
 let RUNS = [];
-let selected = [];              // run names in selection order (colours follow this order)
+let selected = [];              // experiment keys in selection order (colours follow this order): run name, or bundled:/imported: id
 let data = null;                // /api/compare result
+let protocol = null;            // eval_hash of the protocol being shown ("" = no hash recorded)
 const params = new URLSearchParams(location.search);
 let suite = params.get("suite") || "sto_fixed";
 let metrics = (params.get("metrics") || "completion_rate,first_level_fraction").split(",").filter((m) => METRICS[m]);
 selected = (params.get("runs") || "").split(",").filter(Boolean);
 
 function colorOf(name) { return RUN_COLORS[selected.indexOf(name) % RUN_COLORS.length]; }
+function labelOf(r) { return r.label || r.name; }
 
 function weightsText(w) {
     if (!w) return "—";
@@ -24,26 +27,36 @@ function syncUrl() {
 }
 
 async function loadRuns() {
-    try { RUNS = (await api("runs")).runs; $("server-status").textContent = ""; }
-    catch (e) { $("server-status").textContent = "server not reachable"; return; }
+    try {
+        const d = await api("library");
+        RUNS = d.entries.map((e) => ({
+            name: e.source === "local" ? e.name : e.id, label: e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
+            timesteps: e.training_budget, timesteps_done: e.timesteps_done, seed: e.seed, started: e.provenance.started,
+            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
+        }));
+        $("server-status").textContent = "";
+    } catch (e) { $("server-status").textContent = "server not reachable"; return; }
     selected = selected.filter((n) => RUNS.some((r) => r.name === n));
     renderRuns();
 }
 
 function renderRuns() {
-    $("run-count").textContent = `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}`;
+    const src = $("source-filter").value;
+    const rows = RUNS.filter((r) => !src || r.source === src);
+    $("run-count").textContent = `${rows.length} experiment${rows.length === 1 ? "" : "s"}`;
     const tb = $("runs-table").querySelector("tbody");
     tb.innerHTML = "";
-    if (!RUNS.length) tb.append(el("tr", {}, el("td", { colspan: 9, class: "empty" }, "No runs in runs/ yet.")));
-    for (const r of RUNS) {
+    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: 10, class: "empty" }, src === "local" || !RUNS.length ? "No runs in runs/ yet." : "Nothing here yet.")));
+    for (const r of rows) {
         const on = selected.includes(r.name);
-        const tr = el("tr", { class: on ? "sel" : "" },
+        const tr = el("tr", { class: on ? "sel" : "", title: r.name },
             el("td", {}, el("input", { type: "checkbox", checked: on, tabindex: -1 })),
-            el("td", { class: "mono" }, on ? el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }) : null, r.name),
-            el("td", {}, el("span", { class: `badge ${r.status}` }, r.status)),
+            el("td", { class: "mono" }, on ? el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }) : null, labelOf(r)),
+            el("td", {}, el("span", { class: "tag" }, { local: "local", bundled: "bundled", imported: "imported" }[r.source]), r.replay_only ? el("span", { class: "tag", title: "no evaluation history; settings and replays only" }, "replay only") : null),
+            el("td", {}, el("span", { class: `badge ${r.status === "replay_only" ? "" : r.status}` }, r.status.replace("_", " "))),
             el("td", {}, r.objective || "—"),
             el("td", { class: "hint" }, weightsText(r.weights)),
-            el("td", { class: "num" }, r.status === "finished" ? fmt.steps(r.timesteps_done) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`),
+            el("td", { class: "num" }, r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`),
             el("td", { class: "num" }, r.seed ?? "—"),
             el("td", {}, r.started ? r.started.replace("T", " ") : "—"),
             el("td", { class: "mono hint" }, r.eval_hash ? r.eval_hash.slice(0, 8) : "—"));
@@ -69,26 +82,53 @@ async function loadCompare() {
     } catch (e) { toast(e.message); }
 }
 
+// ---- evaluation protocols --------------------------------------------------------------------------------------
+
+function groups() {
+    const g = new Map();
+    for (const r of data.runs) { const k = r.eval_hash || ""; g.set(k, [...(g.get(k) || []), r]); }
+    return g;
+}
+
+function activeProtocol() {
+    const g = groups();
+    if (protocol === null || !g.has(protocol)) {
+        const first = data.runs.find((r) => r.history.rows.length) || data.runs[0];
+        protocol = first.eval_hash || "";
+    }
+    return protocol;
+}
+
+function visibleRuns() { return data.runs.filter((r) => (r.eval_hash || "") === activeProtocol()); }
+function curveRuns() { return visibleRuns().filter((r) => r.history.rows.length); }
+
 function render() {
     const show = !!data && data.runs.length > 0;
     $("results").style.display = show ? "" : "none";
     $("final-panel").style.display = show ? "" : "none";
     $("diff-panel").style.display = show ? "" : "none";
+    $("replay-panel").style.display = show && data.runs.some((r) => r.replays?.length) ? "" : "none";
     if (!show) return;
     renderControls();
     renderWarnings();
     renderCharts();
     renderFinal();
+    renderReplays();
     renderDiff();
 }
 
 function availableSuites() {
     const s = new Set();
-    for (const r of data.runs) for (const c of r.history.columns) { const m = c.match(/^(.*)_completion_rate$/); if (m) s.add(m[1]); }
+    for (const r of curveRuns()) for (const c of r.history.columns) { const m = c.match(/^(.*)_completion_rate$/); if (m) s.add(m[1]); }
     return [...s];
 }
 
 function renderControls() {
+    const g = groups(), wrap = $("protocol-wrap"), psel = $("protocol");
+    wrap.style.display = g.size > 1 ? "" : "none";
+    psel.innerHTML = "";
+    for (const [h, rs] of g) psel.append(el("option", { value: h }, `${h ? h.slice(0, 8) : "no hash recorded"} · ${rs.map(labelOf).join(", ")}`));
+    psel.value = activeProtocol();
     const sel = $("suite");
     const suites = availableSuites();
     if (suites.length && !suites.includes(suite)) suite = suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
@@ -110,32 +150,41 @@ function renderControls() {
 function renderWarnings() {
     const box = $("warnings");
     box.innerHTML = "";
-    if (data.eval_hash_mismatch) {
+    const g = groups();
+    if (g.size > 1) {
+        const shown = visibleRuns().map(labelOf).join(", ");
+        const others = data.runs.filter((r) => (r.eval_hash || "") !== activeProtocol());
         box.append(el("div", { class: "msg bad" }, el("b", {}, "Evaluation protocols differ. "),
-            "These runs have different eval_hash values, so their evaluation results are not comparable: ",
-            Object.entries(data.eval_hashes).map(([n, h]) => `${n} ${h ? h.slice(0, 8) : "?"}`).join(", ")));
+            `These experiments have different eval_hash values, so their evaluation results are not comparable and are not combined. Showing only the protocol ${activeProtocol() ? activeProtocol().slice(0, 8) : "(no hash recorded)"}: ${shown}. Not shown: `,
+            others.map((r) => `${labelOf(r)} (${r.eval_hash ? r.eval_hash.slice(0, 8) : "no hash recorded"})`).join(", "), ". Pick another protocol above to see those."));
+    } else if (data.eval_hash_unknown?.length && data.runs.length > 1) {
+        box.append(el("div", { class: "msg warn" }, `No evaluation hash is recorded for ${data.eval_hash_unknown.join(", ")}; its comparability cannot be checked.`));
     }
-    const objectives = new Set(data.runs.map((r) => r.objective));
+    const objectives = new Set(visibleRuns().map((r) => r.objective));
     if (objectives.size > 1) {
         box.append(el("div", { class: "msg info" },
             "These runs use different objectives, so their training rewards are not comparable. The charts use game metrics, which are."));
     }
-    if (selected.length === 1) box.append(el("div", { class: "hint", style: "margin-bottom:10px" }, "Select another run to compare."));
+    const only = data.runs.filter((r) => !r.history.rows.length && !r.summary);
+    if (only.length) box.append(el("div", { class: "msg info" }, `Replay-only, no evaluation curves or training history: ${only.map(labelOf).join(", ")}. Their settings and individual replays are shown below.`));
+    if (selected.length === 1) box.append(el("div", { class: "hint", style: "margin-bottom:10px" }, "Select another experiment to compare."));
 }
 
 function renderCharts() {
     const box = $("charts");
     box.innerHTML = "";
+    const runs = curveRuns();
     for (const key of metrics) {
         const m = METRICS[key];
         const c = el("div");
         box.append(c);
         lineChart(c, {
             title: `${m.label} · ${suite}`, sub: m.help, min: m.min, max: m.max, format: m.format,
-            series: data.runs.map((r) => ({ name: r.name, color: colorOf(r.name), points: historyPoints(r.history, `${suite}_${key}`) })),
+            series: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name), points: historyPoints(r.history, `${suite}_${key}`) })),
         });
     }
     if (!metrics.length) box.append(el("div", { class: "empty" }, "Choose at least one chart."));
+    if (!runs.length) box.prepend(el("div", { class: "empty" }, "None of the selected experiments has evaluation history."));
 }
 
 function finalRow(r) {
@@ -168,7 +217,7 @@ function finalRow(r) {
 
 function renderFinal() {
     $("final-suite").textContent = `· ${suite}`;
-    const rows = data.runs.map((r) => ({ r, f: finalRow(r) }));
+    const rows = visibleRuns().map((r) => ({ r, f: finalRow(r) }));
     // best per column: higher is better unless noted; first clear timesteps: lower is better (null = never)
     const cols = [
         { k: "completion", label: "Completion rate", fmt: (f) => fmt.pct(f.completion, 0), better: "max" },
@@ -181,28 +230,50 @@ function renderFinal() {
         { k: "firstTrainClear", label: "First training clear", fmt: (f) => f.trainClears === undefined ? "—" : f.firstTrainClear ? fmt.int(f.firstTrainClear) : "never", better: "min" },
     ];
     const best = {};
-    if (rows.length > 1) {
+    const scored = rows.filter(({ f }) => f.source !== "none");
+    if (scored.length > 1) {
         for (const c of cols) {
-            const vals = rows.map(({ f }) => f[c.k]).filter((v) => typeof v === "number");
+            const vals = scored.map(({ f }) => f[c.k]).filter((v) => typeof v === "number");
             if (vals.length) best[c.k] = c.better === "max" ? Math.max(...vals) : Math.min(...vals);
         }
     }
     const t = $("final-table");
     t.innerHTML = "";
-    t.append(el("thead", {}, el("tr", {}, el("th", {}, "Run"), el("th", {}, "Evaluated"),
+    t.append(el("thead", {}, el("tr", {}, el("th", {}, "Experiment"), el("th", {}, "Evaluated"),
         cols.map((c) => el("th", { class: "num" }, c.label)))));
     t.append(el("tbody", {}, rows.map(({ r, f }) => el("tr", {},
-        el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), r.name),
-        el("td", { class: "hint" }, f.source === "final" ? `final, ${fmt.steps(f.at)}` : f.source === "latest" ? `latest (${r.status}), ${fmt.steps(f.at)}` : "no evaluations"),
+        el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
+        el("td", { class: "hint" }, f.source === "final" ? `final, ${fmt.steps(f.at)}` : f.source === "latest" ? `latest (${r.status}), ${fmt.steps(f.at)}` : "no aggregate evaluation (replay only)"),
         cols.map((c) => el("td", { class: "num" + (typeof f[c.k] === "number" && f[c.k] === best[c.k] ? " best" : "") }, f.source === "none" ? "—" : c.fmt(f)))))));
+}
+
+function renderReplays() {
+    const t = $("replay-table");
+    t.innerHTML = "";
+    const rows = data.runs.flatMap((r) => (r.replays || []).map((p) => ({ r, p })));
+    if (!rows.length) return;
+    const suitesSeen = new Set(rows.map(({ p }) => `${p.suite}|${p.eval_hash}`));
+    t.append(el("thead", {}, el("tr", {}, ["Experiment", "Model", "Suite", "Episode", "Score", "Levels", "Pellets", "Deaths", "Steps", "eval_hash", ""].map((h, i) => el("th", { class: i >= 4 && i <= 8 ? "num" : "" }, h)))));
+    t.append(el("tbody", {}, rows.map(({ r, p }) => { const o = p.outcome; return el("tr", {},
+        el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
+        el("td", {}, p.checkpoint === "final" ? "final model" : `checkpoint ${fmt.int(p.checkpoint)}`),
+        el("td", {}, `${p.suite ?? "?"}${p.deterministic === null || p.deterministic === undefined ? "" : p.deterministic ? " (argmax)" : " (sampled)"}`),
+        el("td", {}, `${p.episode ?? "?"}${p.selected_by ? ` · ${p.selected_by}` : ""}`),
+        el("td", { class: "num" }, fmt.int(o.score)), el("td", { class: "num" }, fmt.int(o.levels_cleared)), el("td", { class: "num" }, fmt.int(o.pellets_total)),
+        el("td", { class: "num" }, fmt.int(o.deaths)), el("td", { class: "num" }, fmt.int(o.steps)),
+        el("td", { class: "mono hint" }, p.eval_hash ? p.eval_hash.slice(0, 8) : "—"),
+        el("td", {}, el("a", { class: "btn", href: p.url, target: "_blank", rel: "noopener" }, "Watch"))); })));
+    const msg = $("replay-panel").querySelector(".msg");
+    msg.querySelectorAll(".suite-warn").forEach((n) => n.remove());
+    if (suitesSeen.size > 1) msg.append(el("div", { class: "suite-warn" }, el("b", {}, "These replays come from different suites or evaluation protocols. "), "Do not compare their scores directly."));
 }
 
 function renderDiff() {
     const t = $("diff-table");
     t.innerHTML = "";
-    if (data.runs.length < 2) { t.append(el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Select two or more runs to see which settings differ.")))); return; }
+    if (data.runs.length < 2) { t.append(el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Select two or more experiments to see which settings differ.")))); return; }
     t.append(el("thead", {}, el("tr", {}, el("th", {}, "Setting"),
-        data.runs.map((r) => el("th", {}, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), r.name)))));
+        data.runs.map((r) => el("th", {}, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r))))));
     if (!data.diff.length) {
         t.append(el("tbody", {}, el("tr", {}, el("td", { colspan: data.runs.length + 1, class: "empty" }, "All settings are identical."))));
         return;
@@ -212,6 +283,8 @@ function renderDiff() {
 }
 
 $("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); });
+$("protocol").addEventListener("change", () => { protocol = $("protocol").value; render(); });
+$("source-filter").addEventListener("change", renderRuns);
 $("refresh").addEventListener("click", async () => { await loadRuns(); loadCompare(); });
 $("select-none").addEventListener("click", () => { selected = []; syncUrl(); renderRuns(); loadCompare(); });
 

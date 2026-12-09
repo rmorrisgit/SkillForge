@@ -9,11 +9,12 @@ and reads the files they write under runs/<name>/. It never imports or changes t
 environment code, apart from skillforge.config.load_config, which it calls to validate a run's settings before the
 run starts. Standard library only.
 
-Pages (lab/static/): index.html (Lab: configure, validate, queue, watch, record replays) and compare.html (Compare:
-evaluation curves, final results, settings diff). The replay viewer (pacman_gym/web) is also served at /viewer/.
+Pages (lab/static/): index.html (Lab: configure, validate, queue, watch, record replays, example experiments),
+compare.html (Compare: evaluation curves, final results, settings diff for local runs and Library experiments), live.html
+(Live training view) and library.html (Library: bundled, local and imported experiments; see lab/library.py). The replay viewer (pacman_gym/web) is also served at /viewer/.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
-import argparse, atexit, collections, csv, itertools, json, os, posixpath, re, subprocess, sys, threading, time, tomllib
+import argparse, atexit, collections, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
 import urllib.parse
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,9 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from skillforge import config as config_mod          # noqa: E402  (light: stable_baselines3 is imported lazily)
+from lab import library as library_mod              # noqa: E402
+from lab import skills as skills_mod                # noqa: E402
+from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
 LOG_DIR = os.path.join(LAB_DIR, "logs")
@@ -41,17 +45,25 @@ LOG_LINES = 600
 # configs/default.toml and passed as --set only when changed.
 ADVANCED = [
     ("env.noop_max", "random 0..N no-op steps after each training reset (0 = fixed start)"),
+    ("env.frame_skip", "60 Hz game ticks per agent step (part of the training and evaluation hashes)"),
+    ("env.max_episode_steps", "time limit in agent steps (part of the training and evaluation hashes)"),
+    ("mask.mode", '"none" = PPO with all 5 actions, "stationary" = MaskablePPO (changes the training hash)'),
+    ("normalize.reward", "VecNormalize reward scaling during training: true or false"),
     ("ppo.ent_coef", "entropy bonus; lower values collapsed in research"),
     ("ppo.learning_rate", "Adam learning rate"),
     ("ppo.gamma", "discount factor"),
+    ("ppo.gae_lambda", "GAE lambda"),
     ("ppo.n_steps", "rollout steps per env (rollout = n_steps * n_envs)"),
     ("ppo.batch_size", "minibatch size"),
     ("ppo.n_epochs", "optimisation epochs per rollout"),
     ("ppo.clip_range", "PPO clip range"),
+    ("ppo.vf_coef", "value loss coefficient"),
+    ("ppo.max_grad_norm", "gradient clipping norm"),
     ("policy.net_arch", "hidden layer sizes, e.g. [256, 256]"),
     ("train.n_envs", "parallel training environments"),
-    ("train.checkpoint_freq", "save checkpoints/model_<N>_steps.zip every N steps"),
+    ("train.checkpoint_freq", "save checkpoints/model_<N>_steps.zip every N steps (not part of any hash)"),
     ("eval.freq", "evaluate every N steps (changes nothing in eval_hash)"),
+    ("eval.seed", "evaluation seed (part of eval_hash); the suites are set with extra --set lines"),
 ]
 
 
@@ -96,6 +108,8 @@ def toml_text(v):
         return json.dumps(v)
     if isinstance(v, list):
         return "[" + ",".join(toml_text(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k if re.fullmatch(r'[A-Za-z0-9_-]+', k) else json.dumps(k)} = {toml_text(x)}" for k, x in v.items()) + "}"
     raise ValueError(f"unsupported value {v!r}")
 
 
@@ -223,9 +237,12 @@ def build_run(spec):
             if s.startswith("reward.presets.") and not s.startswith(f"reward.presets.{objective}."):
                 warnings.append(f"{s.split('=')[0]} changes a preset other than {objective!r}; it has no effect on this run")
 
+    hashes = library_mod.config_hashes(resolved) if resolved else (None, None)
     return {"ok": not errors, "errors": errors, "warnings": warnings, "sets": sets, "args": args,
             "command": display_command(args), "name": name, "suggested_name": suggested,
             "timesteps": timesteps, "objective": objective, "seed": seed,
+            "auto_replay": spec.get("auto_replay", True) is not False,
+            "training_hash": hashes[0], "eval_hash": hashes[1], "_config": resolved,
             "resolved": {"reward": resolved["reward"], "train": resolved["train"], "env": resolved["env"]} if resolved else None}
 
 
@@ -259,8 +276,8 @@ class Job:
 class Worker:
     """Runs the queued jobs of one kind one at a time, each as a subprocess of this server's Python."""
 
-    def __init__(self, kind, before_start=None):
-        self.kind, self.before_start = kind, before_start
+    def __init__(self, kind, before_start=None, after_finish=None):
+        self.kind, self.before_start, self.after_finish = kind, before_start, after_finish
         self.jobs = []
         self.paused = False
         self.cond = threading.Condition()
@@ -347,6 +364,11 @@ class Worker:
                 self._run(job)
             except Exception as e:                       # never let the worker thread die
                 job.status, job.error, job.finished = "failed", f"{type(e).__name__}: {e}", time.time()
+            if self.after_finish:
+                try:
+                    self.after_finish(job)               # follow-up work; it can never change this job's own result
+                except Exception:
+                    pass
 
     def _run(self, job):
         if self.before_start:
@@ -400,80 +422,54 @@ def check_train_start(job):
     return None
 
 
-TRAIN = Worker("train", before_start=check_train_start)
+def auto_replay_suite(run):
+    """The evaluation suite the automatic replay is recorded from: the Lab's usual sto_fixed when the run has it, else det_noop30,
+    det_fixed, else the suite with the most games (more games, more chance of a level-completing episode)."""
+    cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
+    suites = [s for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict) and s.get("name")]
+    names = [s["name"] for s in suites]
+    for preferred in ("sto_fixed", "det_noop30", "det_fixed"):
+        if preferred in names:
+            return preferred
+    if not suites:
+        raise ValueError(f"runs/{run}/config.json has no evaluation suites")
+    return max(suites, key=lambda s: s.get("episodes", 0))["name"]
+
+
+def schedule_auto_replay(job):
+    """After a training job finished successfully, queue one replay of its final model on the replay queue, as a job of its own
+    (skillforge.replay record --select auto --auto-title: a level-completing episode if the suite has one, else the most pellets).
+    Recording is separate from training: whatever happens here or in that job, the training job stays 'done'. Never raises."""
+    try:
+        if job.kind != "train" or job.status != "done" or job.exit_code != 0 or not job.info.get("auto_replay", True):
+            return
+        if not os.path.isfile(os.path.join(RUNS_DIR, job.name, "model.zip")):
+            job.info["replay_error"] = f"runs/{job.name}/model.zip does not exist, so there is nothing to record"
+            return
+        suite = auto_replay_suite(job.name)
+        args = ["-m", "skillforge.replay", "record", os.path.join("runs", job.name), "--suite", suite, "--select", "auto", "--auto-title"]
+        rj = Job("replay", job.name, args, display_command(args),
+                 info={"suite": suite, "select": "auto", "checkpoint": None, "title": "(generated from the recorded result)",
+                       "auto": True, "train_job": job.id})
+        REPLAY.add(rj)
+        job.info["replay_job"] = rj.id
+    except Exception as e:
+        job.info["replay_error"] = f"{type(e).__name__}: {e}"
+
+
+TRAIN = Worker("train", before_start=check_train_start, after_finish=schedule_auto_replay)
 REPLAY = Worker("replay")
+EVALUATE = Worker("evaluate")
 
 
 @atexit.register
 def _stop_children():
     TRAIN.stop_all()
     REPLAY.stop_all()
+    EVALUATE.stop_all()
 
 
 # ---- reading run folders ---------------------------------------------------------------------------------------
-
-_cache = {}
-
-
-def cached(path, parse):
-    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    key = (st.st_mtime_ns, st.st_size)
-    hit = _cache.get(path)
-    if hit and hit[0] == key:
-        return hit[1]
-    try:
-        value = parse(path)
-    except (OSError, ValueError, KeyError, csv.Error, UnicodeDecodeError):
-        return hit[1] if hit else None
-    _cache[path] = (key, value)
-    return value
-
-
-def read_json(path):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def number(text):
-    if text is None or text == "":
-        return None
-    try:
-        v = float(text)
-    except ValueError:
-        return text
-    return int(v) if v.is_integer() and "." not in text and "e" not in text.lower() else v
-
-
-def read_history(path):
-    """eval_history.csv -> {"columns": [...], "rows": [{column: value}]}"""
-    with open(path, newline="", encoding="utf-8") as f:
-        reader = csv.reader(f)
-        header = next(reader)
-        rows = []
-        for r in reader:
-            if len(r) != len(header):
-                continue                                   # partial last line while training writes it
-            rows.append({h: (v if h == "label" else number(v)) for h, v in zip(header, r)})
-    return {"columns": header, "rows": rows}
-
-
-def read_progress(path):
-    """progress.csv -> the last row with a timestep (SB3 rewrites the header when new keys appear)."""
-    with open(path, newline="", encoding="utf-8") as f:
-        last = None
-        for row in csv.DictReader(f):
-            if row.get("time/total_timesteps"):
-                last = row
-    if last is None:
-        return None
-    keys = {"time/total_timesteps": "timesteps", "time/fps": "fps", "time/time_elapsed": "elapsed",
-            "rollout/ep_rew_mean": "ep_rew_mean", "rollout/ep_len_mean": "ep_len_mean"}
-    return {short: number(last.get(k)) for k, short in keys.items()}
-
 
 def checkpoints(run):
     d = os.path.join(RUNS_DIR, run, "checkpoints")
@@ -527,17 +523,6 @@ def run_info(name):
     }
 
 
-def trimmed_summary(summary):
-    if not summary:
-        return None
-    s = dict(summary)
-    te = dict(s.get("training_episodes") or {})
-    clears = te.pop("level_clears", None) or []
-    te["first_level_clear_timesteps"] = clears[0]["timesteps"] if clears else None
-    s["training_episodes"] = te
-    return s
-
-
 def flatten(obj, prefix=""):
     out = {}
     if isinstance(obj, dict):
@@ -554,20 +539,56 @@ def flatten(obj, prefix=""):
 DIFF_ORDER = ["reward.", "train.", "ppo.", "policy.", "env.", "normalize.", "eval.", "meta."]
 
 
+def local_source(name):
+    d = os.path.join(RUNS_DIR, name)
+    cfg = cached(os.path.join(d, "config.json"), read_json) or {}
+    meta = cached(os.path.join(d, "meta.json"), read_json) or {}
+    summary = cached(os.path.join(d, "train_summary.json"), read_json)
+    hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
+    info = {**run_info(name), "label": name, "source": "local", "replay_only": False}
+    try:
+        replays = library().get(f"local:{name}")["replays"]
+    except library_mod.LibraryError:
+        replays = []                                   # a folder in runs/ that is not an experiment (no config.json)
+    return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays}
+
+
+def library_source(entry_id):
+    e = library().get(entry_id)
+    cfg = e["config"] or {}
+    hist = e["history"] or {"columns": [], "rows": []}
+    summary = e["summary"]
+    info = {"name": entry_id, "label": e["name"], "source": e["source"], "status": e["status"], "objective": e["objective"],
+            "weights": e["weights"], "timesteps": e["training_budget"], "timesteps_done": e["timesteps_done"], "seed": e["seed"],
+            "started": e["provenance"].get("started"), "eval_hash": e["hashes"]["evaluation"] or e["hashes"]["stored_evaluation"],
+            "training_hash": e["hashes"]["training"] or e["hashes"]["stored_training"], "suites": e.get("suites") or
+            [s["name"] for s in (cfg.get("eval") or {}).get("suites", []) if isinstance(s, dict) and "name" in s],
+            "has_model": e["artifacts"]["model"], "checkpoints": e["artifacts"]["checkpoints"], "evaluations": len(hist["rows"]),
+            "has_config": e["has_config"], "replay_only": not hist["rows"] and not summary,
+            "config_status": {k: e["config_status"][k] for k in ("kind", "verification", "level", "label")}}
+    meta = {"eval_hash": info["eval_hash"], "training_hash": info["training_hash"], "git_commit": e["provenance"].get("git_commit")}
+    return {"info": info, "cfg": cfg, "meta": {k: v for k, v in meta.items() if v}, "summary": summary, "history": hist,
+            "replays": e["replays"]}
+
+
+def compare_source(key):
+    """A run to compare: a bare name or local:<name> (a folder in runs/), or a Library id (bundled:/imported:)."""
+    if key.startswith("local:"):
+        key = key[len("local:"):]
+    if ":" in key:
+        return library_source(key)
+    return local_source(key)
+
+
 def compare(names):
     runs, flat = [], {}
     for name in names:
-        d = os.path.join(RUNS_DIR, name)
-        cfg = cached(os.path.join(d, "config.json"), read_json) or {}
-        meta = cached(os.path.join(d, "meta.json"), read_json) or {}
-        summary = cached(os.path.join(d, "train_summary.json"), read_json)
-        hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
-        info = run_info(name)
-        runs.append({**info, "history": hist, "summary": trimmed_summary(summary)})
-        f = flatten(cfg)
+        src = compare_source(name)
+        runs.append({**src["info"], "history": src["history"], "summary": src["summary"], "replays": src["replays"]})
+        f = flatten(src["cfg"])
         for k in ("eval_hash", "training_hash", "git_commit"):
-            if k in meta:
-                f[f"meta.{k}"] = meta[k]
+            if k in src["meta"]:
+                f[f"meta.{k}"] = src["meta"][k]
         flat[name] = f
     keys = sorted(set().union(*flat.values()) if flat else [],
                   key=lambda k: (next((i for i, p in enumerate(DIFF_ORDER) if k.startswith(p)), 99), k))
@@ -577,8 +598,10 @@ def compare(names):
         if any(json.dumps(v, sort_keys=True) != json.dumps(values[0], sort_keys=True) for v in values[1:]):
             diff.append({"key": k, "values": dict(zip(names, values))})
     hashes = {r["name"]: r["eval_hash"] for r in runs}
+    known = {h for h in hashes.values() if h}
     return {"runs": runs, "diff": diff, "eval_hashes": hashes,
-            "eval_hash_mismatch": len(set(hashes.values())) > 1}
+            "eval_hash_mismatch": len(known) > 1,
+            "eval_hash_unknown": [n for n, h in hashes.items() if not h]}
 
 
 def live_runs():
@@ -627,6 +650,132 @@ def live_progress(job):
     return out
 
 
+# ---- experiment library ----------------------------------------------------------------------------------------
+
+def library():
+    """The experiment catalogue over this server's directories (looked up per call, so tests can point them elsewhere)."""
+    return library_mod.Library(runs_dir=RUNS_DIR, replay_dir=os.path.join(WEB_DIR, "replays"),
+                               running=lambda: {j.name for j in list(TRAIN.jobs) if j.status == "running"})
+
+
+def with_actions(lib, e):
+    return {**e, "actions": lib.model_actions(e)}
+
+
+def unique_run_name(base):
+    taken = {j.name for j in TRAIN.jobs if j.status in ("queued", "running")}
+    name, k = base, 2
+    while run_dir_taken(name) or name in taken:
+        name, k = f"{base}{k}", k + 1
+    return name
+
+
+def form_settings(entry_id, replay_file=None, budget="original"):
+    """The Lab training form filled from an experiment's stored configuration. Retraining starts a new model from
+    scratch; nothing is queued. budget: 'original' (the experiment's own budget) or 'checkpoint' (the recorded checkpoint
+    timestep of the chosen replay, which is a different experiment)."""
+    lib = library()
+    e = lib.get(entry_id)
+    cfg = e["config"]
+    if cfg is None:
+        raise ApiError(409, "this experiment has no configuration to load")
+    unsupported = e["config_status"].get("unsupported_sections") or []
+    if unsupported:
+        raise ApiError(409, f"this experiment's configuration has sections ({', '.join(unsupported)}) written by another branch "
+                            "(hybrid PPO with skills); the training form on this branch cannot reproduce it. Its configuration is "
+                            "still available to download and inspect.")
+    replay = next((r for r in e["replays"] if r["file"] == replay_file), None) if replay_file else None
+    if replay_file and replay is None:
+        raise ApiError(404, f"experiment {entry_id} has no replay {replay_file!r}")
+    options = library_mod.budget_options(e, replay)
+    opt = next((o for o in options if o["key"] == budget), None)
+    if opt is None:
+        raise ApiError(400, f"budget {budget!r} is not available for this experiment (options: {', '.join(o['key'] for o in options) or 'none'})")
+    raw = raw_defaults()
+    notes = []
+    advanced = {}
+    for key, _ in ADVANCED:
+        v = get_path(cfg, key)
+        if v is None:
+            v = get_path(raw, key)
+            notes.append(f"{key} is not recorded in this configuration; the current default {toml_text(v)} is shown")
+        advanced[key] = toml_text(v)
+    weights = {t: toml_text(float((cfg["reward"].get("weights") or {}).get(t, 0.0))) for t in config_mod.REWARD_TERMS}
+    covered = {k for k, _ in ADVANCED} | {"train.total_timesteps", "train.seed"}
+    current = library_mod.leaves(config_mod.load_config(None, []))
+    extra = []
+    for k, v in library_mod.leaves(cfg).items():
+        if k in covered or k.startswith("reward."):
+            continue
+        if current.get(k, object()) != v:
+            extra.append(f"{k}={toml_text(v)}")          # settings the form has no field for, kept exactly as stored
+    objective = cfg["reward"]["objective"]
+    spec = {"objective": objective, "timesteps": str(opt["timesteps"]), "seed": str(get_path(cfg, "train.seed")), "weights": weights,
+            "advanced": advanced, "extra_sets": "\n".join(extra), "live": True}
+    dn = default_name(objective, opt["timesteps"], get_path(cfg, "train.seed"), get_path(cfg, "env.noop_max") or 0)
+    stem, _, seed_part = dn.rpartition("_seed")
+    mask = get_path(cfg, "mask.mode") or "none"
+    ent = get_path(cfg, "ppo.ent_coef")
+    tag = (f"_mask{mask}" if mask != "none" else "") + \
+          (f"_ent{str(ent).replace('.', '')}" if ent is not None and ent != get_path(raw, "ppo.ent_coef") else "")
+    spec["name"] = unique_run_name(f"{stem}{tag}_seed{seed_part}_retrain")
+    plan = build_run(spec)
+    resolved = plan.pop("_config", None)
+    plan.pop("args", None)
+    differences = sorted(k for k in set(library_mod.leaves(resolved or {})) | set(library_mod.leaves(cfg))
+                         if (resolved or {}).get("reward") is not None and library_mod.leaves(resolved).get(k) != library_mod.leaves(cfg).get(k)
+                         and not k.startswith("reward.presets"))
+    expected = [] if budget == "original" else ["train.total_timesteps"]
+    unexpected = [k for k in differences if k not in expected]
+    if unexpected:
+        notes.append("The form cannot reproduce these stored settings exactly: " + ", ".join(unexpected))
+    stored = e["hashes"]["training"]
+    same_hash = bool(plan.get("training_hash")) and plan.get("training_hash") == stored
+    if budget == "checkpoint":
+        notes.append(opt["note"])
+    elif replay and isinstance(replay.get("checkpoint"), int) and replay["checkpoint"] < (opt["timesteps"] or 0):
+        notes.append(f"The replay was recorded from the {fmt_steps_py(replay['checkpoint'])} checkpoint of this {fmt_steps_py(opt['timesteps'])} "
+                     f"training run; retraining for the full budget reproduces the experiment's settings, not that checkpoint.")
+    notes.append("Retraining starts a new model from scratch with these settings. Resuming a trained model is a different "
+                 "operation that needs compatible model files.")
+    return {"spec": spec, "plan": plan, "budget": opt, "budget_options": options, "notes": notes,
+            "reproduces_settings": same_hash and not unexpected, "training_hash_matches_original": same_hash,
+            "original_training_hash": stored, "differences": differences,
+            "entry": {"id": e["id"], "name": e["name"], "source": e["source"], "config_status": e["config_status"]},
+            "replay": replay}
+
+
+def fmt_steps_py(n):
+    return library_mod.fmt_steps(n)
+
+
+def evaluate_plan(body):
+    run = str(body.get("run", ""))
+    if run not in run_names():
+        raise ApiError(400, f"no run {run!r} in runs/")
+    info = run_info(run)
+    checkpoint = body.get("checkpoint")
+    if checkpoint in ("", None, "final"):
+        checkpoint = None
+        if not info["has_model"]:
+            raise ApiError(400, f"runs/{run}/model.zip does not exist (unfinished run); choose a checkpoint")
+    else:
+        checkpoint = int(checkpoint)
+        if checkpoint not in info["checkpoints"]:
+            raise ApiError(400, f"runs/{run} has no checkpoint at {checkpoint} steps")
+    args = ["-m", "skillforge.evaluate", os.path.join("runs", run)]
+    if checkpoint is not None:
+        args += ["--checkpoint", str(checkpoint)]
+    return {"run": run, "args": args, "command": display_command(args), "checkpoint": checkpoint}
+
+
+class RawResponse:
+    """A non-JSON API answer: bytes or an open file, sent with the given type and optional download name."""
+
+    def __init__(self, body, content_type, filename=None, size=None):
+        self.body, self.content_type, self.filename, self.size = body, content_type, filename, size
+
+
 # ---- HTTP ------------------------------------------------------------------------------------------------------
 
 class ApiError(Exception):
@@ -649,6 +798,20 @@ def bootstrap_info():
     }
 
 
+def replay_of(train_job):
+    """The automatic replay of a training job, for the queue: {status, file, error} or None when none was requested."""
+    rid, err = train_job.info.get("replay_job"), train_job.info.get("replay_error")
+    if rid is None and err is None:
+        return None
+    if rid is None:
+        return {"status": "not_started", "file": None, "error": err}
+    rj = REPLAY.find(rid)
+    if rj is None:
+        return {"status": "dismissed", "file": None, "error": None}
+    error = rj.error or (f"recording exited with code {rj.exit_code}" if rj.status == "failed" else None)
+    return {"status": rj.status, "file": rj.info.get("replay_file"), "error": error, "job": rj.id}
+
+
 def state():
     running = TRAIN.running()
     jobs = []
@@ -656,9 +819,11 @@ def state():
         d = j.to_dict(tail=60 if j.status == "running" else 0)
         if j.status == "running":
             d["progress"] = live_progress(j)
+        d["replay"] = replay_of(j)
         jobs.append(d)
     return {"train_jobs": jobs, "paused": TRAIN.paused,
             "replay_jobs": [j.to_dict(tail=30) for j in list(REPLAY.jobs)],
+            "eval_jobs": [j.to_dict(tail=30) for j in list(EVALUATE.jobs)],
             "running": running.name if running else None}
 
 
@@ -671,7 +836,7 @@ def add_train(spec):
         raise ApiError(400, f"a run named {plan['name']!r} is already {clash.status}")
     job = Job("train", plan["name"], plan["args"], plan["command"],
               info={"spec": spec, "timesteps": plan["timesteps"], "objective": plan["objective"], "seed": plan["seed"],
-                    "sets": plan["sets"]})
+                    "sets": plan["sets"], "auto_replay": plan["auto_replay"]})
     return TRAIN.add(job).to_dict()
 
 
@@ -768,6 +933,27 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_raw(self, r):
+        size = r.size if r.size is not None else len(r.body)
+        self.send_response(200)
+        self.send_header("Content-Type", r.content_type)
+        self.send_header("Content-Length", str(size))
+        if r.filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{r.filename}"')
+        self.end_headers()
+        if isinstance(r.body, bytes):
+            self.wfile.write(r.body)
+        else:
+            with r.body as f:
+                while chunk := f.read(1 << 20):
+                    self.wfile.write(chunk)
+
+    def _raw_body(self, limit):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise ApiError(413, f"upload larger than {limit // 2**20} MiB")
+        return self.rfile.read(n) if n else b""
+
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 1_000_000:
@@ -784,8 +970,14 @@ class Handler(SimpleHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in url.path.split("/")[2:] if p]
         query = urllib.parse.parse_qs(url.query)
         try:
-            self._json(200, self._route(method, parts, query))
+            result = self._route(method, parts, query)
+            if isinstance(result, RawResponse):
+                self._send_raw(result)
+            else:
+                self._json(200, result)
         except ApiError as e:
+            self._json(e.status, {"error": str(e)})
+        except library_mod.LibraryError as e:
             self._json(e.status, {"error": str(e)})
         except Exception as e:
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
@@ -799,6 +991,7 @@ class Handler(SimpleHTTPRequestHandler):
         if route == ("POST", "validate"):
             plan = build_run(self._body())
             plan.pop("args", None)
+            plan.pop("_config", None)
             plan["name_queued"] = any(j.name == plan.get("name") and j.status in ("queued", "running") for j in TRAIN.jobs)
             taken = {j.name for j in TRAIN.jobs if j.status in ("queued", "running")}
             s, base, k = plan.get("suggested_name"), plan.get("suggested_name"), 2
@@ -814,10 +1007,11 @@ class Handler(SimpleHTTPRequestHandler):
         if route == ("POST", "clear"):
             TRAIN.clear_finished()
             REPLAY.clear_finished()
+            EVALUATE.clear_finished()
             return {"ok": True}
         if parts and parts[0] == "jobs" and len(parts) >= 2:
             job_id = int(parts[1]) if parts[1].isdigit() else -1
-            worker = TRAIN if TRAIN.find(job_id) else REPLAY if REPLAY.find(job_id) else None
+            worker = next((w for w in (TRAIN, REPLAY, EVALUATE) if w.find(job_id)), None)
             if worker is None:
                 raise ApiError(404, f"no job {parts[1]}")
             action = parts[2] if len(parts) > 2 else ""
@@ -833,6 +1027,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return {"ok": True}
             if method == "POST" and action in ("up", "down"):
                 return {"ok": worker.move(job_id, -1 if action == "up" else 1)}
+        if parts and parts[0] == "library":
+            return self._library_route(method, parts[1:], query)
+        if parts and parts[0] == "skills":
+            return self._skills_route(method, parts[1:], query)
+        if route == ("POST", "evaluate"):
+            plan = evaluate_plan(self._body())
+            job = Job("evaluate", plan["run"], plan["args"], plan["command"], info={"checkpoint": plan["checkpoint"]})
+            return EVALUATE.add(job).to_dict()
         if route == ("GET", "live") and len(parts) == 1:
             return {"runs": live_runs()}
         if route == ("GET", "live") and len(parts) == 2:
@@ -842,7 +1044,10 @@ class Handler(SimpleHTTPRequestHandler):
         if route == ("GET", "compare"):
             names = [n for n in ",".join(query.get("runs", [])).split(",") if n]
             known = set(run_names())
-            missing = [n for n in names if n not in known]
+            lib = library()
+            ids = {e["id"] for e in lib.entries()}
+            names = [n[len("local:"):] if n.startswith("local:") else n for n in names]
+            missing = [n for n in names if n not in known and n not in ids]
             if missing:
                 raise ApiError(404, f"unknown runs: {', '.join(missing)}")
             return compare(names)
@@ -856,6 +1061,59 @@ class Handler(SimpleHTTPRequestHandler):
         raise ApiError(404, f"no API route {method} /api/{'/'.join(parts)}")
 
 
+def _library_route(self, method, parts, query):
+    q = lambda k, default="": (query.get(k) or [default])[0]
+    lib = library()
+    head = parts[0] if parts else ""
+    if method == "GET" and not parts:
+        entries = [with_actions(lib, e) for e in lib.entries()]
+        return {"entries": entries, "environments": {k: {"label": v["label"]} for k, v in library_mod.ENVIRONMENTS.items()},
+                "problems": lib.problems, "import_dir": os.path.relpath(lib.import_dir, ROOT).replace(os.sep, "/"),
+                "limits": {"max_package_mib": library_mod.MAX_PACKAGE_BYTES // 2**20}}
+    if method == "GET" and head == "examples":
+        return {"examples": lib.examples(), "problems": lib.problems}
+    if method == "GET" and head == "settings":
+        return form_settings(q("id"), q("replay") or None, q("budget", "original"))
+    if method == "GET" and head == "config":
+        name, body = lib.config_download(q("id"))
+        return RawResponse(body, "application/json", name)
+    if method == "GET" and head == "export":
+        e = lib.find(q("id"))
+        tmp = tempfile.TemporaryFile()
+        lib.export_package(e["id"], tmp, include_models=q("models") == "1", include_evaluations=q("evals") == "1")
+        size = tmp.tell()
+        tmp.seek(0)
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", e["name"])[:60].strip("._-") or "experiment"
+        return RawResponse(tmp, "application/zip", f"{stem}.skillforge.zip", size=size)
+    if method == "GET" and head == "replay" and len(parts) == 3:
+        path = lib.replay_file(f"imported:{parts[1]}", parts[2])
+        with open(path, "rb") as f:
+            return RawResponse(f.read(), "application/json")
+    if method == "POST" and head == "import":
+        return lib.import_package(self._raw_body(library_mod.MAX_PACKAGE_BYTES + 1))
+    if method == "GET" and len(parts) == 1:
+        e = lib.get(head)
+        replays = [{**r, "budget_options": library_mod.budget_options(e, r)} for r in e["replays"]]
+        return {**e, "replays": replays, "budget_options": library_mod.budget_options(e, None),
+                "actions": lib.model_actions(lib.find(head))}
+    raise ApiError(404, f"no API route {method} /api/library/{'/'.join(parts)}")
+
+
+Handler._library_route = _library_route
+
+
+def _skills_route(self, method, parts, query):
+    """The Skills collection of the Library (lab/skills.py): read-only catalogue of discovery artifacts; the only write is importing an inert package."""
+    body = self._raw_body(skills_mod.MAX_PACKAGE + 1) if method == "POST" and parts[:1] == ["import"] else None
+    out = skills_mod.route(method, parts, query, body=body, runs_dir=RUNS_DIR)
+    if isinstance(out, skills_mod.Raw):
+        return RawResponse(out.body, out.content_type, out.filename)
+    return out
+
+
+Handler._skills_route = _skills_route
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on {HOST} (default {DEFAULT_PORT})")
@@ -863,7 +1121,7 @@ def main(argv=None):
     threading.Thread(target=config_mod.ppo_arguments, daemon=True).start()   # warm the slow SB3 import
     server = ThreadingHTTPServer((HOST, a.port), Handler)
     server.daemon_threads = True
-    print(f"SkillForge Lab: http://{HOST}:{a.port}/   (Compare: /compare.html, replay viewer: /viewer/?mode=replay)")
+    print(f"SkillForge Lab: http://{HOST}:{a.port}/   (Compare: /compare.html, Library: /library.html, replay viewer: /viewer/?mode=replay)")
     print(f"repo {ROOT}; runs use {sys.executable}. Ctrl+C stops the server and any running job.")
     try:
         server.serve_forever()
