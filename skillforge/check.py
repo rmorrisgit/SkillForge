@@ -561,12 +561,36 @@ def tampered(replay):
     return bad
 
 
+def hybrid_fixture_replay(seed, title="Synthetic hybrid test fixture"):
+    """A SYNTHETIC hybrid-shaped replay for tests of the browser Activity panel: the sticky-random fixture game with made-up skill
+    selections (two fixture skills) and made-up probabilities. It is verified like any replay but is never bundled or shown as research data."""
+    from skillforge import replay as rp
+    fx = fixture_replay(seed, title)
+    acts = fx["actions"]
+    decisions = [5 + (i // 9) % 2 if a > 0 and i % 9 < 5 else a for i, a in enumerate(acts)]
+    t = fx["telemetry"]
+    t["decisions"] = decisions
+    t["action_probs"] = [[round(p * 0.8, 4) for p in row] + [0.15 if d == 5 else 0.05, 0.15 if d == 6 else 0.05] for row, d in zip(t["action_probs"], decisions)]
+    t["action_mask"] = [0b1100000 | (0b11111 if i % 11 else 0b11110 | 1 << a) for i, a in enumerate(acts)]
+    t["hybrid"] = {"n_primitive": 5, "steps_per_selection": 1, "manifest_hash": "synthetic-fixture",
+                   "action_map": ["noop", "up", "down", "left", "right", "fixture_alpha@v1", "fixture_beta@v2"],
+                   "skills": [{"index": 5, "skill_id": "fixture_alpha", "version": 1, "name": "Fixture Alpha", "sha256": "0"},
+                              {"index": 6, "skill_id": "fixture_beta", "version": 2, "name": None, "sha256": "1"}]}
+    fx["source"]["synthetic_test_fixture"] = True
+    assert rp.verify(fx) == [], rp.verify(fx)
+    return fx
+
+
 def write_web_fixtures(directory):
     """Files for the browser check: listed.json (a bundled-list entry), upload.json (opened as a file),
-    tampered.json (valid JSON that must fail verification) and invalid.json (not a replay)."""
+    tampered.json (valid JSON that must fail verification), invalid.json (not a replay), hybrid.json (a synthetic hybrid replay)
+    and plain.json (a valid replay without telemetry)."""
     os.makedirs(directory, exist_ok=True)
     listed, upload = fixture_replay(1, "Listed test fixture"), fixture_replay(2, "Uploaded test fixture")
-    for name, obj in (("listed.json", listed), ("upload.json", upload), ("tampered.json", tampered(upload))):
+    plain = fixture_replay(3, "Fixture without telemetry")
+    plain["telemetry"] = None
+    for name, obj in (("listed.json", listed), ("upload.json", upload), ("tampered.json", tampered(upload)),
+                      ("hybrid.json", hybrid_fixture_replay(4)), ("plain.json", plain)):
         with open(os.path.join(directory, name), "w") as f:
             json.dump(obj, f, separators=(",", ":"))
     with open(os.path.join(directory, "invalid.json"), "w") as f:
@@ -603,14 +627,60 @@ def check_replays(tmp, runs):
     idx = json.load(open(os.path.join(idx_dir, "index.json")))
     check("replay index: created on first use, entries appended in order, file name as default title",
           idx == {"format": rp.INDEX_FORMAT, "replays": [{"file": "a.json", "title": "A"}, {"file": "b.json", "title": "b.json"}]})
+    # activity telemetry (action_mask, decisions, hybrid): consistency rules of rp.verify, on the fixture
+    n = len(fx["actions"])
+    hy = copy.deepcopy(fx)
+    hy["telemetry"]["action_probs"] = [p + [0.0] for p in hy["telemetry"]["action_probs"]]
+    hy["telemetry"]["decisions"] = list(hy["actions"])
+    hy["telemetry"]["action_mask"] = [0b111111] * n
+    hy["telemetry"]["hybrid"] = {"n_primitive": 5, "steps_per_selection": 1, "skills": [{"index": 5, "skill_id": "s", "version": 1, "name": None}]}
+    check("activity telemetry: a consistent hybrid-shaped fixture verifies", rp.verify(hy) == [], str(rp.verify(hy)))
+
+    def broken(edit):
+        b = copy.deepcopy(hy)
+        edit(b["telemetry"])
+        return rp.hard_problems(rp.verify(b))
+    check("activity telemetry: masked-out action, decision outside the action space, primitive decision differing from the executed action, "
+          "decisions without hybrid, hybrid without decisions and wrong-sized probability rows are all reported",
+          all([broken(lambda t: t.__setitem__("action_mask", [0b100000] + t["action_mask"][1:])),
+               broken(lambda t: t["decisions"].__setitem__(3, 9)),
+               broken(lambda t: t["decisions"].__setitem__(3, (t["decisions"][3] + 1) % 5)),
+               broken(lambda t: t.pop("hybrid")),
+               broken(lambda t: t.pop("decisions")),
+               broken(lambda t: t["action_probs"].__setitem__(2, [1.0])),
+               broken(lambda t: t["action_mask"].pop())]))
+    check("activity telemetry: mask_bits packs availability into an integer", rp.mask_bits([True, False, True, False, False, True]) == 0b100101)
+
+    def same_as_evaluation(directory, suite):
+        """Recording telemetry must not change what is played: the recorded episodes equal a plain evaluation of the same suite."""
+        from skillforge import evaluate as ev
+        eps, model, cfg = rp.play(directory, None, suite)
+        envs = ev.make_eval_envs(cfg)
+        try:
+            plain = ev.evaluate_model(model, cfg, envs)[suite]["episodes"]
+        finally:
+            ev.close_all(envs)
+        return [e["metrics"] for e in eps] == plain
     if masked_dir:
         r = rp.record(masked_dir, "det_noop30", "index:1")
         probs = r["telemetry"]["action_probs"]
         check("masked run: recorded replay verifies; telemetry is the masked distribution; source records the mask",
               rp.verify(r) == [] and r["source"]["action_mask"] == "stationary" and len(probs) == len(r["actions"])
               and all(abs(sum(p) - 1) < 1e-2 for p in probs))
+        mask = r["telemetry"].get("action_mask")
+        check("masked run: the per-step action mask is recorded; the executed action was available; unavailable actions have probability 0; "
+              "no hybrid fields on a standard run",
+              mask is not None and len(mask) == len(r["actions"]) and all(m >> a & 1 for m, a in zip(mask, r["actions"]))
+              and all(p[b] == 0 for m, p in zip(mask, probs) for b in range(5) if not m >> b & 1)
+              and any(m != 0b11111 for m in mask) and "decisions" not in r["telemetry"] and "hybrid" not in r["telemetry"])
+        check("masked run: telemetry recording leaves the played episodes (sampled-free suite) identical to plain evaluation",
+              same_as_evaluation(masked_dir, "det_noop30"))
     if run_dir:
-        r = rp.record(run_dir, "sto_fixed", "index:0")
+        r0 = rp.record(run_dir, "sto_fixed", "index:0")
+        check("unmasked run: no action mask is recorded (all actions are available)", "action_mask" not in r0["telemetry"])
+        check("unmasked stochastic run: telemetry recording leaves sampling and the RNG stream unchanged (episodes equal plain evaluation)",
+              same_as_evaluation(run_dir, "sto_fixed"))
+        r = r0
         check("recorded replay of a trained run verifies on PacmanEnv, with telemetry for every action",
               rp.verify(r) == [] and len(r["telemetry"]["action_probs"]) == len(r["actions"])
               and all(abs(sum(p) - 1) < 1e-2 for p in r["telemetry"]["action_probs"]) and rp.hard_problems(rp.verify(tampered(r))))
