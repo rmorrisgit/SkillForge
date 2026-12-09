@@ -13,6 +13,7 @@
         <a href="/">Lab</a>
         <a href="/compare.html" class="active">Compare</a>
         <a href="/live.html">Live</a>
+        <a href="/library.html">Library</a>
         <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
     </nav>
     <div class="spacer"></div>
@@ -21,12 +22,17 @@
 
 <main class="stack">
     <section class="panel">
-        <h2>Runs <span class="hint" id="run-count"></span>
-            <span class="right"><button class="small" id="refresh" type="button">Refresh</button>
+        <h2>Experiments <span class="hint" id="run-count"></span>
+            <span class="right">
+                <label class="hint" style="display:inline-flex;gap:5px;align-items:center">Source
+                    <select id="source-filter" style="width:auto;padding:2px 6px"><option value="">all</option><option value="local">local runs</option>
+                        <option value="bundled">bundled examples</option><option value="imported">imported</option></select></label>
+                <button class="small" id="refresh" type="button">Refresh</button>
                 <button class="small" id="select-none" type="button">Clear selection</button></span></h2>
-        <div class="hint" style="margin-bottom:8px">Click rows to select two or more runs. Folders in <code>runs/</code>; finished = <code>train_summary.json</code> exists.</div>
+        <div class="hint" style="margin-bottom:8px">Click rows to select two or more experiments: local runs in <code>runs/</code>, bundled examples and imported packages (the <a href="/library.html">Library</a>).
+            Replay-only entries have settings and individual replays but no evaluation curves.</div>
         <div class="table-wrap"><table class="data selectable" id="runs-table">
-            <thead><tr><th></th><th>Run</th><th>Status</th><th>Objective</th><th>Reward weights</th><th class="num">Timesteps</th>
+            <thead><tr><th></th><th>Experiment</th><th>Source</th><th>Status</th><th>Objective</th><th>Reward weights</th><th class="num">Timesteps</th>
                 <th class="num">Seed</th><th>Started</th><th>eval_hash</th></tr></thead>
             <tbody></tbody>
         </table></div>
@@ -35,6 +41,8 @@
     <section class="panel" id="results" style="display:none">
         <h2>Evaluation curves</h2>
         <div class="controls">
+            <label class="field" id="protocol-wrap" style="display:none"><span class="lbl">Evaluation protocol <small>only results with the same eval_hash are comparable</small></span>
+                <select id="protocol" style="width:auto"></select></label>
             <label class="field"><span class="lbl">Suite</span><select id="suite" style="width:auto"></select></label>
             <div class="field"><span class="lbl" style="display:block;font-weight:600;font-size:13px;margin-bottom:6px">Charts</span>
                 <div class="checks" id="metric-checks"></div></div>
@@ -49,9 +57,15 @@
         <div class="table-wrap"><table class="data" id="final-table"></table></div>
     </section>
 
+    <section class="panel" id="replay-panel" style="display:none">
+        <h2>Individual replays</h2>
+        <div class="msg info">Each row is one recorded episode, often picked because it shows interesting or successful play. It is not the model's average performance, and replays from different evaluation suites or protocols are not directly comparable.</div>
+        <div class="table-wrap"><table class="data" id="replay-table"></table></div>
+    </section>
+
     <section class="panel" id="diff-panel" style="display:none">
         <h2>Settings that differ</h2>
-        <div class="hint" style="margin-bottom:8px">From each run's <code>config.json</code> (and hashes / commit from <code>meta.json</code>). Identical settings are hidden.</div>
+        <div class="hint" style="margin-bottom:8px">From each experiment's configuration (<code>config.json</code> for runs, the stored configuration for examples and imports) plus hashes and commit where known. Identical settings are hidden.</div>
         <div class="table-wrap"><table class="data" id="diff-table"></table></div>
     </section>
 </main>

@@ -32,6 +32,7 @@ termination, commitment length or termination reason exists to record. Recording
 import argparse, hashlib, json, os, sys
 
 from skillforge import config as config_mod
+from skillforge import experiment_meta
 from skillforge.envs import raw_observation, vec_action_masks
 from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config
 from skillforge.masking import stood_still
@@ -195,6 +196,11 @@ def select(episodes, how):
             raise ValueError(f"index {i} out of range (suite has {len(episodes)} episodes)")
         return i
     keys = {"max_pellets": lambda e: e["levels_cleared"] * 244 + e["dots_eaten_final_level"], "max_score": lambda e: e["score"]}
+    if how == "auto":                                    # what the Lab records after training
+        cleared = [i for i, e in enumerate(episodes) if e["levels_cleared"] >= 1]
+        if cleared:                                      # a level-completing episode: the fastest first clear (lowest index on ties)
+            return min(cleared, key=lambda i: (episodes[i]["level_clear_ticks"][0], i))
+        return select(episodes, "max_pellets")           # otherwise the episode with the most pellets
     if how in keys:
         return max(range(len(episodes)), key=lambda i: keys[how](episodes[i]))
     if how == "cleared":
@@ -202,7 +208,36 @@ def select(episodes, how):
         if not hits:
             raise ValueError("no episode in this suite cleared a level")
         return hits[0]
-    raise ValueError(f"unknown selection {how!r} (index:<i> | cleared | max_pellets | max_score)")
+    raise ValueError(f"unknown selection {how!r} (index:<i> | cleared | max_pellets | max_score | auto)")
+
+
+def selection_label(how, episodes, index):
+    """source.selected_by: how == 'auto' is recorded as what it resolved to."""
+    if how != "auto":
+        return how
+    return "auto:cleared" if episodes[index]["levels_cleared"] >= 1 else "auto:max_pellets"
+
+
+def auto_title(replay):
+    """A title in the style of the bundled replays' ('objective | seed N | steps (model) | suite ep N | result') that starts with the
+    run name, so replays recorded automatically for different runs never share a title."""
+    s, o = replay["source"], replay["outcome"]
+    model = "final model" if s["checkpoint"] == "final" else "checkpoint"
+    head = f"{s['run']} | seed {s['seed']} | {s['timesteps']:,} steps ({model}) | {s['suite']} ep {s['episode']}"
+    if o["levels_cleared"]:
+        return f"{head} | level cleared: score {o['score']}, pellets {o['pellets_per_level']}, level cleared in {o['level_clear_ticks'][0]} ticks"
+    return f"{head} | highest pellet count, no level cleared: score {o['score']}, pellets {o['pellets_per_level']}"
+
+
+def unique_path(path):
+    """path, or path with _2, _3... before the extension when it exists (replays are never overwritten)."""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    k = 2
+    while os.path.exists(f"{stem}_{k}{ext}"):
+        k += 1
+    return f"{stem}_{k}{ext}"
 
 
 def training_params(run_dir, checkpoint=None, timesteps=None):
@@ -220,45 +255,77 @@ def training_params(run_dir, checkpoint=None, timesteps=None):
             "training_hash": meta.get("training_hash")}
 
 
-def record(run_dir, suite_name, how="index:0", checkpoint=None, title=""):
-    """Build a verified replay dict for one evaluation episode of a run."""
+def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extensions=None, extra_telemetry=None):
+    """Build a verified replay dict for one evaluation episode of a run. Besides the episode it embeds the run's complete
+    configuration, provenance, hashes, budgets and checkpoint identity (replay["experiment"], see skillforge.experiment_meta),
+    all read from the run's own config.json / meta.json / train_summary.json / evals.jsonl; nothing is re-evaluated.
+    extensions: extra experiment metadata for other experiment kinds (e.g. {"skills": {...}} for hybrid PPO);
+    extra_telemetry: more per-step series ({name: one value per action}) stored next to action_probs and value."""
+    unsupported = experiment_meta.unsupported_sections(experiment_meta._json(os.path.join(run_dir, "config.json")) or {})
+    if unsupported:
+        raise ValueError(f"{run_dir} uses configuration sections ({', '.join(unsupported)}) that this branch cannot play (hybrid runs "
+                         "use a skill action space written by another branch); record it from the branch that trained it, which can "
+                         "pass its skill data to replay_from_episode(extensions=..., extra_telemetry=...)")
     eps, model, cfg = play(run_dir, checkpoint, suite_name)
-    index = select([e["metrics"] for e in eps], how)
-    ep = eps[index]
-    meta = json.load(open(os.path.join(run_dir, "meta.json")))
+    metrics = [e["metrics"] for e in eps]
+    index = select(metrics, how)
+    return replay_from_episode(run_dir, cfg, eps[index], index, int(model.num_timesteps), suite_name,
+                               selection_label(how, metrics, index), checkpoint, title, extensions, extra_telemetry)
+
+
+def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, how, checkpoint=None, title="", extensions=None,
+                        extra_telemetry=None):
+    """The replay for one played episode (ep: noop_start, actions, metrics, telemetry) of run_dir's model, with the run's
+    metadata embedded. Needs no model: record() plays the episode, this assembles, re-simulates and validates it."""
+    meta = experiment_meta._json(os.path.join(run_dir, "meta.json")) or {}
     suite = next(s for s in cfg["eval"]["suites"] if s["name"] == suite_name)
     source = {"run": os.path.basename(os.path.normpath(run_dir)), "checkpoint": checkpoint if checkpoint is not None else "final",
-              "timesteps": int(model.num_timesteps), "objective": cfg["reward"]["objective"], "seed": cfg["train"]["seed"],
+              "timesteps": model_timesteps, "objective": cfg["reward"]["objective"], "seed": cfg["train"]["seed"],
               "policy_obs": "features_v2", "action_mask": config_mod.mask_mode(cfg), "training_hash": meta.get("training_hash"),
               "eval_hash": meta.get("eval_hash"), "suite": suite_name, "deterministic": suite["deterministic"],
               "eval_seed": cfg["eval"]["seed"], "episode": index, "selected_by": how,
-              "training": training_params(run_dir, checkpoint, int(model.num_timesteps))}
-    info = hybrid_info(cfg)
+              "training": training_params(run_dir, checkpoint, model_timesteps)}
+    telemetry = dict(ep["telemetry"])
+    info = hybrid_info(cfg)                              # hybrid runs: the action order and the frozen skills (None otherwise)
     if info is not None:
-        ep["telemetry"]["hybrid"] = info
-    return build(ep["noop_start"], ep["actions"], source, title=title, telemetry=ep["telemetry"], frame_skip=cfg["env"]["frame_skip"],
-                 max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
-                 expect=ep["metrics"])
+        telemetry["hybrid"] = info
+    for name, series in (extra_telemetry or {}).items():
+        if name in telemetry or len(series) != len(ep["actions"]):
+            raise ValueError(f"extra telemetry {name!r} must be new and have one value per action ({len(ep['actions'])})")
+        telemetry[name] = list(series)
+    engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
+              "engine_source_sha256": engine_source_sha256(), "native_library_sha256": meta.get("native_library_sha256")}
+    experiment = experiment_meta.build_experiment(run_dir, cfg, checkpoint=checkpoint, checkpoint_timesteps=model_timesteps,
+                                                  suite_name=suite_name, extensions=extensions, engine=engine)
+    replay = build(ep["noop_start"], ep["actions"], source, title=title, telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
+                   max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
+                   expect=ep["metrics"], experiment=experiment)
+    errors, _ = experiment_meta.validate_experiment(replay)
+    if errors:
+        raise ValueError("the replay's experiment metadata is inconsistent: " + "; ".join(errors))
+    return replay
 
 
 def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, max_episode_steps=10000,
-          native_library_sha256=None, expect=None):
+          native_library_sha256=None, expect=None, experiment=None):
     """A replay dict for an episode given by its no-op start and actions, with the outcome from a bare-engine
     re-simulation. expect: episode metrics the re-simulation must reproduce (RuntimeError otherwise)."""
     metrics, digest = simulate(noop_start, actions, frame_skip)
     if expect is not None and any(metrics[k] != expect[k] for k in OUTCOME_KEYS):
         raise RuntimeError("bare-engine re-simulation differs from the evaluation episode")
-    return {
+    replay = {
         "format": FORMAT,
         "engine": {"engine_source_sha256": engine_source_sha256(), "native_library_sha256": native_library_sha256,
                    "frame_skip": frame_skip, "max_episode_steps": max_episode_steps},
         "source": source,
+        **({"experiment": experiment} if experiment is not None else {}),     # optional; absent in older replays
         "title": title,
         "noop_start": noop_start,
         "actions": [int(a) for a in actions],
         "telemetry": telemetry,
         "outcome": {**{k: metrics[k] for k in OUTCOME_KEYS}, "final_obs_digest": digest},
     }
+    return replay
 
 
 def verify(replay):
@@ -283,6 +350,7 @@ def verify(replay):
         if name != "hybrid" and series is not None and len(series) != n:
             problems.append(f"telemetry {name} has {len(series)} entries for {n} actions")
     problems += telemetry_problems(replay, tel)
+    problems += [f"metadata: {e}" for e in experiment_meta.validate_experiment(replay)[0]]
     return problems
 
 
@@ -324,10 +392,27 @@ def hard_problems(problems):
     return [p for p in problems if not p.startswith("engine sources differ")]
 
 
+def library_listing(file):
+    """Ids of the Library experiments that list this replay file, [] if none, None if the Lab's library module is missing."""
+    try:
+        from lab.library import Library
+    except ImportError:
+        return None
+    lib = Library()
+    return [e["id"] for e in lib.bundled() + lib.local() if any(r["file"] == file for r in e["replays"])]
+
+
 def add_to_index(replay_dir, file, title):
     path = os.path.join(replay_dir, "index.json")
     index = json.load(open(path)) if os.path.exists(path) else {"format": INDEX_FORMAT, "replays": []}
-    index["replays"].append({"file": file, "title": title or file})
+    title = title or file
+    taken = {e.get("title") for e in index["replays"]}
+    if title in taken:                                   # titles identify replays in the viewer's list
+        k = 2
+        while f"{title} ({k})" in taken:
+            k += 1
+        title = f"{title} ({k})"
+    index["replays"].append({"file": file, "title": title})
     with open(path, "w") as f:
         json.dump(index, f, indent=2)
         f.write("\n")
@@ -339,7 +424,9 @@ def main(argv=None):
     r = sub.add_parser("record", help="record an evaluation episode of a run")
     r.add_argument("run")
     r.add_argument("--suite", default="sto_fixed")
-    r.add_argument("--select", default="index:0", help="index:<i> | cleared | max_pellets | max_score")
+    r.add_argument("--select", default="index:0", help="index:<i> | cleared | max_pellets | max_score | auto (a level-completing episode "
+                   "if any, else the most pellets)")
+    r.add_argument("--auto-title", action="store_true", help="generate the title from the run and the recorded result")
     r.add_argument("--checkpoint", type=int, help="timestep of a checkpoint (default: final model)")
     r.add_argument("--title", default="", help="label shown in the browser demo")
     r.add_argument("--out", help=f"output file (default {os.path.relpath(REPLAY_DIR, ROOT)}/<run>_<suite>_<episode>.json)")
@@ -349,16 +436,44 @@ def main(argv=None):
     if a.cmd == "record":
         replay = record(a.run, a.suite, a.select, a.checkpoint, a.title)
         s, o = replay["source"], replay["outcome"]
-        out = a.out or os.path.join(REPLAY_DIR, f"{s['run']}_{s['checkpoint']}_{a.suite}_{s['episode']}.json")
+        if a.auto_title and not a.title:
+            replay["title"] = a.title = auto_title(replay)
+        out = a.out or unique_path(os.path.join(REPLAY_DIR, f"{s['run']}_{s['checkpoint']}_{a.suite}_{s['episode']}.json"))
         if os.path.exists(out):
             raise FileExistsError(f"{out} exists; replays are never overwritten")
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         with open(out, "w") as f:
             json.dump(replay, f, separators=(",", ":"))
-        if os.path.abspath(os.path.dirname(out)) == os.path.abspath(REPLAY_DIR):
+        # validate what was actually written: integrity (re-simulation) and the embedded metadata; a bad file is removed
+        with open(out, encoding="utf-8") as f:
+            written = json.load(f)
+        bad = hard_problems(verify(written))
+        if bad:
+            os.remove(out)
+            print(f"error: the written replay does not validate, so it was removed: {'; '.join(bad)}", file=sys.stderr)
+            return 1
+        indexed = os.path.abspath(os.path.dirname(out)) == os.path.abspath(REPLAY_DIR)
+        if indexed:
             add_to_index(REPLAY_DIR, os.path.basename(out), a.title)
         print(f"recorded {out}: episode {s['episode']}, {len(replay['actions'])} actions, score {o['score']}, "
               f"pellets {o['pellets_per_level']}, levels cleared {o['levels_cleared']}, digest {o['final_obs_digest']}")
+        t = replay["experiment"]["training"]
+        print(f"metadata: validated (training hash {replay['experiment']['hashes']['recomputed']['training']}, evaluation hash "
+              f"{replay['experiment']['hashes']['recomputed']['evaluation']}, trained {t['trained_timesteps']:,} of "
+              f"{t['requested_budget']:,} requested steps, checkpoint {t['checkpoint']})")
+        for w in experiment_meta.validate_experiment(replay)[1]:
+            print(f"warning: {w}")
+        if indexed:
+            listed = library_listing(os.path.basename(out))
+            if listed is None:
+                print("library: not checked (lab.library unavailable)")
+            elif not listed:
+                print("error: the replay was written and indexed but the experiment Library does not list it", file=sys.stderr)
+                return 1
+            else:
+                print(f"library: listed under {', '.join(listed)}")
+        else:
+            print("library: not listed (written outside pacman_gym/web/replays/, so it is not in the replay index)")
         return 0
     bad = 0
     for path in a.files:

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab — Skill Library</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">SkillForge <span>Lab</span></div>
+    <nav>
+        <a href="/">Lab</a>
+        <a href="/compare.html">Compare</a>
+        <a href="/live.html">Live</a>
+        <a href="/library.html" class="active">Library</a>
+        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<div id="collection" class="collection-bar"></div>
+<main class="lib-layout" style="max-width:1700px;margin:0 auto;padding:12px 24px 48px">
+    <section class="panel" id="list-panel">
+        <h2><span id="title">Skills</span> <span class="hint" id="count"></span>
+            <span class="right">
+                <button class="small" id="import-btn" type="button">Import skill package…</button>
+                <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+            </span></h2>
+        <div id="import-msg"></div>
+        <div class="lib-tabs" id="tabs" role="tablist"></div>
+        <div id="catalogue">
+            <div class="chips" id="status-chips" aria-label="filter by status"></div>
+            <div class="lib-filters">
+                <label>Search<input type="text" id="f-search" placeholder="name, objective, hash, run…" spellcheck="false" autocomplete="off"></label>
+                <label>Environment<select id="f-environment"></select></label>
+                <label>Skill provenance<select id="f-skill_class"></select></label>
+                <label>Objective<select id="f-objective"></select></label>
+                <label>Situation<select id="f-situation"></select></label>
+                <label>Discovery run<select id="f-run"></select></label>
+                <label>LLM model<select id="f-model"></select></label>
+                <label>Discovery backend<select id="f-backend"></select></label>
+                <label>Search methodology<select id="f-search_method"></select></label>
+                <label>Evaluation protocol<select id="f-protocol"></select></label>
+                <label>Parameter optimization<select id="f-optimization"></select></label>
+                <label>Skill version<select id="f-version"></select></label>
+            </div>
+            <div class="actions" style="margin-bottom:10px">
+                <button class="small" id="compare-selected" type="button" disabled>Compare selected (0)</button>
+                <label class="inline"><input type="checkbox" id="f-duplicates"> show duplicates</label>
+                <button class="small" id="clear-filters" type="button">Clear filters</button>
+            </div>
+            <div class="lib-list" id="list"></div>
+        </div>
+        <div id="manifest-list" hidden></div>
+    </section>
+
+    <section class="panel" id="detail-panel">
+        <div id="detail"><div class="empty">Select a skill to see its source, evaluation, discovery history and parameters. Nothing here runs or registers a skill.</div></div>
+    </section>
+</main>
+
+<script src="common.js"></script>
+<script src="linechart.js"></script>
+<script src="skillview.js"></script>
+<script src="skills.js"></script>
+</body>
+</html>

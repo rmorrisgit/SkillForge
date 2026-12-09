@@ -614,6 +614,20 @@ async function selectReplay() {
     await openReplay(text, f);
 }
 
+// ?replay_url=/api/library/replay/<experiment>/<file>.json opens a replay of an imported Library experiment (served by the
+// Lab server, same origin; any other value is ignored). It is checked like any other replay file before it plays.
+async function openUrlParam() {
+    const u = new URLSearchParams(location.search).get("replay_url");
+    if (!u || !/^\/api\/library\/replay\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
+    try {
+        const r = await fetch(u);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        await openReplay(await r.text(), u.split("/").pop());
+    } catch (e) {
+        showOpenError(`${u}: cannot load: ${e.message}`);
+    }
+}
+
 $("replay-select").addEventListener("change", selectReplay);
 $("replay-file").addEventListener("change", async (ev) => {
     const file = ev.target.files[0];
@@ -642,7 +656,7 @@ function setMode(m) {
     $("activity").hidden = m !== "replay";
     renderedK = -1;
     last = performance.now(); acc = 0;
-    if (m === "replay" && !listLoaded) { listLoaded = true; loadList(); }
+    if (m === "replay" && !listLoaded) { listLoaded = true; loadList().then(openUrlParam); }
 }
 $("mode-baseline").addEventListener("click", () => setMode("baseline"));
 $("mode-replay").addEventListener("click", () => setMode("replay"));

@@ -79,6 +79,15 @@ function armedClick(button, action) {
     });
 }
 
+// The Library has two collections that share navigation, filters and components: Experiments (library.html) and Skills (skills.html).
+function collectionSwitch(active) {
+    const host = $("collection");
+    if (!host) return;
+    host.replaceChildren(el("div", { class: "collection-switch", role: "tablist" },
+        el("a", { href: "/library.html", class: active === "experiments" ? "on" : "", role: "tab" }, "Experiments"),
+        el("a", { href: "/skills.html", class: active === "skills" ? "on" : "", role: "tab" }, "Skills")));
+}
+
 const RUN_COLORS = ["#2f6fdf", "#e07b00", "#14965a", "#d43a2f", "#7b4fd6", "#0a96ad", "#c93a8c", "#6b8f00"];
 
 const SUITE_HELP = {

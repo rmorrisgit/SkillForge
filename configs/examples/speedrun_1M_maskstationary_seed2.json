@@ -1,0 +1,158 @@
+{
+ "format": "skillforge-example/1",
+ "run": "speedrun_1M_maskstationary_seed2",
+ "created": "2026-12-08",
+ "config_source": {
+  "kind": "original",
+  "detail": "copy of runs/speedrun_1M_maskstationary_seed2/config.json made when the example was bundled",
+  "from": "runs/speedrun_1M_maskstationary_seed2/config.json"
+ },
+ "config": {
+  "env": {
+   "frame_skip": 4,
+   "max_episode_steps": 10000,
+   "noop_max": 0
+  },
+  "reward": {
+   "objective": "speedrun",
+   "weights": {
+    "score": 0.0,
+    "pellet": 10.0,
+    "level_clear": 1000.0,
+    "step": -0.5,
+    "life_loss": 0.0
+   }
+  },
+  "ppo": {
+   "learning_rate": 0.00025,
+   "n_steps": 256,
+   "batch_size": 512,
+   "n_epochs": 4,
+   "gamma": 0.99,
+   "gae_lambda": 0.95,
+   "clip_range": 0.2,
+   "ent_coef": 0.05,
+   "vf_coef": 0.5,
+   "max_grad_norm": 0.5
+  },
+  "policy": {
+   "net_arch": [
+    256,
+    256
+   ]
+  },
+  "mask": {
+   "mode": "stationary"
+  },
+  "normalize": {
+   "reward": true
+  },
+  "train": {
+   "total_timesteps": 1000000,
+   "n_envs": 8,
+   "seed": 2,
+   "checkpoint_freq": 200000
+  },
+  "eval": {
+   "seed": 10000,
+   "freq": 200000,
+   "suites": [
+    {
+     "name": "det_fixed",
+     "deterministic": true,
+     "noop_max": 0,
+     "episodes": 1
+    },
+    {
+     "name": "sto_fixed",
+     "deterministic": false,
+     "noop_max": 0,
+     "episodes": 30
+    },
+    {
+     "name": "det_noop30",
+     "deterministic": true,
+     "noop_max": 30,
+     "episodes": 30
+    }
+   ]
+  }
+ },
+ "hashes": {
+  "training": "fdc4ee563c7026d5",
+  "evaluation": "7d0bf23cd2c43538"
+ },
+ "reconstruction": {
+  "method": "replay source.training + configs/default.toml (at freeze time) + budget 1,000,000",
+  "training_hash_match": true,
+  "evaluation_hash_match": true,
+  "assumed": {
+   "env.frame_skip": 4,
+   "env.max_episode_steps": 10000,
+   "env.noop_max": 0,
+   "ppo.n_steps": 256,
+   "ppo.batch_size": 512,
+   "ppo.n_epochs": 4,
+   "ppo.gae_lambda": 0.95,
+   "ppo.clip_range": 0.2,
+   "ppo.vf_coef": 0.5,
+   "ppo.max_grad_norm": 0.5,
+   "policy.net_arch": [
+    256,
+    256
+   ],
+   "normalize.reward": true,
+   "train.n_envs": 8,
+   "train.checkpoint_freq": 500000,
+   "eval.seed": 10000,
+   "eval.freq": 200000,
+   "eval.suites": [
+    {
+     "name": "det_fixed",
+     "deterministic": true,
+     "noop_max": 0,
+     "episodes": 1
+    },
+    {
+     "name": "sto_fixed",
+     "deterministic": false,
+     "noop_max": 0,
+     "episodes": 30
+    },
+    {
+     "name": "det_noop30",
+     "deterministic": true,
+     "noop_max": 30,
+     "episodes": 30
+    }
+   ]
+  },
+  "missing": [],
+  "notes": [
+   "the replay's 1,001,472 timesteps are the steps actually taken (training rounds up to whole rollouts), not the 1,000,000-step budget"
+  ],
+  "differs_from_original": {
+   "train.checkpoint_freq": {
+    "original": 200000,
+    "reconstructed": 500000
+   }
+  }
+ },
+ "provenance": {
+  "git_commit": "e271d346e057cf400dc22219ea15d043f2f0bbe4",
+  "git_dirty": false,
+  "python": "3.13.17",
+  "torch": "2.15.0+cpu",
+  "stable_baselines3": "2.9.2",
+  "sb3_contrib": "2.9.2",
+  "gymnasium": "1.4.0",
+  "numpy": "2.5.5",
+  "native_library_sha256": "b906378af92ab7bac86c5e09fc47215a8f4c2dc71107bfb4de33f1220820e3cc",
+  "algorithm": "MaskablePPO",
+  "started": "2026-12-06T23:54:06"
+ },
+ "notes": [
+  "The training hash covers env, reward, ppo, policy, normalize, mask, training budget and n_envs. It does not cover the seed, checkpoint frequency, evaluation frequency or logging, and it does not guarantee identical trained weights or gameplay.",
+  "The configuration is stored in full so a later change to configs/default.toml does not change it."
+ ]
+}

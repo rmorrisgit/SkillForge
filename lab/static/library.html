@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab · Library</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">SkillForge <span>Lab</span></div>
+    <nav>
+        <a href="/">Lab</a>
+        <a href="/compare.html">Compare</a>
+        <a href="/live.html">Live</a>
+        <a href="/library.html" class="active">Library</a>
+        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<div id="collection" class="collection-bar"></div>
+<main class="lib-layout" style="max-width:1700px;margin:0 auto;padding:20px 24px 48px">
+    <section class="panel" id="list-panel">
+        <h2>Experiments <span class="hint" id="count"></span>
+            <span class="right">
+                <button class="small" id="import-btn" type="button">Import experiment…</button>
+                <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+            </span></h2>
+        <div id="import-msg"></div>
+        <div class="lib-tabs" id="tabs" role="tablist"></div>
+        <div class="lib-filters">
+            <label>Search<input type="text" id="f-search" placeholder="name, objective, hash…" spellcheck="false" autocomplete="off"></label>
+            <label>Environment<select id="f-env"></select></label>
+            <label>Objective<select id="f-objective"></select></label>
+            <label>Training budget<select id="f-budget"></select></label>
+            <label>Seed<select id="f-seed"></select></label>
+            <label>Training status<select id="f-status"></select></label>
+            <label>Artifacts<select id="f-artifact">
+                <option value="">any</option>
+                <option value="config">configuration</option>
+                <option value="model">final model</option>
+                <option value="checkpoints">checkpoints</option>
+                <option value="evaluation_history">evaluation history</option>
+                <option value="training_progress">training progress log</option>
+                <option value="replays">replays</option>
+            </select></label>
+        </div>
+        <div class="actions" style="margin-bottom:10px">
+            <a class="btn disabled" id="compare-selected" href="#">Compare selected (0)</a>
+            <button class="small" id="clear-filters" type="button">Clear filters</button>
+        </div>
+        <div class="lib-list" id="list"></div>
+    </section>
+
+    <section class="panel" id="detail-panel">
+        <div id="detail"><div class="empty">Select an experiment to see its configuration, evaluation, replays and provenance.</div></div>
+    </section>
+</main>
+
+<script src="common.js"></script>
+<script src="linechart.js"></script>
+<script src="skillview.js"></script>
+<script src="library.js"></script>
+</body>
+</html>
