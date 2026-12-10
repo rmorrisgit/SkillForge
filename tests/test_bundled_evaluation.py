@@ -147,30 +147,48 @@ class BundledEvaluation(unittest.TestCase):
             L.freeze_evaluation(make_run(base, "r3", cfg), examples_dir=out)
 
 
-def hybrid_cfg(enabled=True):
+MANIFEST_HASH = "6b65" * 16
+
+
+def write_manifest(folder):
+    """A minimal skill manifest file: the training hash of a hybrid run reads the manifest's own hash from it."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "m.json")
+    json.dump({"manifest_hash": MANIFEST_HASH, "skills": []}, open(path, "w"))
+    return path
+
+
+def hybrid_cfg(enabled=True, manifest=None):
     cfg = C.load_config(None, ['reward.objective="speedrun"', 'mask.mode="stationary"'])
-    cfg["features"] = {"timers": False}
-    cfg["hybrid"] = ({"manifest": "runs/x/manifests/m.json", "library": "runs/x/lib", "allow_non_production": True} if enabled
+    cfg["hybrid"] = ({"manifest": manifest or "runs/x/manifests/m.json", "library": "runs/x/lib", "allow_non_production": True} if enabled
                      else {"manifest": "", "library": "", "allow_non_production": False})
     return cfg
 
 
-def make_hybrid_run(runs, name, enabled=True, stored=None):
-    cfg = hybrid_cfg(enabled)
+def make_hybrid_run(runs, name, enabled=True, manifest_present=True):
+    """A synthetic hybrid PPO run. Its manifest lives beside it, so its hashes are computed exactly as for a real run; with
+    manifest_present=False the manifest file is deleted afterwards (an experiment received without its skill library)."""
+    manifest = write_manifest(os.path.join(runs, name + "_skills")) if enabled else None
+    cfg = hybrid_cfg(enabled, manifest)
     d = make_run(runs, name, cfg)
     meta = json.load(open(os.path.join(d, "meta.json")))
-    meta["training_hash"] = stored or "e8191d373ba1d2a2"                   # computed by the branch that knows these sections
     if enabled:
-        meta["hybrid"] = {"manifest_hash": "6b65" * 16, "action_space_size": 7, "n_primitive": 5, "api_version": "2", "steps_per_selection": 1,
+        meta["hybrid"] = {"manifest_hash": MANIFEST_HASH, "action_space_size": 7, "n_primitive": 5, "api_version": "2", "steps_per_selection": 1,
                           "mask_mode": "stationary", "action_map": ["noop", "up", "down", "left", "right", "diag_001@v1", "diag_002@v1"],
                           "skills": [{"skill_id": "diag_001", "version": 1, "sha256": "de" * 32}, {"skill_id": "diag_002", "version": 1, "sha256": "f3" * 32}]}
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
     open(os.path.join(d, "hybrid_eval.jsonl"), "w").write(json.dumps({"label": "final"}) + "\n")
     json.dump({"skill_calls": {"diag_001": 3}}, open(os.path.join(d, "hybrid_telemetry.json"), "w"))
+    if enabled and not manifest_present:
+        os.remove(manifest)
     return d
 
 
 class HybridSchema(unittest.TestCase):
+    """Hybrid PPO runs are first-class: the configuration loader knows the hybrid and features sections, their hashes are verified,
+    and their models can be replayed, evaluated and retrained. Sections that no SkillForge version here knows are still reported as
+    unsupported rather than as a hash mismatch."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sf_hybrid_test_")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -181,27 +199,48 @@ class HybridSchema(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_a_configuration_from_another_branch_is_reported_as_unsupported_not_as_a_hash_mismatch(self):
+    def test_a_hybrid_configuration_is_supported_and_its_hashes_verify(self):
         make_hybrid_run(self.runs, "hyb")
-        e = self.lib.find("local:hyb")
-        cs = e["config_status"]
-        self.assertEqual(cs["verification"], "unsupported_schema")
-        self.assertEqual(cs["unsupported_sections"], ["features", "hybrid"])
-        self.assertEqual(cs["training_hash"]["status"], "not_comparable")
-        self.assertEqual(cs["training_hash"]["stored"], "e8191d373ba1d2a2")
-        self.assertEqual(cs["eval_hash"]["status"], "match")                                   # the evaluation protocol is still verifiable
-        self.assertIn("Unsupported configuration schema", cs["label"])
-        self.assertNotIn("mismatch", cs["label"].lower())
-        self.assertEqual(cs["level"], "warn")
-
-    def test_a_disabled_hybrid_section_with_a_matching_hash_still_says_what_is_not_covered(self):
-        cfg = hybrid_cfg(False)
-        d = make_hybrid_run(self.runs, "ctl", enabled=False, stored=C.training_hash(cfg))
-        cs = self.lib.find("local:ctl")["config_status"]
+        cs = self.lib.find("local:hyb")["config_status"]
+        self.assertEqual(cs["unsupported_sections"], [])
         self.assertEqual(cs["verification"], "match")
-        self.assertIn("not covered", cs["label"])
-        self.assertEqual(cs["level"], "warn")
-        self.assertFalse(self.lib.find("local:ctl")["hybrid"]["enabled"])
+        self.assertEqual((cs["training_hash"]["status"], cs["eval_hash"]["status"]), ("match", "match"))
+        self.assertEqual(cs["level"], "ok")
+
+    def test_a_hybrid_run_received_without_its_manifest_is_not_computable_not_an_error(self):
+        make_hybrid_run(self.runs, "hyb", manifest_present=False)
+        cs = self.lib.find("local:hyb")["config_status"]
+        self.assertEqual(cs["training_hash"]["status"], "not_computable")
+        self.assertEqual(cs["eval_hash"]["status"], "match")
+        self.assertNotEqual(cs["verification"], "mismatch")
+
+    def test_a_disabled_hybrid_section_is_a_standard_run(self):
+        cfg = hybrid_cfg(False)
+        make_hybrid_run(self.runs, "ctl", enabled=False)
+        e = self.lib.find("local:ctl")
+        self.assertEqual(e["config_status"]["verification"], "match")
+        self.assertIsNone(e["hybrid"])
+        self.assertFalse(C.is_hybrid(cfg))
+
+    def test_a_section_no_version_here_knows_is_reported_as_unsupported_not_as_a_mismatch(self):
+        cfg = C.load_config(None, [])
+        th, eh = L.config_hashes(cfg)
+        cfg["future_section"] = {"x": 1}
+        d = make_run(self.runs, "newer", cfg)
+        meta = json.load(open(os.path.join(d, "meta.json")))
+        meta["training_hash"] = "e8191d373ba1d2a2"                                             # computed by a newer version's algorithm
+        json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
+        cs = self.lib.find("local:newer")["config_status"]
+        self.assertEqual(cs["unsupported_sections"], ["future_section"])
+        self.assertEqual(cs["verification"], "unsupported_schema")
+        self.assertEqual(cs["training_hash"]["status"], "not_comparable")
+        self.assertEqual(cs["eval_hash"]["status"], "match")
+        self.assertNotIn("mismatch", cs["label"].lower())
+        actions = self.lib.model_actions(self.lib.find("local:newer"))
+        self.assertTrue(all(not a["ok"] and "different SkillForge version" in a["why"] for a in actions.values()))
+        with self.assertRaises(S.ApiError) as cm:
+            S.form_settings("local:newer")
+        self.assertEqual(cm.exception.status, 409)
 
     def test_a_genuinely_wrong_configuration_is_still_a_mismatch(self):
         d = make_run(self.runs, "plain", C.load_config(None, []))
@@ -211,23 +250,27 @@ class HybridSchema(unittest.TestCase):
         self.assertEqual(self.lib.find("local:plain")["config_status"]["verification"], "mismatch")
         make_hybrid_run(self.runs, "hyb2")
         meta = json.load(open(os.path.join(self.runs, "hyb2", "meta.json")))
-        meta["eval_hash"] = "2" * 16                                                           # the evaluation hash has no such excuse
+        meta["eval_hash"] = "2" * 16
         json.dump(meta, open(os.path.join(self.runs, "hyb2", "meta.json"), "w"))
         self.assertEqual(self.lib.find("local:hyb2")["config_status"]["verification"], "mismatch")
 
-    def test_the_hash_algorithm_is_untouched(self):
-        cfg = hybrid_cfg()
-        plain = {k: v for k, v in cfg.items() if k not in ("features", "hybrid")}
-        self.assertEqual(C.training_hash(cfg), C.training_hash(plain))                         # it still ignores unknown sections
-        self.assertEqual(C.SECTIONS.keys(), {"env", "reward", "ppo", "policy", "mask", "normalize", "train", "eval"})
-        with self.assertRaises(C.ConfigError):
-            C.resolve(cfg)
+    def test_the_hash_algorithm_is_unchanged_for_standard_runs_and_covers_the_manifest_for_hybrid_runs(self):
+        plain = C.load_config(None, [])
+        stored = {k: v for k, v in plain.items() if k not in ("hybrid", "features")}              # a config saved before those sections existed
+        self.assertEqual(C.training_hash(plain), C.training_hash(stored))
+        self.assertEqual(C.with_optional_sections(stored), plain)
+        manifest = write_manifest(os.path.join(self.tmp, "m"))
+        hyb = hybrid_cfg(True, manifest)
+        self.assertNotEqual(C.training_hash(hyb), C.training_hash(hybrid_cfg(False)))
+        self.assertTrue(C.is_hybrid(hyb))
+        self.assertEqual(set(C.SECTIONS), {"env", "reward", "ppo", "policy", "mask", "normalize", "train", "eval", "hybrid", "features"})
 
     def test_hybrid_configuration_and_skill_provenance_are_preserved(self):
-        make_hybrid_run(self.runs, "hyb")
+        d = make_hybrid_run(self.runs, "hyb")
         h = self.lib.find("local:hyb")["hybrid"]
         self.assertTrue(h["enabled"])
-        self.assertEqual((h["manifest"], h["api_version"], h["action_space_size"], h["n_primitive"]), ("runs/x/manifests/m.json", "2", 7, 5))
+        self.assertEqual((h["api_version"], h["action_space_size"], h["n_primitive"]), ("2", 7, 5))
+        self.assertTrue(h["manifest"].endswith("m.json"))
         self.assertEqual([s["skill_id"] for s in h["skills"]], ["diag_001", "diag_002"])
         self.assertEqual(h["skills"][0]["sha256"], "de" * 32)
         self.assertEqual(h["action_map"][-1], "diag_002@v1")
@@ -235,20 +278,16 @@ class HybridSchema(unittest.TestCase):
         names = {f["name"]: f["export"] for f in self.lib.find("local:hyb")["artifacts"]["files"]}
         self.assertEqual((names["hybrid_eval.jsonl"], names["hybrid_telemetry.json"]), ("optional", "optional"))
 
-    def test_actions_that_this_branch_cannot_perform_are_disabled_with_a_reason(self):
+    def test_a_local_hybrid_run_offers_its_model_actions_and_can_be_loaded_into_the_training_form(self):
         make_hybrid_run(self.runs, "hyb")
         actions = self.lib.model_actions(self.lib.find("local:hyb"))
-        for a in actions.values():
-            self.assertFalse(a["ok"])
-            self.assertIn("another branch", a["why"])
-        with self.assertRaises(S.ApiError) as cm:
-            S.form_settings("local:hyb")
-        self.assertEqual(cm.exception.status, 409)
-        self.assertIn("another branch", str(cm.exception))
-        with self.assertRaises(ValueError) as cm2:
-            R.record(os.path.join(self.runs, "hyb"), "sto_fixed")
-        self.assertIn("cannot play", str(cm2.exception))
-        cmp = S.compare(["hyb"])                                                              # comparing and charting still work
+        self.assertTrue(all(a["ok"] for a in actions.values()), actions)
+        fs = S.form_settings("local:hyb")
+        sets = fs["spec"]["extra_sets"]
+        self.assertIn("hybrid.manifest=", sets)                                                 # the hybrid settings travel with the configuration
+        self.assertIn("hybrid.allow_non_production=true", sets)
+        self.assertTrue(fs["reproduces_settings"], fs["notes"])
+        cmp = S.compare(["hyb"])
         self.assertEqual(cmp["runs"][0]["source"], "local")
         self.assertEqual(len(cmp["runs"][0]["history"]["rows"]), 2)
 
@@ -262,7 +301,7 @@ class HybridSchema(unittest.TestCase):
         self.assertTrue({"hybrid_eval.jsonl", "hybrid_telemetry.json"} <= b)
         other = L.Library(runs_dir=os.path.join(self.tmp, "mate"))
         e = other.find(other.import_package(full.getvalue())["id"])
-        self.assertEqual(e["config_status"]["verification"], "unsupported_schema")
+        self.assertNotEqual(e["config_status"]["verification"], "mismatch")                     # recomputable once the skill library is shared too
         self.assertEqual(e["hybrid"]["skills"][1]["skill_id"], "diag_002")
         self.assertEqual(len([f for f in e["artifacts"]["files"] if f["name"].startswith("hybrid_")]), 2)
 
@@ -281,29 +320,32 @@ class RecorderMetadata(MetaBase):
         self.assertTrue(any("engine" in e for e in X.validate_experiment(bad)[0]))
 
     def test_hybrid_runs_get_their_skill_references_automatically(self):
-        cfg = hybrid_cfg()
         d = make_hybrid_run(os.path.join(self.tmp), "hyb")
+        cfg = json.load(open(os.path.join(d, "config.json")))
         r = R.replay_from_episode(d, cfg, self.episode(), 0, 1_001_472, "sto_fixed", "index:0", None, "t")
         x = r["experiment"]
-        self.assertFalse(x["config_schema"]["supported"])
-        self.assertIsNone(x["hashes"]["match"])
-        self.assertEqual(x["config"]["hybrid"]["manifest"], "runs/x/manifests/m.json")
+        self.assertTrue(x["config_schema"]["supported"])
+        self.assertTrue(x["hashes"]["match"])
+        self.assertTrue(x["config"]["hybrid"]["manifest"].endswith("m.json"))
         sk = x["extensions"]["skills"]
-        self.assertEqual(sk["manifest_ref"]["manifest_hash"], "6b65" * 16)
+        self.assertEqual(sk["manifest_ref"]["manifest_hash"], MANIFEST_HASH)
         self.assertEqual([s["skill_id"] for s in sk["skills"]], ["diag_001", "diag_002"])
         self.assertEqual(sk["usage_telemetry"]["file"], "hybrid_telemetry.json")
         self.assertEqual(sorted(x["extensions"]["hybrid"]["files"]), ["hybrid_eval.jsonl", "hybrid_telemetry.json"])
         errors, warnings = X.validate_experiment(r)
         self.assertEqual(errors, [])
-        self.assertTrue(any("not verifiable here" in w for w in warnings))
         self.assertEqual(R.verify(r), [])
         entry = L.replay_summary("h.json", "t", {"source": r["source"], "outcome": r["outcome"], "experiment": r["experiment"],
                                                   "experiment_problems": errors, "experiment_warnings": warnings}, "/u")
         self.assertEqual(entry["experiment"]["extensions"], ["hybrid", "skills"])
 
-    def test_unsupported_sections_do_not_excuse_other_inconsistencies(self):
-        cfg = hybrid_cfg()
+    def test_standard_runs_get_no_hybrid_extensions(self):
+        r = self.make()
+        self.assertEqual(r["experiment"]["extensions"], {})
+
+    def test_hybrid_metadata_does_not_excuse_other_inconsistencies(self):
         d = make_hybrid_run(os.path.join(self.tmp), "hyb")
+        cfg = json.load(open(os.path.join(d, "config.json")))
         r = R.replay_from_episode(d, cfg, self.episode(), 0, 1_001_472, "sto_fixed", "index:0", None, "t")
         r["source"]["seed"] = 99
         self.assertTrue(any("source.seed" in e for e in X.validate_experiment(r)[0]))

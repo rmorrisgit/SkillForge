@@ -1,7 +1,7 @@
 """SkillForge skill library: a read-only catalogue of skill discovery artifacts for the Lab (the Library's "Skills" collection).
 
 Everything here is read from the files discovery already wrote; nothing is executed, evaluated, registered or re-run, and no module of
-`skillforge.discovery` or `skillforge.skills` is imported (this branch of the repository may not have them): the schemas are the files' own.
+`skillforge.discovery` or `skillforge.skills` is imported: the schemas are the files' own, so a catalogue never depends on the discovery code being importable.
 
 Sources (all under runs/, found by walking it; nothing is assumed from a directory name except that a library has a library.json and a discovery
 run has a run.json and a candidates/ folder):
@@ -40,6 +40,8 @@ STATUS = {
     "registered_production": {"label": "Registered production skill", "order": 0, "help": "accepted, registered in a library, discovered by an LLM through the registered provider"},
     "registered_other": {"label": "Registered, not production eligible", "order": 1, "help": "a library record that is not LLM-discovered (mock or fixture origin)"},
     "diagnostic": {"label": "Hand-written diagnostic", "order": 2, "help": "written by hand as a positive control; never a discovered skill and never production"},
+    "predictive_dev": {"label": "Predictive tier (development evidence)", "order": 2, "help": "a predictive capability that passed the predictive development evaluation (skillforge.predictive); development evidence only, never production"},
+    "human_reference": {"label": "Human reference", "order": 2, "help": "a hand-written, human-informed reference capability; never a discovery and never production"},
     "accepted_unregistered": {"label": "Accepted, not registered", "order": 3, "help": "its report says accepted but no library holds it"},
     "screened": {"label": "Development-screened", "order": 4, "help": "passed the cheap development screening; no final decision"},
     "rejected": {"label": "Rejected", "order": 5, "help": "fully evaluated and rejected"},
@@ -55,7 +57,8 @@ OUTCOME_TEXT = {"unreliable": "runtime errors or illegal actions on development 
                 "duplicate": "same code as an earlier candidate", "behaviour_duplicate": "same behaviour as an earlier candidate",
                 "screened_candidate": "passed development screening", "rejected": "rejected by the evaluation", "accepted": "accepted"}
 SKILL_CLASS = {"diagnostic": "Hand-written diagnostic", "pure_llm": "Pure LLM-generated", "llm_parameter_optimized": "LLM-generated, parameter-optimized",
-               "imported": "Imported, unverified", "unknown": "Class not recorded"}
+               "imported": "Imported, unverified", "unknown": "Class not recorded", "human_reference": "Human-written reference",
+               "mock_predictive": "Scripted (mock) predictive"}
 
 # Stage order of each evaluation mode. A stage with no requirement in the report is "not run" (never reached) when an earlier stage failed or when the
 # report says so; the label table is the only place that names stages. Environments may add labels through ENVIRONMENTS[...]["stage_labels"].
@@ -64,7 +67,8 @@ STAGE_LABELS = {"structural": "Structural validation", "dev": "Development behav
                 "heldout_cf": "Held-out counterfactual (confirmatory)", "heldout_pcf": "Confirmatory PPO-relative counterfactual"}
 MODE_STAGES = {"global": ["structural", "dev", "dev_gameplay", "heldout", "heldout_gameplay"],
                "specialist": ["structural", "dev", "dev_cf", "heldout", "heldout_cf"],
-               "ppo_relative": ["structural", "dev", "dev_pcf", "heldout", "heldout_pcf"]}
+               "ppo_relative": ["structural", "dev", "dev_pcf", "heldout", "heldout_pcf"],
+               "predictive_dev": ["structural", "dev", "dev_gameplay"]}
 # Generic requirement vocabulary (names the framework's evaluators write). Game-specific ones come from the environment's metadata.
 REQUIREMENT_LABELS = {
     "structural_validation": ("Structural validation", "Structural validation"),
@@ -250,7 +254,8 @@ class Catalogue:
         return {"rel": self.rel(run_dir), "run_id": run.get("run_id") or os.path.basename(run_dir), "environment": run.get("environment") or disc.get("environment"),
                 "backend": run.get("backend"), "provider": run.get("provider"), "model": programmer.get("model"), "temperature": programmer.get("temperature"),
                 "search": run.get("search") or disc.get("search"), "knowledge": (run.get("knowledge") or {}).get("name"), "critic_mode": disc.get("critic_mode"),
-                "optimize_parameters": disc.get("optimize_parameters"), "mode": acc.get("mode"), "evaluator_version": run.get("evaluator_version"),
+                "optimize_parameters": disc.get("optimize_parameters"), "mode": acc.get("mode"), "capability_kind": disc.get("capability_kind") or "reactive",
+                "imported": self.rel(run_dir).startswith("/".join(RUN_IMPORT_DIR) + "/"), "evaluator_version": run.get("evaluator_version"),
                 "config_hash": run.get("config_hash"), "objective_source": run.get("objective_source"), "origin": run.get("origin"), "status": (result or {}).get("status"),
                 "complete": rst == "ok", "run_state": st, "result_state": rst, "objectives": objectives, "library": run.get("library")}
 
@@ -329,10 +334,19 @@ class Catalogue:
         ev = rec.get("evaluation") or {}
         acc = rec.get("acceptance") or {}
         eligible = rec.get("status") == "accepted" and origin == "llm" and prov.get("provider") == "ollama"
-        status = "diagnostic" if origin == "diagnostic" or rec.get("status") == "diagnostic" else (
-            "registered_production" if eligible else "registered_other" if rec.get("status") == "accepted" else "unclassified")
-        sclass = "diagnostic" if status == "diagnostic" else prov.get("skill_class") or ("pure_llm" if origin == "llm" else "unknown")
+        predictive = rec.get("tier") == "predictive" or rec.get("capability_kind") == "predictive"
+        if predictive:
+            status = "human_reference" if origin == "human_reference" else "predictive_dev"
+            sclass = {"human_reference": "human_reference", "mock_predictive": "mock_predictive"}.get(origin) or prov.get("skill_class") or "pure_llm"
+        else:
+            status = "diagnostic" if origin == "diagnostic" or rec.get("status") == "diagnostic" else (
+                "registered_production" if eligible else "registered_other" if rec.get("status") == "accepted" else "unclassified")
+            sclass = "diagnostic" if status == "diagnostic" else prov.get("skill_class") or ("pure_llm" if origin == "llm" else "unknown")
         reasons = []
+        if status == "human_reference":
+            reasons.append("hand-written reference capability (" + (prov.get("source_module") or "source not recorded") + "); not discovered by an LLM")
+        elif status == "predictive_dev":
+            reasons.append(f"origin {origin}; accepted by the predictive development evaluation into the predictive tier; not production")
         if status == "registered_production":
             reasons.append("record status accepted; origin llm; provider ollama")
         elif status == "registered_other":
@@ -346,7 +360,8 @@ class Catalogue:
                 "environment": run.get("environment") or "pacman", "environment_source": "recorded" if run.get("environment") else "assumed",
                 "objective": {"name": obj.get("name"), "situation": obj.get("situation") or rec.get("applicability"), "metric": obj.get("metric")},
                 "status": status, "reasons": reasons, "origin": origin, "skill_class": sclass, "production_eligible": status == "registered_production",
-                "registered": status in ("registered_production", "registered_other", "diagnostic"), "skill_id": sid, "version": version, "sha256": rec.get("sha256"),
+                "capability_kind": "predictive" if predictive else "reactive",
+                "registered": status in ("registered_production", "registered_other", "diagnostic", "predictive_dev", "human_reference"), "skill_id": sid, "version": version, "sha256": rec.get("sha256"),
                 "run_id": prov.get("run_id"), "run": run.get("rel"), "model": run.get("model") or ((prov.get("agents") or {}).get("programmer") or {}).get("model"),
                 "backend": prov.get("backend") or run.get("backend"), "search": run.get("search") or ("refine" if run else None), "knowledge": run.get("knowledge"),
                 "protocol": self._protocol_light(acc, ev), "optimization": self._opt_light(sclass, None), "api_version": rec.get("api_version"), "skill_class_source": "recorded" if prov.get("skill_class") else "derived from origin",
@@ -429,6 +444,8 @@ class Catalogue:
                 reasons.append(OUTCOME_TEXT.get(outcome, f"outcome {outcome!r}"))
                 if outcome in ("duplicate", "behaviour_duplicate"):
                     reasons.append(f"of {c.get('duplicate_of') or c.get('behaviour_duplicate_of') or '?'}")
+            if info["imported"]:
+                reasons.append("from an imported discovery run package: the exporter's records, not verified here")
             has_src = os.path.exists(os.path.join(d, "skill.py"))
             if not has_src and status not in ("invalid", "duplicate"):
                 problems.append("skill.py is missing (artifact incomplete or still being written)")
@@ -449,6 +466,7 @@ class Catalogue:
                 "environment": info["environment"] or "pacman", "environment_source": "recorded" if info["environment"] else "assumed",
                 "objective": {"name": obj.get("name"), "situation": obj.get("situation") or prop.get("applicability"), "metric": obj.get("metric")},
                 "status": status, "reasons": reasons, "origin": info["origin"], "skill_class": sclass, "skill_class_source": sclass_src, "production_eligible": False, "registered": False,
+                "capability_kind": info["capability_kind"],
                 "skill_id": c.get("skill_id"), "version": c.get("version"), "sha256": sha, "run_id": info["run_id"], "run": info["rel"], "model": info["model"],
                 "backend": info["backend"], "search": c.get("search") or info["search"] or "refine", "knowledge": info["knowledge"],
                 "protocol": {"mode": info["mode"], "hash": None, "version": None, "evaluator_version": info["evaluator_version"],
@@ -478,6 +496,7 @@ class Catalogue:
                          "objective": {"name": (sk.get("objective") or {}).get("name"), "situation": (sk.get("objective") or {}).get("situation"), "metric": (sk.get("objective") or {}).get("metric")},
                          "status": "imported_unverified", "reasons": ["imported package: not accepted, registered or trusted here"] + ([f"the package claims status {sk.get('status')!r}"] if sk.get("status") else []),
                          "origin": sk.get("origin"), "skill_class": "imported", "production_eligible": False, "registered": False, "skill_id": None, "version": sk.get("version"),
+                         "capability_kind": sk.get("capability_kind") if sk.get("capability_kind") in ("reactive", "predictive") else None,
                          "sha256": ver.get("source_sha256_recomputed"), "run_id": None, "run": None, "model": (sk.get("provenance") or {}).get("model"), "backend": None, "search": None,
                          "knowledge": None, "protocol": {"mode": None, "hash": None, "version": None, "evaluator_version": None, "label": "claimed only"}, "optimization": {"status": "none", "label": "not recorded"},
                          "api_version": sk.get("api_version"), "last_stage": None, "requirements": None, "failed_requirements": [], "outcome": None,
@@ -983,7 +1002,7 @@ def manifests(self):
             if not isinstance(m, dict):
                 self.problems.append(f"{self.rel(lib)}/manifests/{n} is {st}")
                 continue
-            rows.append({"id": f"man:{self.rel(lib)}:{n}", "file": f"{self.rel(lib)}/manifests/{n}", "library": self.rel(lib), "manifest_hash": m.get("manifest_hash"), "production": m.get("production"),
+            rows.append({"id": f"man:{self.rel(lib)}:{n}", "file": f"{self.rel(lib)}/manifests/{n}", "library": self.rel(lib), "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": m.get("tier"),
                          "skills": [{"name": s.get("name"), "skill_id": s.get("skill_id"), "version": s.get("version"), "origin": s.get("origin")} for s in m.get("skills") or [] if isinstance(s, dict)],
                          "action_space_size": m.get("action_space_size"), "api_version": m.get("api_version")})
     return {"manifests": rows, "problems": self.problems[:30]}
@@ -1285,7 +1304,134 @@ def import_skill(self, data):
     return {"id": f"imp:{name}", "name": name, "verification": record["verification"], "status": "imported_unverified"}
 
 
-for _f in (manifests, manifest, _hybrid_experiments, _exp_dir, circumstances_for, experiments_for, experiment_skills, export_skill, import_skill):
+# ---- discovery run packages ------------------------------------------------------------------------------------------------------------------------
+# A discovery run's records travel as one package (format skillforge-discovery-run/1): run.json, result.json, events.jsonl, knowledge.json,
+# context.json, the objectives and every candidate's files, optionally llm_calls.json (every prompt and reply; large). JSON is written with
+# repository-relative paths. Importing stores the records under runs/_library/discovery/<name>/, where the catalogue lists them as an
+# imported run: the candidates stay inert (never executed, accepted or registered), and the skill package remains the way to share one skill.
+FORMAT_RUN_PACKAGE = "skillforge-discovery-run/1"
+RUN_MEMBER = re.compile(r"^(run\.json|result\.json|events\.jsonl|knowledge\.json|context\.json|llm_calls\.json|import_origin\.json|"
+                        r"objectives/[A-Za-z0-9_.-]{1,40}/objective\.json|"
+                        r"candidates/[A-Za-z0-9_.-]{1,60}/(candidate\.json|proposal\.json|evaluation\.json|parameters\.json|skill\.py|programmer_response\d{0,3}\.txt))$")
+MAX_RUN_PACKAGE = 64 * 1024 * 1024
+MAX_RUN_MEMBERS = 4000
+RUN_IMPORT_DIR = ("_library", "discovery")
+
+
+def export_run(self, run_rel, fileobj, include_llm_calls=False):
+    """Write a discovery run directory (relative to the runs folder, as the catalogue lists it) as a package."""
+    run_dir = self._abs(str(run_rel or "").replace("\\", "/").removeprefix("runs/"))
+    if run_dir not in self.scan()["runs"]:
+        raise SkillError(f"{run_rel!r} is not a discovery run under runs/", 404)
+    files = {}
+    for base, dirs, names in os.walk(run_dir):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for n in names:
+            member = os.path.relpath(os.path.join(base, n), run_dir).replace(os.sep, "/")
+            if not RUN_MEMBER.match(member) or (member == "llm_calls.json" and not include_llm_calls):
+                continue
+            with open(os.path.join(base, n), "rb") as f:
+                data = f.read(MAX_MEMBER + 1)
+            if len(data) > MAX_MEMBER:
+                continue                                    # an oversized record is left out rather than truncated
+            files[member] = L.portable_bytes(member, data) if member.endswith((".json", ".jsonl")) else data
+    run, _ = rj(os.path.join(run_dir, "run.json"))
+    origin = {"format": FORMAT_RUN_PACKAGE, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "exported_from": self.rel(run_dir),
+              "run_id": (run or {}).get("run_id") or os.path.basename(run_dir), "includes_llm_calls": "llm_calls.json" in files}
+    files["import_origin.json"] = json.dumps(origin, indent=1).encode()
+    manifest = {"format": FORMAT_RUN_PACKAGE, "files": {n: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)} for n, b in files.items()}}
+    with zipfile.ZipFile(fileobj, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, indent=1))
+        for n, b in sorted(files.items()):
+            z.writestr(n, b)
+    return {"run_id": origin["run_id"], "files": len(files)}
+
+
+def import_run(self, data):
+    """Validate a discovery run package and store it as an imported, inert run. Nothing is executed, registered or overwritten."""
+    if len(data) > MAX_RUN_PACKAGE:
+        raise SkillError("package larger than %d MiB" % (MAX_RUN_PACKAGE // 2**20), 413)
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise SkillError("not a zip file", 400)
+    infos = [i for i in z.infolist() if not i.is_dir()]
+    if len(infos) > MAX_RUN_MEMBERS:
+        raise SkillError("too many files in the package", 400)
+    blobs, total = {}, 0
+    for i in infos:
+        n = i.filename
+        if n in blobs:
+            raise SkillError(f"duplicate member {n!r}", 400)
+        if n != "manifest.json" and not RUN_MEMBER.match(n) or "\\" in n or n.startswith("/") or ".." in n.split("/"):
+            raise SkillError(f"unexpected member {n!r}: only discovery run records are accepted", 400)
+        if i.flag_bits & 0x1 or (i.external_attr >> 16) & 0o170000 == 0o120000:
+            raise SkillError(f"member {n!r} is encrypted or a symbolic link", 400)
+        with z.open(i) as f:
+            b = f.read(MAX_MEMBER + 1)
+        if len(b) > MAX_MEMBER:
+            raise SkillError(f"member {n!r} is too large", 400)
+        total += len(b)
+        if total > 4 * MAX_RUN_PACKAGE:
+            raise SkillError("package too large when unpacked", 400)
+        blobs[n] = b
+    try:
+        man = json.loads(blobs.get("manifest.json", b"null"))
+    except ValueError:
+        man = None
+    if not isinstance(man, dict) or man.get("format") != FORMAT_RUN_PACKAGE or not isinstance(man.get("files"), dict):
+        raise SkillError("not a skillforge discovery run package (manifest.json)", 400)
+    for n, b in blobs.items():
+        if n != "manifest.json" and (n not in man["files"] or man["files"][n].get("sha256") != hashlib.sha256(b).hexdigest()):
+            raise SkillError(f"checksum mismatch or unlisted file: {n}", 400)
+    if [n for n in man["files"] if n not in blobs]:
+        raise SkillError("files listed in manifest.json are missing", 400)
+    if "run.json" not in blobs:
+        raise SkillError("the package has no run.json", 400)
+    for n, b in blobs.items():
+        try:
+            if n.endswith(".json"):
+                json.loads(b)
+            elif n.endswith(".jsonl"):
+                for ln in b.decode("utf-8").splitlines():
+                    if ln.strip():
+                        json.loads(ln)
+            else:
+                b.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            raise SkillError(f"{n} is not valid {'JSON' if '.json' in n else 'UTF-8 text'}", 400)
+    run = json.loads(blobs["run.json"])
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str((run or {}).get("run_id") if isinstance(run, dict) else "") or "run")[:60].strip("._-") or "run"
+    root = os.path.join(self.runs_dir, *RUN_IMPORT_DIR)
+    os.makedirs(root, exist_ok=True)
+    name, k = stem, 2
+    while os.path.exists(os.path.join(root, name)):
+        name, k = f"{stem}-{k}", k + 1
+    tmp = tempfile.mkdtemp(prefix=".incoming-", dir=root)
+    try:
+        for n, b in blobs.items():
+            if n == "manifest.json":
+                continue
+            p = os.path.join(tmp, *n.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "xb") as f:
+                f.write(b)
+        os.makedirs(os.path.join(tmp, "candidates"), exist_ok=True)      # the catalogue recognises a run by run.json + candidates/
+        with open(os.path.join(tmp, "import.json"), "w", encoding="utf-8") as f:
+            json.dump({"format": "skillforge-discovery-import/1", "imported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trust": "untrusted",
+                       "package_sha256": hashlib.sha256(data).hexdigest(), "files": len(blobs) - 1,
+                       "note": "inert records: no candidate was executed, accepted or registered by importing"}, f, indent=1)
+        os.replace(tmp, os.path.join(root, name))
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    self._scanned = self._entries = None
+    rel = self.rel(os.path.join(root, name))
+    return {"run": f"runs/{rel}", "run_id": (run or {}).get("run_id"), "files": len(blobs) - 1, "status": "imported_unverified"}
+
+
+for _f in (manifests, manifest, _hybrid_experiments, _exp_dir, circumstances_for, experiments_for, experiment_skills, export_skill, import_skill,
+           export_run, import_run):
     setattr(Catalogue, _f.__name__, _f)
 
 
@@ -1342,6 +1488,12 @@ def route(method, parts, query, body=None, runs_dir=None):
             cat.export_skill(q("id"), buf)
             e = cat.find(q("id"))
             return Raw(buf.getvalue(), "application/zip", f"{re.sub(r'[^A-Za-z0-9._-]+', '_', e['name'] or 'skill')[:50]}.skillforge-skill.zip")
+        if head == "run-export":
+            buf = io.BytesIO()
+            info = cat.export_run(q("run"), buf, include_llm_calls=q("llm") == "1")
+            return Raw(buf.getvalue(), "application/zip", f"{info['run_id']}.skillforge-discovery.zip")
     if method == "POST" and head == "import":
         return cat.import_skill(body or b"")
+    if method == "POST" and head == "run-import":
+        return cat.import_run(body or b"")
     raise SkillError(f"no API route {method} /api/skills/{'/'.join(parts)}", 404)

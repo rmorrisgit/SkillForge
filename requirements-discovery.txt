@@ -1,0 +1,5 @@
+# Optional: only for LLM skill discovery with CrewAI (python -m skillforge.discovery run). Ordinary PPO training,
+# evaluation, replays, the skill language/library/hybrid contracts and the mocked workflow (--backend direct) do not
+# need it. Ollama itself is installed separately (https://ollama.com); nothing here downloads a model.
+# Install into the project venv:   .\.venv\Scripts\python -m pip install -r requirements-discovery.txt
+crewai==1.15.50      # the version the CrewAI backend was verified against (its BaseLLM interface changes between releases)

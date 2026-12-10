@@ -1,5 +1,5 @@
 // SkillForge Lab · heatmap overlay: one layer of a heatmap (skillforge/heatmap.py, runs/<run>/heatmaps/*.json) drawn on top of
-// a game board. Shared by the Runs page (layer names, colors, place names) and the replay viewer (/viewer/).
+// a game board. Shared by the Runs page (layer names, colors, place names) and the replay viewer (the Replay page and the home page).
 // Works as a plain <script> and as an ES module import; either way it defines globalThis.HeatOverlay. The heatmap list comes
 // from the Lab server's /api/heatmaps, so the overlay is only offered when a page is served by the Lab.
 

@@ -8,19 +8,29 @@
 </head>
 <body>
 <header class="top">
-    <div class="brand">SkillForge <span>Lab</span></div>
+    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/">Lab</a>
+        <a href="/experiments.html">Experiments</a>
+        <a href="/discovery.html">Discovery</a>
+        <a href="/library.html">Library</a>
         <a href="/compare.html">Compare</a>
         <a href="/runs.html" class="active">Runs</a>
-        <a href="/library.html">Library</a>
-        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+        <a href="/replay.html">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
 </header>
 
 <main class="live-main">
+    <section class="panel" id="jobs-panel">
+        <h2>Jobs
+            <span class="right">
+                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="q-train"> Pause training queue</label>
+                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:10px"><input type="checkbox" id="q-discovery"> Pause discovery queue</label>
+            </span></h2>
+        <div class="table-wrap"><table class="data compact" id="jobs-table"></table></div>
+    </section>
+
     <section class="panel">
         <div class="controls">
             <label class="field" style="min-width:280px"><span class="lbl">Run</span>
@@ -201,5 +211,6 @@
 <script src="heatoverlay.js"></script>
 <script src="training.js"></script>
 <script src="runs.js"></script>
+<script src="livejobs.js"></script>
 </body>
 </html>

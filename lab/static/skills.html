@@ -8,13 +8,14 @@
 </head>
 <body>
 <header class="top">
-    <div class="brand">SkillForge <span>Lab</span></div>
+    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/">Lab</a>
+        <a href="/experiments.html">Experiments</a>
+        <a href="/discovery.html">Discovery</a>
+        <a href="/library.html" class="active">Library</a>
         <a href="/compare.html">Compare</a>
         <a href="/runs.html">Runs</a>
-        <a href="/library.html" class="active">Library</a>
-        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+        <a href="/replay.html">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
@@ -34,7 +35,8 @@
             <div class="chips" id="status-chips" aria-label="filter by status"></div>
             <div class="lib-filters">
                 <label>Search<input type="text" id="f-search" placeholder="name, objective, hash, run…" spellcheck="false" autocomplete="off"></label>
-                <label>Environment<select id="f-environment"></select></label>
+                <label>Capability type<select id="f-capability_kind"></select></label>
+        <label>Environment<select id="f-environment"></select></label>
                 <label>Skill provenance<select id="f-skill_class"></select></label>
                 <label>Objective<select id="f-objective"></select></label>
                 <label>Situation<select id="f-situation"></select></label>

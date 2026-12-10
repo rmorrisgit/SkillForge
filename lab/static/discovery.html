@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab · Discovery</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <nav>
+        <a href="/experiments.html">Experiments</a>
+        <a href="/discovery.html" class="active">Discovery</a>
+        <a href="/library.html">Library</a>
+        <a href="/compare.html">Compare</a>
+        <a href="/runs.html">Runs</a>
+        <a href="/replay.html">Replay</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="grid">
+    <div class="stack">
+        <section class="panel" id="disc-form">
+            <h2>New discovery run <span class="right hint" id="config-file"></span></h2>
+
+            <div class="row">
+                <div class="field" style="flex:0 0 auto">
+                    <span class="lbl">Capability type</span>
+                    <div class="chips" id="cap-type"></div>
+                </div>
+                <label class="field"><span class="lbl">Configuration <small>discovery settings file; the form adds only changes</small></span>
+                    <select id="preset"></select></label>
+            </div>
+            <div class="hint" id="cap-help" style="margin:-4px 0 10px"></div>
+
+            <div class="field">
+                <span class="lbl">Mode</span>
+                <div class="chips" id="mode"></div>
+                <div class="hint" id="mode-help"></div>
+            </div>
+
+            <div class="row">
+                <label class="field"><span class="lbl">LLM model <small id="llm-status"></small></span>
+                    <select id="model"></select></label>
+                <label class="field" style="flex:0 0 150px"><span class="lbl">Knowledge bundle</span>
+                    <select id="knowledge"></select></label>
+            </div>
+
+            <!-- mode-specific inputs: only the block of the selected mode is shown -->
+            <div class="mode-block" data-mode="failure" hidden>
+                <label class="field"><span class="lbl">Evidence <small>measured failures of a trained PPO policy</small></span>
+                    <select id="evidence"></select></label>
+                <details class="advanced" id="evidence-build">
+                    <summary>Build evidence from a trained PPO run</summary>
+                    <div class="row" style="margin-top:10px">
+                        <label class="field"><span class="lbl">Source PPO experiment</span><select id="ev-run"></select></label>
+                        <label class="field" style="flex:0 0 100px"><span class="lbl">Games</span><input type="number" id="ev-games" min="1" max="1000" value="40"></label>
+                    </div>
+                    <div class="cmd" id="ev-command"><button type="button" id="ev-copy">Copy</button><span></span></div>
+                    <div id="ev-msg"></div>
+                    <div class="actions"><button type="button" id="ev-queue" disabled>Add evidence build to queue</button>
+                        <span class="hint">Plays games with the model; no LLM is used.</span></div>
+                </details>
+            </div>
+            <div class="mode-block" data-mode="knowledge" hidden>
+                <label class="field"><span class="lbl">Research findings <small>JSON given to the curriculum agent (run --research)</small></span>
+                    <select id="research"></select></label>
+            </div>
+            <div class="mode-block" data-mode="human" hidden>
+                <label class="field"><span class="lbl">Objective <small>from the objective catalogue (configs/objectives/), or define one</small></span>
+                    <select id="objective-file"></select></label>
+                <div id="objective-form" hidden>
+                    <div class="row">
+                        <label class="field"><span class="lbl">Name</span><input type="text" id="o-name" spellcheck="false" placeholder="avoid_ghost_flee"></label>
+                        <label class="field"><span class="lbl">Situation</span><select id="o-situation"></select></label>
+                        <label class="field"><span class="lbl">Metric</span><select id="o-metric"></select></label>
+                    </div>
+                    <label class="field"><span class="lbl">Description <small>what to improve, not how</small></span><input type="text" id="o-description"></label>
+                    <label class="field"><span class="lbl">Weakness <small>the observed problem this addresses</small></span><input type="text" id="o-weakness"></label>
+                    <div class="row">
+                        <label class="field"><span class="lbl">Minimum effect</span><input type="number" id="o-effect" step="0.05" value="0.5"></label>
+                        <label class="field"><span class="lbl">Minimum coverage</span><input type="number" id="o-coverage" step="0.05" value="0.3"></label>
+                    </div>
+                    <div class="hint" id="o-help"></div>
+                </div>
+            </div>
+
+            <div class="row">
+                <label class="field" style="flex:0 0 170px"><span class="lbl">Search</span>
+                    <select id="search"><option value="independent">independent sampling</option><option value="refine">critic refinement</option></select></label>
+                <label class="field search-independent"><span class="lbl">Candidate budget <small>programmer calls</small></span><input type="number" id="sampling_budget" min="1"></label>
+                <label class="field search-independent"><span class="lbl">Evaluation budget <small>full evaluations</small></span><input type="number" id="shortlist" min="1"></label>
+                <label class="field search-refine" hidden><span class="lbl">Revision rounds</span><input type="number" id="max_revisions" min="0"></label>
+                <label class="field search-refine" hidden><span class="lbl">Proposals per round</span><input type="number" id="proposals_per_revision" min="1"></label>
+            </div>
+            <div class="row search-independent">
+                <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer">
+                    <input type="checkbox" id="optimize_parameters"> Parameter optimisation (development evidence only)</label>
+                <label class="field" id="opt-budget-wrap" hidden><span class="lbl">Optimisation budget <small>evaluations in all</small></span>
+                    <input type="number" id="optimizer_total_evaluations" min="1"></label>
+            </div>
+
+            <details class="advanced">
+                <summary>Advanced settings</summary>
+                <div class="row" style="margin-top:10px">
+                    <label class="field"><span class="lbl">Target library <small>under runs/</small></span><input type="text" id="library" spellcheck="false"></label>
+                    <label class="field" style="flex:0 0 140px"><span class="lbl">Agent backend</span><select id="backend"></select></label>
+                </div>
+                <div class="hint">Acceptance thresholds and evaluation seeds come from the configuration file and cannot be changed here.</div>
+            </details>
+
+            <details class="advanced" id="tools">
+                <summary>Capability libraries and manifests</summary>
+                <div class="row" style="margin-top:10px">
+                    <label class="field"><span class="lbl">Freeze a manifest of <small>a library under runs/, for hybrid PPO</small></span><select id="mf-library"></select></label>
+                    <label class="field" style="flex:0 0 170px" id="mf-origin-wrap" hidden><span class="lbl">Origin <small>one per manifest</small></span><select id="mf-origin"></select></label>
+                </div>
+                <div class="cmd" id="mf-command"><button type="button" id="mf-copy">Copy</button><span></span></div>
+                <div id="mf-msg"></div>
+                <div class="actions"><button type="button" id="mf-queue" disabled>Add manifest snapshot to queue</button></div>
+                <div class="row" style="margin-top:12px">
+                    <label class="field"><span class="lbl">Human-reference predictive capabilities <small>hand-written; never presented as discoveries</small></span>
+                        <input type="text" id="rf-library" value="runs/predictive_library" spellcheck="false"></label>
+                </div>
+                <div class="cmd" id="rf-command"><button type="button" id="rf-copy">Copy</button><span></span></div>
+                <div id="rf-msg"></div>
+                <div class="actions"><button type="button" id="rf-queue" disabled>Add reference library to queue</button>
+                    <span class="hint">Writes the references and their manifest; no LLM, no games.</span></div>
+            </details>
+
+            <div id="validation"></div>
+            <div class="hint">Command (runs from the repo root):</div>
+            <div class="cmd" id="command"><button type="button" id="copy-command">Copy</button><span></span></div>
+            <div class="actions">
+                <button class="primary" id="add-queue" type="button" disabled>Add to queue</button>
+                <button type="button" id="validate">Validate</button>
+            </div>
+        </section>
+    </div>
+
+    <div class="stack">
+        <section class="panel">
+            <h2>Discovery queue
+                <span class="right">
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
+                        <input type="checkbox" id="pause"> Pause queue</label>
+                </span>
+            </h2>
+            <div class="hint" style="margin-bottom:10px" id="queue-note">Discovery jobs run one at a time. A queued job also waits while a training or evaluation job runs.</div>
+            <div id="queue"></div>
+        </section>
+
+        <section class="panel" id="run-detail" hidden></section>
+
+        <section class="panel">
+            <h2>Discovery runs <span class="hint" id="runs-count"></span></h2>
+            <div class="table-wrap" style="max-height:420px;overflow-y:auto"><table class="data compact selectable" id="runs">
+                <thead><tr><th>run</th><th>type</th><th>status</th><th>model</th><th>knowledge</th><th>search</th><th>objective</th></tr></thead>
+                <tbody></tbody>
+            </table></div>
+            <div class="actions" style="margin-top:8px">
+                <label class="hint">Import a discovery run package <input type="file" id="run-import" accept=".zip"></label>
+                <span class="hint">Candidates are also in the <a href="/skills.html">Library › Skills</a>.</span>
+            </div>
+            <div id="run-import-msg"></div>
+        </section>
+    </div>
+</main>
+
+<script src="common.js"></script>
+<script src="discovery.js"></script>
+</body>
+</html>

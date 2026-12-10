@@ -1,0 +1,10 @@
+{
+ "name": "keep_collecting_near_ghosts",
+ "description": "When a chasing or scattering ghost is close, keep moving toward the nearest dot or power pellet along a route that does not walk into the ghost, so that survival and pellet progress are both kept.",
+ "weakness": "Speedrun PPO (seed 2) loses lives 3.18 times per 1000 steps against 1.25 for the pathfinding controller, with a dangerous ghost within 2 tiles in every death and median 40 pellets still on the map; the controller keeps collecting (308 pellets per 1000 steps against 259) while avoiding the same ghosts (runs/evidence_speedrun_v1.json).",
+ "situation": "danger_near",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Fixed objective for the pellet side of the same failure: a skill that only flees stops collecting pellets, which a speedrun cannot afford."
+}

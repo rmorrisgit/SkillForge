@@ -145,7 +145,8 @@ class BundledExamples(Base):
 
 class Reconstruction(Base):
     def replays(self):
-        return [(f, p) for f, _, p in self.lib.replay_index()]
+        # the bundled examples (all 1M-step runs); recordings made on this machine (index.local.json) have other budgets
+        return [(f, p) for f, _, p in self.lib.replay_index(bundled_only=True)]
 
     def test_reconstruction_from_metadata_matches_stored_hashes(self):
         for f, p in self.replays():
@@ -555,7 +556,7 @@ class SharingExperiments(Base):
         e = self.lib.find(res["id"])
         self.assertEqual(e["name"], "<img src=x onerror=alert(1)>")      # kept as text; the pages insert it with textContent
         self.assertTrue(re.fullmatch(r"imported:[A-Za-z0-9._-]+", res["id"]))
-        for page in ("library.js", "compare.js", "examples.js"):
+        for page in ("library.js", "compare.js", "discovery.js", "livejobs.js"):
             js = open(os.path.join(STATIC, page), encoding="utf-8").read()
             self.assertNotIn(".innerHTML = `", js)
             self.assertFalse(re.search(r"innerHTML\s*=\s*[^\"'\s][^;]*\$\{", js), page)
@@ -645,8 +646,8 @@ class CompareIntegration(Base):
 
 
 class Pages(unittest.TestCase):
-    PAGES = ("index.html", "compare.html", "runs.html", "library.html")
-    ORDER = ["Lab", "Compare", "Runs", "Library", "Replay viewer"]
+    PAGES = ("experiments.html", "discovery.html", "library.html", "skills.html", "compare.html", "runs.html", "replay.html")
+    ORDER = ["Experiments", "Discovery", "Library", "Compare", "Runs", "Replay"]
 
     def read(self, name):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
@@ -656,18 +657,26 @@ class Pages(unittest.TestCase):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r">([^<]+)</a>", nav), self.ORDER, page)
             self.assertIn('href="/library.html"', nav)
-        for page, active in (("index.html", "Lab"), ("compare.html", "Compare"), ("runs.html", "Runs"), ("library.html", "Library")):
+        for page, active in (("experiments.html", "Experiments"), ("discovery.html", "Discovery"), ("compare.html", "Compare"), ("runs.html", "Runs"),
+                             ("library.html", "Library"), ("skills.html", "Library"), ("replay.html", "Replay")):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r'class="active">([^<]+)<', nav), [active], page)
 
-    def test_examples_panel_sits_above_the_queue(self):
-        html = self.read("index.html")
-        self.assertLess(html.index('id="examples"'), html.index('<h2>Queue'))
-        self.assertIn("Browse Library", html)
-        self.assertIn('id="examples-toggle"', html)
-        self.assertIn('<script src="examples.js">', html)
-        js = self.read("examples.js")
-        for label in ("Load settings", "Watch replay", "View details"):
+    def test_bundled_examples_are_in_the_library_and_on_the_experiments_page(self):
+        html = self.read("experiments.html")
+        self.assertIn('id="examples"', html)                     # the Example experiments panel, above the queue
+        self.assertLess(html.index('id="examples"'), html.index("<h2>Queue"))
+        self.assertIn('<script src="examples.js"></script>', html)
+        ex = self.read("examples.js")
+        self.assertIn('api("library/examples")', ex)             # one catalogue for the panel and the Library
+        self.assertIn("loadSettingsFromLibrary(", ex)           # the shared loader (fills the form, never queues)
+        for text in ("Load settings", "Watch replay", "View details", "ex.watch_url", "ex.details_url", "examples-toggle"):
+            self.assertIn(text, ex)
+        self.assertNotIn("queue", ex.replace("never starts or queues", "").replace("Nothing is queued", ""))
+        self.assertIn('href="/library.html"', html)
+        self.assertFalse(os.path.exists(os.path.join(STATIC, "index.html")))   # / is the standalone page (pacman_gym/web/index.html)
+        js = self.read("library.js")
+        for label in ("Bundled examples", "Load settings into the Lab", "Watch replay"):
             self.assertIn(label, js)
         self.assertNotIn('api("queue"', js)                      # loading settings never queues
         self.assertNotIn("api(`queue", js)
@@ -687,9 +696,33 @@ class Pages(unittest.TestCase):
             self.assertIn(text, js)
 
     def test_viewer_accepts_only_library_replay_urls(self):
-        html = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()
+        html = open(os.path.join(ROOT, "pacman_gym", "web", "viewer.mjs"), encoding="utf-8").read()
         self.assertIn("replay_url", html)
         self.assertIn("api\\/library\\/replay", html)
+
+    def test_replay_page_and_standalone_page_share_one_viewer(self):
+        web = lambda n: open(os.path.join(ROOT, "pacman_gym", "web", n), encoding="utf-8").read()
+        lab, standalone = self.read("replay.html"), web("index.html")
+        self.assertIn('src="/viewer.mjs"', lab)
+        self.assertIn('src="viewer.mjs"', standalone)
+        self.assertIn('href="/viewer.css"', lab)
+        self.assertIn('href="viewer.css"', standalone)
+        for page in (lab, standalone):
+            self.assertIn('id="viewer-root"', page)
+            self.assertNotIn("loadPacman", page)                      # no second copy of the viewer in either page
+            self.assertNotIn("<canvas", page)
+        self.assertIn('data-default-mode="replay"', lab)
+        self.assertNotIn("data-default-mode", standalone)             # the standalone page still opens on the pathfinding baseline
+        self.assertIn('href="/?mode=replay"', lab)                    # the standalone page is the site root, linked from the Replay page
+
+    def test_home_page_and_lab_link_each_other(self):
+        standalone = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()
+        self.assertIn('id="to-workspace" class="workspace-link" href="experiments.html"', standalone)
+        for page in self.PAGES:
+            html = self.read(page)
+            self.assertIn('<a class="brand" href="/"', html, page)
+            self.assertIn('<a href="/experiments.html"', html, page)
+            self.assertNotIn("/viewer/", html, page)
 
 
 class ServerRoutes(Base):

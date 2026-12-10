@@ -339,7 +339,7 @@ class ViewerCompatibility(Base):
         self.assertEqual(r.stdout.count("OK"), 2, r.stdout)
 
     def test_viewer_checks_only_what_it_always_checked(self):
-        html = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()
+        html = open(os.path.join(ROOT, "pacman_gym", "web", "viewer.mjs"), encoding="utf-8").read()   # the viewer's script (shared by both pages)
         body = html[html.index("function replayProblem"):html.index("async function openReplay")]
         self.assertNotIn("experiment", body)                                              # new field is optional for the viewer
         for key in ("format", "actions", "noop_start", "outcome"):

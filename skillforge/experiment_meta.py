@@ -16,8 +16,8 @@ Large artifacts (eval_history.csv, evals.jsonl, models) are only referenced; the
 Layout of replay["experiment"]:
     schema, environment
     config            resolved config.json                   config_source  {kind, from, sha256}
-    config_schema     {supported, unsupported_sections}: sections of the configuration this branch's skillforge.config does not
-                      know (e.g. hybrid, features from the skill-discovery branch); their hashes are then not verifiable here
+    config_schema     {supported, unsupported_sections}: sections of the configuration this version's skillforge.config does not
+                      know (written by a different SkillForge version); their hashes are then not verifiable here
     hashes            {training, evaluation (stored in meta.json), recomputed: {training, evaluation}, comparable, match}
     engine            {environment, frame_skip, max_episode_steps, engine_source_sha256, native_library_sha256}
     training          {requested_budget, trained_timesteps, checkpoint, checkpoint_timesteps, checkpoint_freq, n_envs, complete}
@@ -45,8 +45,49 @@ ACTIONS_PACMAN = ["no-op", "up", "down", "left", "right"]
 
 
 def unsupported_sections(cfg):
-    """Top-level configuration sections skillforge.config on this branch does not know (written by another branch)."""
+    """Top-level configuration sections skillforge.config does not know (written by a different SkillForge version)."""
     return sorted(set(cfg) - set(config_mod.SECTIONS))
+
+
+def author():
+    """Who ran the experiment, best effort and never required: $SKILLFORGE_AUTHOR, else `git config user.name`, else None."""
+    name = os.environ.get("SKILLFORGE_AUTHOR", "").strip()
+    if name:
+        return name[:100]
+    try:
+        import subprocess
+        out = subprocess.run(["git", "config", "user.name"], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             capture_output=True, text=True, timeout=3)
+        return out.stdout.strip()[:100] or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def experiment_type(cfg, meta=None):
+    """'hybrid_ppo' or 'standard_ppo': the one rule training records and every reader (Lab, Compare, replays) uses."""
+    return "hybrid_ppo" if config_mod.is_hybrid(cfg, meta) else "standard_ppo"
+
+
+def git(*args):
+    """`git -C <repository> ...` output, or None (no git, not a checkout). A dirty working tree is recorded, never required."""
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def general(experiment_kind):
+    """The general metadata every SkillForge run records (training meta.json and discovery run.json): what kind of run, who, when,
+    from which commit and on what machine. Technical fields only; nothing here changes a result or a hash."""
+    import platform
+    import sys
+    import time
+    return {"experiment_type": experiment_kind, "author": author(), "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain")),
+            "python": sys.version.split()[0], "platform": platform.platform(), "cpu_count": os.cpu_count()}
 
 
 HYBRID_FILES = ("hybrid_eval.jsonl", "hybrid_telemetry.json")
@@ -56,7 +97,7 @@ def hybrid_extensions(run_dir, cfg, meta):
     """Hybrid PPO configuration and skill provenance, copied from the run's own config.json / meta.json (never generated).
     Returns {} for ordinary runs. The discovery code that wrote these keys is not needed to read them."""
     hy_cfg, hy_meta = cfg.get("hybrid"), meta.get("hybrid")
-    if not isinstance(hy_cfg, dict) and not isinstance(hy_meta, dict):
+    if not config_mod.is_hybrid(cfg, meta):            # a standard run's default (empty) hybrid section is not a hybrid run
         return {}
     hy_cfg = hy_cfg if isinstance(hy_cfg, dict) else {}
     hy_meta = hy_meta if isinstance(hy_meta, dict) else {}
@@ -158,7 +199,7 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
     th, eh = config_mod.training_hash(cfg), config_mod.eval_hash(cfg)
     stored_t, stored_e = meta.get("training_hash"), meta.get("eval_hash")
     unsup = unsupported_sections(cfg)
-    comparable = not unsup                                    # this branch's hash covers only the sections it knows
+    comparable = not unsup                                    # the hash covers only the sections this version knows
     config_ref = file_ref(os.path.join(run_dir, "config.json"))
     files = {n: r for n in ("config.json", "meta.json", "train_summary.json", "eval_history.csv", "evals.jsonl")
              if (r := file_ref(os.path.join(run_dir, n)))}
@@ -234,7 +275,7 @@ def validate_experiment(replay):
     if schema and schema.get("unsupported_sections") != unsup:
         err("experiment.config_schema does not match the embedded configuration's sections")
     if unsup:
-        warnings.append(f"experiment: the configuration has sections {', '.join(unsup)} that this branch's skillforge.config does not "
+        warnings.append(f"experiment: the configuration has sections {', '.join(unsup)} that this version's skillforge.config does not "
                         "know; the training hash is not verifiable here (the evaluation hash still is)")
     for name, got, label in (("training", th, "training_hash"), ("evaluation", eh, "eval_hash")):
         stored = h.get(name)

@@ -1,0 +1,132 @@
+# SkillForge skill discovery, PPO-RELATIVE acceptance protocol v2 (outcome = "reward") with SPEEDRUN PPO as the primary reference (docs/EXPERIMENTS_SPEEDRUN.md).
+# Same numeric thresholds as configs/discovery_ppo_relative.toml (protocol v1, score PPO primary), which stays as the comparison. Differences: the reference set, the
+# seeds, the evidence file, and outcome = "reward": better/worse by survival then pellets (the speedrun reward), the score requirement replaced by a pellet requirement.
+# `--set evaluation.ppo_relative.outcome=objective` runs protocol v1 on the same references. The global and specialist protocols are unchanged.
+#   python -m skillforge.discovery references --config configs/discovery_ppo_speedrun.toml
+#   python -m skillforge.discovery evidence   --config configs/discovery_ppo_speedrun.toml --out runs/evidence_speedrun_v1.json
+#   python -m skillforge.discovery protocol   --config configs/discovery_ppo_speedrun.toml --out runs/protocol_ppo_speedrun_v1.json
+#   python -m skillforge.discovery run --config configs/discovery_ppo_speedrun.toml --protocol runs/protocol_ppo_speedrun_v1.json
+
+[llm]
+endpoint = "http://127.0.0.1:11434"   # local Ollama server (nothing is started or downloaded for you)
+model = ""                  # default model for all three agents, a name from `ollama list`; REQUIRED for real runs
+temperature = 0.2
+num_ctx = 12288             # context length; the worst-case programmer prompt (API document + evidence + feedback) is ~7.5k tokens, too close to 8192
+max_tokens = 2048           # output limit per reply
+seed = 1                    # generation seed (honoured by Ollama where the model supports it)
+timeout_s = 300.0           # per request
+max_retries = 2             # bounded retries per call with exponential back-off (retry_backoff_s * 2^n)
+retry_backoff_s = 2.0
+keep_alive = ""             # "" = automatic: unload after each call when agents use different models, else keep 10 minutes
+
+# Optional per-agent overrides of any [llm] key. Examples (not recommendations):
+# [llm.agents.programmer]
+# model = "qwen2.5-coder:7b"
+# temperature = 0.1
+# [llm.agents.critic]
+# model = "llama3.1:8b"
+
+[discovery]
+provider = "ollama"         # ollama | mock (mock = scripted replies, see `demo-mock`)
+backend = "crewai"          # crewai | direct (direct skips CrewAI: same prompts, same provider, no extra dependency)
+max_objectives = 1          # objectives pursued per run
+max_revisions = 3           # revision rounds after round 0 (each round reviewed by the critic, except the last)
+proposals_per_revision = 1  # independent programmer proposals per round, each with its own seed; all new ones are evaluated
+duplicate_retries = 1       # re-asks when a proposal's code repeats an evaluated candidate (duplicates are never re-evaluated)
+max_programmer_calls = 0    # hard cap on programmer calls per objective (0 = the product of the limits here)
+format_retries = 2          # targeted repair requests after an unreadable reply (each with its own recorded seed); never use up max_revisions
+structured_output = true
+critic_mode = "llm"            # llm | none: none = evaluator feedback only (ablation)
+evidence = "runs/evidence_speedrun_v1.json"   # made by the evidence command; the curriculum and programmer agents read it
+objective_policy = "evidence"      # free | evidence: evidence restricts the curriculum to the top explore_top_k not-yet-exhausted objectives
+explore_top_k = 4                # the scheduled pairs the curriculum may choose from (7 pairs exist in total); ghost avoidance is one of them, not a restriction
+evidence_examples = 4         # contrastive examples shown to each programmer proposal (0 = none)    # ask Ollama for schema-constrained JSON; the programmer's code travels in a "source" string
+objective_retries = 3       # re-asks after a malformed or duplicate objective
+critic_reviews_accepted = true
+max_attempts_per_signature = 1   # an unaccepted (situation, metric) objective is not proposed again past this many tries
+library = "runs/skill_library"   # accepted skills, attempts and discovery run records (runs/ is git-ignored)
+
+[evaluation]
+mask_mode = "stationary"    # primitive action mask the skills must respect (skillforge.masking)
+step_budget = 20000         # interpreter steps per skill call
+states_per_set = 400        # states in each of the development and held-out scenario sets
+dev_seed = 101
+heldout_seed = 202
+[evaluation.gameplay]       # stage 3: full episodes, skill where usable, pathfinding baseline elsewhere
+enabled = true              # acceptance requires this stage
+episodes = 16               # matched episodes per seed (development and held-out), same starts for skill and baseline
+max_steps = 5000            # time limit per episode; episodes that reach it are "truncated", not game over
+death_context_steps = 8     # steps before each death recorded for the feedback (skill activity, ghost distance and modes)
+
+[evaluation.selective]      # selective-use diagnostic: informational, never an acceptance requirement
+enabled = true
+dev_seed = 505              # development branch points (results shown to the agents)
+heldout_seed = 606          # held-out branch points (stored in evaluation.json only)
+pool_states = 600           # replayable states sampled per pool
+max_branches = 60           # compared states per candidate and pool (situation states where the skill differs from the controller)
+horizon = 40                # steps played after the branch point
+skill_steps = 1             # steps the skill keeps acting (while usable) before the controller takes over
+neutral_score_band = 50     # score differences up to this count as no difference (a dot is 10, a power pellet 50)
+neutral_pellet_band = 3     # pellet-count differences up to this count as no difference (pellet objective only)
+
+[acceptance]                # PPO-relative protocol v1: fixed before any confirmatory run; agents cannot change it
+mode = "ppo_relative"
+min_effect_floor = 0.3
+min_coverage_floor = 0.1
+min_margin_over_random = 0.2
+min_success_fraction = 0.6
+min_situation_states = 20
+min_measured_states = 15
+max_mean_steps = 8000
+
+[acceptance.ppo_relative]   # per pool; same numbers as the specialist protocol v1 (not tuned on PPO data). Every confirmatory pool must pass all of them.
+min_branched = 60                   # states where the skill's first action differs from the reference policy's ...
+min_episodes = 12                   # ... from at least this many separate games
+min_net_benefit = 0.10              # (share better) - (share worse) against the policy playing alone, point estimate ...
+min_net_benefit_lb = 0.0            # ... and its one-sided lower bound
+min_score_advantage_lb = 0.0        # lower bound of the mean game-point gain
+max_death_increase_ub = 0.10        # upper bound of extra lives lost per state
+max_skill_only_death_rate = 0.20
+horizon_tolerance = 0.10            # net benefit at no checkpoint below -tolerance
+min_net_benefit_vs_random = 0.0     # against a seeded random legal action sequence of the same length
+min_distinct_rate = 0.10
+min_pellet_advantage_lb = 0.0       # protocol v2: lower bound of the mean pellets eaten more than the policy alone (replaces score_advantage)
+secondary_min_net_benefit = 0.0     # each secondary reference: net benefit at least this ...
+secondary_max_death_increase_ub = 0.10   # ... and extra-death upper bound at most this
+
+[evaluation.ppo_relative]
+outcome = "reward"                  # protocol v2 (see docs/PPO_RELATIVE.md section 7)
+dev_seed = 9021                     # development pools (numbers and examples may be shown to the agents)
+confirm_seeds = [9341, 9342]        # confirmatory pools, never shown; each must be fresh; ALL must pass
+pool_states = 1500                  # branch points per pool and reference, taken every stride steps from games the reference plays
+stride = 15
+noop_max = 30
+max_games = 200
+max_steps_per_game = 3000
+max_branches = 150
+horizon = 240
+checkpoints = [20, 60, 120, 240]
+commits = [20]
+gate_commit = 20
+reference_seed = 31
+bootstrap = 2000
+ci_seed = 1
+confidence = 0.95
+direct_death_window = 2
+neutral_score_band = 50
+neutral_pellet_band = 3
+
+[[evaluation.ppo_relative.references]]      # the FIRST is primary
+name = "speedrun_ppo"
+run = "runs/speedrun_1M_maskstationary_seed2"      # MaskablePPO, stationary mask, speedrun reward, ent_coef 0.05 (the tested default), seed 2
+sha256 = "9b4615ad6de84c14a1f81bc38861112414372dc92284918293fd4d6449378d42"   # selection rule (docs/EXPERIMENTS_SPEEDRUN.md): the median-completion seed of the three default-configuration speedrun runs on 100 fresh games
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ent001_ppo"
+run = "runs/speedrun_1M_maskstationary_ent001_seed1"   # the one run with ent_coef 0.01: a different policy class, kept as a secondary (unconfirmed advantage)
+sha256 = "dff7e98d98d3c570f9a1a35bfd96d0cf03c285f1cd444ab20e77ca0fea6c9b1d"
+
+[[evaluation.ppo_relative.references]]
+name = "score_ppo"
+run = "runs/score_1M_maskstationary_seed1"        # the score-reward policy, retained as a secondary reference
+sha256 = "13e6d5264fb5b801923a3255de197d35c21bdf4946d4dad901d38264c45c5833"

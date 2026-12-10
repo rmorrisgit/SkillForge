@@ -1,0 +1,12 @@
+{
+ "name": "power_pellet_under_threat",
+ "description": "When a chasing or scattering ghost is close, make progress toward a power pellet.",
+ "weakness": "91% of the pathfinding controller's deaths and 79% of the speedrun PPO reference's deaths happened while a power pellet was still on the map (correlation only; docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7.8).",
+ "situation": "danger_near",
+ "metric": "power_pellet_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement (catalogue CAP-6). It names the quantity to improve and the situation, not an algorithm.",
+ "catalogue": {"id": "CAP-6", "title": "pellet_lure", "sources": ["S-schrum-2016", "S-szita-2007", "R-death-analysis"],
+               "statement": "objective only: what to improve, not how"}
+}

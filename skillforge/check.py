@@ -859,7 +859,8 @@ def check_replays(tmp, runs):
         if res:
             check("WASM engine verifies the recorded replay", res[0], res[1][-200:])
     index = json.load(open(os.path.join(rp.REPLAY_DIR, "index.json")))
-    files = sorted(f for f in os.listdir(rp.REPLAY_DIR) if f.endswith(".json") and f != "index.json")
+    local = {e["file"] for e in rp.read_index(rp.REPLAY_DIR, rp.LOCAL_INDEX)["replays"]}     # this machine's recordings, not bundled
+    files = sorted(f for f in os.listdir(rp.REPLAY_DIR) if f.endswith(".json") and f not in ("index.json", rp.LOCAL_INDEX) and f not in local)
     check(f"pacman_gym/web/replays/index.json names exactly the bundled replay files ({len(files)})",
           index["format"] == rp.INDEX_FORMAT and sorted(e["file"] for e in index["replays"]) == files, str(files))
     if not files:

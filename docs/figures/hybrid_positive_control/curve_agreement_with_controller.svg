@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="300" font-family="Segoe UI, Arial, sans-serif" font-size="11">
+<rect width="100%" height="100%" fill="white"/>
+<text x="58" y="18" font-size="13" font-weight="bold">Share of executed actions equal to the controller's action (det_noop30 replay)</text>
+<line x1="58" y1="256.0" x2="410" y2="256.0" stroke="#e5e5e5"/>
+<text x="52" y="260.0" text-anchor="end">0</text>
+<line x1="58" y1="211.6" x2="410" y2="211.6" stroke="#e5e5e5"/>
+<text x="52" y="215.6" text-anchor="end">0.2</text>
+<line x1="58" y1="167.2" x2="410" y2="167.2" stroke="#e5e5e5"/>
+<text x="52" y="171.2" text-anchor="end">0.4</text>
+<line x1="58" y1="122.8" x2="410" y2="122.8" stroke="#e5e5e5"/>
+<text x="52" y="126.8" text-anchor="end">0.6</text>
+<line x1="58" y1="78.4" x2="410" y2="78.4" stroke="#e5e5e5"/>
+<text x="52" y="82.4" text-anchor="end">0.8</text>
+<line x1="58" y1="34.0" x2="410" y2="34.0" stroke="#e5e5e5"/>
+<text x="52" y="38.0" text-anchor="end">1</text>
+<line x1="58.0" y1="34" x2="58.0" y2="256" stroke="#f0f0f0"/>
+<text x="58.0" y="271" text-anchor="middle">0k</text>
+<line x1="128.4" y1="34" x2="128.4" y2="256" stroke="#f0f0f0"/>
+<text x="128.4" y="271" text-anchor="middle">200k</text>
+<line x1="198.8" y1="34" x2="198.8" y2="256" stroke="#f0f0f0"/>
+<text x="198.8" y="271" text-anchor="middle">400k</text>
+<line x1="269.2" y1="34" x2="269.2" y2="256" stroke="#f0f0f0"/>
+<text x="269.2" y="271" text-anchor="middle">600k</text>
+<line x1="339.6" y1="34" x2="339.6" y2="256" stroke="#f0f0f0"/>
+<text x="339.6" y="271" text-anchor="middle">800k</text>
+<line x1="410.0" y1="34" x2="410.0" y2="256" stroke="#f0f0f0"/>
+<text x="410.0" y="271" text-anchor="middle">1000k</text>
+<rect x="58" y="34" width="352" height="222" fill="none" stroke="#999"/>
+<text x="234.0" y="294" text-anchor="middle">training steps</text>
+<text transform="translate(14 145.0) rotate(-90)" text-anchor="middle">share of steps</text>
+<polyline fill="none" stroke="#f58518" stroke-width="2" points="128.4,154.6 198.8,158.3 269.2,132.2 339.6,139.5 410.0,116.2"/>
+<circle cx="128.4" cy="154.6" r="2.8" fill="#f58518"/>
+<circle cx="198.8" cy="158.3" r="2.8" fill="#f58518"/>
+<circle cx="269.2" cy="132.2" r="2.8" fill="#f58518"/>
+<circle cx="339.6" cy="139.5" r="2.8" fill="#f58518"/>
+<circle cx="410.0" cy="116.2" r="2.8" fill="#f58518"/>
+<line x1="422" y1="48" x2="442" y2="48" stroke="#f58518" stroke-width="2"/>
+<text x="446" y="52">B hybrid</text>
+<polyline fill="none" stroke="#4c78a8" stroke-width="2" points="128.4,186.8 198.8,166.0 269.2,180.8 339.6,155.9 410.0,160.1"/>
+<circle cx="128.4" cy="186.8" r="2.8" fill="#4c78a8"/>
+<circle cx="198.8" cy="166.0" r="2.8" fill="#4c78a8"/>
+<circle cx="269.2" cy="180.8" r="2.8" fill="#4c78a8"/>
+<circle cx="339.6" cy="155.9" r="2.8" fill="#4c78a8"/>
+<circle cx="410.0" cy="160.1" r="2.8" fill="#4c78a8"/>
+<line x1="422" y1="64" x2="442" y2="64" stroke="#4c78a8" stroke-width="2"/>
+<text x="446" y="68">A standard</text>
+</svg>

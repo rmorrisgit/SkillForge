@@ -93,7 +93,8 @@ class TitlesAndFiles(MetaBase):
         r1 = self.make()
         rec = self.record_cli(r1, out_dir)
         self.assertEqual(rec.call_args.args[2], "auto")
-        index = json.load(open(os.path.join(out_dir, "index.json")))["replays"]
+        self.assertFalse(os.path.exists(os.path.join(out_dir, "index.json")))      # the bundled list is never touched by recording
+        index = json.load(open(os.path.join(out_dir, R.LOCAL_INDEX)))["replays"]
         self.assertEqual(len(index), 1)
         self.assertEqual(index[0]["title"], R.auto_title(r1))
         self.assertEqual(index[0]["file"], "myrun_final_sto_fixed_0.json")
@@ -104,7 +105,7 @@ class TitlesAndFiles(MetaBase):
         self.assertEqual(written["experiment"]["provenance"]["git_commit"], "abc123")
         # recording the same run again never overwrites: new file name, new index title
         self.record_cli(self.make(), out_dir)
-        index = json.load(open(os.path.join(out_dir, "index.json")))["replays"]
+        index = json.load(open(os.path.join(out_dir, R.LOCAL_INDEX)))["replays"]
         self.assertEqual([e["file"] for e in index], ["myrun_final_sto_fixed_0.json", "myrun_final_sto_fixed_0_2.json"])
         self.assertEqual(index[1]["title"], index[0]["title"] + " (2)")
 
@@ -113,7 +114,7 @@ class TitlesAndFiles(MetaBase):
         with mock.patch.object(R, "record", return_value=self.make()), mock.patch.object(R, "REPLAY_DIR", out_dir), \
                 mock.patch.object(R, "library_listing", return_value=["x"]):
             R.main(["record", self.run, "--auto-title", "--title", "my own"])
-        self.assertEqual(json.load(open(os.path.join(out_dir, "index.json")))["replays"][0]["title"], "my own")
+        self.assertEqual(json.load(open(os.path.join(out_dir, R.LOCAL_INDEX)))["replays"][0]["title"], "my own")
 
     def test_a_replay_that_does_not_validate_is_removed_not_indexed(self):
         out_dir = os.path.join(self.tmp, "web_replays")
@@ -123,6 +124,7 @@ class TitlesAndFiles(MetaBase):
             rc = R.main(["record", self.run, "--select", "auto", "--auto-title"])
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(os.path.join(out_dir, "index.json")))
+        self.assertFalse(os.path.exists(os.path.join(out_dir, R.LOCAL_INDEX)))
         self.assertEqual([f for f in os.listdir(out_dir)], [])
 
 
@@ -328,14 +330,14 @@ class Page(unittest.TestCase):
             return f.read()
 
     def test_the_checkbox_is_on_by_default(self):
-        html = self.read("index.html")
+        html = self.read("experiments.html")
         self.assertRegex(html, r'<input type="checkbox" id="auto-replay" checked>\s*Automatically save replay after training')
 
     def test_the_form_sends_the_choice_and_the_queue_links_to_the_replay(self):
         js = self.read("lab.js")
         self.assertIn('auto_replay: $("auto-replay").checked', js)
         self.assertIn("Watch replay", js)
-        self.assertIn("/viewer/?mode=replay&replay=${encodeURIComponent(job.replay.file)}", js)
+        self.assertIn("/replay.html?replay=${encodeURIComponent(job.replay.file)}", js)
         self.assertIn("job.replay?.file", js)
         self.assertIn("the automatic replay was not saved", js)                    # a failed recording is explained, not hidden
         self.assertIn("Training finished successfully", js)

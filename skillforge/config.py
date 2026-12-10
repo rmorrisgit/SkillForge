@@ -26,7 +26,15 @@ SECTIONS = {
     "normalize": {"reward"},
     "train": {"total_timesteps", "n_envs", "seed", "checkpoint_freq"},
     "eval": {"seed", "freq", "suites"},
+    "hybrid": {"manifest", "library", "allow_non_production"},   # optional: a frozen skill manifest turns the run into a hybrid run (skills/hybrid_env.py)
+    "features": {"timers"},                                      # optional: timers = true adds the engine timing facts to the observation (information control)
 }
+# Keys a config may omit (and that are not added to saved configs), so every earlier config.json and training hash is unchanged.
+OPTIONAL_KEYS = {"hybrid": {"allow_experimental", "availability_only"},     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
+                 }
+# Sections a config file may leave out, with the values they take then. A config saved before a section existed (every run before masking,
+# hybrid PPO or timer features) means exactly these defaults, so readers that compare configurations use with_optional_sections().
+OPTIONAL_SECTIONS = {"mask": {"mode": "none"}, "hybrid": {"manifest": "", "library": "", "allow_non_production": False}, "features": {"timers": False}}
 SUITE_KEYS = {"name", "deterministic", "noop_max", "episodes"}
 PPO_RESERVED = {"self", "policy", "env", "seed", "device", "policy_kwargs", "verbose", "tensorboard_log", "_init_setup_model"}
 
@@ -65,16 +73,31 @@ def apply_sets(raw, sets):
     return raw
 
 
+def with_optional_sections(cfg):
+    """A copy of a raw or resolved config with every optional section that it leaves out filled with its default (OPTIONAL_SECTIONS).
+    The same values resolve() uses, so a configuration saved before a section existed compares equal to its resolved form."""
+    out = copy.deepcopy(cfg)
+    for section, default in OPTIONAL_SECTIONS.items():
+        out.setdefault(section, copy.deepcopy(default))
+    return out
+
+
+def is_hybrid(cfg, meta=None):
+    """True for a hybrid PPO run: its config names a skill manifest, or its meta.json records the skills it trained with. The
+    default (empty) hybrid section of a standard run is not hybrid. The one definition every reader uses."""
+    hy = (cfg or {}).get("hybrid") if isinstance(cfg, dict) else None
+    return bool(isinstance(hy, dict) and hy.get("manifest")) or isinstance((meta or {}).get("hybrid"), dict)
+
+
 def resolve(raw):
     """Validate a raw config dict and return the resolved config (a new dict)."""
-    cfg = copy.deepcopy(raw)
-    cfg.setdefault("mask", {"mode": "none"})
+    cfg = with_optional_sections(raw)
     unknown, missing = set(cfg) - set(SECTIONS), set(SECTIONS) - set(cfg)
     if unknown or missing:
         raise ConfigError(f"unknown sections {sorted(unknown)}, missing sections {sorted(missing)}")
     for section, keys in SECTIONS.items():
         got = set(cfg[section])
-        allowed = ppo_arguments() if keys is None else keys
+        allowed = ppo_arguments() if keys is None else keys | OPTIONAL_KEYS.get(section, set())
         if got - allowed:
             raise ConfigError(f"[{section}] unknown keys {sorted(got - allowed)}")
         if keys is not None and keys - got:
@@ -88,6 +111,8 @@ def resolve(raw):
     cfg["reward"] = {"objective": r["objective"], "weights": {t: float(weights.get(t, 0.0)) for t in REWARD_TERMS}}
     if cfg["mask"]["mode"] not in MASK_MODES:
         raise ConfigError(f"mask.mode must be one of {MASK_MODES}, got {cfg['mask']['mode']!r}")
+    if cfg["hybrid"]["manifest"] and (cfg["mask"]["mode"] == "none" or not cfg["hybrid"]["library"]):
+        raise ConfigError("hybrid.manifest needs hybrid.library and a masked run (mask.mode = stationary): unavailable skills must be masked")
     if cfg["env"]["noop_max"] < 0 or cfg["train"]["total_timesteps"] < 1 or cfg["train"]["n_envs"] < 1:
         raise ConfigError("env.noop_max must be >= 0, train.total_timesteps and train.n_envs >= 1")
     suites = cfg["eval"]["suites"]
@@ -100,10 +125,21 @@ def resolve(raw):
     return cfg
 
 
+def cli_sets(sets=(), objective=None, timesteps=None, seed=None, noop_max=None, mask=None):
+    """The --set list `python -m skillforge.train` applies: the user's --set items first, then its shortcut flags (--objective, --timesteps,
+    --seed, --noop-max, --mask) as sets. The Lab's training form uses this too, so both build the same configuration."""
+    out = list(sets)
+    for key, value in (("reward.objective", f'"{objective}"' if objective else None), ("train.total_timesteps", timesteps),
+                       ("train.seed", seed), ("env.noop_max", noop_max), ("mask.mode", f'"{mask}"' if mask else None)):
+        if value is not None:
+            out.append(f"{key}={value}")
+    return out
+
+
 def load_config(path=None, sets=()):
     with open(path or DEFAULT, "rb") as f:
         raw = tomllib.load(f)
-    return resolve(apply_sets(raw, sets))
+    return resolve(apply_sets(with_optional_sections(raw), sets))     # optional sections exist before --set reaches for them
 
 
 def _digest(obj):
@@ -121,6 +157,15 @@ def training_hash(cfg):
              "normalize": cfg["normalize"], "train": train}
     if mask_mode(cfg) != "none":
         parts["mask"] = cfg["mask"]
+    # hybrid and timer features hash only when used, so every earlier run keeps its hash
+    if cfg.get("hybrid", {}).get("manifest"):
+        with open(cfg["hybrid"]["manifest"], encoding="utf-8") as f:
+            parts["hybrid"] = {"manifest_hash": json.load(f)["manifest_hash"], "allow_non_production": bool(cfg["hybrid"].get("allow_non_production"))}
+        for k in sorted(OPTIONAL_KEYS["hybrid"]):                      # hashed only when set, so earlier hashes are unchanged
+            if cfg["hybrid"].get(k):
+                parts["hybrid"][k] = True
+    if cfg.get("features", {}).get("timers"):
+        parts["features"] = cfg["features"]
     return _digest(parts)
 
 

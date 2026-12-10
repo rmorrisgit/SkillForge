@@ -223,7 +223,8 @@ try {
             console.log(`activity layout: ${count} checks, failed=${JSON.stringify(failed)}`);
         };
         const playList = async () => {
-            const files = JSON.parse(await js("JSON.stringify([...document.getElementById('replay-select').options].map(o => o.value))") ?? "[]");
+            // the bundled replays; this machine's own recordings (data-local, from index.local.json) vary per machine and are not checked here
+            const files = JSON.parse(await js("JSON.stringify([...document.getElementById('replay-select').options].filter(o => !o.dataset.local).map(o => o.value))") ?? "[]");
             for (const f of files) {
                 await js(`(() => { const s = document.getElementById('replay-select'); s.value = ${JSON.stringify(f)}; s.dispatchEvent(new Event('change')); })()`);
                 await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(f)} && document.body.dataset.replayVerified`, 15000);
@@ -242,7 +243,8 @@ try {
         console.log(`bundled replays: list=${bundled || "none"}, ${n} played, message: ${await text("replay-meta")}`);
         if (n) await layoutChecks();
         // layout: selector labels, metadata lines, and no horizontal overflow at narrow widths
-        const labels = JSON.parse(await js("JSON.stringify([...document.getElementById('replay-select').options].map(o => o.textContent))") ?? "[]");
+        // the bundled entries only: this machine's own recordings (index.local.json, marked data-local) carry free-form titles
+        const labels = JSON.parse(await js("JSON.stringify([...document.getElementById('replay-select').options].filter(o => !o.dataset.local).map(o => o.textContent))") ?? "[]");
         const metaLines = await js("document.querySelectorAll('#replay-meta div').length");
         const overflow = [];
         for (const width of [480, 360]) {

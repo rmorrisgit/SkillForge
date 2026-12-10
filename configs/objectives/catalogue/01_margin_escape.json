@@ -1,0 +1,12 @@
+{
+ "name": "escape_with_margin",
+ "description": "When a chasing or scattering ghost is close, increase the maze distance between Pac-Man and the nearest dangerous ghost.",
+ "weakness": "Every recorded death of the speedrun PPO reference had a dangerous ghost within 2 tiles; it loses lives 3.18 times per 1000 steps against 1.25 for the pathfinding controller (runs/evidence_speedrun_v1.json).",
+ "situation": "danger_near",
+ "metric": "danger_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement (catalogue CAP-2, docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7.4). It names the quantity to improve and the situation, not an algorithm.",
+ "catalogue": {"id": "CAP-2", "title": "margin_escape", "sources": ["S-szita-2007", "S-schrum-2016", "R-death-analysis"],
+               "statement": "objective only: what to improve, not how"}
+}

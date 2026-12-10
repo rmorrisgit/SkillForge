@@ -17,7 +17,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, platform, subprocess, sys, time
 
-from skillforge import config as config_mod
+from skillforge import config as config_mod, experiment_meta
 from skillforge.envs import make_training_env
 from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
@@ -31,26 +31,21 @@ def _version(package):
     return version(package)
 
 
-def _git(*args):
-    r = subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
-
-
 def run_metadata(cfg):
     import gymnasium, numpy, stable_baselines3, torch
     from pacman_gym.build import LIB
     with open(LIB, "rb") as f:
         lib_hash = hashlib.sha256(f.read()).hexdigest()
+    # general fields (experiment_type, author, started, git_commit, git_dirty, python, platform, cpu_count) are shared with discovery
+    # run.json (skillforge.experiment_meta.general, docs/WORKSPACE.md); experiment_type, author and cpu_count are absent in older runs
     return {
-        "git_commit": _git("rev-parse", "HEAD"), "git_dirty": bool(_git("status", "--porcelain")),
-        "python": sys.version.split()[0], "platform": platform.platform(),
+        **experiment_meta.general(experiment_meta.experiment_type(cfg)),
         "torch": torch.__version__, "torch_threads": torch.get_num_threads(),
         "stable_baselines3": stable_baselines3.__version__, "gymnasium": gymnasium.__version__, "numpy": numpy.__version__,
         "native_library_sha256": lib_hash, "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
         "action_mask": config_mod.mask_mode(cfg), "algorithm": algorithm(cfg).__name__,
         "sb3_contrib": _version("sb3_contrib") if config_mod.mask_mode(cfg) != "none" else None,
         "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
-        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
 
 
@@ -108,9 +103,16 @@ def make_evaluator(cfg, run_dir):
             close_all(self.envs)
 
         def evaluate(self, label):
+            from skillforge.skills.hybrid_env import collect_telemetry, reset_telemetry
+            for venv in self.envs.values():
+                reset_telemetry(venv)                     # evaluation telemetry covers this evaluation only
             t = time.perf_counter()
             results = evaluate_model(self.model, cfg, self.envs)
             self.eval_seconds += time.perf_counter() - t
+            tele = {name: collect_telemetry(venv) for name, venv in self.envs.items()}
+            if any(v is not None for v in tele.values()):         # hybrid run: what the policy selected, what was available, how long it kept a skill
+                with open(os.path.join(run_dir, "hybrid_eval.jsonl"), "a") as f:
+                    f.write(json.dumps({"label": label, "timesteps": self.num_timesteps, "suites": tele}) + "\n")
             with open(os.path.join(run_dir, "evals.jsonl"), "a") as f:
                 f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps)) + "\n")
             with open(os.path.join(run_dir, "eval_history.csv"), "a", newline="") as f:
@@ -157,6 +159,19 @@ def train(cfg, run_dir, live_hz=None):
     model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
                            policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
     model.set_logger(configure(run_dir, ["csv"]))
+    from skillforge.skills.hybrid_env import collect_telemetry, hybrid_wrappers
+    hybrids = hybrid_wrappers(venv)
+    if hybrids:                                   # hybrid run: tie the checkpoint to the exact skills and action mapping it trains with
+        meta_path = os.path.join(run_dir, "meta.json")
+        meta = json.load(open(meta_path))
+        meta["hybrid"] = hybrids[0].space.training_metadata()
+        meta["timer_features"] = bool(cfg.get("features", {}).get("timers"))
+        json.dump(meta, open(meta_path, "w"), indent=2)
+    elif cfg.get("hybrid", {}).get("availability_only"):          # information control: skills observed, not selectable
+        meta_path = os.path.join(run_dir, "meta.json")
+        meta = json.load(open(meta_path))
+        meta["skill_availability_features"] = {"manifest": cfg["hybrid"]["manifest"], "allow_experimental": bool(cfg["hybrid"].get("allow_experimental"))}
+        json.dump(meta, open(meta_path, "w"), indent=2)
     checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
                                      save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
     evaluator = make_evaluator(cfg, run_dir)
@@ -169,6 +184,7 @@ def train(cfg, run_dir, live_hz=None):
     model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList(callbacks))
     wall = time.perf_counter() - t0
     model.save(os.path.join(run_dir, "model.zip"))
+    hybrid_training = collect_telemetry(venv)
     venv.close()
 
     steps = int(model.num_timesteps)
@@ -180,7 +196,11 @@ def train(cfg, run_dir, live_hz=None):
         "first_eval_reliable_completion_timesteps": evaluator.first_reliable,
         "training_episodes": training_level_clears(run_dir, t["n_envs"]),
         "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
+        "hybrid_training": hybrid_training,        # None for a standard run
     }
+    if hybrid_training is not None:
+        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
+            json.dump(hybrid_training, f, indent=2)
     with open(os.path.join(run_dir, "train_summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
     print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
@@ -188,6 +208,19 @@ def train(cfg, run_dir, live_hz=None):
 
 
 def main(argv=None):
+    p = arg_parser()
+    a = p.parse_args(argv)
+    sets = config_mod.cli_sets(a.sets, a.objective, a.timesteps, a.seed, a.noop_max, a.mask)
+    cfg = config_mod.load_config(a.config, sets)
+    run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
+    if a.live and not a.live_hz > 0:
+        p.error("--live-hz must be > 0")
+    train(cfg, run_dir, live_hz=a.live_hz if a.live else None)
+    return 0
+
+
+def arg_parser():
+    """The command line of `python -m skillforge.train` (also read by tests that check saved Lab configurations against it)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="TOML config (default configs/default.toml)")
     p.add_argument("--objective", choices=config_mod.OBJECTIVES, help="reward objective (reward.objective)")
@@ -201,18 +234,7 @@ def main(argv=None):
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
     p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")
     p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
-    a = p.parse_args(argv)
-    sets = list(a.sets)
-    for key, value in (("reward.objective", f'"{a.objective}"' if a.objective else None), ("train.total_timesteps", a.timesteps),
-                       ("train.seed", a.seed), ("env.noop_max", a.noop_max), ("mask.mode", f'"{a.mask}"' if a.mask else None)):
-        if value is not None:
-            sets.append(f"{key}={value}")
-    cfg = config_mod.load_config(a.config, sets)
-    run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
-    if a.live and not a.live_hz > 0:
-        p.error("--live-hz must be > 0")
-    train(cfg, run_dir, live_hz=a.live_hz if a.live else None)
-    return 0
+    return p
 
 
 if __name__ == "__main__":

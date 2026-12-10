@@ -1,0 +1,132 @@
+# Skill API (version 2)
+
+Version 2 adds read-only engine timing facts (frightened time left, speeds, the scatter/chase clock). It is a strict superset of version 1: every
+version 1 skill runs unchanged and gives the same answers.
+
+A skill is one function, `def skill(state):`, that looks at the current Pac-Man game state and returns **one primitive
+action id** or **`None`** (not applicable). One call stands for one environment step (4 game ticks). The function must be a
+pure function of `state`: no memory between calls, no randomness, no I/O. The same state always gives the same answer.
+
+## Actions
+`NOOP=0` (keep going), `UP=1`, `DOWN=2`, `LEFT=3`, `RIGHT=4`. Return one of these ints, or `None`.
+The action must be in `state.legal_actions` (the primitive action mask). When Pac-Man is stopped against a wall
+(`state.player.blocked`), `NOOP` and directions that cannot be moved into are illegal; otherwise all five are legal.
+An illegal action makes the skill unavailable for that state (and is a failed requirement during evaluation).
+
+## Coordinates
+Tiles are `(x, y)`: `x` = column 0..27 (right is +x), `y` = row 0..30 (down is +y). `state.tiles[y][x]` is the tile code.
+Pixels: 8 per tile, origin at the top-left of the maze. A tile is walkable unless its code is `WALL` or `DOOR`.
+**Tunnel**: rows listed in `state.maze.tunnel_rows` (row 14) are open at both ends. Moving `LEFT` from `x=0` arrives at
+`x=27` and `RIGHT` from `x=27` arrives at `x=0`; `moves`, `neighbors`, `distance_map` and the other helpers know this.
+Pac-Man cannot enter wall tiles or the ghost-house `DOOR`.
+
+## Tile codes
+`EMPTY=0`, `WALL=1`, `DOT=2`, `POWER_PELLET=3`, `DOOR=4`.
+
+## The state (read-only; assigning to it is an error)
+| field | meaning |
+|---|---|
+| `state.tiles` | 31 rows of 28 tile codes |
+| `state.maze.rows`, `.cols`, `.tunnel_rows` | 31, 28, rows that wrap |
+| `state.player.tile` | `(x, y)` |
+| `state.player.pixel` | `(px, py)` |
+| `state.player.offset` | `(dx, dy)` in -4..3 pixels from the tile centre |
+| `state.player.direction` | action id of the current movement direction (`UP`..`RIGHT`) |
+| `state.player.blocked` | True when stopped against a wall |
+| `state.player.ticks_per_tile` | game ticks Pac-Man needs to walk one tile: 9.14 (each dot eaten adds 1 tick, each power pellet 3) |
+| `state.ghosts` | 4 records (blinky, pinky, inky, clyde), each with `.name .index .tile .pixel .direction .mode .mode_name .frightened .dangerous .frightened_ticks_left .ticks_per_tile` |
+| `state.pellets_remaining` | dots + power pellets left (244 at the start of a level) |
+| `state.power_pellets` | tiles of the remaining power pellets |
+| `state.stats` | `.score .lives .level .dots_eaten .fruit_active .ghosts_eaten_this_pellet` (0..4 eaten since the last power pellet) |
+| `state.level` | `.number` (0-based round), `.frightened_ticks` (how long a power pellet frightens ghosts on this level, in game ticks) |
+| `state.time` | `.ticks` (60 Hz game ticks since reset), `.frame_skip` (4), `.round_ticks` (game ticks on the scatter/chase clock of this life), `.phase` (`GHOST_SCATTER` or `GHOST_CHASE`: the mode the global clock currently asks for), `.phase_ticks_left` (ticks until the clock changes it, `-1` once the last chase phase has begun) |
+| `state.legal_actions` | tuple of allowed primitive action ids |
+
+Ghost `.mode`: `GHOST_CHASE=1`, `GHOST_SCATTER=2` (**dangerous**: touching Pac-Man costs a life), `GHOST_FRIGHTENED=3`
+(edible after a power pellet), `GHOST_EYES=4` (eaten, returning home, harmless), `GHOST_HOUSE=5`, `GHOST_LEAVE_HOUSE=6`,
+`GHOST_ENTER_HOUSE=7` (harmless). `.dangerous` is True for modes 1 and 2. `.direction` is an action id.
+`.frightened_ticks_left` is the exact number of game ticks (60 per second; one environment step is 4) before this ghost stops being frightened, and 0 for a
+ghost that is not frightened. A ghost eaten while frightened is no longer frightened. `.ticks_per_tile` is the nominal number of game ticks the ghost needs for
+one tile in its current mode: 9.33 chasing or scattering, 16 frightened or in the tunnel, 5.33 as eyes. These are the engine's own constants, not
+estimates, but they ignore stalls (Pac-Man stops for 1 tick per dot and 3 per power pellet) and the turns a path takes.
+Not available: ghost targets, ghost AI internals, the future, and anything not listed above.
+
+### Information the skill has and the PPO policy does not
+The PPO observation (`features_v2`) contains no timers, speeds or clock values. A skill can therefore know things the policy cannot (for example how long a
+ghost stays frightened), and the policy sees them only indirectly, through which skills are available (the action mask). Any standard-versus-hybrid
+comparison must say so. The engine exposes these values through `PacmanEnv.timers()`; the observation, rewards and `features_v2` are unchanged.
+
+## What your skill replaces
+During evaluation (and later inside the hybrid PPO agent), when `skill(state)` returns an action, that action is played
+**instead of** the pathfinding controller's action. That controller walks to the nearest dot or power pellet and never
+steps onto a tile within Manhattan distance 2 of a chasing or scattering ghost (`danger_tiles(state)`). Returning an action
+therefore also takes over responsibility for safety in that state; returning `None` keeps the controller in charge.
+
+## Helper functions (all take `state` first; tiles are `(x, y)` tuples)
+Keyword arguments are accepted only where listed: `avoid=` for `first_action` and `shortest_path`, `limit=` for
+`distance_map`, `radius=` for `danger_tiles` and `is_danger_tile`, `key=` for `min`, `max`, `sorted`, `default=` for `min`
+and `max`. Positional arguments work everywhere; any other keyword is a structural error that names the accepted ones.
+- `moves(state, tile)` -> `((action, next_tile), ...)` for each walkable neighbour (order: up, down, left, right)
+- `neighbors(state, tile)` -> tuple of walkable neighbour tiles
+- `step(state, tile, action)` -> the tile reached by one move, or `None` if blocked (`NOOP` returns `tile`)
+- `is_walkable(state, tile)`, `opposite(action)`, `action_between(state, a, b)` (adjacent tiles -> action or `None`)
+- `distance_map(state, sources, limit=None)` -> 31x28 grid `d[y][x]` of walking distances from the nearest of `sources`
+  (a tile or a tuple of tiles); `-1` = unreachable
+- `maze_distance(state, a, b)` -> int or `None`
+- `shortest_path(state, a, b, avoid=())` -> tuple of tiles or `None`; `first_action(state, a, b, avoid=())` -> action or `None`
+- `nearest(state, source, targets)` -> `(tile, distance)` or `None`
+- `find_tiles(state, code)` -> tuple of tiles with that code (for example `find_tiles(state, DOT)`)
+- `manhattan(a, b)`
+- `danger_tiles(state, radius=2)` -> sorted tuple of walkable tiles within Manhattan distance `radius` (0..10) of a dangerous
+  ghost; at radius 2 this is exactly the set the pathfinding controller refuses to enter
+- `is_danger_tile(state, tile, radius=2)` -> bool, the same rule for one tile
+- `danger_distance(state, tile)` -> maze distance from `tile` to the nearest dangerous ghost, or `None` if none is reachable
+
+`avoid` tiles are never entered, except that the start tile may be in `avoid`; if the target is in `avoid` (or every path
+to it crosses `avoid`), `first_action` and `shortest_path` return `None`. For example,
+`first_action(state, here, target, avoid=danger_tiles(state))` follows the controller's ghost-avoidance rule.
+These are building blocks. They report facts and do not choose a strategy for you.
+
+### Ghost records are not tiles
+`state.ghosts` holds records, and every helper that takes a tile needs the `(x, y)` tuple, which is the record's `.tile`.
+Passing a record (or a list of records) to `nearest`, `first_action`, `maze_distance`, `distance_map` and the like is a
+runtime error (`bad_argument`) and the skill is unavailable in that state.
+```python
+# wrong: a list of ghost records, and a record as the destination
+frightened = [g for g in state.ghosts if g.frightened]
+found = nearest(state, state.player.tile, frightened)          # bad_argument: targets must be tiles
+action = first_action(state, state.player.tile, frightened[0])  # bad_argument: b must be a tile
+
+# right: take the .tile of each ghost
+tiles = [g.tile for g in state.ghosts if g.frightened]
+found = nearest(state, state.player.tile, tiles)                # (tile, distance) or None
+action = first_action(state, state.player.tile, found[0]) if found else None
+```
+`nearest` returns `(tile, distance)`, so use `found[0]` as the destination. Use only the names listed in this document:
+there is no `next()`, and imports are not available.
+
+## Language
+A restricted subset of Python, **interpreted** (never executed as real Python):
+- allowed: `def`, `return`, `if/elif/else`, `for`, `while`, `break`, `continue`, `pass`, assignments (names, tuple
+  unpacking, `x[i] = v` on local lists/dicts), `+ - * / // %`, comparisons, `and or not`, `x if c else y`, list/tuple/set/dict
+  displays, list comprehensions, generator expressions, `lambda`, slicing, `in`, `is None`.
+- methods: `list.append/pop/extend/index`, `set.add/discard`, `dict.get/keys/values/items`.
+- built-ins: `abs min max sorted len range sum any all tuple list set dict int float bool enumerate zip reversed`;
+  `min`, `max` and `sorted` accept `key=` and `min`/`max` accept `default=`. Ties pick the first element.
+- keyword arguments: only those listed under "Helper functions"; your own functions take positional arguments only.
+- module level: only constants (literals) and `def`s. Type annotations are ignored.
+- **not available**: imports, classes, nested functions, try/except, raise, with, global/nonlocal, `**`, bit operations,
+  f-strings, `print`, `open`, `eval`, names and attributes starting with `_` (a bare `_` is fine as a throwaway variable), string methods, recursion deeper than 12 calls.
+- limits per call: 20,000 interpreter steps (helpers charge for the maze nodes they visit), containers up to 5,000
+  elements, integers up to 10^12. Exceeding a limit is a runtime error and fails the candidate.
+- sets and dicts accept only numbers, booleans, `None` and tuples of those as members/keys.
+
+## Example (illustrative only: it shows the API, it is not a good strategy)
+```python
+def skill(state):
+    here = state.player.tile
+    options = moves(state, here)
+    if not options:
+        return None
+    return options[0][0]
+```

@@ -49,6 +49,7 @@ EVALUATION_FORMAT = "skillforge-example-evaluation/1"   # configs/examples/<run>
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json$")
+LOCAL_REPLAY_INDEX = "index.local.json"              # this machine's recordings (skillforge.replay record); git-ignored
 CHECKPOINT_RE = re.compile(r"^model_(\d+)_steps\.zip$")
 SOURCES = ("bundled", "local", "imported")
 TRAINING_HASH_COVERS = ("env, reward, ppo, policy, normalize, mask, training budget and n_envs. It does not cover the "
@@ -100,6 +101,47 @@ PACKAGE_FILES = {                              # allowed member name -> (kind, s
 }
 REPLAY_MEMBER_RE = re.compile(r"^replays/([A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json)$")
 CHECKPOINT_MEMBER_RE = re.compile(r"^checkpoints/(model_\d{1,12}_steps\.zip)$")
+# a hybrid experiment's frozen manifest and the capabilities it names, shipped as inert data (never executed, registered or loaded on import)
+CAPABILITY_MEMBER_RE = re.compile(r"^capabilities/(manifest\.json|[A-Za-z0-9][A-Za-z0-9_.-]{0,79}/v\d{1,6}/(skill\.py|record\.json))$")
+MAX_SOURCE_MEMBER = 256 * 1024
+
+
+def portable(value, root=None):
+    """JSON data with machine-specific paths removed: a path inside the repository becomes repository-relative (posix), any other absolute
+    Windows path or path under the home directory becomes "<outside the repository>/<file name>". URLs and relative paths are unchanged."""
+    root = os.path.normcase(os.path.abspath(root or ROOT))
+    home = os.path.normcase(os.path.expanduser("~"))
+    if isinstance(value, dict):
+        return {k: portable(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [portable(v, root) for v in value]
+    if not isinstance(value, str) or len(value) > 1000:
+        return value
+    windows = re.match(r"^[A-Za-z]:[\\/]", value)
+    if not windows and not value.startswith("/"):
+        return value
+    norm = os.path.normcase(os.path.normpath(value))
+    if norm == root or norm.startswith(root + os.sep):
+        return os.path.relpath(norm, root).replace(os.sep, "/")
+    runs_real = os.path.normcase(os.path.realpath(os.path.join(root, "runs")))      # runs/ may be a link to another disk or checkout
+    if norm == runs_real or norm.startswith(runs_real + os.sep):
+        return "runs/" + os.path.relpath(norm, runs_real).replace(os.sep, "/")
+    if windows or norm.startswith(home + os.sep):
+        return "<outside the repository>/" + re.split(r"[\\/]", value.rstrip("\\/"))[-1]
+    return value
+
+
+def portable_bytes(name, data):
+    """portable() applied to a .json or .jsonl member; other files are returned unchanged."""
+    try:
+        if name.endswith(".json"):
+            return (json.dumps(portable(json.loads(data.decode("utf-8"))), indent=1) + "\n").encode()
+        if name.endswith(".jsonl"):
+            lines = [json.dumps(portable(json.loads(ln))) for ln in data.decode("utf-8").splitlines() if ln.strip()]
+            return ("\n".join(lines) + "\n").encode()
+    except (ValueError, UnicodeDecodeError):
+        pass
+    return data
 
 
 class LibraryError(ValueError):
@@ -116,20 +158,21 @@ _cache = {}
 
 
 def cached(path, parse):
-    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write."""
+    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write. One entry per file and
+    parser: the same file can be read in more than one way (progress.csv: its latest row, or its whole history)."""
     try:
         st = os.stat(path)
     except OSError:
         return None
     key = (st.st_mtime_ns, st.st_size)
-    hit = _cache.get(path)
+    hit = _cache.get((path, parse))
     if hit and hit[0] == key:
         return hit[1]
     try:
         value = parse(path)
     except (OSError, ValueError, KeyError, TypeError, csv.Error, UnicodeDecodeError):
         return hit[1] if hit else None
-    _cache[path] = (key, value)
+    _cache[(path, parse)] = (key, value)
     return value
 
 
@@ -211,6 +254,57 @@ def trimmed_summary(summary):
     return s
 
 
+def read_last_jsonl(path):
+    """The last complete JSON line of a .jsonl file (the latest record); None when there is none."""
+    last = None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                try:
+                    last = json.loads(line)
+                except ValueError:
+                    continue
+    return last
+
+
+def _usage(t, n_primitive):
+    """Skill usage of one hybrid telemetry block (hybrid_telemetry.json or one suite of a hybrid_eval.jsonl record)."""
+    if not isinstance(t, dict):
+        return None
+    acts = [a for a in t.get("actions") or [] if isinstance(a, dict)]
+    num = lambda v: v if _number(v) else None
+    return {"steps": num(t.get("steps")), "episodes": num(t.get("episodes")), "selection_rate": num(t.get("skill_selection_rate")),
+            "mean_interpreter_steps": num(t.get("mean_interpreter_steps")),
+            "never_chosen": [clip(s, 80) for s in t.get("never_chosen_skills") or []] if isinstance(t.get("never_chosen_skills"), list) else None,
+            "skills": [{"name": clip(a.get("name"), 80), "chosen": num(a.get("chosen")), "chosen_rate": num(a.get("chosen_rate")),
+                        "available_rate": num(a.get("available_rate")), "chosen_when_available": num(a.get("chosen_when_available"))}
+                       for a in acts[n_primitive:]]}
+
+
+def run_metrics(folder, cfg, meta, summary):
+    """Training cost and capability usage of one experiment, exactly as its files record them. A value that was not recorded is None
+    (shown as "not recorded"); a recorded zero stays 0. Nothing is estimated for older runs."""
+    s = summary if isinstance(summary, dict) else {}
+    num = lambda v: v if _number(v) else None
+    training = {k: num(s.get(k)) for k in ("total_timesteps", "wall_seconds", "steps_per_second", "steps_per_second_excluding_eval", "eval_seconds")}
+    hybrid = config_mod.is_hybrid(cfg if isinstance(cfg, dict) else {}, meta if isinstance(meta, dict) else None)
+    out = {"experiment_type": "hybrid_ppo" if hybrid else "standard_ppo", "training": training, "capabilities": None}
+    if not hybrid:
+        return out
+    hm = (meta or {}).get("hybrid") if isinstance((meta or {}).get("hybrid"), dict) else {}
+    n_prim = hm.get("n_primitive") if isinstance(hm.get("n_primitive"), int) else 5
+    tele = cached(os.path.join(folder, "hybrid_telemetry.json"), read_json) if folder else None
+    last = cached(os.path.join(folder, "hybrid_eval.jsonl"), read_last_jsonl) if folder else None
+    suites = (last or {}).get("suites") if isinstance((last or {}).get("suites"), dict) else {}
+    out["capabilities"] = {
+        "training": _usage(tele, n_prim), "training_source": "hybrid_telemetry.json" if tele else None,
+        "evaluation": {k: _usage(v, n_prim) for k, v in suites.items()} if suites else None,
+        "evaluation_label": clip((last or {}).get("label"), 40), "evaluation_source": "hybrid_eval.jsonl (latest record)" if suites else None,
+        "cost_note": "mean interpreter steps per environment step, over all skills; per-skill cost is not recorded"}
+    return out
+
+
 def get_path(d, dotted):
     for k in dotted.split("."):
         if not isinstance(d, dict) or k not in d:
@@ -252,12 +346,14 @@ def raw_defaults(path=None):
 # ---- configuration: hashes, verification, reconstruction -------------------------------------------------------
 
 def config_hashes(cfg):
-    """(training_hash, eval_hash) of a resolved config via skillforge.config; None where it cannot be computed."""
+    """(training_hash, eval_hash) of a resolved config via skillforge.config; None where it cannot be computed. A hybrid run's
+    training hash includes its skill manifest's hash, read from the manifest file: when that file is not on this machine (an
+    imported or shared experiment) the training hash is None (not computable), never an error."""
     out = []
     for fn in (config_mod.training_hash, config_mod.eval_hash):
         try:
             out.append(fn(cfg))
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OSError):     # OSError: a hybrid manifest that is not on this machine
             out.append(None)
     return tuple(out)
 
@@ -285,10 +381,10 @@ def config_status(cfg, kind, detail, stored_training, stored_eval, assumed=None,
     if unsup and t["status"] == "mismatch":
         # The stored hash was computed by a branch whose configuration has more sections than this one hashes, so a
         # difference is not evidence of a wrong configuration. Report it as not comparable, never as verified.
-        t = {**t, "status": "not_comparable", "note": f"computed here from the sections this branch knows, without {', '.join(unsup)}; "
-                                                       "the stored hash was computed by another branch's algorithm"}
+        t = {**t, "status": "not_comparable", "note": f"computed here from the sections this version knows, without {', '.join(unsup)}; "
+                                                       "the stored hash was computed by a different SkillForge version"}
     elif unsup and t["status"] == "match":
-        t = {**t, "note": f"matches for the sections this branch hashes; {', '.join(unsup)} are not covered by this hash"}
+        t = {**t, "note": f"matches for the sections this version hashes; {', '.join(unsup)} are not covered by this hash"}
     states = {t["status"], e["status"]}
     if cfg is None:
         verification, level, label = "none", "warn", "No configuration available"
@@ -296,7 +392,7 @@ def config_status(cfg, kind, detail, stored_training, stored_eval, assumed=None,
         verification, level, label = "mismatch", "bad", "Configuration hash mismatch"
     elif unsup and t["status"] != "match":
         verification, level = "unsupported_schema", "warn"
-        label = (f"Unsupported configuration schema: sections {', '.join(unsup)} come from another branch, so the training hash "
+        label = (f"Unsupported configuration schema: sections {', '.join(unsup)} come from a different SkillForge version, so the training hash "
                  f"cannot be verified here" + (" (evaluation hash matches)" if e["status"] == "match" else ""))
     elif "match" in states:
         verification = "match"
@@ -304,7 +400,7 @@ def config_status(cfg, kind, detail, stored_training, stored_eval, assumed=None,
         label = f"{KIND_LABELS[kind]}, {which}" if kind in ("reconstructed", "partial") else f"{KIND_LABELS[kind]} · {which}"
         level = "warn" if kind == "partial" or unsup else "ok"
         if unsup:
-            label += f" (sections {', '.join(unsup)} are not covered by this branch's hash)"
+            label += f" (sections {', '.join(unsup)} are not covered by this version's hash)"
     else:
         verification, level = "unverified", "warn"
         label = f"{KIND_LABELS[kind]} · no stored hashes to check"
@@ -314,12 +410,12 @@ def config_status(cfg, kind, detail, stored_training, stored_eval, assumed=None,
 
 
 def hybrid_summary(cfg, meta):
-    """Hybrid PPO configuration and skill provenance as stored in a run's config.json / meta.json (skill-discovery branch),
+    """Hybrid PPO configuration and skill provenance as stored in a run's config.json / meta.json,
     reduced to scalars and short lists. None for ordinary runs. Read only: nothing here depends on the discovery code."""
+    if not config_mod.is_hybrid(cfg, meta if isinstance(meta, dict) else None):
+        return None
     hy = cfg.get("hybrid") if isinstance(cfg, dict) and isinstance(cfg.get("hybrid"), dict) else None
     hm = meta.get("hybrid") if isinstance(meta, dict) and isinstance(meta.get("hybrid"), dict) else None
-    if hy is None and hm is None:
-        return None
     hy, hm = hy or {}, hm or {}
     skills = [{"skill_id": clip(s.get("skill_id"), 80), "version": s.get("version"), "sha256": clip(s.get("sha256"), 80)}
               for s in (hm.get("skills") or []) if isinstance(s, dict)][:50]
@@ -489,11 +585,15 @@ class Library:
 
     # -- replays ------------------------------------------------------------------------------------------------
 
-    def replay_index(self):
-        """[(file, title, parsed)] for the replays listed in the replay index; unreadable ones are skipped."""
-        index = cached(os.path.join(self.replay_dir, "index.json"), read_json)
+    def replay_index(self, bundled_only=False):
+        """[(file, title, parsed)] for the replays listed in the replay index (index.json, the bundled examples) and, unless bundled_only,
+        in index.local.json (this machine's recordings, git-ignored); unreadable ones are skipped."""
+        entries = []
+        for name in ("index.json",) + (() if bundled_only else (LOCAL_REPLAY_INDEX,)):
+            index = cached(os.path.join(self.replay_dir, name), read_json)
+            entries += (index or {}).get("replays", []) if isinstance(index, dict) else []
         out = []
-        for e in (index or {}).get("replays", []) if isinstance(index, dict) else []:
+        for e in entries:
             f = e.get("file") if isinstance(e, dict) else None
             if not isinstance(f, str) or not FILE_RE.match(f):
                 continue
@@ -598,7 +698,7 @@ class Library:
 
     def bundled(self):
         groups = {}
-        for f, title, parsed in self.replay_index():
+        for f, title, parsed in self.replay_index(bundled_only=True):
             s = parsed.get("source") if isinstance(parsed.get("source"), dict) else {}
             run = s.get("run") if isinstance(s.get("run"), str) and NAME_RE.match(s["run"]) else f[:-5]
             groups.setdefault(run, []).append((f, title, parsed))
@@ -610,7 +710,7 @@ class Library:
             if not has_sidecar and all(p.get("experiment") for _, _, p in items) and \
                     os.path.isfile(os.path.join(self.runs_dir, run, "config.json")):
                 continue
-            replays = [replay_summary(f, t, p, f"/viewer/?mode=replay&replay={f}") for f, t, p in items]
+            replays = [replay_summary(f, t, p, f"/replay.html?replay={f}") for f, t, p in items]
             first = items[0][2]["source"] if isinstance(items[0][2].get("source"), dict) else {}
             side = cached(os.path.join(self.examples_dir, f"{run}.json"), read_json)
             if isinstance(side, dict) and side.get("format") == FORMAT_EXAMPLE and isinstance(side.get("config"), dict):
@@ -725,7 +825,7 @@ class Library:
         for f, title, parsed in self.replay_index():
             s = parsed.get("source")
             if isinstance(s, dict) and s.get("run") == run:
-                out.append(replay_summary(f, title, parsed, f"/viewer/?mode=replay&replay={f}"))
+                out.append(replay_summary(f, title, parsed, f"/replay.html?replay={f}"))
         return out
 
     def local(self):
@@ -806,13 +906,19 @@ class Library:
                     parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
                     if parsed:
                         replays.append(replay_summary(f, parsed.get("title"), parsed,
-                                                      f"/viewer/?mode=replay&replay_url=/api/library/replay/{name}/{f}"))
+                                                      f"/replay.html?replay_url=/api/library/replay/{name}/{f}"))
             e = self._run_dir_entry(f"imported:{name}", "imported", clip(exp.get("name"), 120) or name, d, cfg,
                                     replays=replays, exp=exp, imported=imp)
             e["import_folder_id"] = name
             e["notes"] = clip(exp.get("notes"), 2000) if isinstance(exp.get("notes"), str) else None
             e["environment"] = exp.get("environment") if exp.get("environment") in ENVIRONMENTS else "pacman"
             e["environment_claimed"] = clip(exp.get("environment"), 40)
+            cman = cached(os.path.join(d, "capabilities", "manifest.json"), read_json)
+            e["shared_capabilities"] = ({"manifest_hash": clip(cman.get("manifest_hash"), 80), "inert": True,
+                                         "skills": [{"skill_id": clip(s.get("skill_id"), 80), "version": s.get("version"), "name": clip(s.get("name"), 80),
+                                                     "source": os.path.isfile(os.path.join(d, "capabilities", str(s.get("skill_id")), f"v{s.get('version')}", "skill.py"))}
+                                                    for s in cman.get("skills") or [] if isinstance(s, dict)][:50]}
+                                        if isinstance(cman, dict) else None)
             out.append(e)
         out.sort(key=lambda e: (e["provenance"].get("import") or {}).get("imported_at") or "", reverse=True)
         return out
@@ -882,8 +988,8 @@ class Library:
         a = entry["artifacts"]
         unsup = (entry.get("config_status") or {}).get("unsupported_sections")
         if unsup:
-            why = (f"This experiment's configuration has sections ({', '.join(unsup)}) written by another branch; this branch cannot "
-                   "load or evaluate its model. Use the branch that trained it.")
+            why = (f"This experiment's configuration has sections ({', '.join(unsup)}) written by a different SkillForge version; this version cannot "
+                   "load or evaluate its model. Use the SkillForge version that trained it.")
             return {"record_replay": {"ok": False, "why": why}, "evaluate": {"ok": False, "why": why}}
         if entry["source"] != "local":
             why = ("Imported model weights are stored but never loaded automatically. To use them, review the package and "
@@ -898,10 +1004,34 @@ class Library:
 
     # -- export -------------------------------------------------------------------------------------------------
 
-    def export_package(self, entry_id, fileobj, include_models=False, include_evaluations=False):
+    def capability_files(self, cfg):
+        """{member name: path} of a hybrid configuration's frozen manifest and the skill sources and records it names (empty for standard
+        runs or when the manifest is not on this machine). Paths are resolved inside the repository only."""
+        h = (cfg or {}).get("hybrid") if isinstance((cfg or {}).get("hybrid"), dict) else {}
+        out = {}
+        if not h.get("manifest") or not h.get("library"):
+            return out
+        inside = lambda p: os.path.commonpath([os.path.abspath(p), ROOT]) == ROOT
+        man_path, lib = os.path.join(ROOT, h["manifest"]), os.path.join(ROOT, h["library"])
+        man = cached(man_path, read_json) if inside(man_path) else None
+        if not isinstance(man, dict) or not inside(lib):
+            return out
+        out["capabilities/manifest.json"] = man_path
+        for s in man.get("skills") or []:
+            sid, ver = str((s or {}).get("skill_id")), (s or {}).get("version")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", sid) or not isinstance(ver, int):
+                continue
+            d = os.path.join(lib, "skills", sid, f"v{ver}")
+            for f in ("skill.py", "record.json"):
+                if os.path.isfile(os.path.join(d, f)):
+                    out[f"capabilities/{sid}/v{ver}/{f}"] = os.path.join(d, f)
+        return out
+
+    def export_package(self, entry_id, fileobj, include_models=False, include_evaluations=False, include_capabilities=True):
         """Write an experiment package (.zip) to fileobj and return its manifest. Model weights and the full evaluation
         records (evals.jsonl) are optional because they are large; the configuration, summaries, evaluation history, replays
-        (with their embedded configuration and provenance) and hashes are always included."""
+        (with their embedded configuration and provenance) and hashes are always included. A hybrid experiment also carries its
+        frozen manifest and capability sources (include_capabilities). JSON members are written with repository-relative paths."""
         e = self.find(entry_id)
         d = e["_detail"]
         files = {}                                              # member name -> bytes | path
@@ -929,6 +1059,16 @@ class Library:
                 files["train_summary.json"] = (json.dumps(d["summary"], indent=2) + "\n").encode()
             if d.get("history_csv"):
                 files["eval_history.csv"] = d["history_csv"].encode()
+        if include_capabilities:
+            if e["source"] == "imported":                   # capabilities that came with an imported package travel on
+                cdir = os.path.join(self.import_dir, e["import_folder_id"], "capabilities")
+                for base, _, names in os.walk(cdir):
+                    for n in names:
+                        member = "capabilities/" + os.path.relpath(os.path.join(base, n), cdir).replace(os.sep, "/")
+                        if CAPABILITY_MEMBER_RE.match(member):
+                            files[member] = os.path.join(base, n)
+            else:
+                files.update(self.capability_files(d["config"]))
         for r in e["replays"]:
             if e["source"] == "imported":
                 path = os.path.join(self.import_dir, e["import_folder_id"], "replays", r["file"])
@@ -956,6 +1096,8 @@ class Library:
                 else:
                     with open(src, "rb") as f:
                         data = f.read()
+                if name.endswith((".json", ".jsonl")) and not name.startswith("replays/"):
+                    data = portable_bytes(name, data)       # no machine-specific paths in shared files (replays keep their recorded bytes)
                 manifest["files"][name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
                 zf.writestr(name, data)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
@@ -1014,7 +1156,7 @@ class Library:
         cfg = self._json(blobs, "config.json") if "config.json" in blobs else None
         if "config.json" in blobs and (cfg is None or not {"train", "reward"} <= set(cfg) or
                                        not all(re.fullmatch(r"[a-z][a-z0-9_]{0,31}", k) and isinstance(v, dict) for k, v in cfg.items())):
-            # sections other branches add (hybrid, features) are accepted as data; the Library reports them as unsupported
+            # sections a different SkillForge version adds are accepted as data; the Library reports them as unsupported
             raise LibraryError("config.json is not a SkillForge configuration (needs train and reward sections, every section a table)")
         for name in ("meta.json", "train_summary.json"):
             if name in blobs and self._json(blobs, name) is None:
@@ -1041,6 +1183,7 @@ class Library:
             if name in ("model.zip",) or CHECKPOINT_MEMBER_RE.match(name):
                 if not blobs[name].startswith(b"PK"):
                     raise LibraryError(f"{name} is not a zip archive")
+        warnings += self._check_capabilities(blobs)
         missing = [n for n in ("config.json", "meta.json", "train_summary.json", "eval_history.csv") if n not in blobs]
         if missing:
             warnings.append("not in the package: " + ", ".join(missing))
@@ -1085,6 +1228,8 @@ class Library:
     def _limit(name):
         if name in PACKAGE_FILES:
             return PACKAGE_FILES[name][1]
+        if name.startswith("capabilities/"):
+            return MAX_SOURCE_MEMBER if name.endswith(".py") else MAX_TEXT_BYTES
         return MAX_REPLAY_BYTES if name.startswith("replays/") else MAX_MODEL_BYTES
 
     @staticmethod
@@ -1099,8 +1244,9 @@ class Library:
                 raise LibraryError(f"duplicate entry {n!r}")
             if "\\" in n or n.startswith("/") or ".." in n.split("/") or ":" in n or "\x00" in n:
                 raise LibraryError(f"unsafe path {n!r}")
-            if n not in PACKAGE_FILES and not REPLAY_MEMBER_RE.match(n) and not CHECKPOINT_MEMBER_RE.match(n):
-                raise LibraryError(f"unexpected file {n!r} (allowed: {', '.join(sorted(PACKAGE_FILES))}, replays/*.json, checkpoints/model_<N>_steps.zip)")
+            if n not in PACKAGE_FILES and not REPLAY_MEMBER_RE.match(n) and not CHECKPOINT_MEMBER_RE.match(n) and not CAPABILITY_MEMBER_RE.match(n):
+                raise LibraryError(f"unexpected file {n!r} (allowed: {', '.join(sorted(PACKAGE_FILES))}, replays/*.json, checkpoints/model_<N>_steps.zip, "
+                                   "capabilities/manifest.json, capabilities/<skill>/v<N>/skill.py|record.json)")
             if i.flag_bits & 0x1:
                 raise LibraryError(f"{n!r} is encrypted")
             if stat.S_ISLNK(i.external_attr >> 16):
@@ -1112,6 +1258,37 @@ class Library:
             if need not in members:
                 raise LibraryError(f"package has no {need}")
         return members
+
+    @staticmethod
+    def _check_capabilities(blobs):
+        """Capability members are data: the manifest and records must be JSON, every source UTF-8 text whose hash matches the manifest row.
+        Nothing is compiled or executed. Returns warnings; raises LibraryError for a member that is not what it claims."""
+        names = [n for n in blobs if n.startswith("capabilities/")]
+        if not names:
+            return []
+        if "capabilities/manifest.json" not in blobs:
+            raise LibraryError("capabilities/ needs capabilities/manifest.json")
+        man = Library._json(blobs, "capabilities/manifest.json")
+        if man is None or not isinstance(man.get("skills"), list):
+            raise LibraryError("capabilities/manifest.json is not a skill manifest")
+        rows = {(str(s.get("skill_id")), s.get("version")): s for s in man["skills"] if isinstance(s, dict)}
+        from lab.skills import source_hash                  # the catalogue's hash of a normalized source, as the libraries store it
+        for n in names:
+            if n.endswith("record.json") and Library._json(blobs, n) is None:
+                raise LibraryError(f"{n} is not a JSON object")
+            if n.endswith("skill.py"):
+                try:
+                    text = blobs[n].decode("utf-8", "strict")
+                except UnicodeDecodeError:
+                    raise LibraryError(f"{n} is not UTF-8 text")
+                _, sid, ver, _ = n.split("/")
+                row = rows.get((sid, int(ver[1:])))
+                if row is None:
+                    raise LibraryError(f"{n} is not named by capabilities/manifest.json")
+                if row.get("sha256") != source_hash(text):
+                    raise LibraryError(f"{n} does not match the hash recorded in capabilities/manifest.json")
+        n_src = sum(1 for n in names if n.endswith("skill.py"))
+        return [f"{n_src} capability source(s) and their manifest imported as inert data: never executed, registered or used for training here"]
 
     @staticmethod
     def _json(blobs, name):
@@ -1222,7 +1399,7 @@ def freeze_evaluation(run_dir, examples_dir=None):
         raise LibraryError(f"{run_dir} lacks {', '.join(missing)}")
     cfg, meta, summary = (read_json(need[n]) for n in ("config.json", "meta.json", "train_summary.json"))
     if experiment_meta.unsupported_sections(cfg):
-        raise LibraryError("this run's configuration has sections this branch does not know; it cannot be bundled as an example here")
+        raise LibraryError("this run's configuration has sections this SkillForge version does not know; it cannot be bundled as an example here")
     th, eh = config_hashes(cfg)
     if (meta.get("training_hash"), meta.get("eval_hash")) != (th, eh):
         raise LibraryError("the run's stored hashes do not match its configuration; not bundling")
@@ -1301,7 +1478,28 @@ def main(argv=None):
         return 1
     print(f"wrote {path}: {side['config_source']['kind']} config, training hash {side['hashes']['training']}, "
           f"evaluation hash {side['hashes']['evaluation']}")
+    if promote_to_bundled(REPLAY_DIR, os.path.basename(a.replay)):
+        print(f"moved {os.path.basename(a.replay)} from {LOCAL_REPLAY_INDEX} to index.json: it is now a bundled example. Recordings are "
+              f"git-ignored, so add it explicitly: git add -f pacman_gym/web/replays/{os.path.basename(a.replay)}")
     return 0
+
+
+def promote_to_bundled(replay_dir, file):
+    """Move a local recording's entry from index.local.json to index.json (the bundled list). True when it moved."""
+    local_path, path = os.path.join(replay_dir, LOCAL_REPLAY_INDEX), os.path.join(replay_dir, "index.json")
+    local = read_json(local_path) if os.path.isfile(local_path) else None
+    entry = next((e for e in (local or {}).get("replays", []) if isinstance(e, dict) and e.get("file") == file), None)
+    if entry is None:
+        return False
+    bundled = read_json(path) if os.path.isfile(path) else {"format": "skillforge-replay-index/1", "replays": []}
+    if not any(e.get("file") == file for e in bundled["replays"]):
+        bundled["replays"].append(entry)
+    local["replays"] = [e for e in local["replays"] if e is not entry]
+    for p, doc in ((path, bundled), (local_path, local)):
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, indent=2)
+            f.write("\n")
+    return True
 
 
 if __name__ == "__main__":

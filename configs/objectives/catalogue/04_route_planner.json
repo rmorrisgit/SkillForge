@@ -1,0 +1,12 @@
+{
+ "name": "steady_clearing",
+ "description": "In every state, choose moves that reduce the number of steps still needed to clear all remaining pellets, not only the distance to the nearest one.",
+ "weakness": "PPO collects most of a level's pellets but not the rest: the median number of pellets left at death is 70 to 77 in the recorded games (docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7.10).",
+ "situation": "any",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement (catalogue CAP-8). It names the quantity to improve, not an algorithm. The one-step metric is only a proxy: it rewards approaching the NEAREST pellet, which a good clearing order sometimes does not do, so min_effect is at the floor and the counterfactual stage (pellets, then lives) decides.",
+ "catalogue": {"id": "CAP-8", "title": "route_planner", "sources": ["S-thiery-scherrer", "R-death-analysis"],
+               "statement": "objective only: what to improve, not how"}
+}

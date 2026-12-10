@@ -5,7 +5,7 @@ let DATA = null, ENTRIES = [];
 let picked = [], selectedId = null, tab = "catalogue", detailTab = "overview", shown = 100, seq = 0;
 const statusOn = new Set();
 const qs = new URLSearchParams(location.search);
-const FILTERS = [["environment", (e) => e.environment], ["skill_class", (e) => e.skill_class], ["objective", (e) => e.objective.name], ["situation", (e) => e.objective.situation],
+const FILTERS = [["capability_kind", (e) => e.capability_kind], ["environment", (e) => e.environment], ["skill_class", (e) => e.skill_class], ["objective", (e) => e.objective.name], ["situation", (e) => e.objective.situation],
                  ["run", (e) => e.run_id], ["model", (e) => e.model], ["backend", (e) => e.backend], ["search_method", (e) => e.search], ["protocol", (e) => e.protocol.label],
                  ["optimization", (e) => e.optimization.status], ["version", (e) => e.version]];
 const FILTER_LABEL = { environment: "environment", skill_class: "provenance", objective: "objective", situation: "situation", run: "run", model: "model", backend: "backend",

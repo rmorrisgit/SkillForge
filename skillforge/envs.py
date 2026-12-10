@@ -1,10 +1,11 @@
 """The one place environments are built, so training, evaluation, replays and checks see the same setup.
 
 Wrapper stack (inside out):
-    PacmanEnv -> NoopStart -> RewardObjective -> FeaturesV2 -> TimeLimit -> Monitor [-> ActionMasker if masked]
+    PacmanEnv -> NoopStart -> RewardObjective -> FeaturesV2 [-> TimerFeatures if features.timers] -> TimeLimit
+      [-> HybridActions if hybrid.manifest] -> Monitor [-> ActionMasker if masked]
 vectorized with DummyVecEnv. Training wraps the VecEnv in VecNormalize for reward scaling only (features_v2 is
-fixed-scale); evaluation uses the plain VecEnv. A future skill wrapper belongs between RewardObjective and
-FeaturesV2, where actions are still primitive and observations still raw."""
+fixed-scale); evaluation uses the plain VecEnv. HybridActions (skills/hybrid_env.py) is outermost, so the policy's
+Discrete(5 + N) action is turned into one primitive action before it reaches the unchanged inner stack."""
 import functools, os
 import gymnasium as gym
 import numpy as np
@@ -94,7 +95,16 @@ def make_env(cfg, noop_max=None, monitor_path=None):
     env = NoopStart(env, e["noop_max"] if noop_max is None else noop_max)
     env = RewardObjective(env, cfg["reward"]["weights"])
     env = FeaturesV2(env)
+    if cfg.get("features", {}).get("timers"):
+        from skillforge.skills.hybrid_env import TimerFeatures
+        env = TimerFeatures(env)
     env = TimeLimit(env, max_episode_steps=e["max_episode_steps"])
+    if cfg.get("hybrid", {}).get("manifest") and cfg["hybrid"].get("availability_only"):
+        from skillforge.skills.hybrid_env import SkillAvailabilityFeatures, build_space
+        env = SkillAvailabilityFeatures(env, build_space(cfg))        # information control: skills are observed, never selectable (5 actions)
+    elif cfg.get("hybrid", {}).get("manifest"):
+        from skillforge.skills.hybrid_env import HybridActions, build_space
+        env = HybridActions(env, build_space(cfg))
     env = Monitor(env, filename=monitor_path, info_keywords=MONITOR_KEYS)
     mode = mask_mode(cfg)
     if mode != "none":
@@ -104,14 +114,17 @@ def make_env(cfg, noop_max=None, monitor_path=None):
 
 
 def _env_mask(env, mode):
-    return action_mask(raw_observation(env), mode)
+    """The primitive mask, or the 5 + N hybrid mask (availability of skills included) for a hybrid run."""
+    from skillforge.skills.hybrid_env import find_hybrid
+    h = find_hybrid(env)
+    return h.action_masks() if h is not None else action_mask(raw_observation(env), mode)
 
 
 def vec_action_masks(venv, mode):
     """Masks (n_envs, 5) for the current observations of a (possibly VecNormalize-wrapped) DummyVecEnv."""
     while isinstance(venv, VecEnvWrapper):
         venv = venv.venv
-    return np.stack([action_mask(raw_observation(e), mode) for e in venv.envs])
+    return np.stack([_env_mask(e, mode) for e in venv.envs])
 
 
 def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None):

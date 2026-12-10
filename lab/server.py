@@ -11,12 +11,17 @@ and reads the files they write under runs/<name>/. It never imports or changes t
 environment code, apart from skillforge.config.load_config, which it calls to validate a run's settings before the
 run starts. Standard library only.
 
-Pages (lab/static/): index.html (Lab: configure, validate, queue, watch, record replays, example experiments),
-compare.html (Compare: evaluation curves, final results, settings diff for local runs and Library experiments), runs.html
-(Runs: a Games tab that plays 8 replays of the model at a chosen point in training, with that model's heatmap below, and
-a Training tab: is it learning, is it stuck, training health, checkpoints) and library.html (Library: bundled, local and
-imported experiments; see lab/library.py). /live.html and /heatmaps.html (earlier pages) redirect to Runs. The replay
-viewer (pacman_gym/web) is also served at /viewer/.
+Discovery runs and their tools (python -m skillforge.discovery ...) have their own queue (lab/discovery.py); training,
+discovery and evaluation are "heavy" jobs, one of which runs at a time unless the server is started with --parallel.
+
+Pages (lab/static/): experiments.html (Experiments: configure, validate, queue, watch, record replays, example experiments),
+discovery.html (Discovery: configure and queue discovery runs, follow candidates, knowledge bundles), compare.html (Compare:
+evaluation curves, final results, settings diff for local runs and Library experiments), runs.html (Runs: every queued and
+running Lab job, a Games tab that plays 8 replays of the model at a chosen point in training, with that model's heatmap
+below, and a Training tab: is it learning, is it stuck, training health, checkpoints), library.html (Library: bundled,
+local and imported experiments; see lab/library.py), skills.html (Skill libraries) and replay.html (Replay: the replay
+viewer inside the Lab, one module shared with the standalone page). /live.html and /heatmaps.html
+(earlier pages) redirect to Runs. The standalone page (pacman_gym/web: pathfinding baseline and replays) is the site root /.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
 import argparse, atexit, collections, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
@@ -30,9 +35,11 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from skillforge import config as config_mod          # noqa: E402  (light: stable_baselines3 is imported lazily)
+from skillforge import experiment_meta              # noqa: E402
 from lab import library as library_mod              # noqa: E402
 from lab import skills as skills_mod                # noqa: E402
-from lab.library import read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
+from lab import discovery as discovery_mod          # noqa: E402
+from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
 LOG_DIR = os.path.join(LAB_DIR, "logs")
@@ -157,6 +164,138 @@ def run_dir_taken(name):
     return os.path.isdir(d) and bool(os.listdir(d))
 
 
+# ---- saved run configurations ------------------------------------------------------------------------------------
+# A saved configuration is the Lab form as the training command sees it: objective, budget, seed and the --set lines, in
+# configs/experiments/<name>.json (tracked by git, so it can be shared through GitHub). It is not a second config format:
+# `command` is the exact `python -m skillforge.train` invocation, and loading it rebuilds the form from those flags.
+SAVED_DIR = os.path.join(ROOT, "configs", "experiments")
+SAVED_FORMAT = "skillforge-run-config/1"
+
+
+def saved_configs():
+    rows = []
+    if os.path.isdir(SAVED_DIR):
+        for n in sorted(os.listdir(SAVED_DIR)):
+            if not n.endswith(".json"):
+                continue
+            d = read_json(os.path.join(SAVED_DIR, n))
+            if not isinstance(d, dict) or d.get("format") != SAVED_FORMAT:
+                continue
+            rows.append({"name": n[:-5], "description": d.get("description") or "", "objective": d.get("objective"),
+                         "timesteps": d.get("timesteps"), "seed": d.get("seed"), "experiment_type": d.get("experiment_type"),
+                         "author": d.get("author"), "created": d.get("created"), "command": d.get("command"),
+                         "file": os.path.relpath(os.path.join(SAVED_DIR, n), ROOT).replace(os.sep, "/")})
+    return rows
+
+
+def save_config(body):
+    name = str(body.get("name", "")).strip()
+    if not NAME_RE.match(name):
+        raise ApiError(400, "config name may use letters, digits, '.', '_' and '-' only")
+    path = os.path.join(SAVED_DIR, f"{name}.json")
+    if os.path.exists(path) and not body.get("overwrite"):
+        raise ApiError(409, f"configs/experiments/{name}.json exists; choose another name or confirm replacing it")
+    spec = dict(body.get("spec") or {}, name=name)          # the run name is chosen when training; any free name validates
+    plan = build_run(spec)
+    blocking = [e for e in plan["errors"] if not e.startswith("runs/")]
+    if blocking:
+        raise ApiError(400, "; ".join(blocking))
+    hybrid = plan.get("hybrid")
+    args = [a for a in plan["args"] if a != "--live"]
+    i = args.index("--name")
+    args = args[:i] + args[i + 2:]
+    doc = {"format": SAVED_FORMAT, "name": name, "description": str(body.get("description", ""))[:500],
+           "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "author": experiment_meta.author(),
+           "experiment_type": plan["experiment_type"], "objective": plan["objective"], "timesteps": plan["timesteps"], "seed": plan["seed"],
+           "sets": plan["sets"], "manifest_hash": hybrid["manifest"]["manifest_hash"] if hybrid else None,
+           "training_hash": plan.get("training_hash"), "command": display_command(args)}
+    os.makedirs(SAVED_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    return {"saved": os.path.relpath(path, ROOT).replace(os.sep, "/"), "config": doc}
+
+
+def spec_from_sets(objective, timesteps, seed, sets):
+    """The training form for an objective, budget, seed and --set lines (the inverse of build_run)."""
+    raw = raw_defaults()
+    weights = {t: "" for t in config_mod.REWARD_TERMS}
+    advanced = {k: toml_text(get_path(raw, k)) for k, _ in ADVANCED}
+    keys = {k for k, _ in ADVANCED}
+    hybrid, extra = {}, []
+    for s in sets:
+        key, _, value = s.partition("=")
+        prefix = f"reward.presets.{objective}."
+        if key.startswith(prefix) and key[len(prefix):] in config_mod.REWARD_TERMS:
+            weights[key[len(prefix):]] = value
+        elif key in keys:
+            advanced[key] = value
+        elif key.startswith("hybrid."):
+            hybrid[key[len("hybrid."):]] = parse_value(value)[1]
+        else:
+            extra.append(s)
+    preset = get_path(raw, f"reward.presets.{objective}") or {}
+    for t in config_mod.REWARD_TERMS:
+        if weights[t] == "":
+            weights[t] = toml_text(float(preset.get(t, 0.0)))
+    hybrid_spec = None
+    if hybrid.get("manifest"):
+        m = next((x for x in manifest_choices() if x["file"] == hybrid["manifest"]), None)
+        if m is None:
+            extra += [f"hybrid.{k}={toml_text(v)}" for k, v in hybrid.items()]
+        else:
+            hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(hybrid.get("allow_non_production"))}
+            if advanced.get("mask.mode") == toml_text(get_path(raw, "mask.mode")):
+                advanced["mask.mode"] = '"stationary"'
+    return {"objective": objective, "timesteps": str(timesteps), "seed": str(seed), "weights": weights, "advanced": advanced,
+            "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec}
+
+
+def load_saved(name):
+    if not NAME_RE.match(name or ""):
+        raise ApiError(400, "bad config name")
+    d = read_json(os.path.join(SAVED_DIR, f"{name}.json"))
+    if not isinstance(d, dict) or d.get("format") != SAVED_FORMAT:
+        raise ApiError(404, f"no saved configuration {name!r} in configs/experiments/")
+    if d.get("objective") not in config_mod.OBJECTIVES:
+        raise ApiError(409, f"configs/experiments/{name}.json names objective {d.get('objective')!r}, which this version does not have")
+    spec = spec_from_sets(d["objective"], d.get("timesteps"), d.get("seed"), [str(s) for s in d.get("sets") or []])
+    spec["name"] = unique_run_name(default_name(d["objective"], int(d.get("timesteps") or 1), int(d.get("seed") or 0), 0) + f"_{name}")
+    return {"spec": spec, "config": d}
+
+
+def manifest_choices():
+    """Skill manifests a hybrid run can load, from the Skills catalogue (the same listing as Library > Skills > Manifests)."""
+    rows = skills_mod.Catalogue(runs_dir=RUNS_DIR).manifests()["manifests"]
+    base = os.path.relpath(RUNS_DIR, ROOT).replace(os.sep, "/")
+    return [{"id": m["id"], "file": f"{base}/{m['file']}", "library": f"{base}/{m['library']}", "production": m["production"] is True,
+             "tier": m.get("tier"), "manifest_hash": m["manifest_hash"], "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
+
+
+def hybrid_sets(h, sets, errors):
+    """The hybrid section of the form -> --set lines (hybrid.manifest, hybrid.library, mask.mode and the explicit opt-in flags).
+    None for a standard PPO run. Non-production and experimental manifests need the user's explicit opt-in, exactly as skillforge.train does."""
+    if not h.get("manifest"):
+        return None
+    m = next((x for x in manifest_choices() if x["id"] == h["manifest"]), None)
+    if m is None:
+        errors.append(f"no skill manifest {h['manifest']!r} in runs/ (Library > Skills > Manifests lists them)")
+        return None
+    out = [f"hybrid.manifest={json.dumps(m['file'])}", f"hybrid.library={json.dumps(m['library'])}"]
+    if not any(s.startswith("mask.mode=") for s in sets):
+        out.append('mask.mode="stationary"')                    # hybrid PPO needs the stationary mask (configs/default.toml [hybrid])
+    allow = bool(h.get("allow_non_production"))
+    if not m["production"]:
+        if not allow:
+            errors.append("this manifest is not a production manifest (diagnostic, fixture or experimental skills); "
+                          "tick 'Allow non-production skills' to train with it. The run's metadata records the flag.")
+        else:
+            out.append("hybrid.allow_non_production=true")
+    if m["tier"] == "experimental" and allow:
+        out.append("hybrid.allow_experimental=true")
+    return {"manifest": m, "sets": out}
+
+
 def build_run(spec):
     """Turn the Lab form into the training command. Returns a dict with ok/errors/warnings, the --set list, the
     argument list for `python`, the display command, and the resolved config if it validated."""
@@ -214,6 +353,9 @@ def build_run(spec):
             continue
         sets.append(line)
 
+    hybrid = hybrid_sets(spec.get("hybrid") or {}, sets, errors)
+    sets += hybrid["sets"] if hybrid else []
+
     input_errors = list(errors)                    # problems with the settings themselves (block validation)
     name = str(spec.get("name", "")).strip()
     noop = get_path(raw, "env.noop_max") or 0
@@ -238,8 +380,7 @@ def build_run(spec):
 
     resolved = None
     if not input_errors:
-        # exactly what skillforge.train does: user --set items first, then the flags as sets
-        all_sets = sets + [f'reward.objective="{objective}"', f"train.total_timesteps={timesteps}", f"train.seed={seed}"]
+        all_sets = config_mod.cli_sets(sets, objective, timesteps, seed)       # the same mapping skillforge.train applies to its flags
         try:
             resolved = config_mod.load_config(None, all_sets)
         except config_mod.ConfigError as e:
@@ -256,6 +397,7 @@ def build_run(spec):
             "command": display_command(args), "name": name, "suggested_name": suggested,
             "timesteps": timesteps, "objective": objective, "seed": seed,
             "auto_replay": spec.get("auto_replay", True) is not False,
+            "experiment_type": "hybrid_ppo" if hybrid else "standard_ppo", "hybrid": hybrid,
             "training_hash": hashes[0], "eval_hash": hashes[1], "_config": resolved,
             "resolved": {"reward": resolved["reward"], "train": resolved["train"], "env": resolved["env"]} if resolved else None}
 
@@ -287,11 +429,28 @@ class Job:
         return d
 
 
+# Training, discovery and evaluation each load every CPU core (and discovery the GPU), and training records its throughput: by default only one
+# of these "heavy" jobs runs at a time across their queues, so jobs never slow each other down or distort recorded steps per second.
+# `python -m lab.server --parallel` lifts this. Replay recording is light and always runs on its own queue.
+START_LOCK = threading.Lock()
+EXCLUSIVE_HEAVY = True
+
+
+def heavy_running(exclude=None):
+    """The running heavy job of another queue (read without the queues' locks; statuses only change under START_LOCK or by the owning thread)."""
+    for w in WORKERS:
+        if w is not exclude and w.heavy:
+            j = next((j for j in list(w.jobs) if j.status == "running"), None)
+            if j is not None:
+                return j
+    return None
+
+
 class Worker:
     """Runs the queued jobs of one kind one at a time, each as a subprocess of this server's Python."""
 
-    def __init__(self, kind, before_start=None, after_finish=None):
-        self.kind, self.before_start, self.after_finish = kind, before_start, after_finish
+    def __init__(self, kind, before_start=None, after_finish=None, heavy=False):
+        self.kind, self.before_start, self.after_finish, self.heavy = kind, before_start, after_finish, heavy
         self.jobs = []
         self.paused = False
         self.cond = threading.Condition()
@@ -367,8 +526,10 @@ class Worker:
                 if not self.paused:
                     j = next((j for j in self.jobs if j.status == "queued"), None)
                     if j is not None:
-                        j.status, j.started = "running", time.time()
-                        return j
+                        with START_LOCK:
+                            if not (self.heavy and EXCLUSIVE_HEAVY and heavy_running(exclude=self)):
+                                j.status, j.started = "running", time.time()
+                                return j
                 self.cond.wait(timeout=1.0)
 
     def _loop(self):
@@ -478,6 +639,31 @@ def schedule_auto_replay(job):
         job.info["replay_error"] = f"{type(e).__name__}: {e}"
 
 
+def check_discovery_start(job):
+    """Re-validate a queued discovery job right before it starts (configs/discovery.toml or the input files may have changed)."""
+    if job.kind != "discovery":
+        return None
+    plan = discovery_mod.build(job.info["spec"])
+    if not plan["ok"]:
+        return "; ".join(plan["errors"])
+    if plan["args"] != job.args:
+        return "configs/discovery.toml changed since this run was queued; remove it and add it again"
+    return None
+
+
+def record_discovery_dir(job):
+    """The run directory the discovery command printed (`records: <dir>`), for the Discovery page and the Runs page's jobs panel."""
+    for line in reversed(job.log):
+        m = re.match(r"\s*records: (.+)$", line)
+        if m:
+            job.info["run_dir"] = discovery_mod.rel(os.path.abspath(os.path.join(ROOT, m.group(1).strip())))
+            return
+        m = re.match(r"written (.+\.json)$", line) or re.match(r"manifest (\S+\.json)", line)
+        if m and job.kind in ("evidence", "references", "manifest"):
+            job.info["written"] = m.group(1).strip()
+            return
+
+
 def after_train_job(job):
     """Follow-up work when a training job finishes: the automatic replay (schedule_auto_replay), then the Runs page's
     game replays and heatmaps (after_training). Neither can change the training job's own result."""
@@ -485,45 +671,24 @@ def after_train_job(job):
     after_training(job)
 
 
-TRAIN = Worker("train", before_start=check_train_start, after_finish=lambda job: after_train_job(job))
+TRAIN = Worker("train", before_start=check_train_start, after_finish=after_train_job, heavy=True)
 REPLAY = Worker("replay")
-EVALUATE = Worker("evaluate")
+EVALUATE = Worker("evaluate", heavy=True)
+DISCOVERY = Worker("discovery", before_start=check_discovery_start, after_finish=record_discovery_dir, heavy=True)   # discovery runs and discovery tools
 HEATMAP = Worker("heatmap")
 GAMES = Worker("games")                                # run replays for the Runs page's Games tab
+WORKERS = (TRAIN, REPLAY, EVALUATE, DISCOVERY, HEATMAP, GAMES)
+# the queues whose jobs the jobs API (stop, remove, move, log) and "clear finished" address; the Runs page reads GAMES itself
+JOB_WORKERS = (TRAIN, REPLAY, EVALUATE, DISCOVERY, HEATMAP)
 
 
 @atexit.register
 def _stop_children():
-    TRAIN.stop_all()
-    REPLAY.stop_all()
-    EVALUATE.stop_all()
-    HEATMAP.stop_all()
-    GAMES.stop_all()
+    for w in WORKERS:
+        w.stop_all()
 
 
-# ---- reading run folders ---------------------------------------------------------------------------------------
-
-_cache = {}
-
-
-def cached(path, parse):
-    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write. One entry per file and
-    parser: the same file can be read in more than one way (progress.csv: its latest row, or its whole history)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    key = (st.st_mtime_ns, st.st_size)
-    hit = _cache.get((path, parse))
-    if hit and hit[0] == key:
-        return hit[1]
-    try:
-        value = parse(path)
-    except (OSError, ValueError, KeyError, csv.Error, UnicodeDecodeError):
-        return hit[1] if hit else None
-    _cache[(path, parse)] = (key, value)
-    return value
-
+# ---- reading run folders (cached() is lab.library's, shared with the Library and Discovery pages) ------------------
 
 def checkpoints(run):
     d = os.path.join(RUNS_DIR, run, "checkpoints")
@@ -574,6 +739,7 @@ def run_info(name):
         "suites": [s["name"] for s in get_path(cfg, "eval.suites") or []],
         "has_model": os.path.exists(os.path.join(d, "model.zip")), "checkpoints": checkpoints(name),
         "evaluations": len(hist["rows"]) if hist else 0, "has_config": bool(cfg),
+        "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),          # trained with --live (the Runs page polls only these)
     }
 
 
@@ -604,7 +770,7 @@ def local_source(name):
         replays = library().get(f"local:{name}")["replays"]
     except library_mod.LibraryError:
         replays = []                                   # a folder in runs/ that is not an experiment (no config.json)
-    return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays}
+    return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays, "folder": d}
 
 
 def library_source(entry_id):
@@ -621,8 +787,9 @@ def library_source(entry_id):
             "has_config": e["has_config"], "replay_only": not hist["rows"] and not summary,
             "config_status": {k: e["config_status"][k] for k in ("kind", "verification", "level", "label")}}
     meta = {"eval_hash": info["eval_hash"], "training_hash": info["training_hash"], "git_commit": e["provenance"].get("git_commit")}
+    folder = os.path.join(ROOT, *e["folder"].split("/")) if e.get("folder") else None     # bundled examples have no run folder
     return {"info": info, "cfg": cfg, "meta": {k: v for k, v in meta.items() if v}, "summary": summary, "history": hist,
-            "replays": e["replays"]}
+            "replays": e["replays"], "folder": folder, "full_meta": e["_detail"]["meta"] if "_detail" in e else None}
 
 
 def compare_source(key):
@@ -638,7 +805,8 @@ def compare(names):
     runs, flat = [], {}
     for name in names:
         src = compare_source(name)
-        runs.append({**src["info"], "history": src["history"], "summary": src["summary"], "replays": src["replays"]})
+        runs.append({**src["info"], "history": src["history"], "summary": src["summary"], "replays": src["replays"],
+                     "metrics": library_mod.run_metrics(src["folder"], src["cfg"], src.get("full_meta") or src["meta"], src["summary"])})
         f = flatten(src["cfg"])
         for k in ("eval_hash", "training_hash", "git_commit"):
             if k in src["meta"]:
@@ -888,7 +1056,7 @@ def games_unsupported(run):
     """Why replays cannot be recorded for this run, or None. Hybrid runs (PPO choosing among moves and skills) need
     the skill-discovery work's action wrapper, which skillforge.evaluate and skillforge.replay do not have."""
     cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
-    if cfg.get("hybrid"):
+    if config_mod.is_hybrid(cfg):                    # a standard run's config carries an empty hybrid section
         return ("this is a hybrid run (PPO picks moves and skills), and replay recording only plays runs whose "
                 "actions are the 5 moves")
     return None
@@ -1016,8 +1184,8 @@ def form_settings(entry_id, replay_file=None, budget="original"):
         raise ApiError(409, "this experiment has no configuration to load")
     unsupported = e["config_status"].get("unsupported_sections") or []
     if unsupported:
-        raise ApiError(409, f"this experiment's configuration has sections ({', '.join(unsupported)}) written by another branch "
-                            "(hybrid PPO with skills); the training form on this branch cannot reproduce it. Its configuration is "
+        raise ApiError(409, f"this experiment's configuration has sections ({', '.join(unsupported)}) written by a different SkillForge "
+                            "version; the training form cannot reproduce it. Its configuration is "
                             "still available to download and inspect.")
     replay = next((r for r in e["replays"] if r["file"] == replay_file), None) if replay_file else None
     if replay_file and replay is None:
@@ -1037,7 +1205,19 @@ def form_settings(entry_id, replay_file=None, budget="original"):
         advanced[key] = toml_text(v)
     weights = {t: toml_text(float((cfg["reward"].get("weights") or {}).get(t, 0.0))) for t in config_mod.REWARD_TERMS}
     covered = {k for k, _ in ADVANCED} | {"train.total_timesteps", "train.seed"}
+    cfg = config_mod.with_optional_sections(cfg)          # a config saved before mask/hybrid/features existed means their defaults
     current = library_mod.leaves(config_mod.load_config(None, []))
+    hybrid_spec = None
+    if config_mod.is_hybrid(cfg):
+        stored = cfg["hybrid"]
+        man_hash = (e.get("hybrid") or {}).get("manifest_hash")
+        m = next((x for x in manifest_choices() if x["file"] == stored.get("manifest") or (man_hash and x["manifest_hash"] == man_hash)), None)
+        if m is not None:                               # the manifest is on this machine: the form's manifest picker carries it
+            hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(stored.get("allow_non_production"))}
+            covered |= {f"hybrid.{k}" for k in stored}
+        else:
+            notes.append(f"The skill manifest {stored.get('manifest')} is not on this machine; its settings are kept as --set lines and the "
+                         "run cannot start until the manifest and its library are present.")
     extra = []
     for k, v in library_mod.leaves(cfg).items():
         if k in covered or k.startswith("reward."):
@@ -1046,7 +1226,7 @@ def form_settings(entry_id, replay_file=None, budget="original"):
             extra.append(f"{k}={toml_text(v)}")          # settings the form has no field for, kept exactly as stored
     objective = cfg["reward"]["objective"]
     spec = {"objective": objective, "timesteps": str(opt["timesteps"]), "seed": str(get_path(cfg, "train.seed")), "weights": weights,
-            "advanced": advanced, "extra_sets": "\n".join(extra), "live": True}
+            "advanced": advanced, "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec}
     dn = default_name(objective, opt["timesteps"], get_path(cfg, "train.seed"), get_path(cfg, "env.noop_max") or 0)
     stem, _, seed_part = dn.rpartition("_seed")
     mask = get_path(cfg, "mask.mode") or "none"
@@ -1130,6 +1310,7 @@ def bootstrap_info():
         "advanced": [{"key": k, "help": h, "default": toml_text(get_path(raw, k)),
                       "start": toml_text(LAB_STARTING_VALUES.get(k, get_path(raw, k)))} for k, h in ADVANCED],
         "suites": [s["name"] for s in get_path(raw, "eval.suites")],
+        "manifests": manifest_choices(), "saved_configs": saved_configs(),
         "display_python": DISPLAY_PYTHON, "root": ROOT,
     }
 
@@ -1160,7 +1341,85 @@ def state():
     return {"train_jobs": jobs, "paused": TRAIN.paused,
             "replay_jobs": [j.to_dict(tail=30) for j in list(REPLAY.jobs)],
             "eval_jobs": [j.to_dict(tail=30) for j in list(EVALUATE.jobs)],
+            "discovery_jobs": [discovery_job(j) for j in list(DISCOVERY.jobs)], "discovery_paused": DISCOVERY.paused,
+            # the follow-up work main queues when a training run finishes (heatmaps, the Runs page's game replays); additive keys
+            "heatmap_jobs": [j.to_dict(tail=8) for j in list(HEATMAP.jobs)],
+            "games_jobs": [j.to_dict(tail=8) for j in list(GAMES.jobs)],
+            "heavy": heavy_status(),
             "running": running.name if running else None}
+
+
+def heavy_status():
+    """The running heavy job that queued training, discovery and evaluation jobs wait for (None when nothing heavy runs)."""
+    j = heavy_running()
+    return {"exclusive": EXCLUSIVE_HEAVY, "running": {"id": j.id, "kind": j.kind, "name": j.name} if j else None}
+
+
+def discovery_job(j):
+    """A discovery or evidence job with the progress of the run directory it writes (stage, candidates, failures)."""
+    d = j.to_dict(tail=40 if j.status == "running" else 0)
+    run_dir = j.info.get("run_dir")
+    if run_dir is None and j.kind == "discovery" and j.started:
+        found = discovery_mod.newest_run_dir(j.info["library"], j.started)
+        run_dir = discovery_mod.rel(found) if found else None
+    d["run_dir"] = run_dir
+    if run_dir and j.kind == "discovery":
+        try:
+            d["progress"] = discovery_mod.run_progress(os.path.join(ROOT, *run_dir.split("/")))
+        except OSError:
+            d["progress"] = None
+    return d
+
+
+def add_discovery(spec):
+    plan = discovery_mod.build(spec)
+    if not plan["ok"]:
+        raise ApiError(400, "; ".join(plan["errors"]))
+    if plan["objective_to_write"]:
+        discovery_mod.write_objective(plan["objective_to_write"])
+    job = Job("discovery", plan["name"], plan["args"], display_command(plan["args"]),
+              info={"spec": spec, "mode": plan["mode"], "library": plan["library"], "sets": plan["sets"],
+                    "capability_kind": plan["capability_kind"], "config": plan["config"]})
+    return DISCOVERY.add(job).to_dict()
+
+
+def add_tool(spec):
+    """Evidence builds, human-reference libraries and manifest snapshots: short discovery-CLI jobs on the discovery queue."""
+    plan = discovery_mod.tool_plan(spec)
+    if any(j.kind == plan["tool"] and j.info.get("out") == plan["out"] and j.status in ("queued", "running") for j in DISCOVERY.jobs):
+        raise ApiError(400, f"{plan['out']} is already being written")
+    job = Job(plan["tool"], plan["name"], plan["args"], display_command(plan["args"]),
+              info={k: plan[k] for k in ("out", "run", "library") if k in plan})
+    return DISCOVERY.add(job).to_dict()
+
+
+def _discovery_route(method, parts, query, body):
+    head = parts[0] if parts else ""
+    q = lambda k, default="": (query.get(k) or [default])[0]
+    if method == "GET" and head == "options":
+        return discovery_mod.options(check_models=q("models", "1") != "0")
+    if method == "POST" and head == "validate":
+        plan = discovery_mod.build(body())
+        plan["command"] = display_command(plan["args"]) if plan.get("args") else None
+        plan.pop("args", None)
+        return plan
+    if method == "POST" and head == "queue":
+        return add_discovery(body())
+    if method == "POST" and head == "tool-plan":
+        plan = discovery_mod.tool_plan(body())
+        return {**plan, "command": display_command(plan.pop("args"))}
+    if method == "POST" and head == "tool":
+        return add_tool(body())
+    if method == "GET" and head == "libraries":
+        return {"libraries": discovery_mod.libraries(RUNS_DIR)}
+    if method == "POST" and head == "pause":
+        DISCOVERY.set_paused(body().get("paused", True))
+        return {"paused": DISCOVERY.paused}
+    if method == "GET" and head == "runs":
+        return {"runs": discovery_mod.discovery_runs(RUNS_DIR)}
+    if method == "GET" and head == "run":
+        return discovery_mod.run_progress(discovery_mod.resolve_run_dir(q("dir"), RUNS_DIR))
+    raise ApiError(404, f"no API route {method} /api/discovery/{'/'.join(parts)}")
 
 
 def add_train(spec):
@@ -1232,12 +1491,18 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def translate_path(self, path):
-        """Static files from lab/static, and /viewer/... from pacman_gym/web (same sanitising as http.server)."""
+        """The standalone page (pacman_gym/web/index.html) is the site root. Every other path is a Lab file (lab/static) when
+        one exists, else a viewer file (pacman_gym/web: viewer.mjs, the engine, replays/ ...); the two folders share no file
+        names (lab/static has no index.html). Same sanitising as http.server."""
         path = path.split("?", 1)[0].split("#", 1)[0]
-        base = self.directory
-        if path == "/viewer" or path.startswith("/viewer/"):
-            base, path = WEB_DIR, path[len("/viewer"):] or "/"
         trailing = path.rstrip().endswith("/")
+        if posixpath.normpath(urllib.parse.unquote(path)) in ("/", "/index.html"):
+            return self._safe_join(WEB_DIR, path, trailing)
+        lab_file = self._safe_join(self.directory, path, trailing)
+        return lab_file if os.path.exists(lab_file) else self._safe_join(WEB_DIR, path, trailing)
+
+    @staticmethod
+    def _safe_join(base, path, trailing):
         path = posixpath.normpath(urllib.parse.unquote(path))
         out = base
         for word in filter(None, path.split("/")):
@@ -1250,6 +1515,13 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/"):
             return self._api("GET")
         page, _, query = self.path.partition("?")
+        if page in ("/", "/index.html") and {"load", "config", "record"} & set(urllib.parse.parse_qs(query)):
+            # the Experiments page used to be at /: its old links (?load=, ?config=, ?record=) open /experiments.html
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/experiments.html?" + query)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if page in ("/live.html", "/heatmaps.html"):
             # the Runs page was called Live, and the Heatmaps page is now part of it: keep old links working
             # (a Heatmaps link ?a=<run>/<file> opens that run)
@@ -1349,18 +1621,24 @@ class Handler(SimpleHTTPRequestHandler):
             return plan
         if route == ("POST", "queue"):
             return add_train(self._body())
+        if route == ("GET", "configs") and len(parts) == 1:
+            return {"configs": saved_configs()}
+        if route == ("GET", "configs") and len(parts) == 2:
+            return load_saved(parts[1])
+        if route == ("POST", "configs") and parts[1:] == ["save"]:
+            return save_config(self._body())
         if route == ("POST", "pause"):
             TRAIN.set_paused(self._body().get("paused", True))
             return {"paused": TRAIN.paused}
         if route == ("POST", "clear"):
-            TRAIN.clear_finished()
-            REPLAY.clear_finished()
-            HEATMAP.clear_finished()
-            EVALUATE.clear_finished()
+            for w in JOB_WORKERS:
+                w.clear_finished()
             return {"ok": True}
+        if parts and parts[0] == "discovery":
+            return _discovery_route(method, parts[1:], query, self._body)
         if parts and parts[0] == "jobs" and len(parts) >= 2:
             job_id = int(parts[1]) if parts[1].isdigit() else -1
-            worker = next((w for w in (TRAIN, REPLAY, HEATMAP, EVALUATE) if w.find(job_id)), None)
+            worker = next((w for w in JOB_WORKERS if w.find(job_id)), None)
             if worker is None:
                 raise ApiError(404, f"no job {parts[1]}")
             action = parts[2] if len(parts) > 2 else ""
@@ -1455,7 +1733,8 @@ def _library_route(self, method, parts, query):
     if method == "GET" and head == "export":
         e = lib.find(q("id"))
         tmp = tempfile.TemporaryFile()
-        lib.export_package(e["id"], tmp, include_models=q("models") == "1", include_evaluations=q("evals") == "1")
+        lib.export_package(e["id"], tmp, include_models=q("models") == "1", include_evaluations=q("evals") == "1",
+                           include_capabilities=q("caps", "1") != "0")
         size = tmp.tell()
         tmp.seek(0)
         stem = re.sub(r"[^A-Za-z0-9._-]+", "_", e["name"])[:60].strip("._-") or "experiment"
@@ -1479,7 +1758,8 @@ Handler._library_route = _library_route
 
 def _skills_route(self, method, parts, query):
     """The Skills collection of the Library (lab/skills.py): read-only catalogue of discovery artifacts; the only write is importing an inert package."""
-    body = self._raw_body(skills_mod.MAX_PACKAGE + 1) if method == "POST" and parts[:1] == ["import"] else None
+    limit = {"import": skills_mod.MAX_PACKAGE, "run-import": skills_mod.MAX_RUN_PACKAGE}.get(parts[0] if parts else "")
+    body = self._raw_body(limit + 1) if method == "POST" and limit else None
     out = skills_mod.route(method, parts, query, body=body, runs_dir=RUNS_DIR)
     if isinstance(out, skills_mod.Raw):
         return RawResponse(out.body, out.content_type, out.filename)
@@ -1492,11 +1772,14 @@ Handler._skills_route = _skills_route
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on {HOST} (default {DEFAULT_PORT})")
+    p.add_argument("--parallel", action="store_true", help="let training, discovery and evaluation jobs run at the same time")
     a = p.parse_args(argv)
+    global EXCLUSIVE_HEAVY
+    EXCLUSIVE_HEAVY = not a.parallel
     threading.Thread(target=config_mod.ppo_arguments, daemon=True).start()   # warm the slow SB3 import
     server = ThreadingHTTPServer((HOST, a.port), Handler)
     server.daemon_threads = True
-    print(f"SkillForge Lab: http://{HOST}:{a.port}/   (Compare: /compare.html, Library: /library.html, replay viewer: /viewer/?mode=replay)")
+    print(f"SkillForge: http://{HOST}:{a.port}/   (Experiments: /experiments.html, Library: /library.html, Compare: /compare.html, Replay: /replay.html)")
     print(f"repo {ROOT}; runs use {sys.executable}. Ctrl+C stops the server and any running job.")
     try:
         server.serve_forever()

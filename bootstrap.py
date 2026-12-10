@@ -140,10 +140,9 @@ def main():
 
     # PowerShell needs the leading ".\" to run a program by relative path
     py = r".\.venv\Scripts\python" if os.name == "nt" else ".venv/bin/python"
-    web = os.path.join("pacman_gym", "web")
     print("\nSetup complete. Next steps (no venv activation needed):", flush=True)
     print(f"  quick check:  {py} -m pacman_gym.check", flush=True)
-    print(f"  browser demo: {py} -m http.server 8001 --bind 127.0.0.1 --directory {web}", flush=True)
+    print(f"  browser demo: {py} -m pacman_gym.serve --port 8001", flush=True)
     print("                then open http://127.0.0.1:8001/", flush=True)
     print('  core checks and full suite: see "Developer Validation" in README.md', flush=True)
 

@@ -1,0 +1,113 @@
+/* The replay viewer's stylesheet, shared by the standalone page (pacman_gym/web/index.html) and the Lab's Replay page (lab/static/replay.html).
+   Every rule is scoped under .sfv, the viewer's root element (<body class="sfv"> standalone, a div inside the Lab page), so the viewer
+   neither inherits the Lab's styles nor leaks its own into the Lab. */
+
+/* base: the viewer's own dark surface and monospace type, whatever page it sits in */
+.sfv { background: #000; color: #ddd; font: 14px monospace; line-height: normal; text-align: center; }
+.sfv *, .sfv *::before, .sfv *::after { box-sizing: revert; }
+.sfv.sfv :is(button, select, input, textarea) { width: auto; max-width: none; min-height: 0; margin: revert; padding: revert; border: revert; border-radius: revert;
+  background: revert; color: revert; font: 13px monospace; letter-spacing: normal; filter: none; opacity: 1; cursor: revert; outline: revert; box-shadow: none; }
+.sfv.sfv input[type=range] { width: revert; padding: 0; }
+.sfv.sfv :is(button, select, input, textarea):disabled { opacity: 1; cursor: revert; }
+.sfv .dim { opacity: 1; }
+.sfv a { color: revert; }
+
+.sfv canvas {image-rendering: pixelated; width: min(448px, 100%); height: auto; aspect-ratio: 224 / 248; margin-top: 8px;}
+.sfv button, .sfv select {font: 13px monospace;}
+.sfv #tabs button.active {background: #ff0; color: #000;}
+.sfv #hud, .sfv #baseline-panel {overflow-wrap: anywhere;}
+.sfv #replay-panel {width: 100%; max-width: 600px; box-sizing: border-box; margin: 6px auto; text-align: left;}
+.sfv #replay-panel > div {margin: 4px 0;}
+.sfv #replay-pick {display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center;}
+.sfv #replay-select {max-width: 100%;}
+.sfv #replay-file {max-width: 100%;}
+.sfv #replay-meta, .sfv #replay-action, .sfv #replay-verify, .sfv #replay-result {overflow-wrap: anywhere;}
+.sfv #replay-meta div {margin: 1px 0;}
+.sfv #replay-meta .title {color: #ddd;}
+.sfv #timeline {width: 100%; box-sizing: border-box;}
+.sfv #probs {display: grid; grid-template-columns: minmax(50px, max-content) 1fr 50px; gap: 2px 6px; align-items: center; width: 100%; max-width: 420px;}
+.sfv .bar {height: 10px; background: #22d;}
+.sfv .bar.chosen {background: #ff0;}
+.sfv .ok {color: #0f8;}
+.sfv .bad {color: #f44;}
+.sfv .dim {color: #888;}
+.sfv #heat-row select {max-width: 100%;}
+.sfv #heat-legend {display: inline-flex; gap: 6px; align-items: center;}
+.sfv .overlay-ramp {display: inline-block; width: 120px; height: 8px; border-radius: 4px; background-color: #000;}
+.sfv #heat-note a {color: #ff0;}
+.sfv #main {display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 600px) minmax(0, 1fr); column-gap: 16px; align-items: start;}
+.sfv #stage {grid-column: 2; min-width: 0;}
+.sfv #activity {
+ grid-column: 3; justify-self: start; width: 100%; max-width: 300px; box-sizing: border-box; margin-top: 8px; text-align: left;
+              border: 1px solid #262640; background: #05050c; }
+@media (max-width: 1151px) {
+  .sfv #main {display: block;}
+  .sfv #activity {width: auto; max-width: 600px; margin: 12px auto 0;}
+}
+.sfv #activity[hidden] {display: none;}
+.sfv #act-head {display: flex; align-items: center; justify-content: space-between; padding: 3px 8px; background: #11112a;}
+.sfv #act-head b {color: #ff0;}
+.sfv #act-toggle {padding: 0 6px; font-size: 12px;}
+.sfv #activity.collapsed #act-body {display: none;}
+.sfv #act-body {padding: 5px 7px;}
+.sfv #act-about {font-size: 11px; color: #888;}
+.sfv #act-about summary {cursor: pointer; overflow-wrap: anywhere;}
+.sfv #act-info {margin: 3px 0 0 10px; overflow-wrap: anywhere;}
+.sfv #act-info div {margin: 1px 0;}
+.sfv #act-summary {display: grid; grid-template-columns: repeat(auto-fit, minmax(62px, 1fr)); gap: 3px; margin: 5px 0;}
+.sfv #act-summary > div {border: 1px solid #1c1c30; padding: 1px 4px; min-width: 0;}
+.sfv #act-summary .k {color: #888; font-size: 10px;}
+.sfv #act-summary .v {color: #ddd; font-size: 13px;}
+.sfv #act-modes {display: flex; flex-wrap: wrap; gap: 3px; margin: 5px 0 3px;}
+.sfv #act-modes button {font-size: 12px; padding: 1px 5px;}
+.sfv #act-modes button.active {background: #ff0; color: #000;}
+.sfv #act-modes button[disabled] {color: #777; background: #1a1a22; border: 1px solid #333;}
+.sfv #act-note {font-size: 10px; color: #777; margin: 2px 0 3px; overflow-wrap: anywhere;}
+.sfv #act-feed {max-height: min(64vh, 540px); overflow-y: auto; border-top: 1px solid #1c1c30; position: relative;}
+.sfv .arow.move {padding: 2px 6px 2px 7px;}
+.sfv .arow .note, .sfv .arow .main {white-space: nowrap;}
+.sfv .arow.move.noop .sel {color: #aab;}
+.sfv .arow.move.weak .sel {color: #998;}
+.sfv .arow .n {color: #ccc; margin-left: 4px;}
+.sfv .arow .note {color: #778; margin-left: 5px; font-size: 11px;}
+.sfv .arow.compact {padding: 2px 6px 2px 7px;}
+.sfv #act-latest {position: sticky; bottom: 4px; float: right; margin-right: 4px;}
+.sfv #act-latest[hidden] {display: none;}
+.sfv #act-earlier {display: block; width: 100%; margin: 2px 0;}
+.sfv .arow {padding: 3px 6px 3px 8px; border-left: 3px solid #223; border-bottom: 1px solid #12121c; cursor: pointer; font-size: 12px; overflow-wrap: anywhere;}
+.sfv .arow:hover, .sfv .arow:focus {background: #14142c; outline: none;}
+.sfv .arow.latest {background: #1a1a38;}
+.sfv .arow.skill {border-left-color: #0ff;}
+.sfv .arow.event {border-left-color: #fb5;}
+.sfv .arow.event.life_lost {border-left-color: #f44;}
+.sfv .arow.event.level_complete, .sfv .arow.event.fruit {border-left-color: #0f8;}
+.sfv .arow.event.ghost_eaten {border-left-color: #0ff;}
+.sfv .arow.event.power_pellet {border-left-color: #fcb;}
+.sfv .arow .t {color: #888;}
+.sfv .arow .sel {color: #ff0;}
+.sfv .arow.skill .sel {color: #0ff;}
+.sfv .arow .pp {color: #ff0;}
+.sfv .arow .exec {color: #999; margin-top: 1px;}
+.sfv .chip {display: inline-block; font-size: 10px; padding: 0 4px; border: 1px solid #446; color: #99a; margin-left: 4px;}
+.sfv .chip.skill {border-color: #0ff; color: #0ff;}
+.sfv .src {color: #667; font-size: 10px; margin-left: 4px; font-style: italic;}
+.sfv .afoot {color: #667; font-size: 11px; padding: 3px 6px;}
+.sfv .bar.skill {background: #0a9;}
+.sfv .bar.skill.chosen {background: #ff0;}
+
+/* standalone page: the "Workspace" link to the Lab, top right, in the viewer's own button look */
+.sfv .workspace-link { position: absolute; top: 8px; right: 12px; font: 13px monospace; color: #000; background: #ff0; border: 1px solid #ff0;
+  padding: 2px 10px; text-decoration: none; }
+.sfv .workspace-link:hover, .sfv .workspace-link:focus { background: #fff; border-color: #fff; }
+.sfv .workspace-link[hidden] { display: none; }
+@media (max-width: 640px) {
+  .sfv .workspace-link { position: static; display: inline-block; margin: 6px 0; }
+}
+
+/* inside the Lab page: a little breathing room, and the activity panel stacks under the game earlier because the Lab's page margins
+   and panel padding leave the three-column layout less room than the bare page has */
+.sfv.in-lab { border-radius: 6px; padding: 8px 12px 16px; }
+@media (max-width: 1235px) {
+  .sfv.in-lab #main { display: block; }
+  .sfv.in-lab #activity { width: auto; max-width: 600px; margin: 12px auto 0; }
+}

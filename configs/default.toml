@@ -76,3 +76,12 @@ name = "det_noop30"
 deterministic = true
 noop_max = 30
 episodes = 30
+
+[hybrid]                   # optional: a frozen skill manifest makes this a hybrid run (docs/HYBRID_PILOT.md); needs mask.mode = stationary
+manifest = ""              # path of a manifest written by python -m skillforge.discovery library snapshot
+library = ""               # the skill library that manifest belongs to
+allow_non_production = false   # true only for tests: lets mock/fixture skills in
+
+[features]                 # optional information control (docs/HYBRID_PILOT.md)
+timers = false             # true: add the engine timing facts the skills see (frightened time left, clock) to the observation
+

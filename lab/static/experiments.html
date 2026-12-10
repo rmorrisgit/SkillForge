@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SkillForge Lab</title>
+<title>SkillForge Lab · Experiments</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-    <div class="brand">SkillForge <span>Lab</span></div>
+    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/" class="active">Lab</a>
+        <a href="/experiments.html" class="active">Experiments</a>
+        <a href="/discovery.html">Discovery</a>
+        <a href="/library.html">Library</a>
         <a href="/compare.html">Compare</a>
         <a href="/runs.html">Runs</a>
-        <a href="/library.html">Library</a>
-        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+        <a href="/replay.html">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
@@ -24,8 +25,27 @@
     <!-- left: configure a run -->
     <div class="stack">
         <section class="panel" id="new-run">
-            <h2>New training run</h2>
+            <h2><span id="run-kind">New training run</span>
+                <span class="right hint" title="Resuming a trained model from a checkpoint is not supported by skillforge.train; loading settings always trains a new model">new model from scratch</span></h2>
+            <div class="row saved-row">
+                <label class="field"><span class="lbl">Start from <small>defaults, or a saved configuration in configs/experiments/</small></span>
+                    <select id="saved"><option value="">configs/default.toml</option></select></label>
+                <button type="button" id="load-saved" style="flex:0 0 auto;align-self:flex-end;margin-bottom:12px">Load</button>
+            </div>
             <div id="loaded" class="msg info loaded" hidden></div>
+            <div class="field">
+                <span class="lbl">Policy</span>
+                <div class="chips" id="ppo-type">
+                    <label class="hint"><input type="radio" name="ppo-type" value="standard" checked> Standard PPO</label>
+                    <label class="hint"><input type="radio" name="ppo-type" value="hybrid"> Hybrid PPO <small>(skills from a frozen manifest as extra actions)</small></label>
+                </div>
+                <div id="hybrid-fields" hidden style="margin-top:8px">
+                    <select id="manifest"></select>
+                    <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px;cursor:pointer">
+                        <input type="checkbox" id="allow-nonprod"> Allow non-production skills (diagnostic or experimental manifests; recorded in the run's metadata)</label>
+                    <div class="hint" id="manifest-info" style="overflow-wrap:anywhere"></div>
+                </div>
+            </div>
             <label class="field">
                 <span class="lbl">Objective <small>reward preset from configs/default.toml</small></span>
                 <select id="objective"></select>
@@ -74,8 +94,8 @@
             </details>
 
             <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer">
-                <input type="checkbox" id="live" checked> Live view: live timesteps, speed and skill picks on the <a href="/runs.html">Runs</a> page while it trains
-                (<code>--live</code>; does not change training). 8 replays of the final model and each checkpoint are recorded when it finishes.</label>
+                <input type="checkbox" id="live" checked> <span>Live view: live timesteps, speed and skill picks on the <a href="/runs.html">Runs</a> page while it trains
+                (<code>--live</code>; does not change training). 8 replays of the final model and each checkpoint are recorded when it finishes.</span></label>
             <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer"
                    title="After the run finishes successfully, record one replay of the final model on the replay queue: a level-completing episode if there is one, otherwise the episode with the most pellets. A recording failure never marks the training as failed.">
                 <input type="checkbox" id="auto-replay" checked> Automatically save replay after training (one, of the final model)</label>
@@ -88,6 +108,42 @@
                 <button class="primary" id="add-queue" type="button" disabled>Add to queue</button>
                 <button type="button" id="validate">Validate</button>
             </div>
+            <details class="advanced" id="save-box">
+                <summary>Save as a reusable configuration</summary>
+                <div class="row" style="margin-top:10px">
+                    <label class="field" style="flex:0 0 220px"><span class="lbl">Name <small>configs/experiments/&lt;name&gt;.json</small></span>
+                        <input type="text" id="save-name" spellcheck="false" autocomplete="off"></label>
+                    <label class="field"><span class="lbl">Description</span><input type="text" id="save-desc"></label>
+                </div>
+                <div class="actions"><button type="button" id="save-config">Save configuration</button>
+                    <span class="hint">Stores the objective, budget, seed and <code>--set</code> lines; share it by committing the file.</span></div>
+            </details>
+        </section>
+    </div>
+
+    <!-- right: example experiments, queue and replays -->
+    <div class="stack">
+        <section class="panel examples" id="examples">
+            <h2>Example experiments
+                <span class="hint" id="examples-count"></span>
+                <span class="right">
+                    <a href="/library.html">Browse Library</a>
+                    <button class="small" id="examples-toggle" type="button" aria-expanded="true" aria-controls="examples-body">Hide</button>
+                </span>
+            </h2>
+            <div id="examples-body"></div>
+        </section>
+
+        <section class="panel">
+            <h2>Queue
+                <span class="right">
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
+                        <input type="checkbox" id="pause"> Pause queue</label>
+                    <button class="small" id="clear-finished" type="button">Clear finished</button>
+                </span>
+            </h2>
+            <div class="hint" style="margin-bottom:10px">Runs execute one at a time, in order. The queue lives in server memory; finished runs stay in <code>runs/</code>. Bundled examples and earlier runs are in the <a href="/library.html">Library</a>.</div>
+            <div id="queue"></div>
         </section>
 
         <section class="panel" id="replay-panel">
@@ -115,35 +171,9 @@
             <div class="cmd" id="rp-command"><button type="button" id="rp-copy">Copy</button><span></span></div>
             <div class="actions">
                 <button class="primary" id="rp-record" type="button" disabled>Record replay</button>
-                <a href="/viewer/?mode=replay" target="_blank">Open replay viewer</a>
+                <a href="/replay.html" target="_blank">Open replay viewer</a>
             </div>
             <div id="replay-jobs" style="margin-top:12px"></div>
-        </section>
-    </div>
-
-    <!-- right: example experiments, queue and live progress -->
-    <div class="stack">
-        <section class="panel examples" id="examples">
-            <h2>Example experiments
-                <span class="hint" id="examples-count"></span>
-                <span class="right">
-                    <a href="/library.html">Browse Library</a>
-                    <button class="small" id="examples-toggle" type="button" aria-expanded="true" aria-controls="examples-body">Hide</button>
-                </span>
-            </h2>
-            <div id="examples-body"></div>
-        </section>
-
-        <section class="panel">
-            <h2>Queue
-                <span class="right">
-                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
-                        <input type="checkbox" id="pause"> Pause queue</label>
-                    <button class="small" id="clear-finished" type="button">Clear finished</button>
-                </span>
-            </h2>
-            <div class="hint" style="margin-bottom:10px">Runs execute one at a time, in order. The queue lives in server memory; finished runs stay in <code>runs/</code>.</div>
-            <div id="queue"></div>
         </section>
     </div>
 </main>

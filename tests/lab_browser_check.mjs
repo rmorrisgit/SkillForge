@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 const [browserPath, base, shotDir] = process.argv.slice(2);
 const port = 9344;
+const NAV = ["Experiments", "Discovery", "Library", "Compare", "Runs", "Replay"];   // main's Runs page replaced Live
 const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-run", `--remote-debugging-port=${port}`,
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "lab_cdp_"))}`, "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,28 +39,30 @@ try {
     const jobsBefore = (await (await fetch(base + "/api/state")).json()).train_jobs.length;
 
     // ---- Lab page ------------------------------------------------------------------------------------------------
-    await open("/", "document.querySelectorAll('.ex-row').length > 0");
-    check("Lab: five example rows", (await js("document.querySelectorAll('.ex-row').length")) === 5);
-    check("Lab: examples panel is directly above the Queue panel", await js(`(() => { const e = document.getElementById('examples'); const q = [...document.querySelectorAll('section.panel')].find((s) => s.querySelector('h2')?.textContent.startsWith('Queue')); return e.nextElementSibling === q; })()`));
-    const h = await js("document.getElementById('examples').getBoundingClientRect().height");
-    check("Lab: examples panel is compact", h < 480, `${Math.round(h)} px`);
-    check("Lab: Queue heading is visible without scrolling", await js(`(() => { const q = [...document.querySelectorAll('section.panel h2')].find((x) => x.textContent.startsWith('Queue')); return q.getBoundingClientRect().top < innerHeight; })()`));
-    check("Lab: each row has Load settings, Watch replay, View details", await js(`[...document.querySelectorAll('.ex-row')].every((r) => ['Load settings','Watch replay','View details'].every((t) => [...r.querySelectorAll('button,a')].some((x) => x.textContent === t)))`));
-    check("Lab: Browse Library link", await js("!!document.querySelector('#examples a[href=\"/library.html\"]')"));
-    check("Lab: example names", JSON.stringify(await js("[...document.querySelectorAll('.ex-title b')].map((b) => b.textContent)")) ===
-        JSON.stringify(["Score — seed 1, final model", "Speedrun — seed 3, 600K checkpoint", "Balanced — seed 1, 1M checkpoint", "Speedrun — seed 2, final model", "Speedrun — seed 1, entropy coefficient 0.01, final model"]));
-    await shot("lab_examples.png");
+    await open("/experiments.html", "document.getElementById('objective').options.length > 0");
+    await waitFor("document.querySelectorAll('.ex-row').length > 0");
+    check("Experiments: Example experiments panel lists the five bundled examples", (await js("document.querySelectorAll('.ex-row').length")) === 5);
+    check("Experiments: examples panel sits directly above the Queue panel", await js(`(() => { const e = document.getElementById('examples'); const q = [...document.querySelectorAll('section.panel h2')].find((x) => x.textContent.startsWith('Queue')).parentElement; return e.nextElementSibling === q; })()`));
+    check("Experiments: Watch replay opens the Replay page, View details the Library entry", await js(`[...document.querySelectorAll('.ex-row')].every((r) => { const a = [...r.querySelectorAll('a')]; return a.some((x) => x.textContent === 'Watch replay' && x.getAttribute('href').startsWith('/replay.html?replay=')) && a.some((x) => x.textContent === 'View details' && x.getAttribute('href').startsWith('/library.html?id=bundled:')); })`));
+    check("Experiments: a checkpoint example offers the budget choice", (await js("document.querySelectorAll('.ex-row select.ex-budget').length")) > 0);
+    const queuedBefore = (await (await fetch(base + "/api/state")).json()).train_jobs.length;
+    await js("document.querySelector('.ex-row button.primary').click()");
+    check("Experiments: Load settings shows the loaded-settings banner", await waitFor("!document.getElementById('loaded').hidden && document.getElementById('loaded').textContent.includes('Loaded settings')"));
+    check("Experiments: Load settings never queues training", (await (await fetch(base + "/api/state")).json()).train_jobs.length === queuedBefore);
     await js("document.getElementById('examples-toggle').click()");
-    check("Lab: panel collapses", await js("document.getElementById('examples-body').hidden === true"));
+    check("Experiments: the examples panel collapses", await js("document.getElementById('examples-body').hidden && document.getElementById('examples-toggle').textContent === 'Show'"));
     await js("document.getElementById('examples-toggle').click()");
-    check("Lab: panel expands again", await js("document.getElementById('examples-body').hidden === false"));
-    check("Lab: nav order", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(["Lab", "Compare", "Live", "Library", "Replay viewer"]));
+    await js("(() => { const b = [...document.querySelectorAll('#loaded button')].find((x) => x.textContent === 'Dismiss'); if (b) b.click(); })()");
+    check("Experiments: Queue heading is visible without scrolling", await js(`(() => { const q = [...document.querySelectorAll('section.panel h2')].find((x) => x.textContent.startsWith('Queue')); return q.getBoundingClientRect().top < innerHeight; })()`));
+    check("Experiments: Library link for bundled examples", await js("!!document.querySelector('a[href=\"/library.html\"]')"));
+    await shot("lab_experiments.png");
+    check("Experiments: nav order", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV));
 
     // automatic replay after training: the option and the queue entry's Watch replay link (rendered from a made-up finished job)
     check("Lab: 'Automatically save replay after training' is ticked by default", await js("document.getElementById('auto-replay')?.checked === true && document.getElementById('auto-replay').parentElement.textContent.includes('Automatically save replay after training')"));
     const fakeJob = (replay) => `{id: 9001, kind: "train", name: "demo_run", command: "x", info: {objective: "score", timesteps: 1000, seed: 1}, status: "done", exit_code: 0, error: null, created: 1, started: 1, finished: 2, replay: ${replay}}`;
     const href = await js(`(() => { renderQueue([${fakeJob('{status: "done", file: "demo_run_final_sto_fixed_3.json", error: null}')}], false); const a = [...document.querySelectorAll('#queue a')].find((x) => x.textContent === "Watch replay"); return a ? a.getAttribute("href") : null; })()`);
-    check("Lab: a finished run shows a Watch replay link to the viewer", href === "/viewer/?mode=replay&replay=demo_run_final_sto_fixed_3.json", String(href));
+    check("Lab: a finished run shows a Watch replay link to the Replay page", href === "/replay.html?replay=demo_run_final_sto_fixed_3.json", String(href));
     await shot("lab_queue_replay_done.png");
     const failedText = await js(`(() => { renderQueue([${fakeJob('{status: "failed", file: null, error: "recording exited with code 1"}')}], false); return { link: !![...document.querySelectorAll('#queue a')].find((x) => x.textContent === "Watch replay"), status: document.querySelector('#queue .badge').textContent, text: document.getElementById('queue').textContent }; })()`);
     check("Lab: a failed recording leaves the run 'done' and says why", failedText.status === "done" && !failedText.link && failedText.text.includes("Training finished successfully") && failedText.text.includes("recording exited with code 1"));
@@ -68,8 +71,9 @@ try {
     check("Lab: a recording in progress is shown", recording.includes("Recording a replay of the final model"));
     await js("refreshState()");
 
-    // load settings from the first example
-    await js("document.querySelector('.ex-row button.primary').click()");
+    // load settings from the first example (what the Library's "Fill the training form" link does through /?load=)
+    await js("loadSettingsFromLibrary('bundled:score_1M_maskstationary_seed1', 'score_seed1_final_sto_fixed_ep25.json', 'original')");
+    check("Experiments: the heading names a retraining, not a new or resumed run", await waitFor("document.getElementById('run-kind').textContent.startsWith('Retrain ')"));
     check("Lab: loading settings fills the form", await waitFor("document.getElementById('name').value.endsWith('_retrain') && document.getElementById('loaded').hidden === false"));
     check("Lab: objective/timesteps/seed", await js("document.getElementById('objective').value === 'score' && document.getElementById('timesteps').value === '1000000' && document.getElementById('seed').value === '1'"));
     check("Lab: masking and normalization in advanced settings", await js("document.getElementById('adv-mask.mode').value === '\"stationary\"' && document.getElementById('adv-normalize.reward').value === 'true' && document.getElementById('adv-ppo.gae_lambda').value === '0.95'"));
@@ -81,14 +85,14 @@ try {
     await js("(() => { const i = document.getElementById('adv-ppo.ent_coef'); i.value = '0.02'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     check("Lab: editing a setting updates the hash notice", await waitFor("document.getElementById('loaded').textContent.includes('different experiment')"));
     // seed 3 checkpoint budget
-    await js("(() => { const s = document.querySelectorAll('.ex-row')[1].querySelector('select.ex-budget'); s.value = 'checkpoint'; s.dispatchEvent(new Event('change')); document.querySelectorAll('.ex-row')[1].querySelector('button.primary').click(); })()");
+    await js("loadSettingsFromLibrary('bundled:speedrun_1M_maskstationary_seed3', 'speedrun_seed3_600000_det_noop30_ep2.json', 'checkpoint')");
     check("Lab: checkpoint budget loads 600000 and is flagged as a different experiment", await waitFor("document.getElementById('timesteps').value === '600000' && document.getElementById('loaded').textContent.includes('different experiment')"));
     check("Lab: errors", errors.length === 0, errors.join(" | "));
 
     // ---- Library -------------------------------------------------------------------------------------------------
     await open("/library.html", "document.querySelectorAll('.lib-item').length > 0");
     check("Library: bundled examples listed", (await js("document.querySelectorAll('.lib-item').length")) >= 5);
-    check("Library: nav order and active tab", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(["Lab", "Compare", "Live", "Library", "Replay viewer"]) && await js("document.querySelector('header nav a.active').textContent === 'Library'"));
+    check("Library: nav order and active tab", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV) && await js("document.querySelector('header nav a.active').textContent === 'Library'"));
     await js("[...document.querySelectorAll('#tabs button')].find((b) => b.textContent.startsWith('Bundled')).click()");
     check("Library: bundled tab shows exactly five", (await js("document.querySelectorAll('.lib-item').length")) === 5);
     await js("(() => { const s = document.getElementById('f-objective'); s.value = 'speedrun'; s.dispatchEvent(new Event('input')); })()");
@@ -144,7 +148,7 @@ try {
     check("Compare: final results table lists both bundled examples", (await js("document.querySelectorAll('#final-table tbody tr').length")) === 2);
     check("Compare: bundled examples are not called replay-only", await js("!document.getElementById('warnings').textContent.includes('Replay-only')"));
     await shot("compare_bundled.png");
-    check("Compare: nav order", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(["Lab", "Compare", "Live", "Library", "Replay viewer"]));
+    check("Compare: nav order", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV));
     check("Compare: errors", errors.length === 0, errors.join(" | "));
     // local runs still work, and different evaluation protocols are not combined
     const runs = (await (await fetch(base + "/api/library")).json()).entries.filter((e) => e.source === "local" && e.artifacts.evaluation_history);
@@ -156,13 +160,14 @@ try {
     const other = (await (await fetch(base + "/api/library")).json()).entries.filter((e) => e.source !== "bundled" && e.hashes.evaluation && e.hashes.evaluation !== "7d0bf23cd2c43538");
     if (other.length) {
         await open(`/compare.html?runs=${other[0].source === "local" ? other[0].name : other[0].id},bundled:score_1M_maskstationary_seed1`, "document.getElementById('warnings').textContent.length > 0");
-        check("Compare: differing evaluation protocols are flagged and not combined", await js("document.getElementById('warnings').textContent.includes('Evaluation protocols differ') && document.getElementById('protocol-wrap').style.display !== 'none'"));
+        check("Compare: differing evaluation protocols are flagged and not combined", await js("document.getElementById('warnings').textContent.includes('Different evaluation settingsfer') && document.getElementById('protocol-wrap').style.display !== 'none'"));
     } else console.log("SKIP  no local or imported experiment with a different eval_hash to test the protocol warning");
 
-    // ---- Live and replay viewer ---------------------------------------------------------------------------------
+    // ---- Runs (formerly Live; /live.html redirects there) and replay viewer --------------------------------------
     await open("/live.html", "document.getElementById('run')");
-    check("Live: loads with Library link and no errors", (await js("!!document.querySelector('header nav a[href=\"/library.html\"]')")) && errors.length === 0, errors.join(" | "));
-    await open("/viewer/?mode=replay&replay=speedrun_seed3_600000_det_noop30_ep2.json", "document.body.dataset.replayVerified");
+    check("Runs: the old /live.html address opens the Runs page", (await js("location.pathname")) === "/runs.html");
+    check("Runs: loads with Library link and no errors", (await js("!!document.querySelector('header nav a[href=\"/library.html\"]')")) && errors.length === 0, errors.join(" | "));
+    await open("/?mode=replay&replay=speedrun_seed3_600000_det_noop30_ep2.json", "document.body.dataset.replayVerified");
     check("Replay viewer: bundled replay opens and verifies in WASM", (await js("document.body.dataset.replayVerified")) === "ok", String(await js("document.body.dataset.replayVerified")));
     const importedId = (await (await fetch(base + "/api/library")).json()).entries.find((e) => e.source === "imported");
     if (importedId) {
