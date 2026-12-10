@@ -12,7 +12,7 @@
     <nav>
         <a href="/" class="active">Lab</a>
         <a href="/compare.html">Compare</a>
-        <a href="/live.html">Live</a>
+        <a href="/runs.html">Runs</a>
         <a href="/library.html">Library</a>
         <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
     </nav>
@@ -74,8 +74,8 @@
             </details>
 
             <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer">
-                <input type="checkbox" id="live" checked> Live view: watch all training games on the <a href="/live.html">Live</a> page
-                (<code>--live</code>; does not change training)</label>
+                <input type="checkbox" id="live" checked> Live view: live timesteps, speed and skill picks on the <a href="/runs.html">Runs</a> page while it trains
+                (<code>--live</code>; does not change training). 8 replays of the final model and each checkpoint are recorded when it finishes.</label>
             <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 10px;cursor:pointer"
                    title="After the run finishes successfully, record one replay of the final model on the replay queue: a level-completing episode if there is one, otherwise the episode with the most pellets. A recording failure never marks the training as failed.">
                 <input type="checkbox" id="auto-replay" checked> Automatically save replay after training (one, of the final model)</label>

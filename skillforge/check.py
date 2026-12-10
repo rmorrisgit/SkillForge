@@ -12,6 +12,8 @@
                  and checkpoint evaluate exactly as during training, metadata written       (skipped with --quick)
     live         --live training (PPO and MaskablePPO) gives identical parameters to the same run without it; live.json
                  snapshot contents; the Lab adds --live by default and serves the snapshot     (skipped with --quick)
+    heatmap brief  the agent-readable summary of a heatmap (skillforge.heatmap_brief) on made-up heatmaps: rates per game,
+                 areas and tiles, comparison with a reference, the pellets caveat, finding files, the summary command
     replays      a fixture replay (seeded sticky-random game, no model needed): build, verify, reject tampering, WASM
                  verification (if Node is installed), index updates; recorded replays of the tiny runs (unmasked and
                  masked); pacman_gym/web/replays/index.json matches the bundled files, which are verified (may be none)"""
@@ -391,7 +393,7 @@ def check_training(tmp):
 
 
 def check_live(tmp, runs):
-    """The live view (skillforge.live) must not change training, and its snapshot must hold what the Live page draws."""
+    """The live view (skillforge.live) must not change training, and its snapshot must hold what the Runs page draws."""
     from stable_baselines3 import PPO
     from sb3_contrib import MaskablePPO
     from skillforge.train import train
@@ -520,6 +522,173 @@ def check_live_hybrid(tmp):
           and summary["recent"] == {"decisions": 8, "chosen": [1, 0, 1, 0, 0, 3, 3], "available": [8, 8, 8, 8, 8, 8, 4]}
           and summary["total"] == summary["recent"],
           json.dumps({"moves": moves, "summary": summary}))
+
+
+def check_heatmaps(tmp, runs):
+    """Heatmaps (skillforge.heatmap) play a suite exactly as evaluation does, and their tile counts add up to the
+    evaluation's own totals; the Lab validates heatmap requests and lists the files."""
+    from skillforge import heatmap
+    d, m = runs
+    evals = lambda r: {json.loads(l)["label"]: json.loads(l) for l in open(os.path.join(r, "evals.jsonl"))}
+    quiet = lambda *_: None
+    sto = heatmap.record(d, "sto_fixed", log=quiet)
+    masked = heatmap.record(m, "det_fixed", log=quiet)
+    early = heatmap.record(d, "det_fixed", checkpoint=128, log=quiet)
+    same = (sto["summary"] == evals(d)["final"]["suites"]["sto_fixed"]["summary"]
+            and masked["summary"] == evals(m)["final"]["suites"]["det_fixed"]["summary"]
+            and early["summary"] == evals(d)["128"]["suites"]["det_fixed"]["summary"])
+    check("heatmaps: a suite is played exactly as evaluation plays it (PPO, MaskablePPO, a checkpoint)", same,
+          json.dumps({"heatmap": sto["summary"]["score"], "eval": evals(d)["final"]["suites"]["sto_fixed"]["summary"]["score"]}))
+
+    def adds_up(h):
+        s, n, t = h["summary"], h["episodes"], h["totals"]
+        pellet_tiles = {i for i, ch in enumerate("".join(h["maze"])) if ch in "23"}
+        left = [i for i, v in enumerate(h["layers"]["pellets_left"]) if v]
+        stops_ok = n > 1 or t["stops"] == round(s["stationary_pct"]["mean"] / 100 * s["steps"]["mean"])   # exact for one game
+        return (all(len(v) == 31 * 28 for v in h["layers"].values()) and len(h["maze"]) == 31 and stops_ok
+                and t["visits"] == round(s["steps"]["mean"] * n) and t["deaths"] == round(s["deaths"]["mean"] * n)
+                and set(left) <= pellet_tiles and max(h["layers"]["pellets_left"]) <= n
+                and all(h["layers"]["visits"][i] == 0 for i, ch in enumerate("".join(h["maze"])) if ch == "1"))
+    check("heatmaps: tile counts add up (steps, deaths, stationary steps), pellets left only on pellet tiles, no visits in walls",
+          all(adds_up(h) for h in (sto, masked, early)), json.dumps(sto["totals"]))
+
+    ref = heatmap.main([d, "--suite", "det_fixed", "--reference", "pathfinding"])
+    path = os.path.join(d, "heatmaps", "pathfinding__det_fixed__1ep.json")
+    check("heatmaps: reference policy on the run's own suite, written to runs/<run>/heatmaps/<policy>__<suite>__<N>ep.json",
+          ref["kind"] == "reference" and ref["policy"] == "pathfinding" and json.load(open(path))["totals"] == ref["totals"]
+          and raises(lambda: heatmap.main([d, "--reference", "random", "--checkpoint", "128"]), SystemExit))
+
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from lab import server as lab
+    old = lab.RUNS_DIR
+    try:
+        lab.RUNS_DIR = tmp
+        run = os.path.basename(d)
+        ok = [lab.heatmap_plan({"run": run, "policy": p, "suite": "det_fixed"}) for p in ("final", "128", "pathfinding")]
+        bad = [raises(lambda b=b: lab.heatmap_plan(dict({"run": run, "suite": "det_fixed"}, **b)), lab.ApiError)
+               for b in ({"policy": "999"}, {"policy": "ppo"}, {"suite": "nope"}, {"policy": "final", "episodes": "0"},
+                         {"policy": "final", "episodes": "501"})]
+        files = [(f["run"], f["file"]) for f in lab.heatmap_files()]
+        served = lab.heatmap_file(run, "pathfinding__det_fixed__1ep.json")
+        bad_name = raises(lambda: lab.heatmap_file(run, "../config.json"), lab.ApiError)
+    finally:
+        lab.RUNS_DIR = old
+    check("Lab: heatmap requests validated (policy, checkpoint, suite, games), files listed and served",
+          ok[0]["args"][-2:] == ["--suite", "det_fixed"] and ok[1]["args"][-2:] == ["--checkpoint", "128"]
+          and ok[2]["args"][-2:] == ["--reference", "pathfinding"] and all(bad) and (run, "pathfinding__det_fixed__1ep.json") in files
+          and served["totals"] == ref["totals"] and bad_name, str(files))
+
+
+def check_run_replays(tmp, runs):
+    """Replays for the Runs page's Games tab (skillforge.run_replays) are N of the suite's evaluation games of the final
+    model or a checkpoint, spread from the best to the worst by score, verified, never overwritten; the Lab lists and
+    serves them, queues them once and refuses hybrid runs. The Training tab's data (training_detail) comes from the
+    run's own files."""
+    from skillforge import replay as rp, run_replays
+    d, _ = runs
+    final = [json.loads(l) for l in open(os.path.join(d, "evals.jsonl"))][-1]
+    eps = final["suites"]["sto_fixed"]["episodes"]                  # 3 games in the tiny config
+    best_first = sorted(range(len(eps)), key=lambda i: (-eps[i]["score"], -eps[i]["first_level_fraction"], i))
+    run_replays.main([d, "--suite", "sto_fixed", "--games", "2"])  # spread: the best and the worst game
+    out = os.path.join(d, "replays")
+    picked = [best_first[0], best_first[-1]]
+    files = [f"final__sto_fixed__spread__ep{i}.json" for i in picked]
+    reps = [json.load(open(os.path.join(out, f))) for f in files]
+    check("run replays: N games of the suite with the final model spread from the best to the worst, as evaluated, "
+          "each verifying and carrying its rank",
+          sorted(os.listdir(out)) == sorted(files)
+          and [r["outcome"]["score"] for r in reps] == [eps[i]["score"] for i in picked]
+          and [r["outcome"]["steps"] for r in reps] == [eps[i]["steps"] for i in picked]
+          and [(r["source"]["rank"], r["source"]["of"]) for r in reps] == [(1, 3), (3, 3)]
+          and all(rp.verify(r) == [] for r in reps) and [r["source"]["episode"] for r in reps] == picked, str(files))
+    from skillforge.run_replays import pick_episodes
+    fake = [{"metrics": {"score": 10 * (i % 7), "first_level_fraction": 0.0}} for i in range(30)]
+    ranks = [r for _, r in pick_episodes(fake, 8)]
+    check("run replays: 8 of 30 games at ranks 1, 5, 9, 13, 18, 22, 26, 30; ties broken by Level 1 progress, then order",
+          ranks == [1, 5, 9, 13, 18, 22, 26, 30]
+          and [i for i, _ in pick_episodes(fake, 30)][:2] == [6, 13] and [r for _, r in pick_episodes(fake[:3], 8)] == [1, 2, 3],
+          str(pick_episodes(fake, 8)))
+    hybrid = os.path.join(tmp, "hybrid_copy")
+    os.makedirs(hybrid)
+    json.dump(dict(json.load(open(os.path.join(d, "config.json"))), hybrid={"manifest": "x.json"}),
+              open(os.path.join(hybrid, "config.json"), "w"))
+    check("run replays: existing replays are never overwritten; hybrid runs are refused",
+          raises(lambda: run_replays.main([d, "--games", "2"]), FileExistsError)
+          and raises(lambda: run_replays.main([hybrid]), SystemExit))
+    run_replays.main([d, "--suite", "sto_fixed", "--games", "1", "--checkpoint", "128", "--pick", "first"])
+    early = json.load(open(os.path.join(out, "ckpt128__sto_fixed__first__ep0.json")))
+    early_eval = {json.loads(l)["label"]: json.loads(l) for l in open(os.path.join(d, "evals.jsonl"))}["128"]
+    run_replays.main([d, "--suite", "sto_fixed", "--games", "1", "--checkpoint", "128"])
+    check("run replays: a checkpoint's games (ckpt<N>__...), as that checkpoint's evaluation played them; --pick first",
+          early["source"]["checkpoint"] == 128 and rp.verify(early) == [] and early["source"]["selected_by"] == "first"
+          and early["outcome"]["score"] == early_eval["suites"]["sto_fixed"]["episodes"][0]["score"])
+
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from lab import server as lab
+    old = lab.RUNS_DIR
+    try:
+        lab.RUNS_DIR = tmp
+        lab.HEATMAP.set_paused(True)                               # heatmap jobs stay queued: none is started here
+        run = os.path.basename(d)
+        state = lab.games_state(run)
+        served = lab.game_file(run, files[1])
+        bad_name = raises(lambda: lab.game_file(run, "../config.json"), lab.ApiError)
+        again = lab.queue_games(run)                               # replays exist: nothing is queued
+        again_ckpt = lab.queue_games(run, "ckpt128")
+        lab.queue_games(run, "ckpt128")                            # asked twice: still one heatmap job
+        heat_jobs = sorted((str(j.info["policy"]), j.info["suite"], j.status) for j in lab.HEATMAP.jobs if j.name == run)
+        heat_final, heat_ckpt = lab.point_heatmap(run, "final"), lab.point_heatmap(run, "ckpt128")
+        heat_want = sorted((h, lab.GAME_SUITE, "queued") for h, f in (("final", heat_final), ("128", heat_ckpt)) if not f)
+        heat_points = {p["policy"]: (p["heatmap"], (p["heatmap_job"] or {}).get("status"))
+                       for p in lab.games_state(run)["points"]}
+        no_point = raises(lambda: lab.queue_games(run, "ckpt999"), lab.ApiError)
+        refused = raises(lambda: lab.queue_games("hybrid_copy"), lab.ApiError)
+        unsupported = lab.games_state("hybrid_copy")["unsupported"]
+        detail = lab.training_detail(run)
+        prog = os.path.join(d, "progress.csv")
+        two_ways = (isinstance(lab.cached(prog, lab.read_progress), dict)
+                    and isinstance(lab.cached(prog, lab.read_progress_history), list)
+                    and isinstance(lab.cached(prog, lab.read_progress), dict))
+    finally:
+        for j in list(lab.HEATMAP.jobs):
+            if j.status == "queued":
+                lab.HEATMAP.remove(j.id)
+        lab.HEATMAP.set_paused(False)
+        lab.RUNS_DIR = old
+    start = {a["key"]: a["start"] for a in lab.bootstrap_info()["advanced"]}
+    spec = {"objective": "score", "timesteps": "1000000", "seed": "1", "name": "check_ckpt_name"}
+    lab_run, blank = lab.build_run(dict(spec, advanced=start)), lab.build_run(dict(spec, advanced={}))
+    from skillforge import config as c
+    hashes = {c.training_hash(c.load_config(None, s + ['reward.objective="score"', "train.total_timesteps=1000000",
+                                                     "train.seed=1"])) for s in (lab_run["sets"], blank["sets"])}
+    check("Lab: new runs start with a checkpoint every 200k steps (the evaluation schedule), passed as --set; the "
+          "trained model is the same (same training_hash)",
+          start["train.checkpoint_freq"] == "200000" and lab_run["ok"] and lab_run["sets"] == ["train.checkpoint_freq=200000"]
+          and lab_run["resolved"]["train"]["checkpoint_freq"] == 200_000 and blank["sets"] == [] and len(hashes) == 1,
+          str(lab_run["sets"]))
+
+    points = [(p["policy"], p["recorded"]) for p in state["points"]]
+    check("Lab: Games tab lists and serves a run's replays per training point (each checkpoint before the end, then "
+          "the final model), queues them only when missing, refuses hybrid runs",
+          [f["file"] for f in state["files"]][:2] == files and [f["rank"] for f in state["files"]][:2] == [1, 3]
+          and {f["pick"] for f in state["files"] if f["policy"] == "ckpt128"} == {"first", "spread"}
+          and points == [("ckpt128", 1), ("final", 2)] and state["has_model"] and served["actions"] == reps[1]["actions"]
+          and bad_name and again is None and again_ckpt is None and no_point and refused and bool(unsupported)
+          and state["unsupported"] is None,
+          json.dumps({"points": points, "status": state["status"]}))
+    check("Lab: recording a training point also queues its heatmap (once, on the run's Games suite) unless it exists; "
+          "each point reports its heatmap file and heatmap job",
+          bool(heat_want) and heat_jobs == heat_want
+          and all(heat_points[p] == ((None, "queued") if not lab_heat else (lab_heat, None))
+                  for p, lab_heat in (("final", heat_final), ("ckpt128", heat_ckpt))),
+          json.dumps({"jobs": heat_jobs, "points": heat_points}))
+    check("Lab: Training tab data from the run's files (evaluations, PPO statistics, settings); a file read two ways "
+          "is cached per reader",
+          len(detail["history"]["rows"]) == len([1 for _ in open(os.path.join(d, "evals.jsonl"))])
+          and detail["progress"] and all("timesteps" in p for p in detail["progress"])
+          and detail["n_envs"] == 2 and detail["eval_freq"] == 128 and detail["suite_episodes"]["sto_fixed"] == 3
+          and detail["summary"] is not None and two_ways,
+          json.dumps({"rows": len(detail["history"]["rows"]), "progress": detail["progress_rows"]}))
 
 
 # ---- replays -------------------------------------------------------------------------------------------------------
@@ -715,6 +884,130 @@ def check_replays(tmp, runs):
         check("bundled replays verify in the WASM engine", res[0], res[1][-300:])
 
 
+def check_heatmap_brief(tmp):
+    """skillforge.heatmap_brief on made-up heatmaps (no game needed): what the curriculum and critic would read."""
+    from skillforge import heatmap, heatmap_brief as hb
+    maze = ["0" * 28] * 31
+
+    def rec(policy, episodes, deaths_at, completion=0.0, kind="ppo"):
+        layers = {k: [0] * (31 * 28) for k in heatmap.LAYERS}
+        for (r, c), n in deaths_at.items():
+            layers["deaths"][r * 28 + c] = n
+            layers["visits"][r * 28 + c] = 10 * n
+        layers["pellets_left"][5 * 28 + 5] = episodes
+        return {"version": 1, "run": "fake", "policy": policy, "kind": kind, "suite": "sto_fixed", "deterministic": False,
+                "noop_max": 0, "seed": 1, "episodes": episodes, "close_tiles": 2, "maze": maze, "layers": layers,
+                "summary": {"score": {"mean": 100.0}, "deaths": {"mean": 3.0}, "steps": {"mean": 500.0}, "completion_rate": completion}}
+
+    pol = rec("final", 3, {(14, 2): 6, (25, 3): 3})              # left tunnel 2 per game, bottom left 1 per game
+    ref = rec("pathfinding", 3, {(25, 3): 3, (2, 14): 6}, kind="reference")
+    b = hb.brief(pol, ref)
+    d = b["layers"]["deaths"]
+    check("heatmap brief: per-game rates, areas by share, hottest tiles, areas worse than the reference",
+          d["per_game"] == 3.0 and d["reference_per_game"] == 3.0
+          and [(a["area"], a["share"]) for a in d["areas"]] == [("left tunnel", 0.667), ("bottom left", 0.333)]
+          and d["tiles"][0] == {"row": 14, "col": 2, "area": "left tunnel", "per_game": 2.0, "reference_per_game": 0.0}
+          and [(w["area"], w["excess"]) for w in d["worse_than_reference"]] == [("left tunnel", 2.0)]
+          and "worse_than_reference" not in b["layers"]["visits"] and b["reference"]["not_comparable_because"] == [],
+          json.dumps(d)[:300])
+    t = hb.text(b)
+    cleared = hb.brief(pol, dict(ref, summary=dict(ref["summary"], completion_rate=1.0)))["layers"]["pellets_left"]
+    check("heatmap brief: text names areas and the excess; pellets left are not compared when level clearing differs",
+          "Worse than the reference most in: left tunnel +2.00 per game." in t and "same suite and starts" in t
+          and "note" in cleared and "worse_than_reference" not in cleared
+          and "worse_than_reference" in b["layers"]["pellets_left"], t[-300:])
+    other = dict(ref, suite="det_noop30", noop_max=30)
+    check("heatmap brief: a reference of another suite is flagged, another maze is refused, no reference works",
+          hb.brief(pol, other)["reference"]["not_comparable_because"][:2] == ["suite differs ('sto_fixed' vs 'det_noop30')",
+                                                                              "noop_max differs (0 vs 30)"]
+          and raises(lambda: hb.brief(pol, dict(ref, maze=["1" * 28] * 31)), ValueError)
+          and "reference" not in hb.brief(pol) and "reference_per_game" not in hb.brief(pol)["layers"]["deaths"]
+          and "Reference:" not in hb.text(hb.brief(pol)))
+
+    run = os.path.join(tmp, "brief_run")
+    os.makedirs(os.path.join(run, "heatmaps"))
+    for r, name in ((pol, "final__sto_fixed__3ep.json"), (ref, "pathfinding__sto_fixed__3ep.json"),
+                    (rec("final", 1, {}), "final__sto_fixed__1ep.json")):
+        with open(os.path.join(run, "heatmaps", name), "w") as f:
+            json.dump(r, f)
+    path = os.path.join(run, "heatmaps", "final__sto_fixed__3ep.json")
+    found = hb.find_reference(path)
+    by_cli = heatmap.main(["summary", path, "--json"])
+    check("heatmap brief: finds the run's heatmap and its pathfinding reference; `python -m skillforge.heatmap summary`",
+          found is not None and os.path.basename(found) == "pathfinding__sto_fixed__3ep.json"
+          and hb.find_reference(found) is None and hb.for_run(run) == b and hb.for_run(run, "det_fixed") is None
+          and by_cli == b and "reference" not in heatmap.main(["summary", path, "--vs", "none"]))
+
+
+DEATH_CASES_MJS = r"""
+import { analyseDeaths, deathSteps, CAUSES } from "%s";
+const N = 20;
+// Pac-Man moves up the column x=100 (2 px a move); a death after move N+1. ghosts: (j) => [[x, y, dir, state, blue], ...]
+function game(ghosts, pacAt = (j) => [100, 150 - 2 * j, 3]) {
+    const far = [10, 40, 0, 5, 0], frames = [];
+    for (let j = 0; j <= N; j++) {
+        const gs = ghosts(j);
+        while (gs.length < 4) gs.push(far);
+        frames.push({ pac: pacAt(j), lives: 3, score: 10 * j, tiles: new Array(868).fill(0), ghosts: gs });
+    }
+    frames.push({ ...frames[N], lives: 2 });
+    return analyseDeaths(frames, { actions: new Array(N + 1).fill(1),
+                                   telemetry: { value: Array.from({ length: N + 1 }, (_, j) => 5 - 0.2 * j) } })[0];
+}
+const out = {
+    head_on: game((j) => [[100, 60 + 2 * j, 1, 1, 0]]),
+    from_behind: game((j) => [[100, 190 - 3.5 * j, 3, 1, 0]]),
+    power_off: game((j) => [[100, 60 + 2 * j, 1, 1, j < 15 ? 1 : 0]]),
+    trapped: game((j) => [[100, 60 + 2 * j, 1, 1, 0], [100, 200 - 4 * j, 3, 1, 0]]),
+    stopped: game((j) => [[100, 200 - 4.5 * j, 3, 1, 0]], (j) => [100, 150 - 2 * Math.min(j, 10), 3]),
+    cut_off: game((j) => [[148 - 2 * j, 110, 2, 1, 0]]),
+};
+out.none = deathSteps([{ lives: 3 }, { lives: 3 }]).length;
+out.causes = Object.keys(CAUSES);
+console.log(JSON.stringify(out));
+"""
+
+
+def check_deaths(tmp):
+    """The Runs page's death investigation (lab/static/deaths.mjs, run in Node): every life lost in a replay is found,
+    and each cause is told apart on made-up games."""
+    node = shutil.which("node")
+    if not node or not os.path.exists(os.path.join(ROOT, "pacman_gym", "web", "pacman_core.wasm")):
+        print("SKIP  death investigation (node or pacman_gym/web/pacman_core.wasm not available)")
+        return
+    from pathlib import Path
+    mod = os.path.join(ROOT, "lab", "static", "deaths.mjs")
+    cases = os.path.join(tmp, "death_cases.mjs")
+    with open(cases, "w") as f:
+        f.write(DEATH_CASES_MJS % Path(mod).as_uri())
+    r = subprocess.run([node, cases], capture_output=True, text=True, cwd=ROOT)
+    out = json.loads(r.stdout) if r.returncode == 0 else {}
+    got = {k: (v["cause"], v["ghost"]) for k, v in out.items() if isinstance(v, dict)}
+    check("deaths: each cause told apart (ran into, from behind, power pellet wore off, trapped, stopped, cut off), "
+          "with the catching ghost, the 10 s window and notes",
+          got == {k: (k, 0) for k in ("head_on", "from_behind", "power_off", "trapped", "stopped", "cut_off")}
+          and out["trapped"]["trapped_by"] == 1 and out["power_off"]["blue_ago_s"] == round(6 / 15, 2)
+          and out["head_on"]["headline"] == "Ran into Blinky head-on" and out["stopped"]["still"] >= 5
+          and all(v["last_alive"] == 20 and v["start"] == 0 and v["step"] == 21 and v["notes"] for k, v in out.items() if isinstance(v, dict))
+          and "fell" in " ".join(out["head_on"]["notes"]) and out["none"] == 0 and len(out["causes"]) == 6,
+          (r.stdout or r.stderr)[-400:])
+    paths = []
+    for seed in (3, 11):
+        p = os.path.join(tmp, f"deaths_fixture_{seed}.json")
+        with open(p, "w") as f:
+            json.dump(fixture_replay(seed), f)
+        paths.append(p)
+    r = subprocess.run([node, mod, *paths], capture_output=True, text=True, cwd=ROOT)
+    res = json.loads(r.stdout) if r.returncode == 0 else []
+    ok = len(res) == 2 and all(
+        g["deaths_recorded"] == len(g["deaths"]) > 0
+        and all(d["cause"] in out.get("causes", []) and 0 <= d["ghost"] <= 3 and d["headline"]
+                and 0 <= d["last_alive"] - d["start"] <= 150 and d["step"] == d["last_alive"] + 1 for d in g["deaths"])
+        for g in res)
+    check("deaths: every life lost in a replay is found (`node lab/static/deaths.mjs <replay>`), each with a cause",
+          ok, json.dumps([(g["deaths_recorded"], [d["cause"] for d in g["deaths"]]) for g in res]) if res else (r.stderr or "")[-300:])
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -735,8 +1028,16 @@ def main(argv=None):
             runs = check_training(tmp)
             print("== live", flush=True)
             check_live(tmp, runs)
+            print("== heatmaps", flush=True)
+            check_heatmaps(tmp, runs)
+            print("== run replays", flush=True)
+            check_run_replays(tmp, runs)
+        print("== heatmap brief", flush=True)
+        check_heatmap_brief(tmp)
         print("== replays", flush=True)
         check_replays(tmp, runs)
+        print("== deaths", flush=True)
+        check_deaths(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"{'FAILED' if failures else 'PASSED'}: {len(failures)} failed")

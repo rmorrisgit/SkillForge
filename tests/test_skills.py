@@ -820,7 +820,7 @@ class Pages(unittest.TestCase):
             self.assertIn('id="collection"', html)
             self.assertIn('href="/library.html" class="active"', html)
             self.assertIn("skillview.js", html)
-            for page in ("/compare.html", "/live.html", "/viewer/?mode=replay"):
+            for page in ("/compare.html", "/runs.html", "/viewer/?mode=replay"):
                 self.assertIn(page, html)
         self.assertIn("skills.js", sk)
         self.assertIn('collectionSwitch("skills")', self.read("skills.js"))

@@ -5,13 +5,18 @@
 The Lab is a front end only. It runs the existing commands as subprocesses
     python -m skillforge.train ...            (one at a time, from an in-memory queue)
     python -m skillforge.replay record ...
+    python -m skillforge.heatmap ...          (the heatmap of each model, queued when a training run finishes)
+    python -m skillforge.run_replays ...      (8 games of each model, queued when a training run finishes)
 and reads the files they write under runs/<name>/. It never imports or changes the training, evaluation or
 environment code, apart from skillforge.config.load_config, which it calls to validate a run's settings before the
 run starts. Standard library only.
 
 Pages (lab/static/): index.html (Lab: configure, validate, queue, watch, record replays, example experiments),
-compare.html (Compare: evaluation curves, final results, settings diff for local runs and Library experiments), live.html
-(Live training view) and library.html (Library: bundled, local and imported experiments; see lab/library.py). The replay viewer (pacman_gym/web) is also served at /viewer/.
+compare.html (Compare: evaluation curves, final results, settings diff for local runs and Library experiments), runs.html
+(Runs: a Games tab that plays 8 replays of the model at a chosen point in training, with that model's heatmap below, and
+a Training tab: is it learning, is it stuck, training health, checkpoints) and library.html (Library: bundled, local and
+imported experiments; see lab/library.py). /live.html and /heatmaps.html (earlier pages) redirect to Runs. The replay
+viewer (pacman_gym/web) is also served at /viewer/.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
 import argparse, atexit, collections, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
@@ -27,7 +32,7 @@ if ROOT not in sys.path:
 from skillforge import config as config_mod          # noqa: E402  (light: stable_baselines3 is imported lazily)
 from lab import library as library_mod              # noqa: E402
 from lab import skills as skills_mod                # noqa: E402
-from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
+from lab.library import read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
 LOG_DIR = os.path.join(LAB_DIR, "logs")
@@ -35,6 +40,9 @@ RUNS_DIR = os.path.join(ROOT, "runs")
 WEB_DIR = os.path.join(ROOT, "pacman_gym", "web")
 HOST, DEFAULT_PORT = "127.0.0.1", 8002
 LIVE_FILE = "live.json"                              # written by skillforge.live during training with --live
+HEATMAP_DIR = "heatmaps"                             # runs/<name>/heatmaps/*.json, written by skillforge.heatmap
+HEATMAP_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.json$")
+HEATMAP_MAX_EPISODES = 500
 DISPLAY_PYTHON = r".\.venv\Scripts\python" if os.name == "nt" else ".venv/bin/python"
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -42,7 +50,7 @@ SELECT_RE = re.compile(r"^(max_pellets|max_score|cleared|index:\d+)$")
 CHECKPOINT_RE = re.compile(r"^model_(\d+)_steps\.zip$")
 LOG_LINES = 600
 # Optional settings shown in the Lab's "Advanced" section: (config key, help text). Values are pre-filled from
-# configs/default.toml and passed as --set only when changed.
+# configs/default.toml (or LAB_STARTING_VALUES) and passed as --set only when they differ from configs/default.toml.
 ADVANCED = [
     ("env.noop_max", "random 0..N no-op steps after each training reset (0 = fixed start)"),
     ("env.frame_skip", "60 Hz game ticks per agent step (part of the training and evaluation hashes)"),
@@ -61,10 +69,16 @@ ADVANCED = [
     ("ppo.max_grad_norm", "gradient clipping norm"),
     ("policy.net_arch", "hidden layer sizes, e.g. [256, 256]"),
     ("train.n_envs", "parallel training environments"),
-    ("train.checkpoint_freq", "save checkpoints/model_<N>_steps.zip every N steps (not part of any hash)"),
+    ("train.checkpoint_freq", "save checkpoints/model_<N>_steps.zip every N steps; the Lab starts at 200k (the "
+                              "evaluation schedule) so every evaluation has replays on the Runs page; "
+                              "configs/default.toml has 500k; does not change training"),
     ("eval.freq", "evaluate every N steps (changes nothing in eval_hash)"),
     ("eval.seed", "evaluation seed (part of eval_hash); the suites are set with extra --set lines"),
 ]
+# Lab runs start from these values instead of configs/default.toml's. A checkpoint at every evaluation means the Live
+# page can replay the model at each point on its learning curve (about 17 MB per checkpoint, about a minute of replay
+# recording each). The checkpoint frequency is not part of training_hash: the trained model is the same.
+LAB_STARTING_VALUES = {"train.checkpoint_freq": 200_000}
 
 
 # ---- config helpers --------------------------------------------------------------------------------------------
@@ -220,7 +234,7 @@ def build_run(spec):
     for s in sets:
         args += ["--set", s]
     if spec.get("live", True) is not False:
-        args.append("--live")                       # live.json for the Live page; does not change training
+        args.append("--live")                       # live.json for the Runs page; does not change training
 
     resolved = None
     if not input_errors:
@@ -379,7 +393,8 @@ class Worker:
                 return
         os.makedirs(LOG_DIR, exist_ok=True)
         job.log_path = os.path.join(LOG_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}_{job.kind}_{job.name}.log")
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
+                   PYTHON_COLORS="0", NO_COLOR="1")             # plain text in the log (no ANSI colour codes)
         with open(job.log_path, "w", encoding="utf-8") as log:
             header = f"[lab] {job.command}"
             log.write(header + "\n")
@@ -402,6 +417,12 @@ class Worker:
             log.write(tail + "\n")
         job.finished = time.time()
         job.proc = None
+        if job.kind == "heatmap" and job.status == "done":
+            for line in reversed(job.log):
+                m = re.match(r"heatmap written (.+?\.json)$", line)
+                if m:
+                    job.info["file"] = os.path.basename(m.group(1))
+                    break
         if job.kind == "replay" and job.status == "done":
             for line in reversed(job.log):
                 m = re.match(r"recorded (.+?\.json):", line)
@@ -457,9 +478,18 @@ def schedule_auto_replay(job):
         job.info["replay_error"] = f"{type(e).__name__}: {e}"
 
 
-TRAIN = Worker("train", before_start=check_train_start, after_finish=schedule_auto_replay)
+def after_train_job(job):
+    """Follow-up work when a training job finishes: the automatic replay (schedule_auto_replay), then the Runs page's
+    game replays and heatmaps (after_training). Neither can change the training job's own result."""
+    schedule_auto_replay(job)
+    after_training(job)
+
+
+TRAIN = Worker("train", before_start=check_train_start, after_finish=lambda job: after_train_job(job))
 REPLAY = Worker("replay")
 EVALUATE = Worker("evaluate")
+HEATMAP = Worker("heatmap")
+GAMES = Worker("games")                                # run replays for the Runs page's Games tab
 
 
 @atexit.register
@@ -467,9 +497,33 @@ def _stop_children():
     TRAIN.stop_all()
     REPLAY.stop_all()
     EVALUATE.stop_all()
+    HEATMAP.stop_all()
+    GAMES.stop_all()
 
 
 # ---- reading run folders ---------------------------------------------------------------------------------------
+
+_cache = {}
+
+
+def cached(path, parse):
+    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write. One entry per file and
+    parser: the same file can be read in more than one way (progress.csv: its latest row, or its whole history)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _cache.get((path, parse))
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        value = parse(path)
+    except (OSError, ValueError, KeyError, csv.Error, UnicodeDecodeError):
+        return hit[1] if hit else None
+    _cache[(path, parse)] = (key, value)
+    return value
+
 
 def checkpoints(run):
     d = os.path.join(RUNS_DIR, run, "checkpoints")
@@ -631,6 +685,48 @@ def live_snapshot(name):
     return {"name": name, "status": run_status(name), "age": age, "snapshot": snap}
 
 
+PROGRESS_KEYS = {"time/total_timesteps": "timesteps", "time/fps": "fps", "time/time_elapsed": "elapsed",
+                 "rollout/ep_rew_mean": "ep_rew_mean",
+                 "rollout/ep_len_mean": "ep_len_mean", "train/entropy_loss": "entropy_loss", "train/approx_kl": "approx_kl",
+                 "train/clip_fraction": "clip_fraction", "train/explained_variance": "explained_variance",
+                 "train/value_loss": "value_loss"}
+PROGRESS_POINTS = 400                                # at most this many progress rows are sent (evenly spaced, last kept)
+
+
+def read_progress_history(path):
+    """progress.csv -> every row with a timestep, as {short name: value} (PROGRESS_KEYS), in training order."""
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = [{short: number(row.get(k)) for k, short in PROGRESS_KEYS.items()}
+                for row in csv.DictReader(f) if row.get("time/total_timesteps")]
+    return rows
+
+
+def thinned(rows, limit):
+    if len(rows) <= limit:
+        return rows
+    step = len(rows) / limit
+    keep = sorted({int(i * step) for i in range(limit)} | {len(rows) - 1})
+    return [rows[i] for i in keep]
+
+
+def training_detail(name):
+    """Everything the Runs page's Training tab shows for a run: its settings, evaluation history, PPO's own
+    training statistics over time (progress.csv, thinned) and the training summary once it has finished."""
+    if name not in run_names():
+        raise ApiError(404, f"unknown run {name!r}")
+    d = os.path.join(RUNS_DIR, name)
+    cfg = cached(os.path.join(d, "config.json"), read_json) or {}
+    hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
+    prog = cached(os.path.join(d, "progress.csv"), read_progress_history) or []
+    summary = cached(os.path.join(d, "train_summary.json"), read_json)
+    return {"run": run_info(name), "history": hist, "progress": thinned(prog, PROGRESS_POINTS),
+            "progress_rows": len(prog), "summary": trimmed_summary(summary),
+            "n_envs": get_path(cfg, "train.n_envs"), "ent_coef": get_path(cfg, "ppo.ent_coef"),
+            "eval_freq": get_path(cfg, "eval.freq"),
+            "suite_episodes": {s["name"]: s.get("episodes") for s in get_path(cfg, "eval.suites") or []},
+            "has_live": os.path.exists(os.path.join(d, LIVE_FILE))}
+
+
 def live_progress(job):
     d = os.path.join(RUNS_DIR, job.name)
     prog = cached(os.path.join(d, "progress.csv"), read_progress)
@@ -648,6 +744,245 @@ def live_progress(job):
     if hist and hist["rows"]:
         out["latest_eval"] = hist["rows"][-1]
     return out
+
+
+def heatmap_files():
+    """Every heatmap on disk with what it shows (not its layers), newest first."""
+    out = []
+    for name in run_names():
+        d = os.path.join(RUNS_DIR, name, HEATMAP_DIR)
+        if not os.path.isdir(d):
+            continue
+        for f in os.listdir(d):
+            if not HEATMAP_FILE_RE.match(f):
+                continue
+            h = cached(os.path.join(d, f), read_json)
+            if not h or "layers" not in h:
+                continue
+            s = h.get("summary") or {}
+            mean = lambda k: (s.get(k) or {}).get("mean")
+            out.append({"run": name, "file": f, "policy": h.get("policy"), "kind": h.get("kind"), "suite": h.get("suite"),
+                        "episodes": h.get("episodes"), "timesteps": h.get("timesteps"), "created": h.get("created"),
+                        "score": mean("score"), "deaths": mean("deaths"), "completion_rate": s.get("completion_rate")})
+    return sorted(out, key=lambda x: x["created"] or "", reverse=True)
+
+
+def heatmap_file(run, file):
+    if run not in run_names():
+        raise ApiError(404, f"unknown run {run!r}")
+    if not HEATMAP_FILE_RE.match(file):
+        raise ApiError(400, "bad heatmap file name")
+    h = cached(os.path.join(RUNS_DIR, run, HEATMAP_DIR, file), read_json)
+    if h is None:
+        raise ApiError(404, f"runs/{run}/{HEATMAP_DIR}/{file} not found")
+    return h
+
+
+def heatmap_plan(body):
+    """Validate a heatmap request: run, policy ("final", a checkpoint's steps, "pathfinding" or "random"), suite, episodes."""
+    run = str(body.get("run", ""))
+    if run not in run_names():
+        raise ApiError(400, f"no run {run!r} in runs/")
+    info = run_info(run)
+    if not info["has_config"]:
+        raise ApiError(400, f"runs/{run} has no config.json")
+    suite = str(body.get("suite") or "sto_fixed")
+    if info["suites"] and suite not in info["suites"]:
+        raise ApiError(400, f"run {run} has no suite {suite!r}")
+    policy = str(body.get("policy") or "final")
+    args = ["-m", "skillforge.heatmap", os.path.join("runs", run), "--suite", suite]
+    if policy in ("pathfinding", "random"):
+        args += ["--reference", policy]
+    elif policy == "final":
+        if not info["has_model"]:
+            raise ApiError(400, f"runs/{run}/model.zip does not exist (unfinished run); choose a checkpoint")
+    elif policy.isdigit() and int(policy) in info["checkpoints"]:
+        args += ["--checkpoint", policy]
+    else:
+        raise ApiError(400, f"policy must be final, a checkpoint of runs/{run}, pathfinding or random")
+    episodes = body.get("episodes")
+    if episodes not in (None, ""):
+        try:
+            episodes = int(episodes)
+        except (TypeError, ValueError):
+            raise ApiError(400, "episodes must be a whole number")
+        if not 1 <= episodes <= HEATMAP_MAX_EPISODES:
+            raise ApiError(400, f"episodes must be between 1 and {HEATMAP_MAX_EPISODES}")
+        args += ["--episodes", str(episodes)]
+    else:
+        episodes = None
+    return {"run": run, "args": args, "command": display_command(args), "suite": suite, "policy": policy, "episodes": episodes}
+
+
+def heatmaps_state():
+    runs = [run_info(n) for n in run_names()]
+    return {"runs": [{k: r[k] for k in ("name", "status", "suites", "checkpoints", "has_model")} for r in runs if r["has_config"]],
+            "files": heatmap_files(), "jobs": [j.to_dict(tail=8) for j in list(HEATMAP.jobs)]}
+
+
+# ---- run replays (Runs page, Games tab) ---------------------------------------------------------------------------
+# A finished run gets GAME_REPLAYS replays of its final model and of every checkpoint, so the Games tab can show how
+# the policy played at different points in training (python -m skillforge.run_replays, written to
+# runs/<name>/replays/): queued automatically when a training job of this Lab finishes, or from the Games tab.
+
+GAME_REPLAYS, GAME_SUITE = 8, "sto_fixed"
+GAME_PICK = "spread"                                 # 8 games spread from the best to the worst of the suite
+GAMES_DIR = "replays"
+# <policy>__<suite>__<pick>__ep<i>.json; files without a pick (the first version) hold the first games ("first")
+GAME_FILE_RE = re.compile(r"^(final|ckpt\d+)__([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__(?:(spread|first)__)?ep(\d+)\.json$")
+
+
+def game_files(run):
+    """The run's game replays: [{file, policy, suite, pick, episode, rank, of, score, steps, deaths, levels_cleared}],
+    each set best game first."""
+    d = os.path.join(RUNS_DIR, run, GAMES_DIR)
+    out = []
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            m = GAME_FILE_RE.match(f)
+            if not m:
+                continue
+            r = cached(os.path.join(d, f), read_json)
+            if not r or "actions" not in r:
+                continue
+            o, s = r.get("outcome") or {}, r.get("source") or {}
+            out.append({"file": f, "policy": m.group(1), "suite": m.group(2), "pick": m.group(3) or "first",
+                        "episode": int(m.group(4)), "rank": s.get("rank"), "of": s.get("of"),
+                        "score": o.get("score"), "steps": o.get("steps"), "deaths": o.get("deaths"),
+                        "levels_cleared": o.get("levels_cleared"), "pellets_per_level": o.get("pellets_per_level")})
+    return sorted(out, key=lambda x: (x["policy"] != "final", x["policy"], x["suite"], x["pick"],
+                                      x["rank"] if x["rank"] is not None else x["episode"], x["episode"]))
+
+
+def game_file(run, file):
+    if run not in run_names():
+        raise ApiError(404, f"unknown run {run!r}")
+    if not GAME_FILE_RE.match(file):
+        raise ApiError(400, "bad replay file name")
+    r = cached(os.path.join(RUNS_DIR, run, GAMES_DIR, file), read_json)
+    if r is None:
+        raise ApiError(404, f"runs/{run}/{GAMES_DIR}/{file} not found")
+    return r
+
+
+def games_job(run, policy=None):
+    """The newest replay job of a run (queued, running or finished), of one training point if given, or None."""
+    return next((j for j in reversed(list(GAMES.jobs))
+                 if j.name == run and (policy is None or j.info.get("policy", "final") == policy)), None)
+
+
+def game_points(info):
+    """The training points of a run that replays can be recorded at, earliest first: every checkpoint, then the final
+    model. A checkpoint saved at the very end of training (the 1M checkpoint of a 1M run) is left out when the
+    final model exists: it is the same point."""
+    total = info["timesteps"]
+    final = info["has_model"]
+    pts = [{"policy": f"ckpt{c}", "checkpoint": c, "steps": c} for c in info["checkpoints"]
+           if not (final and total and c >= total)]
+    if final:
+        pts.append({"policy": "final", "checkpoint": None, "steps": info["timesteps_done"] or total})
+    return pts
+
+
+def games_unsupported(run):
+    """Why replays cannot be recorded for this run, or None. Hybrid runs (PPO choosing among moves and skills) need
+    the skill-discovery work's action wrapper, which skillforge.evaluate and skillforge.replay do not have."""
+    cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
+    if cfg.get("hybrid"):
+        return ("this is a hybrid run (PPO picks moves and skills), and replay recording only plays runs whose "
+                "actions are the 5 moves")
+    return None
+
+
+def point_heatmap(run, policy):
+    """The heatmap file of a run's model at one training point on the Games tab's suite (the most games), or None."""
+    hs = [f for f in heatmap_files() if f["run"] == run and f["policy"] == policy and f["suite"] == GAME_SUITE]
+    return max(hs, key=lambda f: f["episodes"] or 0)["file"] if hs else None
+
+
+def heatmap_job(run, policy):
+    """The newest heatmap job of a run's model at one training point ("final" or "ckpt<N>"), or None."""
+    want = "final" if policy == "final" else policy[len("ckpt"):]
+    return next((j for j in reversed(list(HEATMAP.jobs))
+                 if j.name == run and str(j.info.get("policy")) == want and j.info.get("suite") == GAME_SUITE), None)
+
+
+def queue_heatmap(run, point):
+    """Queue the heatmap of one training point unless it exists or is queued. Returns the job, or None."""
+    if point_heatmap(run, point["policy"]):
+        return None
+    job = heatmap_job(run, point["policy"])
+    if job and job.status in ("queued", "running"):
+        return job
+    plan = heatmap_plan({"run": run, "suite": GAME_SUITE,
+                         "policy": "final" if point["checkpoint"] is None else str(point["checkpoint"])})
+    return HEATMAP.add(Job("heatmap", run, plan["args"], plan["command"],
+                           info={k: plan[k] for k in ("suite", "policy", "episodes")}))
+
+
+def games_state(run):
+    if run not in run_names():
+        raise ApiError(404, f"unknown run {run!r}")
+    info = run_info(run)
+    files = game_files(run)
+    points = []
+    for p in game_points(info) if info["status"] != "running" else []:
+        job, hjob = games_job(run, p["policy"]), heatmap_job(run, p["policy"])
+        points.append(dict(p, recorded=sum(1 for f in files if f["policy"] == p["policy"] and f["suite"] == GAME_SUITE
+                                          and f["pick"] == GAME_PICK),
+                           job=job.to_dict(tail=6) if job else None,
+                           heatmap=point_heatmap(run, p["policy"]), heatmap_job=hjob.to_dict(tail=6) if hjob else None))
+    return {"run": run, "status": info["status"], "has_model": info["has_model"], "files": files, "points": points,
+            "games": GAME_REPLAYS, "suite": GAME_SUITE, "pick": GAME_PICK, "unsupported": games_unsupported(run)}
+
+
+def queue_games(run, policy="final"):
+    """Queue the run's game replays and heatmap at one training point ("final" or "ckpt<N>") unless they exist or are
+    already queued. Returns the replay job, or None."""
+    info = run_info(run)
+    reason = games_unsupported(run)
+    if reason:
+        raise ApiError(400, f"cannot record replays of {run}: {reason}")
+    if info["status"] == "running":
+        raise ApiError(400, f"run {run} is still training: replays are made once training has finished")
+    if info["suites"] and GAME_SUITE not in info["suites"]:
+        raise ApiError(400, f"run {run} has no {GAME_SUITE} suite")
+    point = next((p for p in game_points(info) if p["policy"] == policy), None)
+    if point is None:
+        if policy == "final":
+            raise ApiError(400, f"runs/{run}/model.zip does not exist: the run did not finish; choose a checkpoint")
+        raise ApiError(400, f"runs/{run} has no checkpoint {policy!r} to record replays of")
+    queue_heatmap(run, point)                       # on its own worker, alongside the replays
+    if any(f["policy"] == policy and f["suite"] == GAME_SUITE and f["pick"] == GAME_PICK for f in game_files(run)):
+        return None
+    job = games_job(run, policy)
+    if job and job.status in ("queued", "running"):
+        return job
+    args = ["-m", "skillforge.run_replays", os.path.join("runs", run), "--suite", GAME_SUITE, "--games", str(GAME_REPLAYS),
+            "--pick", GAME_PICK]
+    if point["checkpoint"] is not None:
+        args += ["--checkpoint", str(point["checkpoint"])]
+    return GAMES.add(Job("games", run, args, display_command(args),
+                         info={"suite": GAME_SUITE, "games": GAME_REPLAYS, "pick": GAME_PICK, "policy": policy, "steps": point["steps"]}))
+
+
+def queue_all_games(run):
+    """Queue replays and heatmaps at every training point that lacks them: the final model first, then the
+    checkpoints, latest first (the final model is what the Games tab opens with). Returns the queued replay jobs."""
+    pts = game_points(run_info(run))
+    order = [p for p in pts if p["policy"] == "final"] + sorted((p for p in pts if p["policy"] != "final"),
+                                                                key=lambda p: -p["steps"])
+    return [j for j in (queue_games(run, p["policy"]) for p in order) if j is not None]
+
+
+def after_training(job):
+    """A training job of this Lab finished: record its game replays and heatmaps at the final model and every
+    checkpoint (failures show on the Games tab, never here)."""
+    if job.kind == "train" and job.status == "done":
+        try:
+            queue_all_games(job.name)
+        except ApiError as e:
+            job.log.append(f"[lab] game replays not queued: {e}")
 
 
 # ---- experiment library ----------------------------------------------------------------------------------------
@@ -792,7 +1127,8 @@ def bootstrap_info():
         "objectives": list(config_mod.OBJECTIVES), "reward_terms": list(config_mod.REWARD_TERMS),
         "presets": presets, "default_objective": get_path(raw, "reward.objective"),
         "default_timesteps": get_path(raw, "train.total_timesteps"), "default_seed": get_path(raw, "train.seed"),
-        "advanced": [{"key": k, "help": h, "default": toml_text(get_path(raw, k))} for k, h in ADVANCED],
+        "advanced": [{"key": k, "help": h, "default": toml_text(get_path(raw, k)),
+                      "start": toml_text(LAB_STARTING_VALUES.get(k, get_path(raw, k)))} for k, h in ADVANCED],
         "suites": [s["name"] for s in get_path(raw, "eval.suites")],
         "display_python": DISPLAY_PYTHON, "root": ROOT,
     }
@@ -913,6 +1249,18 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/"):
             return self._api("GET")
+        page, _, query = self.path.partition("?")
+        if page in ("/live.html", "/heatmaps.html"):
+            # the Runs page was called Live, and the Heatmaps page is now part of it: keep old links working
+            # (a Heatmaps link ?a=<run>/<file> opens that run)
+            if page == "/heatmaps.html":
+                a = (urllib.parse.parse_qs(query).get("a") or [""])[0].split("/")[0]
+                query = urllib.parse.urlencode({"run": a}) if a else ""
+            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+            self.send_header("Location", "/runs.html" + (f"?{query}" if query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         return super().do_GET()
 
     def do_HEAD(self):
@@ -1007,11 +1355,12 @@ class Handler(SimpleHTTPRequestHandler):
         if route == ("POST", "clear"):
             TRAIN.clear_finished()
             REPLAY.clear_finished()
+            HEATMAP.clear_finished()
             EVALUATE.clear_finished()
             return {"ok": True}
         if parts and parts[0] == "jobs" and len(parts) >= 2:
             job_id = int(parts[1]) if parts[1].isdigit() else -1
-            worker = next((w for w in (TRAIN, REPLAY, EVALUATE) if w.find(job_id)), None)
+            worker = next((w for w in (TRAIN, REPLAY, HEATMAP, EVALUATE) if w.find(job_id)), None)
             if worker is None:
                 raise ApiError(404, f"no job {parts[1]}")
             action = parts[2] if len(parts) > 2 else ""
@@ -1041,6 +1390,8 @@ class Handler(SimpleHTTPRequestHandler):
             return live_snapshot(parts[1])
         if route == ("GET", "runs") and len(parts) == 1:
             return {"runs": [run_info(n) for n in run_names()]}
+        if route == ("GET", "training") and len(parts) == 2:
+            return training_detail(parts[1])
         if route == ("GET", "compare"):
             names = [n for n in ",".join(query.get("runs", [])).split(",") if n]
             known = set(run_names())
@@ -1051,6 +1402,30 @@ class Handler(SimpleHTTPRequestHandler):
             if missing:
                 raise ApiError(404, f"unknown runs: {', '.join(missing)}")
             return compare(names)
+        if route == ("GET", "heatmaps") and len(parts) == 1:
+            return heatmaps_state()
+        if route == ("GET", "heatmaps") and len(parts) == 3:
+            return heatmap_file(parts[1], parts[2])
+        if route == ("POST", "heatmap"):
+            plan = heatmap_plan(self._body())
+            job = Job("heatmap", plan["run"], plan["args"], plan["command"],
+                      info={k: plan[k] for k in ("suite", "policy", "episodes")})
+            return HEATMAP.add(job).to_dict()
+        if route == ("GET", "games") and len(parts) == 2:
+            return games_state(parts[1])
+        if route == ("GET", "games") and len(parts) == 3:
+            return game_file(parts[1], parts[2])
+        if route == ("POST", "games"):
+            body = self._body()
+            run = str(body.get("run", ""))
+            if run not in run_names():
+                raise ApiError(400, f"no run {run!r} in runs/")
+            policy = str(body.get("policy") or "final")
+            if policy == "all":
+                queue_all_games(run)
+            else:
+                queue_games(run, policy)
+            return games_state(run)
         if route == ("POST", "replay-plan"):
             return replay_plan(self._body())
         if route == ("POST", "replay"):

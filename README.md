@@ -34,12 +34,15 @@ skips completed steps; `python bootstrap.py --rebuild` forces both builds. No ve
 .\.venv\Scripts\python -m skillforge.train                                  # score objective, 1M steps, seed 1 (~8 min)
 .\.venv\Scripts\python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
 .\.venv\Scripts\python -m skillforge.train --mask stationary                 # MaskablePPO, stationary-only mask
-.\.venv\Scripts\python -m skillforge.train --live                            # also feed the Lab's Live page
+.\.venv\Scripts\python -m skillforge.train --live                            # also feed the Lab's Runs page
 .\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1                       # final model
 .\.venv\Scripts\python -m skillforge.evaluate runs\score_1M_seed1 --checkpoint 500000   # a checkpoint
 .\.venv\Scripts\python -m skillforge.evaluate --reference pathfinding                   # or random
 .\.venv\Scripts\python -m skillforge.replay record runs\score_1M_seed1 --suite sto_fixed --select max_pellets --title "Best episode"
 .\.venv\Scripts\python -m skillforge.replay verify pacman_gym\web\replays\<file>.json     # any replay files
+.\.venv\Scripts\python -m skillforge.heatmap runs\score_1M_seed1                        # gameplay heatmaps, final model
+.\.venv\Scripts\python -m skillforge.heatmap runs\score_1M_seed1 --reference pathfinding --episodes 100
+.\.venv\Scripts\python -m skillforge.run_replays runs\score_1M_seed1                    # 8 replays for the Runs page
 ```
 
 Training writes `runs\<objective>_<budget>_seed<N>\` (git-ignored; `--name` chooses another name, existing runs are
@@ -51,11 +54,23 @@ steps/s with and without evaluation, the first timestep an evaluation cleared a 
 a level and when, final evaluation). Resuming training from a checkpoint is not supported; checkpoints can be
 evaluated and replayed.
 
-`--live` also writes `live.json` (about 10 times a second; `--live-hz` changes the rate) for the Lab's Live page: the
+`skillforge.run_replays` records replays of a run for the Runs page's Games tab: it plays the `sto_fixed` evaluation
+with the final model (`--suite`, `--checkpoint`) and keeps 8 games (`--games`) spread from the best to the worst by
+score (ranks 1, 5, 9, 13, 18, 22, 26 and 30 of 30; `--pick first` keeps the first 8 instead). Each file records the
+game's rank and is written to `runs\<name>\replays\` in the replay viewer's format. Existing files are never
+overwritten.
+
+`--live` also writes `live.json` (about 10 times a second; `--live-hz` changes the rate) for the Lab's Runs page: the
 current game of every training env with every move since the previous frame, the policy's action probabilities and
 value, and per-env episode counters. It
 reads what training already computed and does not change training: the same seed gives the same model with or
 without it. A frame that cannot be written (for example while the file is being read) is skipped.
+
+`skillforge.heatmap` plays one evaluation suite of a run (`--suite`, default `sto_fixed`; `--episodes` for more
+games) exactly as evaluation does, with the final model, a `--checkpoint` or a `--reference` policy (pathfinding or
+random, on the run's own suite settings so it compares directly), and counts per maze tile: steps spent there,
+deaths, pellets still uneaten when the game ended, close calls (a dangerous ghost within 2 tiles), turn-backs and
+stationary steps. It writes `runs\<name>\heatmaps\<policy>__<suite>__<N>ep.json`, which the Lab's Runs page draws under the games.
 
 ## Configuration
 
@@ -167,22 +182,44 @@ run started from the Lab is identical to one started from the command line. No e
   configuration, provenance, hashes, requested and trained budgets and checkpoint identity, validated when recorded.
   The five bundled examples include the original runs' evaluation history and checkpoint results (146 KB in total), so their learning
   curves and comparisons work on a fresh clone without model weights. See `docs\experiment-library.md`.
-- **Live** (`/live.html`): watch every training env of a run at once (8 games with the default `n_envs`), updated
-  about 10 times a second. Each game shows score, lives, level, pellets this episode, the value estimate and the
-  action probabilities (the chosen action highlighted, masked actions struck through). Click a game to enlarge it
-  with ghost states; arrow keys switch games, Esc closes. **Show** picks which games are drawn (for example 2 or 4
-  of them; remembered, and kept in the URL as `?games=2,5`), and **Fit to window** sizes them so they all fit on
-  screen, switching to compact cards (one line of stats) when full ones would be too small. **Speed** plays every
-  move of the games smoothly (0.25× to 8×; 1× is real game time, 15 steps/s). Training runs faster than that, so
-  playback jumps to the latest moment every 4 seconds; **Max** shows only the latest moment, with all five action
-  probabilities (below Max, only the chosen action's probability is known for each move). Above the games: timesteps, steps/s, ETA, finished
-  episodes, mean score, levels cleared and deaths; below them, the score of every finished training episode. Runs
-  queued from the Lab use `--live` unless you untick **Live view**; a running job has a **Watch live** link. Only
-  runs trained with `--live` appear, and a finished run shows its last frame. **Hybrid runs** (a `[hybrid]` skill
-  manifest, where PPO picks one of the 5 moves or one of the skills each step) show the skills too: skill
-  probabilities under the moves, a pick as "⚙ skill → the move it made", and a **Skills** panel with how often each
-  move and skill was picked and allowed (last 2,000 steps of every game, and since the start), how often a skill is
-  picked when it is allowed, and skills never picked. Skill names come from the manifest.
+- **Runs** (`/runs.html`; it was called Live, and the old `/live.html` and `/heatmaps.html` addresses redirect here): pick a run (or tick **Follow the running job**); two tabs.
+  - **Games & heatmap** plays 8 games of the run's model, recorded after training finishes: 8 of its 30
+    `sto_fixed` evaluation games spread from the best to the worst by score, labelled by rank ("Best of 30",
+    "#5 of 30", …, "Worst of 30"), so you see the whole range of how it plays. **Model at** picks the point in
+    training: the final model or any saved checkpoint, to see how the play changed. Runs queued from the Lab save a
+    checkpoint every 200k steps, the evaluation schedule, so every evaluation has games to watch (the form's
+    `train.checkpoint_freq`, passed as `--set train.checkpoint_freq=200000`; `configs\default.toml` and the
+    command line keep 500k). A checkpoint is about 17 MB and does not change training. When a run started from the Lab finishes, the Lab queues
+    `python -m skillforge.run_replays runs\<name>` and `python -m skillforge.heatmap runs\<name>` for the final model
+    and every checkpoint (about a minute each); for older runs the tab has a **Record 8 replays** button, which also
+    makes the heatmap. The Training tab's checkpoint table links each saved model to its games and heatmap. While a run is still training, the tab says so and points to the Training tab. All games
+    play together on one timeline: **Play/Pause** (or the space bar), **Restart**, **Speed** (0.25× to 8×; 1× is
+    real game time, 15 steps/s) and a slider to jump to any step; a finished game stays on its last frame, marked
+    "game over". Each game shows score, lives, level, pellets, the value estimate and the action probabilities
+    (the chosen move highlighted). Click a game to enlarge it with ghost states; arrow keys switch games, Esc closes. **Show** picks
+    which games are drawn (remembered, and kept in the URL as `?games=2,5`), and **Fit to window** sizes them so
+    they all fit on screen, switching to compact cards when full ones would be too small. Below the games,
+    **Deaths** investigates every life lost in them: the 10 seconds before it, replayed (the ghost that catches
+    Pac-Man ringed; 1× to 0.25×), and what went wrong: ran into a ghost, caught from behind, cut off at a junction,
+    trapped between two ghosts, stopped and got caught, or caught just after a power pellet wore off, with notes on
+    the warning it had, turn-backs, a nearby power pellet, whether its value estimate fell (it saw the danger) and
+    its last move. Buttons above the list count each cause and filter by it. The analysis is
+    `lab/static/deaths.mjs`, read from the game engine's frames in the browser (also `node lab/static/deaths.mjs
+    <replay.json>`). Then the
+    **Heatmap** of the same model, from all 30 of its evaluation games: where it goes, dies, leaves pellets, has close
+    calls with ghosts, turns back and stands still (per game; hover a tile for its numbers). Its picker can show
+    another checkpoint's or another run's heatmap instead, to compare.
+  - **Training stats** answers "how is this run going?" in plain words: a verdict (still improving, levelling off or
+    getting worse, with a noise test so a change smaller than the evaluation's own spread is not called a trend),
+    the progress bar and headline numbers, then **Is it learning?** (evaluation score and Level 1 progress over
+    timesteps, optionally against another run of the same objective), **Is it getting stuck?** (time standing still,
+    longest stop, deaths after a stall), **Training health** (PPO's exploration, update size, clipping and value
+    predictions from `progress.csv`, each with a ✓/!/✗; point at a card for what it means) and a **Checkpoints** table that links
+    each saved model to its games and heatmap. It refreshes every 5 seconds while the run trains.
+  Runs trained with `--live` (Lab runs, unless you untick **Live view**) also get live timesteps, steps/s and ETA,
+  and **hybrid runs** (a `[hybrid]` skill manifest, where PPO picks one of the 5 moves or one of the skills each
+  step) a **Skills** panel: how often each move and skill was picked and allowed, how often a skill is picked when
+  it is allowed, and skills never picked. Skill names come from the manifest.
 
 The queue lives in server memory, so it is lost when the server stops; runs on disk are kept. Ctrl+C stops the server
 and any running job. A stopped run leaves a partial `runs\<name>\` folder, which you have to delete before you can
@@ -202,7 +239,9 @@ game score and metrics unchanged); the stationary mask against the engine (stops
 turns) and stall metrics; masked MaskablePPO training, reload and replays; config validation and hashes; evaluation metrics, reference policies and reset
 info; reproducible tiny training runs, checkpoints and reload; `--live` leaves training unchanged and its
 snapshot holds every env (PPO and MaskablePPO), and the Lab adds and serves it; the live view's hybrid-run
-bookkeeping (skill names, the move a skill made, selection counts) against stand-ins for the hybrid wrapper; replay record/verify, tamper detection and WASM
+bookkeeping (skill names, the move a skill made, selection counts) against stand-ins for the hybrid wrapper;
+heatmaps play a suite exactly as evaluation does (PPO, MaskablePPO, a checkpoint) and their tile counts add up, and the
+Lab validates and serves them; replay record/verify, tamper detection and WASM
 verification, using a generated test replay, so no bundled replays are needed. The browser check plays the bundled
 list (or confirms the page reports none), a served test replay and an opened file, and checks that tampered and
 invalid files are rejected.

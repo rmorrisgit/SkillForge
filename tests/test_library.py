@@ -645,8 +645,8 @@ class CompareIntegration(Base):
 
 
 class Pages(unittest.TestCase):
-    PAGES = ("index.html", "compare.html", "live.html", "library.html")
-    ORDER = ["Lab", "Compare", "Live", "Library", "Replay viewer"]
+    PAGES = ("index.html", "compare.html", "runs.html", "library.html")
+    ORDER = ["Lab", "Compare", "Runs", "Library", "Replay viewer"]
 
     def read(self, name):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
@@ -656,7 +656,7 @@ class Pages(unittest.TestCase):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r">([^<]+)</a>", nav), self.ORDER, page)
             self.assertIn('href="/library.html"', nav)
-        for page, active in (("index.html", "Lab"), ("compare.html", "Compare"), ("live.html", "Live"), ("library.html", "Library")):
+        for page, active in (("index.html", "Lab"), ("compare.html", "Compare"), ("runs.html", "Runs"), ("library.html", "Library")):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r'class="active">([^<]+)<', nav), [active], page)
 

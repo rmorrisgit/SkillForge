@@ -1,12 +1,12 @@
 """Live view of training: a callback that samples every training environment a few times per second and writes one
-small JSON snapshot, runs/<name>/live.json, which the Lab's Live page polls and draws.
+small JSON snapshot, runs/<name>/live.json, which the Lab's Runs page polls and draws.
 
     python -m skillforge.train --live              # write live.json about 10 times per second
     python -m skillforge.train --live --live-hz 4
 
 Visualization is decoupled from training: the callback only reads state that already exists (each env's latest raw
 observation and the locals of the step just taken: infos, actions, values, log-probabilities). Every step it keeps a
-small frame per env (positions, stats, chosen action, tile changes) so the Live page can play the games back
+small frame per env (positions, stats, chosen action, tile changes) so the Runs page can play the games back
 smoothly at the speed the viewer picks, and at most `hz` times per second it runs one extra policy forward
 pass on the observations the actions were chosen from to get the action probabilities. It never samples, never
 touches an RNG and never changes the model or the environments, so a run with --live trains exactly like one without
