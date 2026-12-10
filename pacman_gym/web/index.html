@@ -22,6 +22,10 @@
   .bar { height: 10px; background: #22d; }
   .bar.chosen { background: #ff0; }
   .ok { color: #0f8; } .bad { color: #f44; } .dim { color: #888; }
+  #heat-row select { max-width: 100%; }
+  #heat-legend { display: inline-flex; gap: 6px; align-items: center; }
+  .overlay-ramp { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background-color: #000; }
+  #heat-note a { color: #ff0; }
   /* layout: the game in the centre column, exactly as centred as without the panel; the Activity panel in the right column, so
      showing, collapsing or hiding it never moves the game. Below 1152px the side column is too narrow and the panel stacks under the game. */
   #main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 600px) minmax(0, 1fr); column-gap: 16px; align-items: start; }
@@ -94,6 +98,9 @@
     </select> <span class="dim">(1x = real time, 15 steps/s)</span>
   </div>
   <div><input id="timeline" type="range" min="0" max="0" value="0"></div>
+  <div id="heat-row" hidden><label><input id="heat-on" type="checkbox"> heatmap overlay</label>
+    <select id="heat-layer"></select> <select id="heat-file"></select>
+    <div><span id="heat-legend" class="dim"></span> <span id="heat-note" class="dim"></span></div></div>
   <div id="replay-action"></div>
   <div id="probs"></div>
   <div id="replay-verify" class="dim"></div>
@@ -135,8 +142,9 @@ const REPLAY_DIR = "replays/";                // pacman_gym/web/replays/index.js
 let obs = game.reset(), done = false, games = 1, best = 0, acc = 0, last = performance.now();
 let mode = new URLSearchParams(location.search).get("mode") === "replay" ? "replay" : "baseline";
 
-function draw(o) {
+function draw(o, overlay = null) {
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 224, 248);
+    if (overlay) HeatOverlay.draw(ctx, overlay);   // heatmap on the floor: walls, pellets and sprites go on top (tile rows = maze rows)
     for (let y = 0; y < ROWS; y++) {
         for (let x = 0; x < COLS; x++) {
             const t = o.tiles[y * COLS + x];
@@ -424,7 +432,7 @@ $("act-rows").addEventListener("keydown", (ev) => {
 function drawReplay() {
     if (!player) { hud.textContent = "no replay loaded"; renderActivity(); return; }
     const o = player.obs;
-    draw(o);
+    draw(o, heat?.current());
     renderActivity();
     hud.textContent = `step ${player.k}/${player.n}  score ${o.score}  lives ${o.lives}  level ${o.level + 1}  ` +
         `pellets left ${pelletsLeft(o)}  deaths ${player.deaths()}` + (player.k === player.n ? "  END" : "");
@@ -546,6 +554,7 @@ function showMeta(data, name) {
 async function loadReplay(data, name) {
     const p = createPlayer(rgame, data).reset();     // may throw; the current replay stays loaded then
     replay = data; player = p; playing = false; acc = 0;
+    heat?.setRun(data.source?.run ?? null, data.source?.checkpoint ?? null);
     const token = ++loadToken;                       // a newer load makes this one's late results obsolete
     analysis = null; analysisError = ""; resetFeed();
     $("timeline").max = player.n;
@@ -644,6 +653,20 @@ $("timeline").addEventListener("input", () => {
     player.seek(Number($("timeline").value)); drawReplay();
     if (player.k === player.n) { playing = false; reachedEnd(); }
 });
+
+// ---- heatmap overlay ----------------------------------------------------------------------------------------------
+// Offered only when the viewer is served by the Lab (/viewer/): the heatmaps come from the Lab's /api/heatmaps and the
+// shared drawing code from the Lab's heatoverlay.js. Opened on its own (pacman_gym/web), the viewer works as before.
+let heat = null;
+try {
+    await import("../heatoverlay.js");
+    const r = await fetch("/api/heatmaps");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"),
+                                  note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
+    $("heat-row").hidden = false;
+    heat.refresh();
+} catch { heat = null; }
 
 // ---- modes and main loop -----------------------------------------------------------------------------------------
 let listLoaded = false;

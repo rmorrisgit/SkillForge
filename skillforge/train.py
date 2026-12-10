@@ -4,7 +4,7 @@
     python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 2 --noop-max 30
     python -m skillforge.train --set ppo.ent_coef=0.02 --set reward.presets.speedrun.pellet=5 --name my_run
     python -m skillforge.train --mask stationary        # MaskablePPO with the stationary-only action mask
-    python -m skillforge.train --live                   # also write live.json for the Lab's Live page (skillforge.live)
+    python -m skillforge.train --live                   # also write live.json for the Lab's Runs page (skillforge.live)
 
 Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritten):
     config.json         resolved config, including the effective reward weights
@@ -199,7 +199,7 @@ def main(argv=None):
                    help="override any config value, e.g. ppo.ent_coef=0.02 (repeatable)")
     p.add_argument("--name", help="run name (directory under runs/)")
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
-    p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Live page")
+    p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")
     p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
     a = p.parse_args(argv)
     sets = list(a.sets)

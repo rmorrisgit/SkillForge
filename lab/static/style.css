@@ -174,6 +174,60 @@ main.live-main { max-width: 2400px; padding-top: 14px; }
 .game-controls .lbl { font-weight: 600; }
 .game-controls label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .game-controls select { width: auto; padding: 3px 6px; }
+[data-pane][hidden] { display: none !important; }
+/* Games tab: replay player */
+.player-controls #timeline { flex: 1 1 200px; min-width: 140px; }
+.player-controls #play { min-width: 92px; }
+.player-controls label.speed { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.player-controls #play-note { font-variant-numeric: tabular-nums; }
+.games-status { margin-top: 14px; }
+.games-status h2 { margin: 0 0 8px; font-size: 15px; }
+.games-status .log-tail { margin: 10px 0 0; max-height: 9em; overflow: auto; font-size: 12px; background: var(--bg); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; }
+.games-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.board.ended canvas { opacity: 0.55; }
+.board-head span.over { color: var(--bad, #b42318); font-weight: 600; }
+.warn-text { color: var(--warn); }
+/* Training tab */
+.tr-verdict { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.tr-head { font-size: 16px; font-weight: 650; }
+.tr-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 99px;
+           font-weight: 800; font-size: 16px; background: var(--bg); color: var(--muted); }
+.tr-mark.small { width: 20px; height: 20px; font-size: 12px; }
+.tr-mark.ok { background: var(--ok-soft); color: var(--ok); }
+.tr-mark.warn, .tr-mark.flat { background: var(--warn-soft); color: var(--warn); }
+.tr-mark.bad { background: var(--bad-soft); color: var(--bad); }
+.tr-controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 12px; font-size: 13px; }
+.tr-controls label.inline { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.tr-controls select { width: auto; max-width: 100%; padding: 3px 6px; font-weight: 400; }
+.tr-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .tr-charts { grid-template-columns: minmax(0, 1fr); } }
+.tr-stuck { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 13px; margin-bottom: 10px; }
+.tr-stuck .hint { flex-basis: 100%; }
+.tr-health { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.tr-hcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.tr-hcard.bad { border-color: var(--bad); }
+.tr-hcard.warn { border-color: var(--warn); }
+.tr-hhead { display: flex; gap: 8px; align-items: center; }
+.tr-hval { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tr-htext { font-size: 13px; }
+#pane-training > .panel { margin-top: 14px; }
+.subtabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }
+.subtab { background: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; padding: 7px 16px;
+          margin-bottom: -1px; font-size: 13.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.subtab:hover { color: var(--ink); }
+.subtab.on { color: var(--accent); background: var(--panel); border-color: var(--line); }
+#heat-panel h2 .right label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 13px; }
+#heat-panel h2 .right select { width: auto; padding: 3px 6px; font-size: 13px; }
+#heat-panel h2 { flex-wrap: wrap; }
+#heat-panel h2 .right { flex-wrap: wrap; min-width: 0; }
+#heat-panel #heat-file { max-width: min(360px, 100%); }
+.live-heat { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start; }
+.live-heat[hidden] { display: none; }
+.live-heat .heat-canvas { width: min(100%, 448px); background: #000; }
+.live-heat-info { flex: 1 1 260px; display: grid; gap: 10px; align-content: start; font-size: 13px; max-width: 560px; }
+.live-heat-info .heat-legend { margin-top: 0; }
+#heat-legend { display: inline-flex; gap: 8px; align-items: center; }
+.overlay-ramp { display: inline-block; width: 140px; height: 10px; border-radius: 99px; background-color: #05070d; }
 .chip-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .boards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 14px 0 18px; }
 @media (max-width: 1100px) { .boards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -233,6 +287,36 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 .zoom-grid { display: flex; gap: 18px; align-items: flex-start; }
 .zoom-grid canvas.maze { width: auto; flex: 0 0 auto; }
 #zoom-side { min-width: 260px; }
+
+/* ---- Deaths (under the games on the Runs page) ---- */
+.death-causes { margin-bottom: 12px; }
+.death-view { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.death-view[hidden] { display: none; }
+.death-clip { flex: 0 1 448px; min-width: 260px; }
+.death-clip canvas.maze { background: #000; }
+.death-controls { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.death-controls select { width: auto; padding: 3px 6px; font-size: 13px; }
+.death-controls input[type=range] { flex: 1 1 120px; min-width: 80px; }
+.death-controls #death-time { min-width: 86px; font-variant-numeric: tabular-nums; }
+.death-info { flex: 1 1 320px; min-width: 0; max-width: 640px; }
+.death-nav { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.death-info h3 { margin: 10px 0 6px; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--ink); }
+.death-notes { margin: 0 0 14px; padding-left: 18px; font-size: 13.5px; display: grid; gap: 4px; }
+.death-notes li.hint { list-style: none; margin-left: -18px; }
+.death-table tbody tr { cursor: pointer; }
+.death-table tbody tr:hover td { background: var(--accent-soft); }
+.death-table tbody tr.on td { background: var(--accent-soft); font-weight: 600; }
+.death-info .table-wrap { max-height: 320px; overflow: auto; }
+
+/* ---- Heatmap (under the games on the Runs page) ---- */
+.heat-canvas { display: block; width: 100%; border-radius: 4px; cursor: crosshair; image-rendering: pixelated; }
+.heat-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+.heat-facts b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.heat-legend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.heat-legend .ramp { flex: 0 1 220px; height: 10px; border-radius: 99px; background-color: #05070d; }
+.heat-tip { position: fixed; z-index: 50; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong);
+            border-radius: 6px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); max-width: 360px; }
+.heat-tip div { margin-top: 3px; }
 
 /* Example experiments (Lab) and loaded-settings banner */
 .examples { padding: 12px 16px; }

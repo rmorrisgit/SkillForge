@@ -1,5 +1,5 @@
 // Minimal SVG line chart (no library): axes, grid, legend, hover tooltip. Re-renders when its container resizes.
-//   lineChart(container, {title, sub, series: [{name, color, points: [{x, y, label}]}], format, min, max, xMax, height})
+//   lineChart(container, {title, sub, help, series: [{name, color, points: [{x, y, label}]}], format, min, max, xMax, height})
 // min/max/xMax are "at least" bounds: the axes still grow to fit the data.
 
 function niceTicks(lo, hi, count) {
@@ -22,7 +22,7 @@ function lineChart(container, opts) {
 
     function render() {
         container.innerHTML = "";
-        if (opts.title) container.append(el("h4", {}, opts.title));
+        if (opts.title) container.append(el("h4", opts.help ? { title: opts.help } : {}, opts.title));   // help: hover text
         if (opts.sub) container.append(el("div", { class: "sub" }, opts.sub));
         const series = opts.series.filter((se) => se.points.some((p) => p.y !== null && p.y !== undefined));
         if (opts.legend !== false && opts.series.length > 1) {

@@ -53,7 +53,7 @@ function buildForm() {
     }
     const g = $("adv-grid");
     for (const a of INFO.advanced) {
-        g.append(el("label", {}, el("span", {}, a.key), el("input", { type: "text", id: `adv-${a.key}`, value: a.default, spellcheck: "false" }),
+        g.append(el("label", {}, el("span", {}, a.key), el("input", { type: "text", id: `adv-${a.key}`, value: a.start ?? a.default, spellcheck: "false" }),
                     el("small", {}, a.help)));
     }
     $("timesteps").value = INFO.default_timesteps;
@@ -238,7 +238,8 @@ function renderRunning(job, old) {
     const node = el("div", { class: "job running" },
         el("div", { class: "head" }, el("span", { class: "badge running" }, "running"), el("span", { class: "name" }, job.name),
            el("span", { class: "meta" }, jobMeta(job)),
-           job.command.includes("--live") ? el("a", { class: "btn", href: `/live.html?run=${encodeURIComponent(job.name)}` }, "Watch live") : null,
+           el("a", { class: "btn", href: `/runs.html?run=${encodeURIComponent(job.name)}&tab=training`,
+                     title: "How the run is going, on the Runs page (Training stats)" }, "Watch training"),
            jobButtons(job, "train")),
         el("div", { class: "cmdline" }, job.command));
     node.append(el("div", { class: "progress" }, el("div", { style: `width:${(100 * (p.fraction || 0)).toFixed(1)}%` })));
