@@ -1,7 +1,7 @@
 // SkillForge Lab · Runs: one run, in two sub-tabs.
 // Games & heatmap: replays of the finished run's final model (the first 8 games of its sto_fixed evaluation, recorded
 // by python -m skillforge.run_replays into runs/<name>/replays/ once training finishes), re-played move by move in the
-// browser's game engine (pacman_core.wasm, served by the Lab at /viewer/), with every death investigated (deaths.mjs)
+// browser's game engine (pacman_core.wasm, from pacman_gym/web, served by the Lab at /), with every death investigated (deaths.mjs)
 // and the run's heatmap underneath.
 // Training stats: training.js (progress, verdict, learning curves, stuck metrics, PPO health, checkpoints), plus, for
 // runs trained with --live, the skills table and training-episode chart from runs/<name>/live.json (skillforge.live).
@@ -513,8 +513,8 @@ const Games = (function () {
 
     async function engine() {
         if (wasm) return wasm;
-        const [{ loadPacman }, { createPlayer }] = await Promise.all([import("/viewer/pacman_wasm.js"), import("/viewer/replay.mjs")]);
-        const res = await fetch("/viewer/pacman_core.wasm");
+        const [{ loadPacman }, { createPlayer }] = await Promise.all([import("/pacman_wasm.js"), import("/replay.mjs")]);
+        const res = await fetch("/pacman_core.wasm");
         if (!res.ok) throw new Error(`pacman_core.wasm: HTTP ${res.status}`);
         wasm = { loadPacman, createPlayer, bytes: await res.arrayBuffer() };
         return wasm;
@@ -1006,6 +1006,11 @@ function renderLivePanels() {
 async function poll() {
     if (!RUN || document.hidden) return schedule(IDLE_MS);
     const run = RUN;
+    const info = RUNS.find((r) => r.name === run);
+    if (info && info.has_live === false && info.status !== "running") {     // never trained with --live: nothing to poll
+        LIVE = null; $("curve-panel").hidden = true;
+        return schedule(IDLE_MS * 5);
+    }
     let data;
     try { data = await api(`live/${encodeURIComponent(run)}`); }
     catch (e) {                                         // 404: trained without --live (fine: the Training tab uses its files)

@@ -54,11 +54,26 @@ export function readTelemetry(replay) {
         if (h && Number.isInteger(h.n_primitive) && Array.isArray(h.skills) && h.skills.length > 0) hybrid = h;
         else notes.push("telemetry hybrid is malformed and was ignored");
     }
+    // recordings with only the top-level hybrid block (skillforge.replay before telemetry.hybrid was added): the policy's choices are
+    // hybrid.selected and the skills are named by hybrid.action_map ("<skill_id>@v<version>" after the primitive moves)
+    let legacyDecisions = null;
+    const top = replay.hybrid;
+    if (!hybrid && tel.decisions == null && top && Array.isArray(top.action_map) && Array.isArray(top.selected)) {
+        const skills = top.action_map.slice(ACTION_NAMES.length).map((name, k) => {
+            const m = /^(.+)@v(\d+)$/.exec(String(name));
+            return { index: ACTION_NAMES.length + k, skill_id: m ? m[1] : String(name), version: m ? Number(m[2]) : null, name: null };
+        });
+        if (skills.length > 0) { hybrid = { n_primitive: ACTION_NAMES.length, skills }; legacyDecisions = top.selected; }
+    }
     const size = hybrid ? hybrid.n_primitive + hybrid.skills.length : ACTION_NAMES.length;
     const probs = series("action_probs", (r) => Array.isArray(r) && r.length === size && r.every(num));
     const value = series("value", num);
     const mask = series("action_mask", (m) => Number.isInteger(m) && m >= 0 && m < 2 ** size);
     let decisions = series("decisions", (d, i) => Number.isInteger(d) && d >= 0 && d < size);
+    if (legacyDecisions) {
+        const ok = legacyDecisions.length === n && legacyDecisions.every((d) => Number.isInteger(d) && d >= 0 && d < size);
+        if (ok) decisions = legacyDecisions; else notes.push(`hybrid.selected does not match the ${n} recorded actions and was ignored`);
+    }
     if (hybrid && !decisions) { notes.push("hybrid telemetry without usable decisions was ignored"); hybrid = null; }
     if (!hybrid && decisions) decisions = null;
     return { probs, value, mask, decisions, hybrid, size, notes };

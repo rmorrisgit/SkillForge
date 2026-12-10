@@ -32,7 +32,7 @@ async function loadRuns() {
         RUNS = d.entries.map((e) => ({
             name: e.source === "local" ? e.name : e.id, label: e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
             timesteps: e.training_budget, timesteps_done: e.timesteps_done, seed: e.seed, started: e.provenance.started,
-            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
+            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
         }));
         $("server-status").textContent = "";
     } catch (e) { $("server-status").textContent = "server not reachable"; return; }
@@ -59,7 +59,8 @@ function renderRuns() {
             el("td", { class: "num" }, r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`),
             el("td", { class: "num" }, r.seed ?? "—"),
             el("td", {}, r.started ? r.started.replace("T", " ") : "—"),
-            el("td", { class: "mono hint" }, r.eval_hash ? r.eval_hash.slice(0, 8) : "—"));
+            el("td", { title: r.hybrid ? `skills: ${r.hybrid.skills.map((s) => s.skill_id).join(", ") || "not recorded"} · evaluation ${r.eval_hash || "not recorded"}` : `evaluation ${r.eval_hash || "not recorded"}` },
+               r.hybrid ? "hybrid" : "standard"));
         tr.addEventListener("click", () => toggle(r.name));
         tb.append(tr);
     }
@@ -107,12 +108,14 @@ function render() {
     $("results").style.display = show ? "" : "none";
     $("final-panel").style.display = show ? "" : "none";
     $("diff-panel").style.display = show ? "" : "none";
+    $("cost-panel").style.display = show ? "" : "none";
     $("replay-panel").style.display = show && data.runs.some((r) => r.replays?.length) ? "" : "none";
     if (!show) return;
     renderControls();
     renderWarnings();
     renderCharts();
     renderFinal();
+    renderCost();
     renderReplays();
     renderDiff();
 }
@@ -154,12 +157,15 @@ function renderWarnings() {
     if (g.size > 1) {
         const shown = visibleRuns().map(labelOf).join(", ");
         const others = data.runs.filter((r) => (r.eval_hash || "") !== activeProtocol());
-        box.append(el("div", { class: "msg bad" }, el("b", {}, "Evaluation protocols differ. "),
-            `These experiments have different eval_hash values, so their evaluation results are not comparable and are not combined. Showing only the protocol ${activeProtocol() ? activeProtocol().slice(0, 8) : "(no hash recorded)"}: ${shown}. Not shown: `,
-            others.map((r) => `${labelOf(r)} (${r.eval_hash ? r.eval_hash.slice(0, 8) : "no hash recorded"})`).join(", "), ". Pick another protocol above to see those."));
+        box.append(el("div", { class: "msg warn" }, el("b", {}, "Different evaluation settings. "),
+            `Evaluation results are only shown together when the evaluation settings match. Showing: ${shown}. Not shown: `,
+            others.map(labelOf).join(", "), ". Pick the other group under Evaluation protocol to see them.",
+            el("span", { class: "hint", title: [...g.keys()].map((h) => h || "not recorded").join(", ") }, " (eval_hash)")));
     } else if (data.eval_hash_unknown?.length && data.runs.length > 1) {
-        box.append(el("div", { class: "msg warn" }, `No evaluation hash is recorded for ${data.eval_hash_unknown.join(", ")}; its comparability cannot be checked.`));
+        box.append(el("div", { class: "hint", style: "margin-bottom:8px" }, `Evaluation settings are not recorded for ${data.eval_hash_unknown.join(", ")}, so whether they match cannot be checked.`));
     }
+    const types = new Set(visibleRuns().map((r) => (RUNS.find((x) => x.name === r.name)?.hybrid ? "hybrid" : "standard")));
+    if (types.size > 1) box.append(el("div", { class: "msg info" }, "Standard and hybrid PPO runs: hybrid policies can also pick skills, so compare them on game metrics, which both record."));
     const objectives = new Set(visibleRuns().map((r) => r.objective));
     if (objectives.size > 1) {
         box.append(el("div", { class: "msg info" },
@@ -247,6 +253,59 @@ function renderFinal() {
         cols.map((c) => el("td", { class: "num" + (typeof f[c.k] === "number" && f[c.k] === best[c.k] ? " best" : "") }, f.source === "none" ? "—" : c.fmt(f)))))));
 }
 
+// recorded values only: null/undefined is "not recorded", which is different from a measured 0
+const NR = "not recorded";
+const rec = (v, f) => (v === null || v === undefined ? NR : f(v));
+
+function renderCost() {
+    $("cost-suite").textContent = `· evaluation suite ${suite}`;
+    const runs = data.runs;
+    const t = $("cost-table");
+    t.replaceChildren(
+        el("thead", {}, el("tr", {}, ["Experiment", "Policy", "Training duration", "Steps / s", "Steps / s excl. evaluation", "Evaluation time",
+            "Skill selection (training)", `Skill selection (${suite})`, "Interpreter steps per step"].map((h, i) => el("th", { class: i >= 2 ? "num" : "" }, h)))),
+        el("tbody", {}, runs.map((r) => {
+            const m = r.metrics || {}, tr = m.training || {}, cap = m.capabilities;
+            const hybrid = m.experiment_type === "hybrid_ppo";
+            const ev = cap?.evaluation?.[suite];
+            const skillCell = (u, src) => !hybrid ? "—" : !u ? NR : rec(u.selection_rate, (v) => fmt.pct(v, 2));
+            return el("tr", {},
+                el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
+                el("td", {}, hybrid ? "hybrid PPO" : m.experiment_type ? "standard PPO" : NR),
+                el("td", { class: "num" }, rec(tr.wall_seconds, fmt.dur)),
+                el("td", { class: "num" }, rec(tr.steps_per_second, fmt.int)),
+                el("td", { class: "num" }, rec(tr.steps_per_second_excluding_eval, fmt.int)),
+                el("td", { class: "num" }, rec(tr.eval_seconds, fmt.dur)),
+                el("td", { class: "num", title: cap?.training_source || "" }, skillCell(cap?.training)),
+                el("td", { class: "num", title: cap?.evaluation_source ? `${cap.evaluation_source}, evaluation ${cap.evaluation_label}` : "" }, skillCell(ev)),
+                el("td", { class: "num", title: cap?.cost_note || "" }, !hybrid ? "—" : rec(cap?.training?.mean_interpreter_steps, (v) => fmt.num(v, 1))));
+        })));
+    // one row per capability of every hybrid run: how often it was available and chosen
+    const rows = runs.flatMap((r) => {
+        const cap = r.metrics?.capabilities;
+        if (!cap) return [];
+        const ev = cap.evaluation?.[suite];
+        const names = [...new Set([...(cap.training?.skills || []), ...(ev?.skills || [])].map((s) => s.name))];
+        return names.map((n) => ({ r, n, tr: cap.training?.skills.find((s) => s.name === n), ev: ev?.skills.find((s) => s.name === n), never: cap.training?.never_chosen?.includes(n) }));
+    });
+    const s = $("skill-table");
+    if (!rows.length) {
+        s.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "empty" },
+            runs.some((r) => r.metrics?.experiment_type === "hybrid_ppo") ? "The hybrid runs selected here recorded no per-skill usage." : "No hybrid PPO run selected: standard PPO uses no capabilities."))));
+        return;
+    }
+    const pct = (v) => rec(v, (x) => fmt.pct(x, 2));
+    s.replaceChildren(
+        el("thead", {}, el("tr", {}, ["Experiment", "Capability", "Available (training)", "Chosen when available", "Chosen (training)", "Times chosen",
+            `Available (${suite})`, `Chosen (${suite})`].map((h, i) => el("th", { class: i >= 2 ? "num" : "" }, h)))),
+        el("tbody", {}, rows.map(({ r, n, tr, ev, never }) => el("tr", {},
+            el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
+            el("td", { class: "mono" }, n, never ? el("span", { class: "hint" }, " · never chosen") : null),
+            el("td", { class: "num" }, pct(tr?.available_rate)), el("td", { class: "num" }, pct(tr?.chosen_when_available)),
+            el("td", { class: "num" }, pct(tr?.chosen_rate)), el("td", { class: "num" }, rec(tr?.chosen, fmt.int)),
+            el("td", { class: "num" }, pct(ev?.available_rate)), el("td", { class: "num" }, pct(ev?.chosen_rate))))));
+}
+
 function renderReplays() {
     const t = $("replay-table");
     t.innerHTML = "";
@@ -282,7 +341,7 @@ function renderDiff() {
         data.runs.map((r) => el("td", { class: "diffval" }, fmt.value(d.values[r.name])))))));
 }
 
-$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); });
+$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderCost(); });
 $("protocol").addEventListener("change", () => { protocol = $("protocol").value; render(); });
 $("source-filter").addEventListener("change", renderRuns);
 $("refresh").addEventListener("click", async () => { await loadRuns(); loadCompare(); });

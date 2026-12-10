@@ -17,8 +17,71 @@ function spec() {
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
         name: $("name").value.trim(), weights, advanced, extra_sets: $("extra-sets").value, live: $("live").checked,
-        auto_replay: $("auto-replay").checked,
+        auto_replay: $("auto-replay").checked, hybrid: hybridSpec(),
     };
+}
+
+function ppoType() { return document.querySelector('input[name="ppo-type"]:checked').value; }
+
+function hybridSpec() {
+    if (ppoType() !== "hybrid" || !$("manifest").value) return null;
+    return { manifest: $("manifest").value, allow_non_production: $("allow-nonprod").checked };
+}
+
+function fillManifests() {
+    const sel = $("manifest");
+    sel.replaceChildren(...(INFO.manifests.length ? INFO.manifests.map((m) => el("option", { value: m.id },
+        `${m.skills.join(", ") || "(no skills)"} · ${m.manifest_hash ? m.manifest_hash.slice(0, 12) : "?"}${m.production ? "" : " · non-production"}`))
+        : [el("option", { value: "" }, "no skill manifests in runs/ (write one with: python -m skillforge.discovery library snapshot)")]));
+    showManifest();
+}
+
+function showManifest() {
+    const hybrid = ppoType() === "hybrid";
+    $("hybrid-fields").hidden = !hybrid;
+    const m = INFO.manifests.find((x) => x.id === $("manifest").value);
+    $("manifest-info").textContent = !m ? "" : `Library ${m.library}${m.tier ? " · tier " + m.tier : ""}. ` +
+        "Hybrid PPO uses mask.mode = stationary; the manifest hash becomes part of the training hash.";
+    $("manifest-info").title = m ? m.file : "";
+}
+
+function setRunKind(text) { $("run-kind").textContent = text; }
+
+function fillSaved(selected) {
+    const sel = $("saved");
+    sel.replaceChildren(el("option", { value: "" }, "configs/default.toml"),
+        ...INFO.saved_configs.map((c) => el("option", { value: c.name, title: c.command || "" },
+            `${c.name}${c.description ? " · " + c.description : ""}${c.experiment_type === "hybrid_ppo" ? " · hybrid" : ""}`)));
+    if (selected) sel.value = selected;
+}
+
+async function loadSaved() {
+    const name = $("saved").value;
+    if (!name) { location.href = "/experiments.html"; return; }
+    let r;
+    try { r = await api(`configs/${encodeURIComponent(name)}`); } catch (e) { toast(e.message); return; }
+    loadedCtx = null; renderLoaded(null);
+    applySpec(r.spec);
+    setRunKind(`New run from saved configuration ${name}`);
+    $("save-name").value = name; $("save-desc").value = r.config.description || "";
+    await validate();
+}
+
+let saveOverwrite = false;   // set after the server reported an existing file; the next click replaces it
+function resetSave() { saveOverwrite = false; $("save-config").textContent = "Save configuration"; }
+
+async function saveConfig() {
+    const name = $("save-name").value.trim();
+    try {
+        const r = await api("configs/save", { name, description: $("save-desc").value, spec: spec(), overwrite: saveOverwrite });
+        toast(`Saved ${r.saved}`);
+        resetSave();
+        INFO.saved_configs = (await api("configs")).configs;
+        fillSaved(name);
+    } catch (e) {
+        if (!saveOverwrite && /exists/.test(e.message)) { saveOverwrite = true; $("save-config").textContent = "Replace existing file"; }
+        toast(e.message);
+    }
 }
 
 function fillWeights() {
@@ -59,6 +122,13 @@ function buildForm() {
     $("timesteps").value = INFO.default_timesteps;
     $("seed").value = INFO.default_seed;
     fillWeights();
+    fillManifests();
+    fillSaved();
+    document.querySelectorAll('input[name="ppo-type"]').forEach((r) => r.addEventListener("change", () => { showManifest(); scheduleValidate(); }));
+    $("manifest").addEventListener("change", showManifest);
+    $("load-saved").addEventListener("click", loadSaved);
+    $("save-config").addEventListener("click", saveConfig);
+    $("save-name").addEventListener("input", resetSave);
 
     obj.addEventListener("change", () => { fillWeights(); scheduleValidate(); });
     $("reset-weights").addEventListener("click", () => { fillWeights(); scheduleValidate(); });
@@ -99,7 +169,8 @@ function showValidation(plan) {
     if (plan.ok && !plan.name_queued) {
         const w = plan.resolved.reward.weights;
         const nonzero = Object.entries(w).filter(([, v]) => v !== 0).map(([k, v]) => `${k} ${v}`).join(" · ") || "all zero";
-        box.append(el("div", { class: "msg ok" }, `Valid: load_config accepted these settings. Weights: ${nonzero}.`));
+        const kind = plan.experiment_type === "hybrid_ppo" ? `Hybrid PPO with ${plan.hybrid.manifest.skills.length} skill(s)` : "Standard PPO";
+        box.append(el("div", { class: "msg ok" }, `Valid: load_config accepted these settings. ${kind}. Weights: ${nonzero}.`));
     }
     $("command").querySelector("span").textContent = plan.command || "";
     $("add-queue").disabled = !(plan.ok && !plan.name_queued);
@@ -143,7 +214,7 @@ function jobButtons(job, kind) {
     } else {
         if (kind === "train" && job.status === "done") {
             if (job.replay?.file) {
-                b.push(el("a", { class: "small btn", href: `/viewer/?mode=replay&replay=${encodeURIComponent(job.replay.file)}`, target: "_blank", rel: "noopener",
+                b.push(el("a", { class: "small btn", href: `/replay.html?replay=${encodeURIComponent(job.replay.file)}`, target: "_blank", rel: "noopener",
                                  title: "the replay recorded automatically after training" }, "Watch replay"));
             }
             b.push(el("a", { class: "small btn", href: `/compare.html?runs=${encodeURIComponent(job.name)}` }, "Compare"));
@@ -390,7 +461,7 @@ function renderReplayJobs(jobs) {
         } else if (job.status === "queued") {
             actions.push(el("button", { class: "small danger", onclick: () => act(job, "remove") }, "Remove"));
         } else {
-            if (file) actions.push(el("a", { href: `/viewer/?mode=replay&replay=${encodeURIComponent(file)}`, target: "_blank" }, "Open in viewer"));
+            if (file) actions.push(el("a", { href: `/replay.html?replay=${encodeURIComponent(file)}`, target: "_blank" }, "Open in viewer"));
             actions.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
         }
         box.append(el("div", { class: `job ${job.status}` },
@@ -418,6 +489,7 @@ async function loadSettingsFromLibrary(id, replay, budget) {
     } catch (e) { toast(e.message); return false; }
     applySpec(fs.spec);
     loadedCtx = fs;
+    setRunKind(`Retrain ${fs.entry.name} (same settings, new model)`);
     renderLoaded(null);
     await validate();
     $("new-run").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -435,6 +507,10 @@ function applySpec(s) {
     for (const a of INFO.advanced) $(`adv-${a.key}`).value = s.advanced[a.key] ?? a.default;
     $("extra-sets").value = s.extra_sets || "";
     $("live").checked = s.live !== false;
+    const hy = s.hybrid && INFO.manifests.some((m) => m.id === s.hybrid.manifest) ? s.hybrid : null;
+    document.querySelector(`input[name="ppo-type"][value="${hy ? "hybrid" : "standard"}"]`).checked = true;
+    if (hy) { $("manifest").value = hy.manifest; $("allow-nonprod").checked = !!hy.allow_non_production; }
+    showManifest();
     $("name").value = s.name;
     nameAuto = false;
     $("advanced").open = true;
@@ -455,7 +531,7 @@ function renderLoaded(plan) {
     box.replaceChildren(
         el("div", { class: "loaded-head" },
             el("b", {}, `Loaded settings: ${fs.entry.name}`),
-            el("button", { class: "small", type: "button", onclick: () => { loadedCtx = null; renderLoaded(null); } }, "Dismiss")),
+            el("button", { class: "small", type: "button", onclick: () => { loadedCtx = null; renderLoaded(null); setRunKind("New training run"); } }, "Dismiss")),
         el("div", {}, `${b.label}${fs.replay ? ` · from the ${fs.replay.title.split(" | ")[2] || "recorded replay"}` : ""}`),
         el("div", { class: "hint loaded-hash" }, hashLine),
         el("ul", {}, fs.notes.map((n) => el("li", {}, n))),
@@ -464,7 +540,8 @@ function renderLoaded(plan) {
 
 function handleQuery() {
     const q = new URLSearchParams(location.search);
-    const load = q.get("load"), record = q.get("record");
+    const load = q.get("load"), record = q.get("record"), config = q.get("config");
+    if (config) { history.replaceState(null, "", location.pathname); fillSaved(config); return loadSaved(); }
     if (!load && !record) return Promise.resolve();
     history.replaceState(null, "", location.pathname);
     if (record) {

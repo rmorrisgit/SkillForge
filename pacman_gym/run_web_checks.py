@@ -164,7 +164,7 @@ def make_fixture_site(base):
     if r is None or r.returncode != 0:
         raise RuntimeError("could not write replay fixtures")
     os.makedirs(os.path.join(site, "replays"))
-    for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs"):
+    for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs"):
         shutil.copy2(os.path.join(WEB, f), os.path.join(site, f))
     shutil.copy2(os.path.join(fixtures, "listed.json"), os.path.join(site, "replays", "listed.json"))
     with open(os.path.join(site, "replays", "index.json"), "w") as fh:
@@ -235,15 +235,21 @@ def web_checks():
     record("arcade-data scan", rc_problems(sh([PY, "-m", "pacman_gym.scan_arcade_data"])))
 
     # 3. serve web/, fetch what the demo loads, and run the demo in a headless browser
-    srv = subprocess.Popen([sys.executable, "-m", "http.server", "8001", "--bind", "127.0.0.1", "--directory", WEB],
+    srv = subprocess.Popen([sys.executable, "-m", "pacman_gym.serve", "--port", "8001", "--directory", WEB], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
     try:
         served = []
-        for f in ("index.html", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "replays/index.json"):
+        # browsers refuse ES modules not served as JavaScript (http.server's OS-derived types can say text/plain)
+        expected = {"pacman_wasm.js": "javascript", "replay.mjs": "javascript", "activity.mjs": "javascript", "viewer.mjs": "javascript", "viewer.css": "text/css",
+                    "pacman_core.wasm": "application/wasm", "replays/index.json": "json"}
+        for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "replays/index.json"):
             try:
                 r = urllib.request.urlopen("http://127.0.0.1:8001/" + f, timeout=10)
-                log(f"GET /{f} {r.status} {r.headers.get('Content-Type')} {len(r.read())} bytes")
+                ctype = r.headers.get("Content-Type") or ""
+                log(f"GET /{f} {r.status} {ctype} {len(r.read())} bytes")
+                if f in expected and expected[f] not in ctype:
+                    served.append(f"/{f}: Content-Type {ctype!r}, expected {expected[f]}")
             except Exception as e:
                 log(f"GET /{f} ERROR {e}")
                 served.append(f"/{f}: {e}")
@@ -259,7 +265,7 @@ def web_checks():
             log(f"headless browser: {os.path.basename(browser)} (real time, DevTools protocol)")
             tmp = tempfile.mkdtemp(prefix="pm_web_fixtures_")
             fixtures, site = make_fixture_site(tmp)
-            srv2 = subprocess.Popen([sys.executable, "-m", "http.server", "8002", "--bind", "127.0.0.1", "--directory", site],
+            srv2 = subprocess.Popen([sys.executable, "-m", "pacman_gym.serve", "--port", "8002", "--directory", site], cwd=ROOT,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(2)
             try:

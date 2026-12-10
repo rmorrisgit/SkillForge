@@ -23,7 +23,8 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 
 header.top { display: flex; align-items: center; gap: 24px; padding: 0 24px; height: 52px;
              background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
-header.top .brand { font-weight: 700; letter-spacing: .2px; }
+header.top .brand { font-weight: 700; letter-spacing: .2px; color: inherit; text-decoration: none; }
+header.top a.brand:hover span { color: var(--ink); }
 header.top .brand span { color: var(--muted); font-weight: 500; }
 header.top nav { display: flex; gap: 4px; }
 header.top nav a { text-decoration: none; color: var(--muted); padding: 6px 12px; border-radius: 6px; font-weight: 500; }

@@ -1,5 +1,6 @@
-// Example experiments panel on the Lab page. The rows come from /api/library/examples, the same catalogue the Library
-// page reads (bundled replays + their stored configurations), so the two never disagree.
+// Example experiments panel on the Experiments page. The rows come from /api/library/examples, the same catalogue the Library
+// page reads (bundled replays + their stored configurations), so the two never disagree. Load settings uses lab.js's
+// loadSettingsFromLibrary (the Library's settings API, the loaded-settings banner); it fills the form and never queues anything.
 
 const EX_KEY = "skillforge.examples.collapsed";
 
@@ -43,8 +44,8 @@ function exRow(ex) {
                 `replay score ${fmt.int(o.score)} · ${exLevel(o)} · one selected episode, not an average`)),
         el("div", { class: "actions ex-actions" },
             loadBtn,
-            el("a", { class: "btn", href: ex.watch_url, target: "_blank", rel: "noopener" }, "Watch replay"),
-            el("a", { class: "btn", href: ex.details_url }, "View details")));
+            el("a", { class: "btn", href: ex.watch_url, target: "_blank", rel: "noopener", title: "Open this replay on the Replay page" }, "Watch replay"),
+            el("a", { class: "btn", href: ex.details_url, title: "Open this experiment in the Library" }, "View details")));
 }
 
 async function loadExamples() {
@@ -59,7 +60,7 @@ async function loadExamples() {
         return;
     }
     body.replaceChildren(
-        el("div", { class: "hint ex-note" }, "Bundled replays and their training settings. Loading settings fills the form below; it never starts or queues training, and it trains a new model from scratch."),
+        el("div", { class: "hint ex-note" }, "Bundled replays and their training settings. Loading settings fills the form; it never starts or queues training, and it trains a new model from scratch."),
         ...data.examples.map(exRow));
 }
 

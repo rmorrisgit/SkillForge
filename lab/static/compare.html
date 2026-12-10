@@ -8,13 +8,14 @@
 </head>
 <body>
 <header class="top">
-    <div class="brand">SkillForge <span>Lab</span></div>
+    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/">Lab</a>
+        <a href="/experiments.html">Experiments</a>
+        <a href="/discovery.html">Discovery</a>
+        <a href="/library.html">Library</a>
         <a href="/compare.html" class="active">Compare</a>
         <a href="/runs.html">Runs</a>
-        <a href="/library.html">Library</a>
-        <a href="/viewer/?mode=replay" target="_blank">Replay viewer</a>
+        <a href="/replay.html">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
@@ -33,7 +34,7 @@
             Replay-only entries have settings and individual replays but no evaluation curves.</div>
         <div class="table-wrap"><table class="data selectable" id="runs-table">
             <thead><tr><th></th><th>Experiment</th><th>Source</th><th>Status</th><th>Objective</th><th>Reward weights</th><th class="num">Timesteps</th>
-                <th class="num">Seed</th><th>Started</th><th>eval_hash</th></tr></thead>
+                <th class="num">Seed</th><th>Started</th><th>Policy</th></tr></thead>
             <tbody></tbody>
         </table></div>
     </section>
@@ -55,6 +56,14 @@
         <h2>Final results <span class="hint" id="final-suite"></span></h2>
         <div class="hint" style="margin-bottom:8px">From <code>train_summary.json</code> → <code>final_eval</code>. Unfinished runs show their latest evaluation instead. Best value per column in bold.</div>
         <div class="table-wrap"><table class="data" id="final-table"></table></div>
+    </section>
+
+    <section class="panel" id="cost-panel" style="display:none">
+        <h2>Training cost and capability usage <span class="hint" id="cost-suite"></span></h2>
+        <div class="hint" style="margin-bottom:8px">Training cost from <code>train_summary.json</code>; skill usage of hybrid runs from <code>hybrid_telemetry.json</code> (all training steps)
+            and the latest <code>hybrid_eval.jsonl</code> record (the selected evaluation suite). "not recorded" means the run did not write the value; 0 is a measured zero.</div>
+        <div class="table-wrap"><table class="data" id="cost-table"></table></div>
+        <div class="table-wrap" style="margin-top:10px"><table class="data" id="skill-table"></table></div>
     </section>
 
     <section class="panel" id="replay-panel" style="display:none">

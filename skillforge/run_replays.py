@@ -91,9 +91,11 @@ def main(argv=None):
     if a.games < 1:
         p.error("--games must be at least 1")
     try:
-        hybrid = json.load(open(os.path.join(a.run, "config.json"))).get("hybrid")
+        # the one rule every reader uses (skillforge.config.is_hybrid): a standard run's config carries an empty hybrid section
+        from skillforge import config as config_mod
+        hybrid = config_mod.is_hybrid(json.load(open(os.path.join(a.run, "config.json"))))
     except OSError:
-        hybrid = None                        # a missing run fails below with the usual message
+        hybrid = False                       # a missing run fails below with the usual message
     if hybrid:
         p.error(f"{a.run} is a hybrid run (PPO picks moves and skills); replays can only be recorded for runs whose "
                 "actions are the 5 moves")

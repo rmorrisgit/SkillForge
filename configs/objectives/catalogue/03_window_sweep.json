@@ -1,0 +1,12 @@
+{
+ "name": "collect_during_fright",
+ "description": "While at least one ghost is frightened, keep moving toward the nearest remaining pellet.",
+ "weakness": "Lost games end with a median of about 70 pellets left; frightened periods are the safest time to clear regions the ghosts usually guard (docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7.9).",
+ "situation": "frightened_present",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement (catalogue CAP-7). It names the quantity to improve and the situation, not an algorithm.",
+ "catalogue": {"id": "CAP-7", "title": "window_sweep", "sources": ["S-dossier", "S-engine", "R-death-analysis"],
+               "statement": "objective only: what to improve, not how"}
+}

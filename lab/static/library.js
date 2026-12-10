@@ -193,15 +193,15 @@ function actionsSection(e) {
 
     const opts = replay?.budget_options || e.budget_options || [];
     const unsup = e.config_status.unsupported_sections || [];
-    const unsupWhy = `The configuration has sections (${unsup.join(", ")}) written by another branch (hybrid PPO with skills); the training form on this branch cannot reproduce it. You can still download and inspect the configuration.`;
+    const unsupWhy = `The configuration has sections (${unsup.join(", ")}) written by a different SkillForge version; the training form cannot reproduce it. You can still download and inspect the configuration.`;
     cells.push(unsup.length ? disabledAction("Load settings into the Lab", unsupWhy, "Fill the training form") : e.has_config
         ? el("div", {}, el("b", {}, "Load settings into the Lab"),
-            el("div", {}, el("a", { class: "btn", href: `/?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=original` }, "Fill the training form")),
+            el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=original` }, "Fill the training form")),
             el("div", { class: "reason" }, "Opens the Lab with every recoverable setting filled in. Nothing is queued."))
         : disabledAction("Load settings into the Lab", "This experiment has no configuration (config.json is missing).", "Fill the training form"));
     cells.push(unsup.length ? disabledAction("Retrain with these settings", unsupWhy, "Retrain") : e.has_config && opts.length
         ? el("div", {}, el("b", {}, "Retrain with these settings"),
-            ...opts.map((o) => el("div", {}, el("a", { class: "btn", href: `/?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=${o.key}`, title: o.note || "" }, o.label),
+            ...opts.map((o) => el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=${o.key}`, title: o.note || "" }, o.label),
                 o.reproduces_original ? null : el("div", { class: "reason" }, o.note))),
             el("div", { class: "reason" }, "Trains a new model from scratch. Resuming a trained model is a separate operation that needs compatible model files."))
         : disabledAction("Retrain with these settings", "Needs the experiment's configuration; model weights are not needed.", "Retrain"));
@@ -217,16 +217,19 @@ function actionsSection(e) {
     const exportLink = el("a", { class: "btn", href: "#" }, "Export package (.zip)");
     const hasEvals = (e.artifacts.files || []).some((f) => f.name === "evals.jsonl");
     const inclEvals = el("input", { type: "checkbox", id: "incl-evals", disabled: !hasEvals });
-    exportLink.addEventListener("click", () => { exportLink.href = `/api/library/export?id=${encodeURIComponent(e.id)}&models=${incl.checked ? 1 : 0}&evals=${inclEvals.checked ? 1 : 0}`; });
+    const hasCaps = !!(e.hybrid?.enabled || e.shared_capabilities);
+    const inclCaps = el("input", { type: "checkbox", id: "incl-caps", checked: hasCaps, disabled: !hasCaps });
+    exportLink.addEventListener("click", () => { exportLink.href = `/api/library/export?id=${encodeURIComponent(e.id)}&models=${incl.checked ? 1 : 0}&evals=${inclEvals.checked ? 1 : 0}&caps=${inclCaps.checked ? 1 : 0}`; });
     cells.push(el("div", {}, el("b", {}, "Export experiment"), el("div", {}, exportLink),
         el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, incl, hasModel ? "include model weights and checkpoints (large)" : "no model weights to include"),
         el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclEvals, hasEvals ? "include full evaluation records (evals.jsonl)" : "no evaluation records to include"),
+        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclCaps, hasCaps ? "include the skill manifest and capability sources (inert on import)" : "no capabilities (standard PPO)"),
         el("div", { class: "reason" }, "Lightweight by default: configuration, summaries, evaluation history, replays, provenance, hashes.")));
 
     const ma = e.actions || {};
     const rec = ma.record_replay || { ok: false, why: "unavailable" };
     cells.push(rec.ok
-        ? el("div", {}, el("b", {}, "Record a new replay"), el("div", {}, el("a", { class: "btn", href: `/?record=${encodeURIComponent(e.name)}` }, "Open the Lab's replay recorder")),
+        ? el("div", {}, el("b", {}, "Record a new replay"), el("div", {}, el("a", { class: "btn", href: `/experiments.html?record=${encodeURIComponent(e.name)}` }, "Open the Lab's replay recorder")),
             el("div", { class: "reason" }, "Runs the existing skillforge.replay record command on this run's model."))
         : disabledAction("Record a new replay", rec.why, "Record replay"));
     const ev = ma.evaluate || { ok: false, why: "unavailable" };
@@ -425,7 +428,10 @@ function hybridSection(e) {
         api("skills/experiment?id=" + encodeURIComponent(e.id)).then((d) => renderExperimentSkills(skillsBox, d)).catch((err) => skillsBox.replaceChildren(el("span", { class: "na" }, `Skill usage unavailable: ${err.message}`)));
     } else skillsBox.replaceChildren();
     return section("Hybrid configuration and skills",
-        el("div", { class: "hint" }, "Recorded as stored in the run's config.json and meta.json. The skill manifest file itself is referenced, not bundled."),
+        el("div", { class: "hint" }, "Recorded as stored in the run's config.json and meta.json."),
+        e.shared_capabilities ? el("div", { class: "msg info" }, `This package carries the manifest ${(e.shared_capabilities.manifest_hash || "?").slice(0, 12)} and ` +
+            `${e.shared_capabilities.skills.filter((s) => s.source).length} capability source(s) as inert data: they are shown for inspection and are never executed, ` +
+            "registered or used for training here.") : null,
         kv([["Hybrid skills", h.enabled ? "enabled" : "not enabled (the hybrid section is present with an empty manifest: a standard-arm control)"], ["Skill manifest", h.manifest], ["Manifest hash", h.manifest_hash], ["Skill library", h.library], ["Allow non-production skills", h.allow_non_production === null || h.allow_non_production === undefined ? null : String(h.allow_non_production)],
             ["Skill API", h.api_version], ["Action space", h.action_space_size ? `${h.action_space_size} actions (${h.n_primitive} primitive)` : null],
             ["Steps per selection", h.steps_per_selection], ["Action mask", h.mask_mode], ["Timer features in observation", h.timer_features === null || h.timer_features === undefined ? null : String(h.timer_features)],

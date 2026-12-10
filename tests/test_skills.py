@@ -797,7 +797,7 @@ class Server(Base):
         st, _, b = self.get("/api/library")
         entries = json.loads(b)["entries"]
         self.assertTrue(any(e["id"] == "local:hyb_B" for e in entries))
-        for page in ("/", "/library.html", "/compare.html", "/live.html", "/skills.html", "/skills.js", "/skillview.js", "/common.js", "/style.css"):
+        for page in ("/", "/experiments.html", "/viewer.mjs", "/replay.html", "/library.html", "/compare.html", "/live.html", "/runs.html", "/discovery.html", "/skills.html", "/skills.js", "/skillview.js", "/common.js", "/style.css"):
             self.assertEqual(self.get(page)[0], 200, page)
         st, _, b = self.get("/api/library/" + "local:hyb_B")
         self.assertTrue(json.loads(b)["hybrid"]["enabled"])
@@ -820,7 +820,7 @@ class Pages(unittest.TestCase):
             self.assertIn('id="collection"', html)
             self.assertIn('href="/library.html" class="active"', html)
             self.assertIn("skillview.js", html)
-            for page in ("/compare.html", "/runs.html", "/viewer/?mode=replay"):
+            for page in ("/compare.html", "/runs.html", "/replay.html"):
                 self.assertIn(page, html)
         self.assertIn("skills.js", sk)
         self.assertIn('collectionSwitch("skills")', self.read("skills.js"))

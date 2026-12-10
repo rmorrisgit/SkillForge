@@ -1,0 +1,10 @@
+{
+  "_note": "Optional discovery input (python -m skillforge.discovery run --research configs/research_findings.example.json). It is context for the curriculum agent, not a list of permitted objectives. Replace or extend it with your own results.",
+  "ppo_research_findings": [
+    "Stationary-only action masking eliminated the observed wall-stalling behaviour.",
+    "The speedrun reward objective made stronger progress toward level completion than the original score objective.",
+    "An explicit life-loss penalty increased survival time but did not improve level completion in the tested experiments.",
+    "Entropy coefficient 0.01 looked promising in a controlled seed-1 experiment; more seeds are needed before treating it as the baseline.",
+    "Most remaining gameplay failures involve ghost avoidance, survival and reliable level completion."
+  ]
+}

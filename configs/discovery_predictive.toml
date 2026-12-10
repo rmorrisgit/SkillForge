@@ -1,0 +1,33 @@
+# Bounded PREDICTIVE capability discovery for one local 7B/8B model (docs/PREDICTIVE_CAPABILITY_DEVELOPMENT.md, section 11).
+# The programmer writes score(state, outcome) over simulated futures; the simulator, the skeleton and the evaluator are fixed code.
+#   python -m skillforge.discovery check-llm --config configs/discovery_predictive.toml
+#   python -m skillforge.discovery run --config configs/discovery_predictive.toml --objective-file configs/objectives/avoid_ghost_flee.json
+# Every key not set here keeps its default (skillforge/discovery/config.py). Override with --set section.key=value.
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"     # any `ollama list` name; llama3.1:8b also fits. One model for all agents keeps it loaded (keep_alive 10m)
+temperature = 0.4              # independent samples need some diversity; seeds differ per sample and are recorded
+num_ctx = 12288                # the KP programmer prompt is about 7,000 tokens plus a reply (measured; 8192 would be too tight)
+max_tokens = 1536              # a scoring function is short
+seed = 1
+timeout_s = 900.0              # a 7B model partly on a 6 GB laptop GPU can take minutes per reply
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"             # no CrewAI needed; same prompts and provider
+capability_kind = "predictive"
+knowledge = "KP"               # K1 + the predictive format and outcome facts (knowledge/pacman/predictive.md)
+search = "independent"         # independent samples, code and behaviour deduplication, cheap screen, shortlist
+sampling_budget = 6            # programmer CALLS per objective, format repairs included
+shortlist = 2                  # distinct candidates that get the full predictive development evaluation (about 30-60 s each)
+format_retries = 2
+critic_mode = "none"           # the critic is advisory in independent search; skipping it saves calls
+optimize_parameters = true     # PARAM_* in a scoring function get the bounded deterministic search (development evidence only)
+optimizer_max_evaluations = 4
+optimizer_total_evaluations = 8
+max_objectives = 1
+
+[predictive]
+library = "runs/predictive_llm_library"   # SEPARATE from runs/predictive_library (human references): origins never share a directory

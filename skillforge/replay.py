@@ -7,7 +7,9 @@ The game is deterministic, so an episode is fully described by its no-op start c
 `record` plays the suite exactly as skillforge.evaluate does (with the run's action mask, if any), picks one episode (--select index:<i> | cleared |
 max_pellets | max_score), re-simulates its actions on a bare PacmanEnv, and writes the replay with the policy's
 action probabilities and value estimate per step (computed without sampling, so they do not change the episode).
-It adds the replay to pacman_gym/web/replays/index.json, which the browser demo's Replays tab lists.
+It adds the replay to pacman_gym/web/replays/index.local.json, the git-ignored list of this machine's recordings, which the browser
+demo's Replays tab lists after the bundled examples of index.json (a recording becomes a bundled example only through
+`python -m lab.library freeze`, which moves its entry into index.json).
 `verify` re-simulates replay files and checks their outcome and final state digest; pacman_gym/web/replay.mjs
 does the same in the WASM engine.
 
@@ -64,8 +66,15 @@ def mask_bits(mask):
 
 
 def hybrid_info(cfg):
-    """telemetry.hybrid of a hybrid run (None otherwise): the action order and the frozen skills with their registered names."""
-    space = build_space(cfg)
+    """telemetry.hybrid of a hybrid run (None otherwise): the action order and the frozen skills with their registered names.
+    Display data only: when the run's manifest cannot be loaded here (absent, or not a verified manifest), it is left out; record()
+    has already built the same action space in play(), so a real recording with a bad manifest fails there instead."""
+    try:
+        space = build_space(cfg)
+    except (OSError, ValueError) as e:           # RegistrationError is a ValueError
+        if type(e).__name__ != "RegistrationError" and not isinstance(e, OSError):
+            raise
+        return None
     if space is None:
         return None
     meta = space.training_metadata()
@@ -113,7 +122,8 @@ def play(run_dir, checkpoint, suite_name):
     mode = config_mod.mask_mode(cfg)
     envs = make_eval_envs(cfg)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
-    hybrid = find_hybrid(venv.envs[0]) is not None
+    hybrid_env = find_hybrid(venv.envs[0])
+    hybrid = hybrid_env is not None
     out = []
     try:
         with isolated_rng(seed):
@@ -123,6 +133,8 @@ def play(run_dir, checkpoint, suite_name):
                 info0 = reset_info(venv)
                 tracker = EpisodeTracker(info0)
                 ep = {"noop_start": int(info0["noop_start"]), "actions": [], "telemetry": {"action_probs": [], "value": []}}
+                # one hybrid replay format (the activity log's): "actions" stays the executed PRIMITIVE actions (what the engine verifies);
+                # the policy's own choices are telemetry.decisions, availability is telemetry.action_mask (hybrid mask: primitives + skills)
                 if mode != "none":
                     ep["telemetry"]["action_mask"] = []
                 if hybrid:
@@ -154,6 +166,9 @@ def play(run_dir, checkpoint, suite_name):
                     raw = raw_observation(venv.envs[0])
                     obs, _, dones, infos = venv.step(action)
                     tracker.update(infos[0], stopped=not dones[0] and stood_still(raw, raw_observation(venv.envs[0])))
+                    if hybrid and int(infos[0]["primitive_action"]) != executed:     # the environment's own record of what it executed
+                        raise RuntimeError(f"hybrid step {len(ep['actions'])}: resolved primitive {executed}, environment executed "
+                                           f"{infos[0]['primitive_action']}")
                     ep["actions"].append(executed)
                     if dones[0]:
                         ep["metrics"] = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
@@ -263,9 +278,8 @@ def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extens
     extra_telemetry: more per-step series ({name: one value per action}) stored next to action_probs and value."""
     unsupported = experiment_meta.unsupported_sections(experiment_meta._json(os.path.join(run_dir, "config.json")) or {})
     if unsupported:
-        raise ValueError(f"{run_dir} uses configuration sections ({', '.join(unsupported)}) that this branch cannot play (hybrid runs "
-                         "use a skill action space written by another branch); record it from the branch that trained it, which can "
-                         "pass its skill data to replay_from_episode(extensions=..., extra_telemetry=...)")
+        raise ValueError(f"{run_dir} uses configuration sections ({', '.join(unsupported)}) that skillforge.config does not know; "
+                         "it was trained by a different version of SkillForge and cannot be replayed by this one")
     eps, model, cfg = play(run_dir, checkpoint, suite_name)
     metrics = [e["metrics"] for e in eps]
     index = select(metrics, how)
@@ -286,7 +300,9 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
               "eval_seed": cfg["eval"]["seed"], "episode": index, "selected_by": how,
               "training": training_params(run_dir, checkpoint, model_timesteps)}
     telemetry = dict(ep["telemetry"])
-    info = hybrid_info(cfg)                              # hybrid runs: the action order and the frozen skills (None otherwise)
+    # hybrid runs: the action order and the frozen skills, described only for an episode the hybrid environment played (it has decisions);
+    # telemetry.hybrid without decisions would be an inconsistent replay (telemetry_problems)
+    info = hybrid_info(cfg) if telemetry.get("decisions") is not None else None
     if info is not None:
         telemetry["hybrid"] = info
     for name, series in (extra_telemetry or {}).items():
@@ -299,7 +315,7 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
                                                   suite_name=suite_name, extensions=extensions, engine=engine)
     replay = build(ep["noop_start"], ep["actions"], source, title=title, telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
                    max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
-                   expect=ep["metrics"], experiment=experiment)
+                   expect=ep["metrics"], experiment=experiment, hybrid=ep.get("hybrid"))
     errors, _ = experiment_meta.validate_experiment(replay)
     if errors:
         raise ValueError("the replay's experiment metadata is inconsistent: " + "; ".join(errors))
@@ -307,7 +323,7 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
 
 
 def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, max_episode_steps=10000,
-          native_library_sha256=None, expect=None, experiment=None):
+          native_library_sha256=None, expect=None, experiment=None, hybrid=None):
     """A replay dict for an episode given by its no-op start and actions, with the outcome from a bare-engine
     re-simulation. expect: episode metrics the re-simulation must reproduce (RuntimeError otherwise)."""
     metrics, digest = simulate(noop_start, actions, frame_skip)
@@ -323,6 +339,7 @@ def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, m
         "noop_start": noop_start,
         "actions": [int(a) for a in actions],
         "telemetry": telemetry,
+        **({"hybrid": hybrid} if hybrid is not None else {}),
         "outcome": {**{k: metrics[k] for k in OUTCOME_KEYS}, "final_obs_digest": digest},
     }
     return replay
@@ -345,6 +362,7 @@ def verify(replay):
     if digest != replay["outcome"]["final_obs_digest"]:
         problems.append("final observation digest differs")
     n = len(replay["actions"])
+    problems += legacy_hybrid_problems(replay, n)
     tel = replay.get("telemetry") or {}
     for name, series in tel.items():
         if name != "hybrid" and series is not None and len(series) != n:
@@ -352,6 +370,24 @@ def verify(replay):
     problems += telemetry_problems(replay, tel)
     problems += [f"metadata: {e}" for e in experiment_meta.validate_experiment(replay)[0]]
     return problems
+
+
+def legacy_hybrid_problems(replay, n):
+    """Replays recorded by the earlier skill-discovery recorder kept the policy's choices in a top-level "hybrid" block
+    ({selected, available, manifest_hash, action_map}). New recordings use telemetry.decisions / action_mask / hybrid; this keeps the
+    older files verifiable."""
+    hyb = replay.get("hybrid")
+    if not isinstance(hyb, dict):
+        return []
+    sel, avail = hyb.get("selected") or [], hyb.get("available") or []
+    if len(sel) != n or len(avail) != n:
+        return [f"hybrid selections ({len(sel)}) or availability ({len(avail)}) do not match {n} actions"]
+    for i, (s, a) in enumerate(zip(sel, replay["actions"])):
+        if s < 5 and s != a:
+            return [f"step {i}: primitive selection {s} executed as {a}"]
+        if not avail[i][s]:
+            return [f"step {i}: hybrid action {s} was selected while unavailable"]
+    return []
 
 
 def telemetry_problems(replay, tel):
@@ -402,11 +438,19 @@ def library_listing(file):
     return [e["id"] for e in lib.bundled() + lib.local() if any(r["file"] == file for r in e["replays"])]
 
 
-def add_to_index(replay_dir, file, title):
-    path = os.path.join(replay_dir, "index.json")
-    index = json.load(open(path)) if os.path.exists(path) else {"format": INDEX_FORMAT, "replays": []}
+LOCAL_INDEX = "index.local.json"         # this machine's recordings (git-ignored); index.json lists the bundled examples
+
+
+def read_index(replay_dir, name="index.json"):
+    path = os.path.join(replay_dir, name)
+    return json.load(open(path)) if os.path.exists(path) else {"format": INDEX_FORMAT, "replays": []}
+
+
+def add_to_index(replay_dir, file, title, name="index.json"):
+    path = os.path.join(replay_dir, name)
+    index = read_index(replay_dir, name)
     title = title or file
-    taken = {e.get("title") for e in index["replays"]}
+    taken = {e.get("title") for n in ("index.json", LOCAL_INDEX) for e in read_index(replay_dir, n)["replays"]}   # titles are unique across both lists
     if title in taken:                                   # titles identify replays in the viewer's list
         k = 2
         while f"{title} ({k})" in taken:
@@ -454,7 +498,7 @@ def main(argv=None):
             return 1
         indexed = os.path.abspath(os.path.dirname(out)) == os.path.abspath(REPLAY_DIR)
         if indexed:
-            add_to_index(REPLAY_DIR, os.path.basename(out), a.title)
+            add_to_index(REPLAY_DIR, os.path.basename(out), a.title, LOCAL_INDEX)
         print(f"recorded {out}: episode {s['episode']}, {len(replay['actions'])} actions, score {o['score']}, "
               f"pellets {o['pellets_per_level']}, levels cleared {o['levels_cleared']}, digest {o['final_obs_digest']}")
         t = replay["experiment"]["training"]

@@ -130,8 +130,14 @@ lost right at the end of a stall).
 ## Browser demo and replays
 
 ```
-.\.venv\Scripts\python -m http.server 8001 --bind 127.0.0.1 --directory pacman_gym\web
+.\.venv\Scripts\python -m pacman_gym.serve --port 8001
 ```
+
+Use `pacman_gym.serve` rather than `python -m http.server`: the stock server takes MIME types from the operating system,
+and on a fresh Windows install `.mjs`/`.js` can be served as `text/plain`, which browsers reject for ES modules
+(`replay.mjs`). `pacman_gym.serve` serves `pacman_gym/web` by default (`--bind`, `--directory` are optional) and fixes
+the types on every platform. The browser checks in `pacman_gym.run_web_checks` use it and fail if a module is not
+served as JavaScript.
 
 Open http://127.0.0.1:8001/ to watch the pathfinding baseline, or the **Replays** tab
 (http://127.0.0.1:8001/?mode=replay) for recorded PPO episodes: replay selector, play/pause, restart, speed (0.25x to
@@ -154,23 +160,25 @@ input; files that are not valid replays are rejected with a message. The earlier
 .\.venv\Scripts\python -m lab.server
 ```
 
-Open http://127.0.0.1:8002/ (localhost only; the browser demo keeps port 8001). The Lab is a front end for the commands
+Open http://127.0.0.1:8002/ (localhost only; the browser demo keeps port 8001): the home page is the replay viewer, and its **Workspace** button (or http://127.0.0.1:8002/experiments.html) opens the Lab. The Lab is a front end for the commands
 above: it runs `skillforge.train` and `skillforge.replay record` as subprocesses and reads the files they write, so a
 run started from the Lab is identical to one started from the command line. No extra packages are needed.
 
-- **Lab** (`/`): pick an objective, adjust the five reward weights (pre-filled from the preset in
+- **Lab** (`/experiments.html`): pick an objective, adjust the five reward weights (pre-filled from the preset in
   `configs\default.toml`), timesteps, seed, run name and optional advanced settings. Settings are checked with
   `skillforge.config.load_config` as you type, and the page shows the exact command, which you can copy. **Add to
   queue** runs queued runs one at a time (reorder, remove, pause, stop) with live progress: timesteps, steps/s, ETA,
   the latest evaluation and the training output. **Record a replay** records an episode of a finished run or a
-  checkpoint and links to the replay viewer, which the Lab also serves at `/viewer/?mode=replay`. **Automatically save replay after training** (ticked by default) records one
+  checkpoint and links to the Lab's **Replay** page (`/replay.html`), which is the replay viewer below inside the Lab. The standalone viewer page is the site's home page, `/` (also what `pacman_gym.serve` serves); its **Workspace** button opens the Lab's Experiments page, `/experiments.html`, and the Lab's logo leads back. Both pages run the same module, `pacman_gym\web\viewer.mjs`. **Automatically save replay after training** (ticked by default) records one
   replay of each successfully trained run's final model on the replay queue (a level-completing episode if there is one, else the most
   pellets), lists it in the Library and puts a **Watch replay** link on the finished queue entry; a recording failure never marks the
-  training as failed. The collapsible
-  **Example experiments** panel above the queue lists the five bundled replays; **Load settings** fills the whole
-  form (reward weights, budget, seed and every advanced setting, including action masking, reward normalization,
-  GAE lambda, frame skip and evaluation settings) from the example's stored configuration, suggests a unique run name
-  and shows the hash of the result. It never queues or starts anything, and it trains a new model from scratch.
+  training as failed. The collapsible **Example experiments** panel above the queue lists the five bundled examples
+  (the same catalogue as the **Library**, below), each with **Load settings** (a checkpoint example offers the original
+  budget or the checkpoint's), **Watch replay** (the Replay page) and **View details** (its Library entry). **Load settings into
+  the Lab** fills the whole form (reward weights, budget, seed and every advanced setting, including action masking,
+  reward normalization, GAE lambda, frame skip and evaluation settings) from the example's stored configuration,
+  suggests a unique run name and shows the hash of the result. It never queues or starts anything, and it trains a new
+  model from scratch.
 - **Compare** (`/compare.html`): select experiments (local runs in `runs\`, bundled examples and imported packages) to
   plot completion rate and first-level pellet fraction (plus score, deaths and levels cleared) for any evaluation
   suite, see final results from `train_summary.json` and a table of the settings that differ. Results are only shown
@@ -183,6 +191,9 @@ run started from the Lab is identical to one started from the command line. No e
   The five bundled examples include the original runs' evaluation history and checkpoint results (146 KB in total), so their learning
   curves and comparisons work on a fresh clone without model weights. See `docs\experiment-library.md`.
 - **Runs** (`/runs.html`; it was called Live, and the old `/live.html` and `/heatmaps.html` addresses redirect here): pick a run (or tick **Follow the running job**); two tabs.
+  At the top, **Jobs** lists every queued and running Lab job (training, discovery runs and tools, replays, evaluations,
+  and the heatmaps and game replays queued after training) with its progress, cancel and reorder buttons, and the
+  pause switches of the training and discovery queues.
   - **Games & heatmap** plays 8 games of the run's model, recorded after training finishes: 8 of its 30
     `sto_fixed` evaluation games spread from the best to the worst by score, labelled by rank ("Best of 30",
     "#5 of 30", …, "Worst of 30"), so you see the whole range of how it plays. **Model at** picks the point in
@@ -272,11 +283,24 @@ The full experiment history (configs, results and reports) is on the `research-b
 
 ## Architecture and next steps
 
-The planned design has four agents: three LLM agents (curriculum, programmer, critic) that share one configurable
-pretrained model and write and refine skills, and the PPO gameplay agent that learns when to use them. The skill
-library, validator, evaluator and orchestrator are ordinary components. Skills will be single-step (one primitive
-action per environment step) at first; a skill wrapper belongs between `RewardObjective` and `FeaturesV2` in
-`skillforge\envs.py`, where actions are primitive and observations raw.
+The design has four agents: three LLM agents (curriculum, programmer, critic) that use one configurable local model
+(or per-agent overrides) through Ollama and CrewAI to write and refine skills, and the PPO gameplay agent that will learn
+when to use them. The skill library, validator, evaluator and orchestrator are ordinary components. Skills are
+single-step (one primitive action per environment step). The skill language, library, evaluator, mocked workflow and
+hybrid-action contracts are implemented; see [docs/DISCOVERY.md](docs/DISCOVERY.md) (commands, configuration, limits) and
+[docs/METHODOLOGY.md](docs/METHODOLOGY.md) (what counts as a useful skill, the acceptance methodologies, confirmatory evidence),
+[docs/PPO_RELATIVE.md](docs/PPO_RELATIVE.md) (discovery against frozen PPO checkpoints, protocol v1 and the speedrun-aligned v2),
+[docs/EXPERIMENTS_SPEEDRUN.md](docs/EXPERIMENTS_SPEEDRUN.md) (reference selection, experiment matrix, commands, runtimes) and [docs/HYBRID_PILOT.md](docs/HYBRID_PILOT.md) (a controlled hybrid-PPO pilot);
+[docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) describes the K0 to K3R and KP to KP3R knowledge bundles the discovery agents can be given and the origin classes (autonomous, human objective, research-guided) every run records; [docs/SEARCH.md](docs/SEARCH.md) the independent-sampling and parameter-optimisation search and its controlled matrix; [docs/EVALUATION_INTEGRITY.md](docs/EVALUATION_INTEGRITY.md) the evaluation-integrity findings and protocol 3; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) the reusable framework and the environment-adapter seam; [docs/ARCHITECTURE_REVIEW.md](docs/ARCHITECTURE_REVIEW.md) and [docs/FEASIBILITY_RESULTS.md](docs/FEASIBILITY_RESULTS.md) the research behind them.
+[docs/PREDICTIVE_CAPABILITY_DEVELOPMENT.md](docs/PREDICTIVE_CAPABILITY_DEVELOPMENT.md) covers native snapshots, bounded predictive simulation, the
+predictive reference capabilities, predictive LLM discovery and their hybrid-PPO integration (`demo-predictive`, `diagnostics.predictive_smoke`).
+Real discovery needs `pip install -r requirements-discovery.txt` and a local Ollama model; hybrid PPO training is not
+implemented yet. A skill wrapper will belong between `RewardObjective` and `FeaturesV2` in `skillforge\envs.py`.
+
+```
+.\.venv\Scripts\python -m unittest discover -s tests -t .                       # skill/discovery tests (no model needed)
+.\.venv\Scripts\python -m skillforge.discovery demo-mock --set discovery.backend=direct   # scripted end-to-end demo
+```
 
 ## Vendored code
 

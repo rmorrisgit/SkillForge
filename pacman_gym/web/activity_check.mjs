@@ -18,7 +18,9 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 
 const args = process.argv.slice(2);
 const dir = new URL("replays/", here);
-const files = args.length ? args : readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "index.json").map((f) => new URL(f, dir).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+// the bundled replays (listed in index.json); this machine's own recordings (index.local.json, git-ignored) are not part of the check
+const bundled = new Set(JSON.parse(readFileSync(new URL("index.json", dir), "utf8")).replays.map((e) => e.file));
+const files = args.length ? args : readdirSync(dir).filter((f) => bundled.has(f)).map((f) => new URL(f, dir).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 const replays = files.map((f) => [f.split(/[\\/]/).pop(), JSON.parse(readFileSync(decodeURIComponent(f), "utf8"))]);
 
 function orderOk(entries) { return entries.every((e, i) => i === 0 || entries[i - 1].k <= e.k); }

@@ -146,12 +146,12 @@ try {
     check("experiments collection still lists experiments", (await js(`document.querySelectorAll("#list .lib-item").length`)) > 0);
     check("collection switch on the experiments page", await js(`[...document.querySelectorAll(".collection-switch a")].map(a => a.textContent + (a.classList.contains("on") ? "*" : "")).join(",")`) === "Experiments*,Skills");
     check("library page has no script errors", errors.length === 0, errors.join(" | ").slice(0, 300));
-    await open("/", `document.querySelector(".panel")`);
+    await open("/experiments.html", `document.querySelector(".panel")`);
     check("Lab page loads without errors", errors.length === 0, errors.join(" | ").slice(0, 300));
     await open("/compare.html", `document.querySelector(".panel")`);
     check("Compare page loads without errors", errors.length === 0, errors.join(" | ").slice(0, 300));
-    await open("/live.html", `document.querySelector(".panel")`);
-    check("Live page loads without errors", errors.length === 0, errors.join(" | ").slice(0, 300));
+    await open("/runs.html", `document.querySelector(".panel")`);
+    check("Runs page loads without errors", errors.length === 0, errors.join(" | ").slice(0, 300));
     const jobsAfter = (await (await fetch(base + "/api/state")).json()).train_jobs.length;
     check("nothing was queued or started", jobsAfter === jobsBefore);
 } catch (e) {

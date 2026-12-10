@@ -1,0 +1,246 @@
+# Knowledge bundles for skill discovery (docs/KNOWLEDGE.md). Choose one with discovery.knowledge = "K0" | "K1" | "K1P" | "K1R" | "K2" | "K3" | "K3R" |
+# "KP" | "KP3" | "KP3R". K0, K1, K1P, K1R, K2 and KP are recorded conditions: tests/test_knowledge_levels.py pins their hashes.
+#
+#   K0  the ORIGINAL prompts, exactly (code in skillforge/discovery/agents.py; frozen API text in control/). The historical control.
+#   K1  corrected instructions and API documentation: protocol-aware role text, the speedrun goal, an evaluation guide, the corrected API document with
+#       syntax fragments and common mistakes, and compact feedback that separates measurements from critic interpretation.
+#   K2  K1 plus part of the verified game mechanics of this engine (mechanics.md), cut per role to fit 12,288 tokens.
+#   K3  K1 plus the complete mechanics (needs llm.num_ctx = 20480); K3R = K3 + human research (research_guided). KP3 / KP3R likewise for predictive runs.
+#
+# An entry is "file.md#Heading" (a `## Heading` section of a file in this directory; a unique prefix of the heading is enough), "api:full" (all of docs/SKILL_API.md,
+# the single live copy of the API reference) or "api:reference" (only the sections listed in [api], for the critic). `{protocol}` becomes global | specialist |
+# ppo_relative_v1 | ppo_relative_v2 and `{goal}` becomes speedrun | score | general. Entries appear in the prompt in the order listed.
+# budget_tokens is the most static knowledge (estimated tokens) a role should carry; the loader reports when it is exceeded and every run records the sizes.
+
+[api]
+doc = "docs/SKILL_API.md"          # the single live API document of this environment (repository-relative)
+reference_sections = ["_preamble", "Actions", "Coordinates", "Tile codes", "The state", "Helper functions", "Language"]
+
+[K0]
+legacy = true
+
+[K1]
+roles = "roles.md"
+compact_feedback = true
+
+[K1.curriculum]
+budget_tokens = 900
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}"]
+
+[K1.programmer]
+budget_tokens = 6000
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "api:full"]
+
+[K1.critic]
+budget_tokens = 4200
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "api:reference"]
+
+# K1R = K1 + REQUIRED parameter declarations: the instructions and a complete example are the LAST thing in the programmer prompt (tail), after the reply-format instruction.
+[K1R]
+roles = "roles.md"
+compact_feedback = true
+
+[K1R.curriculum]
+budget_tokens = 900
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}"]
+
+[K1R.programmer]
+budget_tokens = 6800
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "api:full"]
+tail = ["parameters.md#Required parameter declaration"]
+
+[K1R.critic]
+budget_tokens = 4200
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "api:reference"]
+
+# K1P = K1 + the generic tunable-parameter section (programmer only): the independent-sampling-with-optimization arm.
+[K1P]
+roles = "roles.md"
+compact_feedback = true
+
+[K1P.curriculum]
+budget_tokens = 900
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}"]
+
+[K1P.programmer]
+budget_tokens = 6400
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters", "api:full"]
+
+[K1P.critic]
+budget_tokens = 4200
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "api:reference"]
+
+[K2]
+roles = "roles.md"
+compact_feedback = true
+
+[K2.curriculum]
+budget_tokens = 2200
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Mode changes and timing", "mechanics.md#Differences from the arcade game", "mechanics.md#Hypotheses"]
+
+[K2.programmer]
+budget_tokens = 6400
+# the programmer's window is the tightest (API reference + feedback + previous code), so Level and scoring, Ghost house and Hypotheses are left out here
+# (the curriculum agent gets Level and scoring and Hypotheses; see docs/KNOWLEDGE.md, "Context budget")
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Maze", "mechanics.md#Differences from the arcade game", "api:full"]
+
+[K2.critic]
+budget_tokens = 5200
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Mode changes and timing", "mechanics.md#Differences from the arcade game", "api:reference"]
+
+# KP = K1 + PREDICTIVE capabilities (discovery.capability_kind = "predictive"; skillforge/predictive): the programmer writes a scoring function over simulated
+# outcomes; the format and outcome facts are in the prompt, the predictive reply instruction is the LAST thing the programmer reads (tail).
+[KP]
+roles = "roles.md"
+compact_feedback = true
+
+[KP.curriculum]
+budget_tokens = 900
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}"]
+
+[KP.programmer]
+budget_tokens = 7600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters", "predictive.md#Predictive capabilities", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP.critic]
+budget_tokens = 5600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities", "api:reference"]
+
+# K3 = K1 + the COMPLETE verified mechanics of this engine (every mechanics.md section, including the maze map, time in agent steps and what
+# the state does not show), for every role that reasons about play. K2 stays as it was (a recorded condition). No strategy: autonomous.
+[K3]
+roles = "roles.md"
+compact_feedback = true
+
+[K3.curriculum]
+budget_tokens = 3400
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game"]
+
+[K3.programmer]
+budget_tokens = 9200
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "api:full"]
+
+[K3.critic]
+budget_tokens = 7600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "api:reference"]
+
+# K3R = K3 + HUMAN gameplay research (research.md, every section): the research-guided arm of K3. Any section of research.md makes a run
+# input_class "research_guided" (recorded with the section source ids as knowledge_sources); autonomous runs never use it.
+[K3R]
+roles = "roles.md"
+compact_feedback = true
+
+[K3R.curriculum]
+budget_tokens = 6200
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "research.md#Research: evidence tags", "research.md#Research: escape by time margin", "research.md#Research: escape routes and junctions",
+           "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting", "research.md#Research: ghost grouping",
+           "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
+           "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead"]
+
+[K3R.programmer]
+budget_tokens = 12000
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "research.md#Research: evidence tags", "research.md#Research: escape by time margin",
+           "research.md#Research: escape routes and junctions", "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting",
+           "research.md#Research: ghost grouping", "research.md#Research: power pellet luring", "research.md#Research: safe windows",
+           "research.md#Research: eating ghosts in a speedrun", "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed",
+           "research.md#Research: lookahead", "api:full"]
+
+[K3R.critic]
+budget_tokens = 10400
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "research.md#Research: evidence tags", "research.md#Research: escape by time margin",
+           "research.md#Research: escape routes and junctions", "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting",
+           "research.md#Research: ghost grouping", "research.md#Research: power pellet luring", "research.md#Research: safe windows",
+           "research.md#Research: eating ghosts in a speedrun", "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed",
+           "research.md#Research: lookahead", "api:reference"]
+
+# KP3 = KP + the complete mechanics of K3, with the PLAIN outcome table: the outcome fields derived from human strategies (end_safe_tiles,
+# end_isolated_pellets, isolated_pellets_start, dangerous_near_power_pellet) are not described, so the autonomous predictive arm is not
+# steered toward them. KP itself is unchanged.
+[KP3]
+roles = "roles.md"
+compact_feedback = true
+
+[KP3.curriculum]
+budget_tokens = 3400
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game"]
+
+[KP3.programmer]
+budget_tokens = 10600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters",
+           "predictive.md#Predictive capabilities, plain outcomes", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP3.critic]
+budget_tokens = 8800
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities, plain outcomes",
+           "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds",
+           "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "api:reference"]
+
+# KP3R = KP3 + research, with the FULL outcome table (the strategy-derived fields belong with the research): the research-guided arm of KP3.
+[KP3R]
+roles = "roles.md"
+compact_feedback = true
+
+[KP3R.curriculum]
+budget_tokens = 6200
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "research.md#Research: evidence tags", "research.md#Research: escape by time margin", "research.md#Research: escape routes and junctions",
+           "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting", "research.md#Research: ghost grouping",
+           "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
+           "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead"]
+
+[KP3R.programmer]
+budget_tokens = 13600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters",
+           "predictive.md#Predictive capabilities", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "research.md#Research: evidence tags", "research.md#Research: escape by time margin",
+           "research.md#Research: escape routes and junctions", "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting",
+           "research.md#Research: ghost grouping", "research.md#Research: power pellet luring", "research.md#Research: safe windows",
+           "research.md#Research: eating ghosts in a speedrun", "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed",
+           "research.md#Research: lookahead", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP3R.critic]
+budget_tokens = 11800
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities",
+           "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds",
+           "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "research.md#Research: evidence tags", "research.md#Research: escape by time margin", "research.md#Research: escape routes and junctions",
+           "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting", "research.md#Research: ghost grouping",
+           "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
+           "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead",
+           "api:reference"]

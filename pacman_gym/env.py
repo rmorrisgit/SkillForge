@@ -7,6 +7,7 @@ from gymnasium import spaces
 from .build import LIB
 
 ROWS, COLS = 31, 28
+TIMERS_N = 7              # int32 values returned by pm_get_timers (see pacman_core.c)
 # actions: 0 no-op (keep direction), 1 up, 2 down, 3 left, 4 right
 ACTIONS = ("noop", "up", "down", "left", "right")
 
@@ -66,10 +67,48 @@ def _load_lib():
     lib.pm_step.argtypes, lib.pm_step.restype = [ctypes.c_int, ctypes.c_int, p], ctypes.c_int
     lib.pm_bfs_action.argtypes, lib.pm_bfs_action.restype = [], ctypes.c_int
     lib.pm_obs_size.restype = ctypes.c_int
+    lib.pm_timers_size.restype = ctypes.c_int
+    lib.pm_get_timers.argtypes, lib.pm_get_timers.restype = [ctypes.POINTER(ctypes.c_int32)], None
+    try:                                   # native snapshots (older builds of the library lack them; plain training does not need them)
+        lib.pm_snapshot_size.restype = ctypes.c_int
+        lib.pm_save.argtypes, lib.pm_save.restype = [ctypes.c_char_p], None
+        lib.pm_restore.argtypes, lib.pm_restore.restype = [ctypes.c_char_p, p], None
+        lib.pm_state_hash.argtypes, lib.pm_state_hash.restype = [ctypes.c_int], ctypes.c_uint64
+        lib.has_snapshots = True
+    except AttributeError:
+        lib.has_snapshots = False
+    try:                                   # batched stepping (also optional; older builds lack it)
+        lib.pm_step_many.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, p, ctypes.POINTER(ctypes.c_int)]
+        lib.pm_step_many.restype = ctypes.c_int
+        lib.has_step_many = True
+    except AttributeError:
+        lib.has_step_many = False
     if lib.pm_obs_size() != ctypes.sizeof(PmObs):
         _release(lib._handle, path, tmpdir)
         raise RuntimeError("PmObs layout mismatch")
+    if lib.pm_timers_size() != TIMERS_N:
+        _release(lib._handle, path, tmpdir)
+        raise RuntimeError("timers layout mismatch (rebuild: python pacman_gym/build.py)")
     return lib, path, tmpdir
+
+
+class Snapshot:
+    """An exact, immutable copy of the native game state (see pacman_core.c, "native snapshots"): the engine's single static state
+    struct including its RNG and every timer, plus the env's reward baseline. It holds plain bytes, so it can be restored into any
+    PacmanEnv (each env has its own library copy) and as often as needed; restoring never changes the snapshot."""
+    __slots__ = ("data", "score", "frame_skip")
+
+    def __init__(self, data, score, frame_skip):
+        self.data, self.score, self.frame_skip = bytes(data), int(score), int(frame_skip)
+
+    def __len__(self):
+        return len(self.data)
+
+    def __hash__(self):
+        return hash(self.data)
+
+    def __eq__(self, other):
+        return isinstance(other, Snapshot) and self.data == other.data
 
 
 class PacmanEnv(gym.Env):
@@ -128,6 +167,65 @@ class PacmanEnv(gym.Env):
         reward = float(self._obs.score - self._score)
         self._score = self._obs.score
         return self._get_obs(), reward, bool(done), False, self._get_info()
+
+    def timers(self):
+        """Engine timing facts that are not part of the observation (read-only), as a tuple of 7 ints:
+        frightened game ticks left for each of the 4 ghosts (0 unless frightened), the level's frightened duration, game ticks
+        since the round's scatter/chase clock started, ghosts eaten with the current power pellet. Observations, rewards and
+        features are unchanged by this accessor."""
+        buf = (ctypes.c_int32 * TIMERS_N)()
+        self._lib.pm_get_timers(buf)
+        return tuple(int(v) for v in buf)
+
+    # -- native snapshots ---------------------------------------------------------------------------------------------------
+    def _need_snapshots(self):
+        if not getattr(self._lib, "has_snapshots", False):
+            raise RuntimeError("this build of pacman_core has no snapshot support (rebuild: python pacman_gym/build.py)")
+
+    def save_state(self):
+        """Snapshot of the current game state (about 1 microsecond-scale memcpy). Read-only: the live game is not touched."""
+        self._need_snapshots()
+        buf = ctypes.create_string_buffer(self._lib.pm_snapshot_size())
+        self._lib.pm_save(buf)
+        return Snapshot(buf.raw, self._score, self.frame_skip)
+
+    def restore_state(self, snapshot):
+        """Make this env's game exactly the snapshot's state (any snapshot of the same build, from any env). Returns (obs, info) like reset().
+        Rewards after a restore are measured from the snapshot's score, so a restored env gives the same rewards as the original did."""
+        self._need_snapshots()
+        if len(snapshot.data) != self._lib.pm_snapshot_size():
+            raise ValueError("snapshot is from a different build of the native core")
+        self._lib.pm_restore(snapshot.data, self._pobs)
+        self._score = snapshot.score
+        return self._get_obs(), self._get_info()
+
+    @property
+    def snapshots_supported(self):
+        """True when this build of the native core has snapshots (save_state / restore_state)."""
+        return bool(getattr(self._lib, "has_snapshots", False))
+
+    def step_many(self, actions):
+        """Play a fixed sequence of primitive actions in ONE native call; equivalent to calling step() for each action but without per-step
+        Python work. An action of -1 means "the pathfinding controller's action at that moment" (what baseline_action() returns), decided
+        natively. Stops at game over. Returns (steps_executed, game_over, observation, info); rewards are not returned (use the score in info)."""
+        if not getattr(self._lib, "has_step_many", False):
+            raise RuntimeError("this build of pacman_core has no batched stepping (rebuild: python pacman_gym/build.py)")
+        a = np.asarray(actions, dtype=np.int8)
+        over = ctypes.c_int(0)
+        n = int(self._lib.pm_step_many(a.tobytes(), len(a), self.frame_skip, self._pobs, ctypes.byref(over)))
+        self._score = self._obs.score
+        return n, bool(over.value), self._get_obs(), self._get_info()
+
+    def fork(self):
+        """A new, independent PacmanEnv (its own library copy) in exactly this env's current state. Close it when done."""
+        other = PacmanEnv(frame_skip=self.frame_skip)
+        other.restore_state(self.save_state())
+        return other
+
+    def state_hash(self, full=False):
+        """FNV-1a of the snapshot regions of the native state (full=True: the whole struct). Equal hashes = identical game state."""
+        self._need_snapshots()
+        return int(self._lib.pm_state_hash(1 if full else 0))
 
     def baseline_action(self):
         """Action chosen by the validated pathfinding controller for the current state."""

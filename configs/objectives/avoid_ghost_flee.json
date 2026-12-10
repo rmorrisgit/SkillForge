@@ -1,0 +1,10 @@
+{
+ "name": "avoid_ghost_flee",
+ "description": "Reduce the chance of losing a life when a chasing or scattering ghost is close, by choosing moves that increase the maze distance to the nearest dangerous ghost.",
+ "weakness": "Speedrun PPO (seed 2) loses lives 3.18 times per 1000 steps against 1.25 for the pathfinding controller; every one of its 120 recorded deaths had a dangerous ghost within 2 tiles, 71% at a step where its action differed from the controller's, median 40 pellets still on the map; it completes the first level in 5 of 40 matched games against 36 of 40 for the controller (runs/evidence_speedrun_v1.json).",
+ "situation": "danger_near",
+ "metric": "danger_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Fixed objective grounded in the measured failure of the speedrun reference policy. It states what to improve (survival near ghosts), not how."
+}
