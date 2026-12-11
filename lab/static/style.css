@@ -335,6 +335,7 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 .prob-group { font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 3px; padding-top: 2px; }
 .board .mini .act.skill, .play-prob b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board .mini .act.skill { color: #7a5fd0; }
+.board .mini .skill-share { color: #7a5fd0; font-size: 11px; white-space: nowrap; }
 #skills-panel .stats { margin: 10px 0; }
 #skills-table tr.skill td:first-child { color: #7a5fd0; }
 #skills-table tr.never td { opacity: .55; }

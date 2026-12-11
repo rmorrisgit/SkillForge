@@ -175,9 +175,10 @@ function drawBoard(canvas, env, scale) {
 
 function lives(n) { return n > 0 ? "●".repeat(Math.min(n, 6)) : "–"; }
 
-// hybrid runs (PPO choosing among the 5 moves and N skills): actions from n_primitive on are skills, named "id@vN"
-// (the skills table uses the live snapshot's hybrid info; the replay boards show the 5 primitive moves)
-function hybridInfo() { return LIVE?.hybrid || null; }
+// hybrid runs (PPO choosing among the 5 moves and N skills): actions from n_primitive on are skills, named "id@vN".
+// The game cards use the replays' own description (telemetry.hybrid, kept in SNAP.hybrid); the Training tab's skills
+// table uses the live snapshot's.
+function hybridInfo() { return SNAP?.hybrid || LIVE?.hybrid || null; }
 function nPrimitive() { return hybridInfo() ? hybridInfo().n_primitive : Infinity; }
 function isSkill(a) { return a >= nPrimitive(); }
 function clip(text, max) { return text.length > max ? text.slice(0, max - 1) + "…" : text; }
@@ -194,7 +195,8 @@ function chosenText(env, actions, max = 16) {
     const name = actions[env.action] ?? "?";
     if (!isSkill(env.action)) return name;
     const move = env.move === null || env.move === undefined ? "" : ` → ${actions[env.move] ?? "?"}`;
-    return `⚙ ${skillName(env.action, actions, max)}${move}`;
+    const held = env.option_step ? ` · step ${env.option_step + 1}` : "";   // a multi-step skill still in control
+    return `⚙ ${skillName(env.action, actions, max)}${move}${held}`;
 }
 
 function probBars(env, actions) {
@@ -230,6 +232,7 @@ function envInfo(env, big) {
     if (big) rows.push(["Step", `${fmt.int(env.episode_steps)} of ${fmt.int(env.steps_total)}`], ["Lives lost", fmt.int(env.deaths)],
                        ["Final score", fmt.int(env.final_score)], ["Levels cleared (game)", fmt.int(env.levels_cleared)],
                        ["Value estimate", fmt.num(env.value, 2)], ["Evaluation game", `${env.episode} of ${env.suite}`]);
+    if (big && env.skill_share !== null && env.skill_share !== undefined) rows.push(["Moves made by skills", fmt.pct(env.skill_share, 1)]);
     return el("div", { class: "env-info" + (big ? " big" : "") }, rows.map(([k, v]) => el("div", {}, el("span", {}, k), el("b", {}, v))));
 }
 
@@ -240,7 +243,9 @@ function miniLine(env, actions) {
             el("span", {}, "L", el("b", {}, env.level + 1)), el("span", {}, el("b", {}, fmt.int(env.episode_pellets)), " pellets"),
             el("span", { class: "act" + (skill ? " skill" : ""),
                          title: (skill ? `skill ${actionTitle(env.action, actions)}` : "chosen action") + " and its probability" },
-               `${chosenText(env, actions, 12)}${p === null || p === undefined ? "" : " " + (100 * p).toFixed(0) + "%"}`)];
+               `${chosenText(env, actions, 12)}${p === null || p === undefined ? "" : " " + (100 * p).toFixed(0) + "%"}`),
+            ...(env.skill_share === null || env.skill_share === undefined ? [] :
+                [el("span", { class: "skill-share", title: "share of this game's moves so far that a skill made" }, `⚙ ${fmt.pct(env.skill_share, 0)}`)])];
 }
 
 function buildBoards(n) {
@@ -624,7 +629,7 @@ const Games = (function () {
             for (const f of files) {
                 const replay = await api(`games/${encodeURIComponent(run)}/${encodeURIComponent(f.file)}`);
                 const game = await w.loadPacman(w.bytes);
-                out.push({ file: f.file, replay, player: w.createPlayer(game, replay).reset() });
+                out.push({ file: f.file, replay, player: w.createPlayer(game, replay).reset(), skillPrefix: skillPrefix(replay) });
             }
             if (key !== keyOf(RUN, GAME_POINT)) return;      // the run or training point changed while loading
             games = out; loadedFor = key; pos = 0;
@@ -632,7 +637,9 @@ const Games = (function () {
             $("timeline").max = String(maxSteps);
             status(null);
             showControls(true);
-            SNAP = { replays: true, actions: ACTION_NAMES, envs: games.map((g, i) => frame(g, i)) };
+            const hy = games.map((g) => g.replay.telemetry?.hybrid).find(Boolean);       // hybrid run: moves + skills
+            SNAP = { replays: true, actions: hy?.action_map || ACTION_NAMES, hybrid: hy ? hybridOf(hy) : null,
+                     envs: games.map((g, i) => frame(g, i)) };
             renderBoards(SNAP);
             setPlaying(true);
             Deaths.load(games, w);                           // after the boards: it plays each game through once
@@ -642,6 +649,21 @@ const Games = (function () {
             loading = false;
             if (key !== keyOf(RUN, GAME_POINT) && TAB === "games") refresh();   // another point was picked meanwhile
         }
+    }
+
+    // a hybrid replay's telemetry.hybrid in the shape the card helpers read (as the live snapshot's hybrid info)
+    function hybridOf(hy) {
+        return { n_primitive: hy.n_primitive, multi: hy.steps_per_selection === "variable",
+                 skill_names: hy.skills.map((s) => s.name || `${s.skill_id}@v${s.version}`) };
+    }
+
+    // hybrid replays: prefix[k] = how many of the first k moves a skill made (decisions from n_primitive on)
+    function skillPrefix(replay) {
+        const dec = replay.telemetry?.decisions, n = replay.telemetry?.hybrid?.n_primitive;
+        if (!dec || n === undefined) return null;
+        const out = [0];
+        for (const d of dec) out.push(out[out.length - 1] + (d >= n ? 1 : 0));
+        return out;
     }
 
     // a board's view of game g at its current step, in the shape the board drawing expects
@@ -654,8 +676,11 @@ const Games = (function () {
             score: o.score, lives: o.lives, level: o.level, episode_pellets: o.dotsEaten, episode_steps: k, steps_total: p.n,
             deaths: p.deaths(), final_score: r.outcome?.score, levels_cleared: r.outcome?.levels_cleared,
             episode: (r.source?.episode ?? i) + 1, suite: r.source?.suite ?? "", rank: r.source?.rank, of: r.source?.of,
-            // the decision made from the board shown: its move, with the probabilities and value it was chosen from
-            action: r.actions[at], move: r.actions[at],
+            // the decision made from the board shown: its move, with the probabilities and value it was chosen from. In a hybrid
+            // run the decision can be a skill (telemetry.decisions) and `actions` holds the move it made.
+            action: t.decisions ? t.decisions[at] : r.actions[at], move: r.actions[at],
+            option_step: t.option_step?.[at] ?? null,
+            skill_share: g.skillPrefix && k > 0 ? g.skillPrefix[Math.min(k, g.skillPrefix.length - 1)] / Math.min(k, g.skillPrefix.length - 1) : null,
             probs: t.action_probs?.[at] ?? null, value: t.value?.[at] ?? null, mask: null, ended: k >= p.n,
         };
     }
@@ -966,6 +991,8 @@ function runBadge(status) {
 async function loadRuns() {
     let runs = [];
     try { runs = (await api("runs")).runs; } catch (e) { $("server-status").textContent = "server unreachable"; return runs; }
+    // only training runs: other folders in runs/ (skill libraries, imported packages) have no config.json
+    runs = runs.filter((r) => r.has_config !== false || r.status === "running");
     // newest first: the run that is training, then by start time
     runs.sort((a, b) => (b.status === "running") - (a.status === "running") || String(b.started || "").localeCompare(String(a.started || "")));
     RUNS = runs;

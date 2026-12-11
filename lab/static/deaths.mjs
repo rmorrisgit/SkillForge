@@ -133,6 +133,13 @@ function analyseOne(frames, tel, acts, k, index, total, since) {
     const vNow = vals.length ? vals[vals.length - 1] : null, vMax = vals.length ? Math.max(...vals) : null;
     const vDrop = vals.length && vMax > 0 ? (vMax - vNow) / vMax : null;
     const probs = tel.action_probs?.[a] || null, move = acts[a] ?? null;      // the move made from the last frame alive
+    // hybrid runs: the decision may have been a skill (telemetry.decisions; `acts` holds the move it made). Its name, and for how
+    // many moves before the death a skill had been making the moves
+    const hy = tel.hybrid, decision = tel.decisions?.[a] ?? move;
+    const skill = hy && decision !== null && decision >= hy.n_primitive ? hy.skills[decision - hy.n_primitive] : null;
+    const skillName = skill ? (skill.name || `${skill.skill_id}@v${skill.version}`) : null;
+    let skillMoves = 0;
+    if (skill) for (let j = a; j >= since && tel.decisions[j] === decision; j--) skillMoves++;
 
     let cause;
     if (blueAgo !== null) cause = "power_off";
@@ -162,7 +169,10 @@ function analyseOne(frames, tel, acts, k, index, total, since) {
     if (pellet !== null && pellet <= 6 && cause !== "power_off") notes.push(`A power pellet was ${pellet.toFixed(0)} tiles away.`);
     if (vDrop !== null) notes.push(vDrop >= 0.25 ? `Its value estimate fell ${(100 * vDrop).toFixed(0)}% in the last 3 s: it saw the danger.`
                                                  : "Its value estimate hardly changed: it did not see this coming.");
-    if (move !== null) notes.push(`Last move: ${MOVE_NAMES[move] ?? move}${probs ? ` (the model gave it ${(100 * probs[move]).toFixed(0)}%)` : ""}.`);
+    if (skill) notes.push(`Last move: ${MOVE_NAMES[move] ?? move}, made by the skill ${skillName}`
+        + `${probs ? ` (the model gave the skill ${(100 * probs[decision]).toFixed(0)}%)` : ""}`
+        + `${skillMoves > 1 ? `; the skill had made the last ${skillMoves} moves (${secs(skillMoves).toFixed(1)} s)` : ""}.`);
+    else if (move !== null) notes.push(`Last move: ${MOVE_NAMES[move] ?? move}${probs ? ` (the model gave it ${(100 * probs[move]).toFixed(0)}%)` : ""}.`);
 
     return {
         index, of: total, step: k, last_alive: a, start, seconds: secs(a), cause, headline, notes,
@@ -170,6 +180,7 @@ function analyseOne(frames, tel, acts, k, index, total, since) {
         trapped_by: pincer ? pincer.j : null, blue_ago_s: blueAgo === null ? null : +secs(blueAgo).toFixed(2),
         still, turns, close_s: +secs(close).toFixed(2), power_pellet_tiles: pellet === null ? null : +pellet.toFixed(1),
         value_drop: vDrop === null ? null : +vDrop.toFixed(3), last_move: move,
+        last_skill: skillName, skill_moves: skillMoves,
         lives_left: frames[k].lives, score: f.score,
     };
 }
