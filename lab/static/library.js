@@ -359,7 +359,7 @@ function trainingSection(e) {
 function drawCharts(e) {
     const tc = $("train-chart");
     if (tc && e.progress_curve?.length) {
-        requestAnimationFrame(() => lineChart(tc, { title: "Training reward (mean episode reward, shaped by the objective)", sub: "Not comparable across objectives; it is not the game score.",
+        requestAnimationFrame(() => drawChart(tc, { title: "Training reward (mean episode reward, shaped by the objective)", sub: "Not comparable across objectives; it is not the game score.",
             height: 180, xMax: e.training_budget, format: (v) => fmt.num(v, 0), series: [{ name: "ep_rew_mean", color: RUN_COLORS[0], points: e.progress_curve.map((p) => ({ x: p.timesteps, y: p.ep_rew_mean })) }] }));
     } else if (tc) tc.replaceChildren();
     const box = $("eval-charts");
@@ -368,7 +368,7 @@ function drawCharts(e) {
     for (const key of chartMetrics) {
         const m = METRICS[key], c = el("div");
         box.append(c);
-        requestAnimationFrame(() => lineChart(c, { title: `${m.label} · ${evalSuite}`, sub: m.help, min: m.min, max: m.max, format: m.format, xMax: e.training_budget,
+        requestAnimationFrame(() => drawChart(c, { title: `${m.label} · ${evalSuite}`, sub: m.help, min: m.min, max: m.max, format: m.format, xMax: e.training_budget,
             series: [{ name: e.name, color: RUN_COLORS[0], points: historyPoints(e.history, `${evalSuite}_${key}`) }] }));
     }
 }

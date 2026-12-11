@@ -25,8 +25,10 @@ python bootstrap.py
 ```
 
 `bootstrap.py` creates `.venv`, installs `requirements.txt`, installs the pinned Zig compiler into `bench\.zig`, and
-builds the native (`pacman_gym\pacman_core.dll`) and WASM (`pacman_gym\web\pacman_core.wasm`) cores. Re-running it
-skips completed steps; `python bootstrap.py --rebuild` forces both builds. No venv activation is needed.
+builds the native (`pacman_gym\pacman_core.dll`) and WASM (`pacman_gym\web\pacman_core.wasm`) cores, and downloads
+Chart.js (pinned and hash-checked) into `pacman_gym\web\vendor` for the Lab's charts. Re-running it skips completed steps;
+`python bootstrap.py --rebuild` forces both builds. No venv activation is needed. If the Chart.js download fails (offline),
+setup still finishes and the Lab's charts say to re-run `python bootstrap.py`.
 
 ## Train, evaluate, replay
 

@@ -138,38 +138,54 @@ function renderEvaluation(box, ev, opts = {}) {
     if (ev.feedback) box.append(el("details", { class: "advanced" }, el("summary", {}, "Evaluator feedback text (what the agents were shown)"), el("pre", { class: "log" }, ev.feedback)));
 }
 
-// ---- a small SVG chart for parameter sweeps -----------------------------------------------------------------------------------------------------------
-
-const SVGNS = "http://www.w3.org/2000/svg";
-function svgEl(tag, attrs, ...kids) {
-    const n = document.createElementNS(SVGNS, tag);
-    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
-    for (const k of kids.flat()) if (k) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
-    return n;
-}
+// ---- a small chart for parameter sweeps (Chart.js, via charts.js's chartTheme) -------------------------------------------------------------------
 
 // points: [{x, y, label, mark}] ; y is a share 0..1 unless yLabel says otherwise
 function sweepChart(points, opts = {}) {
-    const W = 460, H = 220, L = 46, R = 14, T = 14, B = 34;
-    const xs = points.map((p) => p.x);
-    let x0 = Math.min(...xs), x1 = Math.max(...xs);
-    if (x0 === x1) { x0 -= 1; x1 += 1; }
+    const { color, font, tooltip } = chartTheme(true);
+    const muted = color("--muted"), accent = color("--accent");
     const ys = points.map((p) => p.y).filter((v) => v !== null && v !== undefined);
-    let y0 = opts.yMin ?? Math.min(0, ...ys), y1 = opts.yMax ?? Math.max(1, ...ys);
-    if (y0 === y1) y1 = y0 + 1;
-    const X = (v) => L + (W - L - R) * (v - x0) / (x1 - x0), Y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
-    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.title || "parameter sweep" });
-    for (let i = 0; i <= 4; i++) {
-        const v = y0 + (y1 - y0) * i / 4;
-        svg.append(svgEl("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" }), svgEl("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, (Math.round(v * 100) / 100).toString()));
-    }
-    for (const v of [...new Set(xs)].sort((a, b) => a - b)) svg.append(svgEl("text", { x: X(v), y: H - B + 16, "text-anchor": "middle" }, valueText(v)));
-    svg.append(svgEl("text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, opts.xLabel || ""), svgEl("text", { x: 12, y: (T + H - B) / 2, transform: `rotate(-90 12 ${(T + H - B) / 2})`, "text-anchor": "middle" }, opts.yLabel || ""));
     const sorted = points.filter((p) => p.y !== null && p.y !== undefined).sort((a, b) => a.x - b.x);
-    if (sorted.length > 1) svg.append(svgEl("polyline", { fill: "none", stroke: "var(--accent)", "stroke-width": 1.5, "stroke-opacity": 0.5, points: sorted.map((p) => `${X(p.x)},${Y(p.y)}`).join(" ") }));
-    for (const p of sorted) svg.append(svgEl("circle", { cx: X(p.x), cy: Y(p.y), r: p.mark ? 6 : 4, fill: p.mark === "chosen" ? "var(--ok)" : p.mark === "default" ? "var(--warn)" : "var(--accent)", stroke: "var(--panel)" },
-        svgEl("title", {}, `${p.label || ""} ${opts.xLabel || "value"} ${valueText(p.x)} → ${valueText(p.y)}`)));
-    return el("div", { class: "chart small sweep" }, el("h4", {}, opts.title || ""), svg);
+    const xs = [...new Set(points.map((p) => p.x))].sort((a, b) => a - b);
+    const dot = (p) => (p.mark === "chosen" ? color("--ok") : p.mark === "default" ? color("--warn") : accent);
+    if (!chartsAvailable()) return el("div", { class: "chart small sweep" }, el("h4", {}, opts.title || ""),
+        el("div", { class: "plot empty-plot", style: "height:220px" }, CHART_MISSING));
+    const canvas = el("canvas", { role: "img", "aria-label": opts.title || "parameter sweep" });
+    const box = el("div", { class: "chart small sweep" }, el("h4", {}, opts.title || ""), el("div", { class: "plot", style: "height:220px" }, canvas));
+    box._chart = new Chart(canvas, {
+        type: "line",
+        data: { datasets: [{
+            data: sorted, parsing: false, borderColor: accent + "80", borderWidth: 1.5, tension: 0, clip: 8,      // the line at half opacity
+            pointRadius: sorted.map((p) => (p.mark ? 6 : 4)), pointHoverRadius: sorted.map((p) => (p.mark ? 7 : 5)),
+            pointBackgroundColor: sorted.map(dot), pointBorderColor: color("--panel"), pointBorderWidth: 1,
+        }] },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: { right: 8, top: 6 } },
+            scales: {
+                x: {
+                    type: "linear", min: xs[0] === xs[xs.length - 1] ? xs[0] - 1 : xs[0], max: xs[0] === xs[xs.length - 1] ? xs[0] + 1 : xs[xs.length - 1],
+                    afterBuildTicks: (axis) => { axis.ticks = xs.map((v) => ({ value: v })); },      // one tick per evaluated value
+                    ticks: { color: muted, font, autoSkip: false, callback: (v) => valueText(v) },
+                    title: { display: !!opts.xLabel, text: opts.xLabel || "", color: muted, font },
+                    grid: { drawOnChartArea: false, drawTicks: false }, border: { color: color("--line-strong") },
+                },
+                y: {
+                    min: opts.yMin ?? Math.min(0, ...ys), max: opts.yMax ?? Math.max(1, ...ys),
+                    ticks: { color: muted, font, count: 5, callback: (v) => (Math.round(v * 100) / 100).toString() },
+                    title: { display: !!opts.yLabel, text: opts.yLabel || "", color: muted, font },
+                    grid: { color: color("--line"), drawTicks: false }, border: { display: false },
+                },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, displayColors: false, callbacks: {
+                    title: () => "",
+                    label: (item) => `${item.raw.label || ""} ${opts.xLabel || "value"} ${valueText(item.raw.x)} → ${valueText(item.raw.y)}`.trim(),
+                } },
+            },
+        },
+    });
+    return box;
 }
 
 // ---- hybrid PPO usage -----------------------------------------------------------------------------------------------------------------------------------
