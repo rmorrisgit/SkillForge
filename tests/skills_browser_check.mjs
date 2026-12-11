@@ -95,7 +95,7 @@ try {
     if (kinds.optimized) {
         await open(`/skills.html?id=${encodeURIComponent(kinds.optimized.id)}`, `document.querySelector("#detail .detail-title")`);
         await clickTab("parameters");
-        check("optimized: sweep chart and before/after are drawn", (await js(`document.querySelectorAll("#tab-body .sweep svg circle").length`)) > 0 && (await tabText()).includes("before and after optimization"));
+        check("optimized: sweep chart and before/after are drawn", (await js(`[...document.querySelectorAll("#tab-body .sweep canvas")].reduce((n, c) => n + (Chart.getChart(c)?.data.datasets[0].data.length || 0), 0)`)) > 0 && (await tabText()).includes("before and after optimization"));
         await shot("skills_parameters.png");
     }
 

@@ -2,7 +2,7 @@
 // evaluation history, PPO's own statistics from progress.csv and its training summary) and draws: a one-line verdict,
 // learning curves at each checkpoint, stuck metrics (standing still, stalls), PPO health checks and a checkpoint table.
 // The progress tiles come from runs.js (the live snapshot, LIVE) when the run has one, else from the training data here.
-// Uses common.js (el, fmt, api, RUN_COLORS, SUITE_HELP) and linechart.js.
+// Uses common.js (el, fmt, api, RUN_COLORS, SUITE_HELP) and charts.js.
 
 const Training = (function () {
     const STORE = "skillforge.training.";
@@ -122,7 +122,7 @@ const Training = (function () {
     function chart(id, opts) {
         const box = $(id);
         box.innerHTML = "";
-        lineChart(box, { height: 200, xMax: data.run.timesteps || undefined, ...opts });
+        drawChart(box, { height: 200, xMax: data.run.timesteps || undefined, ...opts });
     }
 
     function series(key, scale = 1) {
@@ -207,7 +207,7 @@ const Training = (function () {
                 el("div", { class: "tr-htext" }, text));
             const c = el("div", {});
             card.append(c);
-            requestAnimationFrame(() => lineChart(c, { small: true, height: 110, legend: false, xMax: total || undefined,
+            requestAnimationFrame(() => drawChart(c, { small: true, height: 110, legend: false, xMax: total || undefined,
                 format: H.num, series: [{ name: H.label, color: RUN_COLORS[0], points: vals }] }));
             return card;
         }));

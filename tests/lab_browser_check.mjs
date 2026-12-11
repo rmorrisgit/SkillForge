@@ -107,7 +107,7 @@ try {
         check(`Library detail contains "${t}"`, text.includes(t));
     }
     check("Library: no stray 'null' text from absent sections", !(await js("document.getElementById('detail').textContent.includes('null')")));
-    check("Library: bundled detail has learning curves and a checkpoint table", await js("document.querySelectorAll('#eval-charts .chart svg path').length >= 2 && document.getElementById('detail').textContent.includes('Checkpoint performance')"));
+    check("Library: bundled detail has learning curves and a checkpoint table", await js("[...document.querySelectorAll('#eval-charts .chart canvas')].filter((c) => Chart.getChart(c)?.data.datasets.some((d) => d.data.length)).length >= 2 && document.getElementById('detail').textContent.includes('Checkpoint performance')"));
     check("Library: replay aggregate is labelled as not this episode", await js("document.getElementById('detail').textContent.includes('not this episode')"));
     check("Library: model actions disabled with a reason", await js("[...document.querySelectorAll('#detail .action-grid .dim')].length >= 2"));
     await shot("library_detail.png");
@@ -144,7 +144,7 @@ try {
     const diff = await js("document.getElementById('diff-table').textContent");
     check("Compare: bundled entries diff shows ppo.ent_coef", diff.includes("ppo.ent_coef"));
     check("Compare: individual replays panel is visible and labelled", await js("document.getElementById('replay-panel').style.display !== 'none' && document.getElementById('replay-panel').textContent.includes('not the model')"));
-    check("Compare: bundled examples show their original evaluation curves (no weights needed)", await js("document.querySelectorAll('#charts .chart svg path').length >= 2 && !document.getElementById('charts').textContent.includes('no evaluation')"));
+    check("Compare: bundled examples show their original evaluation curves (no weights needed)", await js("[...document.querySelectorAll('#charts .chart canvas')].filter((c) => Chart.getChart(c)?.data.datasets.some((d) => d.data.length)).length >= 1 && !document.getElementById('charts').textContent.includes('no evaluation')"));
     check("Compare: final results table lists both bundled examples", (await js("document.querySelectorAll('#final-table tbody tr').length")) === 2);
     check("Compare: bundled examples are not called replay-only", await js("!document.getElementById('warnings').textContent.includes('Replay-only')"));
     await shot("compare_bundled.png");
@@ -154,7 +154,7 @@ try {
     const runs = (await (await fetch(base + "/api/library")).json()).entries.filter((e) => e.source === "local" && e.artifacts.evaluation_history);
     if (runs.length >= 2) {
         await open(`/compare.html?runs=${runs[0].name},${runs[1].name},bundled:score_1M_maskstationary_seed1`, "document.querySelectorAll('#charts .chart').length > 0");
-        check("Compare: local runs and a bundled example together", await js("document.querySelectorAll('#charts .chart svg').length > 0"));
+        check("Compare: local runs and a bundled example together", await js("[...document.querySelectorAll('#charts .chart canvas')].filter((c) => Chart.getChart(c)?.data.datasets.some((d) => d.data.length)).length > 0"));
         check("Compare: errors (mixed)", errors.length === 0, errors.join(" | "));
     }
     const other = (await (await fetch(base + "/api/library")).json()).entries.filter((e) => e.source !== "bundled" && e.hashes.evaluation && e.hashes.evaluation !== "7d0bf23cd2c43538");

@@ -23,7 +23,7 @@ Library: it needed only five new keys in `ENVIRONMENTS`. A future change should 
 | Configuration inspector and hash verification | Reusable with an adapter | `skillforge.config` hashes env/reward/ppo/policy/normalize/mask; the section list and reward terms are Pac-Man's (`REWARD_TERMS`) |
 | Hyperparameters, seeds, budgets, `--set` plumbing, training queue (`server.py` `Worker`, `Job`) | Independent | generic subprocess queue over `python -m skillforge.train`; names `skillforge.train`, `runs/<name>` |
 | Training launcher form and presets (`lab.js`, `/api/info`) | Reusable with an adapter | form layout is generic; objectives (`score`, `speedrun`, `balanced`), reward weights and `env.noop_max` come from `INFO` built from `skillforge.config` |
-| Compare page, learning curves (`compare.js`, `linechart.js`) | Independent chart code; metrics need an adapter | `linechart.js` has no game words; `METRICS` in `common.js` (completion rate, first-level pellet fraction, levels cleared) is Pac-Man and should come from `ENVIRONMENTS[...]["metrics"]` |
+| Compare page, learning curves (`compare.js`, `charts.js`) | Independent chart code; metrics need an adapter | `charts.js` has no game words; `METRICS` in `common.js` (completion rate, first-level pellet fraction, levels cleared) is Pac-Man and should come from `ENVIRONMENTS[...]["metrics"]` |
 | Evaluation history and suites (`det_fixed`, `sto_fixed`, `det_noop30`) | Environment-specific | suite names and `noop` starts are Pac-Man's evaluation protocol |
 | Skill Library, catalogue, status, provenance, history, parameters, comparison, sharing (`skills.py`, `skills.js`) | Independent | reads discovery artifacts; no game vocabulary outside `ENVIRONMENTS` (a test enforces it) |
 | Evaluation inspector (`normalise_evaluation`, `renderEvaluation`) | Independent with environment labels | stages, thresholds and comparability are generic; requirement labels come from the environment's metadata |
@@ -62,7 +62,7 @@ environment, so the catalogue marks it assumed rather than guessing.
 
 ## Live dashboard and replay viewer
 
-Reusable concepts are already separate in code: progress, timesteps, throughput, run selection, action-probability bars, playback controls and learning curves (`live.js` top half, `linechart.js`). The Pac-Man parts are
+Reusable concepts are already separate in code: progress, timesteps, throughput, run selection, action-probability bars, playback controls and learning curves (`live.js` top half, `charts.js`). The Pac-Man parts are
 `drawMaze`/`drawBoard`, the geometry constants, `DIR_ANGLE`, ghost states and the decoding of the raw observation. The smallest sufficient change is a renderer interface that the page looks up by `entry.environment`:
 
 ```js

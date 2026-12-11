@@ -5,11 +5,12 @@
 3. install the pinned Zig compiler into bench/.zig (if missing or a different version)
 4. build the native core   (pacman_gym/build.py)
 5. build the WASM core     (pacman_gym/build.py --wasm)
+6. download Chart.js       (pinned and hash-checked, into pacman_gym/web/vendor; the Lab's charts use it)
 
 Safe to re-run: satisfied steps are skipped, and builds only run when a source file is newer than
 the build output (or with --rebuild). Stops at the first failing step.
 """
-import glob, os, re, subprocess, sys, time
+import base64, glob, hashlib, io, os, re, subprocess, sys, tarfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 VENV = os.path.join(ROOT, ".venv")
@@ -19,7 +20,18 @@ ZIG_DIR = os.path.join(ROOT, "bench", ".zig")
 BUILD = os.path.join(ROOT, "pacman_gym", "build.py")
 NATIVE_LIB = os.path.join(ROOT, "pacman_gym", "pacman_core" + (".dll" if os.name == "nt" else ".so"))  # as in build.py
 WASM_LIB = os.path.join(ROOT, "pacman_gym", "web", "pacman_core.wasm")
-STEPS = 5
+# Chart.js for the Lab's charts (lab/static/charts.js). Not committed: its file is over the repo's 200 KB limit
+# (tests/test_bundled_evaluation.py), so it is downloaded here from the npm registry, pinned and hash-checked like the
+# Zig compiler. It goes into pacman_gym/web/vendor (git-ignored), which the Lab serves at /vendor/.
+CHARTJS_VERSION = "4.6.3"
+CHARTJS_URL = f"https://registry.npmjs.org/chart.js/-/chart.js-{CHARTJS_VERSION}.tgz"
+CHARTJS_SHA512 = "KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg=="   # the registry's integrity value
+CHARTJS_DIR = os.path.join(ROOT, "pacman_gym", "web", "vendor")
+CHARTJS_FILES = {   # file in the package -> (saved as, sha256 of the file)
+    "package/dist/chart.umd.min.js": ("chart.umd.min.js", "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"),
+    "package/LICENSE.md": ("chart.js-LICENSE.md", "41a84aa2caba645f966a18d9c2056b73e6d3a81d80bc0046bc0011a2634d4cce"),
+}
+STEPS = 6
 
 
 def step(n, msg):
@@ -97,6 +109,37 @@ def build_inputs(wasm):
     return srcs
 
 
+def chartjs_installed():
+    for saved, sha in CHARTJS_FILES.values():
+        path = os.path.join(CHARTJS_DIR, saved)
+        if not os.path.exists(path) or hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
+            return False
+    return True
+
+
+def install_chartjs():
+    """Download the pinned package, check its hash, and save only the files in CHARTJS_FILES (nothing else is unpacked).
+    Returns an error message, or None. A failure is not fatal: the Lab works without charts and says how to fix it."""
+    info(f"downloading {CHARTJS_URL}")
+    try:
+        with urllib.request.urlopen(CHARTJS_URL, timeout=60) as r:
+            data = r.read()
+    except OSError as e:
+        return f"download failed ({e})"
+    if base64.b64encode(hashlib.sha512(data).digest()).decode() != CHARTJS_SHA512:
+        return "the downloaded package does not match the pinned hash; nothing was saved"
+    os.makedirs(CHARTJS_DIR, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member, (saved, sha) in CHARTJS_FILES.items():
+            body = tar.extractfile(tar.getmember(member)).read()
+            if hashlib.sha256(body).hexdigest() != sha:
+                return f"{member} does not match its pinned hash; nothing more was saved"
+            with open(os.path.join(CHARTJS_DIR, saved), "wb") as f:
+                f.write(body)
+    info(f"saved {', '.join(s for s, _ in CHARTJS_FILES.values())} ({len(data) // 1024} KB package)")
+    return None
+
+
 def build(n, label, output, wasm, rebuild):
     step(n, f"Building {label} -> {os.path.relpath(output, ROOT)}")
     if not rebuild and os.path.exists(output) and os.path.getmtime(output) >= newest_mtime(build_inputs(wasm)):
@@ -137,6 +180,15 @@ def main():
 
     build(4, "native core", NATIVE_LIB, wasm=False, rebuild=rebuild)
     build(5, "WASM core", WASM_LIB, wasm=True, rebuild=rebuild)
+
+    step(6, f"Chart.js {CHARTJS_VERSION} ({os.path.relpath(CHARTJS_DIR, ROOT)})")
+    if chartjs_installed():
+        info("installed, skipping")
+    else:
+        chart_problem = install_chartjs()
+        if chart_problem:
+            info(f"WARNING: {chart_problem}. The Lab still works, but its charts stay empty until this step succeeds "
+                 "(re-run python bootstrap.py when online).")
 
     # PowerShell needs the leading ".\" to run a program by relative path
     py = r".\.venv\Scripts\python" if os.name == "nt" else ".venv/bin/python"

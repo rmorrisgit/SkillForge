@@ -25,6 +25,8 @@ bench/validate_results_latest.txt
 # index.json stay tracked; to bundle a new one run `python -m lab.library freeze` and then `git add -f` the replay file.
 pacman_gym/web/replays/*.json
 !pacman_gym/web/replays/index.json
+# Chart.js for the Lab's charts, downloaded by bootstrap.py (over the repo's 200 KB file limit, so not committed)
+pacman_gym/web/vendor/
 # scratch space for local tests
 .tmp/
 # local secrets

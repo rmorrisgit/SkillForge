@@ -184,7 +184,7 @@ function renderCharts() {
         const m = METRICS[key];
         const c = el("div");
         box.append(c);
-        lineChart(c, {
+        drawChart(c, {
             title: `${m.label} · ${suite}`, sub: m.help, min: m.min, max: m.max, format: m.format,
             series: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name), points: historyPoints(r.history, `${suite}_${key}`) })),
         });

@@ -1,6 +1,7 @@
 // SkillForge Lab · Runs: one run, in two sub-tabs.
-// Games & heatmap: replays of the finished run's final model (the first 8 games of its sto_fixed evaluation, recorded
-// by python -m skillforge.run_replays into runs/<name>/replays/ once training finishes), re-played move by move in the
+// Games & heatmap: replays of the finished run's final model and checkpoints (8 of each model's 30 sto_fixed evaluation
+// games, spread from the best to the worst, recorded by python -m skillforge.run_replays into runs/<name>/replays/ once
+// training finishes), re-played move by move in the
 // browser's game engine (pacman_core.wasm, from pacman_gym/web, served by the Lab at /), with every death investigated (deaths.mjs)
 // and the run's heatmap underneath.
 // Training stats: training.js (progress, verdict, learning curves, stuck metrics, PPO health, checkpoints), plus, for
@@ -653,7 +654,8 @@ const Games = (function () {
             score: o.score, lives: o.lives, level: o.level, episode_pellets: o.dotsEaten, episode_steps: k, steps_total: p.n,
             deaths: p.deaths(), final_score: r.outcome?.score, levels_cleared: r.outcome?.levels_cleared,
             episode: (r.source?.episode ?? i) + 1, suite: r.source?.suite ?? "", rank: r.source?.rank, of: r.source?.of,
-            action: k > 0 ? r.actions[k - 1] : r.actions[0], move: k > 0 ? r.actions[k - 1] : r.actions[0],
+            // the decision made from the board shown: its move, with the probabilities and value it was chosen from
+            action: r.actions[at], move: r.actions[at],
             probs: t.action_probs?.[at] ?? null, value: t.value?.[at] ?? null, mask: null, ended: k >= p.n,
         };
     }
@@ -721,7 +723,9 @@ const Games = (function () {
         if (pts.some(busy) || state.status === "running") pollTimer = setTimeout(refresh, GAMES_POLL_MS);
         // the heatmap under the games: this model's (heat.refresh picks up a heatmap that was just made)
         heat.setRun(run, point ? (point.checkpoint ?? "final") : null);
-        if (point?.heatmap && point.heatmap !== shownHeatmap) { shownHeatmap = point.heatmap; heat.refresh(); }
+        // a heatmap's file name (final__sto_fixed__30ep.json) is the same in every run, so the key includes the run
+        const heatKey = point?.heatmap ? `${run}/${point.heatmap}` : null;
+        if (heatKey && heatKey !== shownHeatmap) { shownHeatmap = heatKey; heat.refresh(); }
         const files = point ? pointFiles(point.policy) : [];
         if (files.length) {
             if (loadedFor !== key && !loading) { clearBoards(); load(run, files, key); }
@@ -942,7 +946,7 @@ function renderCurve(s) {
     const raw = eps.map((e) => ({ x: e[0], y: e[1], label: `score ${e[1]} · ${e[2]} level(s) · ${e[3]} steps` }));
     const avg = eps.map((e, i) => ({ x: e[0], y: mean(eps.slice(Math.max(0, i - 19), i + 1).map((r) => r[1])) }));
     $("curve").innerHTML = "";
-    lineChart($("curve"), {
+    drawChart($("curve"), {
         title: "Game score per training episode", help: "Each point is one finished episode; the line is the mean of the last 20",
         height: 220, min: 0, xMax: s.total_timesteps, format: (v) => fmt.int(v),
         series: [{ name: "episode score", color: "#9aa6c2", points: raw }, { name: "mean of last 20", color: RUN_COLORS[0], points: avg }],
@@ -1100,8 +1104,9 @@ function drawStaticHeat() {
     if (point && h.policy !== point && h.kind !== "reference") {
         const p = (Games.points() || []).find((x) => x.policy === GAME_POINT);
         const making = p && p.heatmap_job && (p.heatmap_job.status === "queued" || p.heatmap_job.status === "running");
-        $("heat-source").append(el("div", { class: "hint warn-text" },
-            `Not the model playing above: its heatmap ${making ? "is being made" : "has not been made yet"}.`));
+        $("heat-source").append(el("div", { class: "hint warn-text" }, p?.heatmap
+            ? `Not the model playing above: pick ${HeatOverlay.policyName(GAME_POINT)} in the list to see its heatmap.`
+            : `Not the model playing above: its heatmap ${making ? "is being made" : "has not been made yet"}.`));
     }
 }
 

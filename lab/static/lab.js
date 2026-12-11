@@ -336,7 +336,7 @@ function renderRunning(job, old) {
         if (!suites.includes(liveSuite)) liveSuite = suites[0];
         const chartBox = el("div", { style: "margin-top:12px" });
         node.append(chartBox);
-        requestAnimationFrame(() => lineChart(chartBox, {
+        requestAnimationFrame(() => drawChart(chartBox, {
             title: `${liveSuite}: pellet fraction and completion rate`, small: true, height: 170, min: 0, max: 1, xMax: p.total,
             format: (v) => fmt.pct(v, 0),
             series: [
