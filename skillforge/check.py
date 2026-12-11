@@ -944,7 +944,7 @@ DEATH_CASES_MJS = r"""
 import { analyseDeaths, deathSteps, CAUSES } from "%s";
 const N = 20;
 // Pac-Man moves up the column x=100 (2 px a move); a death after move N+1. ghosts: (j) => [[x, y, dir, state, blue], ...]
-function game(ghosts, pacAt = (j) => [100, 150 - 2 * j, 3]) {
+function game(ghosts, pacAt = (j) => [100, 150 - 2 * j, 3], telemetry = {}) {
     const far = [10, 40, 0, 5, 0], frames = [];
     for (let j = 0; j <= N; j++) {
         const gs = ghosts(j);
@@ -953,7 +953,7 @@ function game(ghosts, pacAt = (j) => [100, 150 - 2 * j, 3]) {
     }
     frames.push({ ...frames[N], lives: 2 });
     return analyseDeaths(frames, { actions: new Array(N + 1).fill(1),
-                                   telemetry: { value: Array.from({ length: N + 1 }, (_, j) => 5 - 0.2 * j) } })[0];
+                                   telemetry: { value: Array.from({ length: N + 1 }, (_, j) => 5 - 0.2 * j), ...telemetry } })[0];
 }
 const out = {
     head_on: game((j) => [[100, 60 + 2 * j, 1, 1, 0]]),
@@ -963,6 +963,12 @@ const out = {
     stopped: game((j) => [[100, 200 - 4.5 * j, 3, 1, 0]], (j) => [100, 150 - 2 * Math.min(j, 10), 3]),
     cut_off: game((j) => [[148 - 2 * j, 110, 2, 1, 0]]),
 };
+// a hybrid run: the last 6 decisions were the skill "flee" (index 5), which moved up; the note names the skill
+const probs = Array.from({ length: N + 1 }, () => [0.1, 0.1, 0.1, 0.1, 0.1, 0.4, 0.1]);
+const hy = game((j) => [[100, 60 + 2 * j, 1, 1, 0]], undefined, {
+    action_probs: probs, decisions: Array.from({ length: N + 1 }, (_, j) => (j > N - 6 ? 5 : 1)),
+    hybrid: { n_primitive: 5, skills: [{ index: 5, skill_id: "s1", version: 1, name: "flee" }, { index: 6, skill_id: "s2", version: 1, name: null }] } });
+out.hybrid = [hy.last_skill, hy.skill_moves, hy.notes.find((n) => n.startsWith("Last move")) || ""];
 out.none = deathSteps([{ lives: 3 }, { lives: 3 }]).length;
 out.causes = Object.keys(CAUSES);
 console.log(JSON.stringify(out));
@@ -992,6 +998,9 @@ def check_deaths(tmp):
           and all(v["last_alive"] == 20 and v["start"] == 0 and v["step"] == 21 and v["notes"] for k, v in out.items() if isinstance(v, dict))
           and "fell" in " ".join(out["head_on"]["notes"]) and out["none"] == 0 and len(out["causes"]) == 6,
           (r.stdout or r.stderr)[-400:])
+    hy = out.get("hybrid") or [None, 0, ""]
+    check("deaths: in a hybrid run the last move is credited to the skill that made it, with its probability and how long it had control",
+          hy[0] == "flee" and hy[1] == 6 and "made by the skill flee" in hy[2] and "40%" in hy[2] and "last 6 moves" in hy[2], str(hy))
     paths = []
     for seed in (3, 11):
         p = os.path.join(tmp, f"deaths_fixture_{seed}.json")
