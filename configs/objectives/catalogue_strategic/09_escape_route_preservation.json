@@ -1,0 +1,19 @@
+{
+ "name": "escape_route_preservation",
+ "description": "Near a tunnel entrance, keep several escape routes open so that Pac-Man's future escape room stays large.",
+ "weakness": "Human-directed strategic target (escape route preservation); measured by escape_room_gain in situation near_tunnel (strategic protocol).",
+ "situation": "near_tunnel",
+ "metric": "escape_room_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-9",
+  "title": "escape route preservation",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

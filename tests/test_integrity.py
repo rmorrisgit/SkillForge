@@ -19,6 +19,11 @@ from tests.test_ppo_relative import REFS, needs_refs
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def setUpModule():                        # REFS is filled by test_ppo_relative's setUpModule only when that module runs; fill it here too
+    from tests import reference_fixtures as RF
+    REFS[:] = RF.references()
+
+
 @needs_native
 class PelletAccountingTests(unittest.TestCase):
     def test_level_clear_loses_one_pellet_in_the_legacy_count_and_none_in_the_wrapper_count(self):

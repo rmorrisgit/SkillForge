@@ -29,7 +29,7 @@ import re
 from skillforge.predictive import simulator as sim_mod
 from skillforge.skills.api import StateHost
 from skillforge.skills.helpers import BUILTINS
-from skillforge.skills.lang import Rec, SkillRuntimeError, builtin, compile_program
+from skillforge.skills.lang import UNDOCUMENTED_OUTCOME_FIELDS, Rec, SkillRuntimeError, builtin, compile_program
 from skillforge.skills.runtime import CompiledSkill
 
 KIND_LINE = 'CAPABILITY_KIND = "predictive"'
@@ -85,7 +85,12 @@ def predict(it, state, horizon, continuation):
         outs = ctx.outcomes(horizon, continuation)
     except sim_mod.SimulationBudgetExceeded as e:
         raise SkillRuntimeError("budget", f"predict(): {e}")
-    return tuple(Rec(o) for o in outs)
+    return tuple(OutcomeRec(o) for o in outs)
+
+
+class OutcomeRec(Rec):
+    """An outcome record: readable in full, but a 'no field' error lists only the fields of the plain outcome table."""
+    UNLISTED = UNDOCUMENTED_OUTCOME_FIELDS
 
 
 PREDICTIVE_BUILTINS = {**BUILTINS, "predict": predict}

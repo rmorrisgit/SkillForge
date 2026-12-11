@@ -29,6 +29,20 @@ pellet = 0.0
 level_clear = 500.0
 step = -0.1
 life_loss = 0.0
+# Candidate profiles (docs/REWARD_PROFILES.md). UNTESTED: separate experimental variables, never mixed with the capability-architecture comparison.
+# Adding them changes no existing run's training hash (the hash covers the chosen objective's resolved weights only).
+[reward.presets.safe_speedrun]   # speedrun plus an explicit life penalty: one life = 25 pellets (runs/speedrun_1M_maskstationary_lifeloss250_seed1 used it)
+score = 0.0
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = -250.0
+[reward.presets.survival]   # progress (pellets, levels) with a large life penalty and a small time cost, so standing still earns nothing
+score = 0.0
+pellet = 10.0
+level_clear = 500.0
+step = -0.1
+life_loss = -1000.0
 
 [ppo]                       # passed to stable_baselines3.PPO (best tested settings)
 learning_rate = 2.5e-4

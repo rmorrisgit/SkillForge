@@ -2,7 +2,7 @@
 
 `discovery.search` selects how candidates for one objective are produced. The original critic and refinement loop stays available (`"refine"`, the default) as the experimental comparison; `"independent"` is new. Both end in the same full protocol evaluation, the same registration rules and the same run records, so their results are directly comparable.
 
-Why: in the feasibility study (docs/FEASIBILITY_RESULTS.md, Qwen2.5-Coder 7B, fixed flee objective, 64 calls) refinement made 94% duplicate calls and produced no development-passing program, independent sampling made 34 to 38% duplicates and 5 to 11 development-passing programs, and a one-parameter sweep over an activation radius turned two of five distinct passing programs into development-protocol passers. These are findings from one model and one objective, not a general proof; the matrix below is the test.
+Why: in the feasibility study (docs/research/FEASIBILITY_RESULTS.md, Qwen2.5-Coder 7B, fixed flee objective, 64 calls) refinement made 94% duplicate calls and produced no development-passing program, independent sampling made 34 to 38% duplicates and 5 to 11 development-passing programs, and a one-parameter sweep over an activation radius turned two of five distinct passing programs into development-protocol passers. These are findings from one model and one objective, not a general proof; the matrix below is the test.
 
 ## Independent batch sampling (`skillforge/discovery/sampling.py`)
 

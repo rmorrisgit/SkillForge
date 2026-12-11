@@ -3,8 +3,8 @@ recorder's engine/hybrid metadata.
 
     .\\.venv\\Scripts\\python -W ignore -m unittest tests.test_bundled_evaluation -v
 
-Everything runs on the repository's bundled files and synthetic runs in temporary folders; no training, no model loading."""
-import copy, hashlib, io, json, os, shutil, sys, tempfile, unittest, zipfile
+Everything runs on synthetic bundled examples (tests/example_fixtures.py) and synthetic runs in temporary folders; no training, no model loading."""
+import copy, io, json, os, shutil, sys, tempfile, unittest, zipfile
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,7 +17,8 @@ from skillforge import config as C                # noqa: E402
 from skillforge import experiment_meta as X      # noqa: E402
 from skillforge import replay as R                # noqa: E402
 from tests.test_library import make_run           # noqa: E402
-from tests.test_replay_metadata import Base as MetaBase, ACTIONS, suite_summary   # noqa: E402
+from tests import example_fixtures as FX          # noqa: E402
+from tests.test_replay_metadata import Base as MetaBase, suite_summary   # noqa: E402
 
 RUNS = ["score_1M_maskstationary_seed1", "speedrun_1M_maskstationary_seed3", "balanced_1M_maskstationary_seed1",
         "speedrun_1M_maskstationary_seed2", "speedrun_1M_maskstationary_ent001_seed1"]
@@ -28,6 +29,7 @@ class BundledEvaluation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sf_beval_test_")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.fx = FX.install(self)
         self.lib = L.Library(runs_dir=os.path.join(self.tmp, "no_runs"))
 
     def test_every_bundled_example_ships_its_original_evaluation(self):
@@ -57,10 +59,9 @@ class BundledEvaluation(unittest.TestCase):
         self.assertLess(max(sizes.values()), 64 * 1024)
         self.assertLess(sum(sizes.values()), 300 * 1024)
 
-    @unittest.skipUnless(all(os.path.isfile(os.path.join(ROOT, "runs", r, "evals.jsonl")) for r in RUNS), "original runs not present locally")
     def test_bundled_evaluation_equals_the_original_run_artifacts(self):
         for run in RUNS:
-            d = os.path.join(ROOT, "runs", run)
+            d = os.path.join(self.fx["runs"], run)                                              # the run each example was frozen from
             ev = json.load(open(os.path.join(L.EXAMPLES_DIR, f"{run}.evaluation.json"), encoding="utf-8"))
             self.assertEqual(ev["train_summary"], json.load(open(os.path.join(d, "train_summary.json"), encoding="utf-8")), run)
             self.assertEqual(ev["eval_history_csv"], open(os.path.join(d, "eval_history.csv"), encoding="utf-8", newline="").read(), run)
@@ -78,9 +79,10 @@ class BundledEvaluation(unittest.TestCase):
         replay = d["replays"][0]
         row = next(r for r in d["history"]["rows"] if str(r["label"]) == "600000")
         self.assertEqual(replay["kind"], "single_episode")
-        self.assertEqual(replay["outcome"]["score"], 5940)
-        self.assertLess(row["det_noop30_score"], 4000)                                          # the aggregate over 30 games
-        self.assertEqual(row["det_noop30_score_max"], 5940)                                     # the replay is the best of them
+        best = FX.SPECS[1]["outcome"]["score"]
+        self.assertEqual(replay["outcome"]["score"], best)
+        self.assertLess(row["det_noop30_score"], best)                                          # the aggregate over 30 games
+        self.assertEqual(row["det_noop30_score_max"], best)                                     # the replay is the best of them
         self.assertEqual(replay["experiment"], None)                                            # legacy replay: nothing embedded
 
     def test_curves_and_comparison_work_without_weights(self):

@@ -1,7 +1,7 @@
 # capability_v1: experimental qualification of skills that are meant to be selected
 
 Status: **experimental tier.** It is not an acceptance protocol and never replaces `ppo_relative` (docs/METHODOLOGY.md). The production acceptance, its thresholds, the frozen
-protocol files (`runs/protocol_*.json`), the production `Library.register` and all historical evidence are unchanged. Design rationale: docs/CAPABILITY_SELECTION_DESIGN.md.
+protocol files (`runs/protocol_*.json`), the production `Library.register` and all historical evidence are unchanged. Design rationale: docs/research/CAPABILITY_SELECTION_DESIGN.md.
 
 Research question this tier serves: the LLM discovers reusable capabilities, and PPO learns **when and whether** to select them. A capability therefore does not have to be
 correct in every state where it can act. It has to be technically reliable, non-degenerate, beneficial where it is used, not catastrophic, and the same on an independent pool.

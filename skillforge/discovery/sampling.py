@@ -14,15 +14,35 @@
                    would. Confirmatory pools are touched there and only there, once per frozen source. The first accepted (or, in a screening run, screened) candidate in
                    rank order ends the search.
 The critic is advisory: with critic_mode = "llm" the best candidate is reviewed once for the record; its review never changes selection."""
+import dataclasses
 import os
 import time
 
 from skillforge.discovery import params as params_mod
 from skillforge.discovery.evaluator import rank_key, summary_metrics
 from skillforge.discovery.llm import LLMUnavailable
-from skillforge.discovery.schemas import SchemaError, parse_proposal
+from skillforge.discovery.schemas import SchemaError
 from skillforge.skills.library import RegistrationError
 from skillforge.skills.runtime import code_fingerprint, source_hash
+
+
+# discovery.degeneracy_repair (degeneracy-repair-v1): the targeted message, the same wording as the predictive evaluator's development feedback
+# (skillforge/predictive/evaluator.py, dev:non_degenerate). It names the measured problem and the two generic remedies; it gives no game strategy.
+DEGENERACY_REPAIR_MESSAGE = ("the development screen found the code reliable but DEGENERATE (dev:non_degenerate): one action was returned in almost every "
+                             "state, which makes the capability a primitive action behind a gate. In a predictive capability the legal action with the highest "
+                             "score is played and TIES go to the lowest action id, so NOOP (0) wins whenever score() gives the same value to several actions. "
+                             "Make score() distinguish the actions' futures, or return None where no action is better. Reply with the complete corrected reply.")
+
+
+def _degenerate(cheap, ev):
+    """The evaluator's own dev:non_degenerate rule (skillforge/predictive/evaluator.py) applied to the screen's action counts; False when the
+    evaluator has no such rule (reactive evaluators) or the screen recorded no counts."""
+    hist, p = cheap.get("action_hist"), getattr(ev, "p", None) or {}
+    if not hist or "max_action_share" not in p:
+        return False
+    used = sum(hist)
+    share = max(hist) / used if used else 1.0
+    return not (sum(1 for h in hist if h) >= p["min_distinct_actions"] and share <= p["max_action_share"])
 
 
 def dev_rank(cheap, index):
@@ -76,15 +96,33 @@ def run_independent(wf, index, objective):
         build = lambda fp, ev_text=ev_text: wf._programmer_prompt(objective, wf.doc, lib_summary, None, None, fp, "", None, None, ev_text)
         t = time.perf_counter()
         rejected_before = stats["declaration_rejections"]
+        last_failure = {"kind": None}                         # what the most recent parse failure was (runtime_repair only reads "runtime")
 
         def parse(text):
+            parses["n"] += 1                                  # attempts parsed so far for this sample (degeneracy_repair needs one left)
+            last_failure["kind"] = None
             proposal = wf._parse_proposal(text)                    # predictive runs: the scoring function composed into the full capability
             if required:                                      # a reply without a valid, used declaration is repaired like an unreadable one (targeted message, same budget)
                 v = params_mod.validate(proposal.source)
                 if v["status"] != "valid":
                     stats["declaration_rejections"] += 1
                     raise SchemaError(["parameter declaration: " + m for m in v["messages"]])
+            if d.get("runtime_repair"):                       # a sample that crashes is repaired once like an unreadable one (targeted message, same budget)
+                err = ev.runtime_probe(proposal.source)
+                if err:
+                    stats["runtime_repair_requests"] = stats.get("runtime_repair_requests", 0) + 1
+                    last_failure["kind"] = "runtime"
+                    risks = [r["message"] for r in ((wf.static_of(proposal.source).get("static_check") or {}).get("risks") or [])[:2]]
+                    raise SchemaError(["runtime error: " + err[:700]] + ["runtime error: (static risk) " + r for r in risks])
+            if d.get("degeneracy_repair") and not parses["degeneracy_asked"] and parses["n"] < parses["max"]:
+                cheap = ev.screen_cheap(proposal.source, objective)     # memoised: the screen in step 3 reuses this result
+                if cheap.get("structural_ok") and cheap.get("runtime_clean") and cheap.get("dev_passed") and _degenerate(cheap, ev):
+                    parses["degeneracy_asked"] = True
+                    stats["degeneracy_repair_requests"] = stats.get("degeneracy_repair_requests", 0) + 1
+                    last_failure["kind"] = "degenerate"
+                    raise SchemaError(["behaviour: " + DEGENERACY_REPAIR_MESSAGE])
             return proposal
+        parses = {"n": 0, "degeneracy_asked": False, "max": min(1 + d["format_retries"], d["sampling_budget"] - calls_used)}
         try:
             proposal = wf._ask("programmer", build, parse, os.path.join(cdir, "programmer"), {"candidate": cid, "sample": k, "revision": 0, "proposal": k, "duplicate_attempt": 0},
                                lambda a, k=k: generation_seed(prog_seed, 0, k, 0, a), max_attempts=min(1 + d["format_retries"], d["sampling_budget"] - calls_used))
@@ -92,11 +130,21 @@ def run_independent(wf, index, objective):
         except SchemaError as e:
             calls_used += getattr(e, "attempts", 1)
             declaration = stats["declaration_rejections"] > rejected_before          # the last failure was a rejected declaration, not an unreadable reply
-            cand.update(outcome="declaration_invalid" if declaration else "malformed_response", problems=e.problems, generation_s=round(time.perf_counter() - t, 3),
-                        format_retries_used=getattr(e, "attempts", 1) - 1)
+            runtime = last_failure["kind"] == "runtime"                       # readable code that still crashed after its repair
+            static = wf.last_static_failure                                  # readable code with a static API error after its repairs
+            outcome = ("runtime_error" if runtime else "static_invalid" if static else "declaration_invalid" if declaration else "malformed_response")
+            category = {"runtime_error": "runtime", "static_invalid": "static", "declaration_invalid": "parameters", "malformed_response": "format"}[outcome]
+            stats.setdefault("failure_categories", {})[category] = stats.setdefault("failure_categories", {}).get(category, 0) + 1
+            cand.update(outcome=outcome, failure_category=category, problems=e.problems, generation_s=round(time.perf_counter() - t, 3),
+                        format_retries_used=getattr(e, "attempts", 1) - 1, repair_attempts=getattr(e, "attempts", 1) - 1)
             _dump(os.path.join(cdir, "candidate.json"), cand)
             wf.log("unreadable_sample", candidate=cid, problems=e.problems[:4])
-            stats["declaration_failed_samples" if declaration else "unreadable"] += 1
+            if runtime:
+                stats["runtime_failed_samples"] = stats.get("runtime_failed_samples", 0) + 1
+            elif static:
+                stats["static_failed_samples"] = stats.get("static_failed_samples", 0) + 1
+            else:
+                stats["declaration_failed_samples" if declaration else "unreadable"] += 1
             continue
         except (LLMUnavailable, BackendError) as e:
             cand["outcome"] = "aborted"
@@ -104,6 +152,8 @@ def run_independent(wf, index, objective):
             return wf._abort(index, objective, str(e))
         cand["generation_s"] = round(time.perf_counter() - t, 3)
         cand["format_retries_used"] = wf.last_attempts - 1
+        cand["repair_attempts"] = wf.last_attempts - 1
+        cand.update(wf.static_of(proposal.source))                 # discovery.static_check: the report of the code that was kept
         decl = params_mod.validate(proposal.source)
         cand["declaration"] = {"status": decl["status"], "parameters": [p["name"] for p in decl["params"]], "messages": decl["messages"], "attempts": wf.last_attempts}
         stats["declaration_status"][decl["status"]] += 1
@@ -114,7 +164,7 @@ def run_independent(wf, index, objective):
         _text(os.path.join(cdir, "skill.py"), proposal.source)
         _dump(os.path.join(cdir, "proposal.json"), {"name": proposal.name, "description": proposal.description, "applicability": proposal.applicability, "notes": proposal.notes})
         fp = code_fingerprint(proposal.source)
-        cand.update(sha256=source_hash(proposal.source), fingerprint=fp)
+        cand.update(sha256=source_hash(proposal.source), fingerprint=fp, **wf.normalization_of(proposal.source))
         if fp in by_fp:
             cand.update(outcome="duplicate", duplicate_of=by_fp[fp]["cid"])
             stats["code_duplicates"] += 1
@@ -132,23 +182,37 @@ def run_independent(wf, index, objective):
         t = time.perf_counter()
         cheap = ev.screen_cheap(e["source"], objective)
         cost["screen_s"] += time.perf_counter() - t
+        if d.get("degeneracy_repair") and cheap.get("structural_ok") and _degenerate(cheap, ev):
+            # degeneracy-repair-v1, screen rule: the full development stage rejects a degenerate capability (dev:non_degenerate), so the screen applies
+            # the same rule before the shortlist; otherwise degenerate samples crowd out distinct ones (shortlist ties go to the earlier sample)
+            cheap = dict(cheap, dev_passed=False, failed=list(cheap["failed"]) + ["non_degenerate"],
+                         requirements_total=cheap["requirements_total"] + 1)
+            stats["screen_degenerate"] = stats.get("screen_degenerate", 0) + 1
         e["cheap"], cand = cheap, e["cand"]
         cand.update(last_stage="dev" if cheap["structural_ok"] else "structural", behaviour_fingerprint=cheap["fingerprint"], dev_requirements_met=cheap["requirements_met"],
                     dev_requirements_total=cheap["requirements_total"], dev_effect=cheap["effect"], dev_coverage=cheap["coverage"], screen_s=cheap.get("seconds"))
+        # additive: the screen's evidence (runtime errors with counts, a failing state, cost, the requirements) stays in the candidate record
+        cand["screen"] = {k: cheap.get(k) for k in ("issues", "errors", "masked", "error_counts", "error_examples", "first_failing_state", "mean_steps",
+                                                    "max_steps", "requirements", "navigation") if cheap.get(k) not in (None, [], {})}
         if not cheap["structural_ok"]:
-            cand.update(outcome="structural_invalid", failed_requirements=["structural_validation"])
+            cand.update(outcome="structural_invalid", failed_requirements=["structural_validation"], failure_category="static")
             stats["structural_invalid"] += 1
         elif not cheap["runtime_clean"]:
-            cand.update(outcome="unreliable", failed_requirements=cheap["failed"] or ["execution_reliable"])
+            cand.update(outcome="unreliable", failed_requirements=cheap["failed"] or ["execution_reliable"],
+                        failure_category="runtime" if cheap.get("errors") else "legality")
             stats["unreliable"] += 1
         elif cheap["fingerprint"] in by_behaviour:
-            cand.update(outcome="behaviour_duplicate", behaviour_duplicate_of=by_behaviour[cheap["fingerprint"]]["cid"], failed_requirements=cheap["failed"])
+            cand.update(outcome="behaviour_duplicate", behaviour_duplicate_of=by_behaviour[cheap["fingerprint"]]["cid"], failed_requirements=cheap["failed"],
+                        failure_category="duplicate")
             stats["behaviour_duplicates"] += 1
         else:
             by_behaviour[cheap["fingerprint"]] = e
-            cand.update(outcome="screened_candidate", failed_requirements=cheap["failed"])
+            cand.update(outcome="screened_candidate", failed_requirements=cheap["failed"],
+                        failure_category=None if cheap["dev_passed"] else ("cost" if "bounded_cost" in cheap["failed"] else "behaviour"))
             stats["dev_passed"] += bool(cheap["dev_passed"])
             e["eligible"] = True
+        if cand.get("failure_category"):
+            stats.setdefault("failure_categories", {})[cand["failure_category"]] = stats.setdefault("failure_categories", {}).get(cand["failure_category"], 0) + 1
         _dump(os.path.join(e["cdir"], "candidate.json"), cand)
 
     # ---- 4: deterministic shortlist
@@ -208,13 +272,16 @@ def run_independent(wf, index, objective):
                 vdir = os.path.join(wf.run_dir, "candidates", vcid)
                 vcand = {"candidate_id": vcid, "objective_index": index, "version": e["version"], "revision": 0, "proposal": e["k"], "duplicate_attempt": 0, "outcome": None,
                          "sha256": source_hash(res["chosen_source"]), "search": "independent", "skill_class": "llm_parameter_optimized", "base_candidate": cid,
-                         "parameters": record["chosen_values"], "fingerprint": code_fingerprint(res["chosen_source"]), "generation_s": 0.0}
+                         "parameters": record["chosen_values"], "fingerprint": code_fingerprint(res["chosen_source"]), "generation_s": 0.0,
+                         **wf.normalization_of(res["chosen_source"])}
                 wf.candidates.append(vcand)
                 _text(os.path.join(vdir, "skill.py"), res["chosen_source"])
-                _dump(os.path.join(vdir, "proposal.json"), {"name": proposal.name, "description": proposal.description + " (parameters tuned on development evidence)",
-                                                             "applicability": proposal.applicability, "notes": proposal.notes})
+                tuned = dataclasses.replace(proposal, source=res["chosen_source"], description=proposal.description + " (parameters tuned on development evidence)")
+                _dump(os.path.join(vdir, "proposal.json"), {"name": tuned.name, "description": tuned.description,
+                                                             "applicability": tuned.applicability, "notes": tuned.notes})
                 _dump(os.path.join(vdir, "parameters.json"), record)
-                final = {"cid": vcid, "cdir": vdir, "source": res["chosen_source"], "cand": vcand, "proposal": proposal, "version": e["version"]}
+                # the registered proposal must carry the evaluated (tuned) source: registration checks the report's source hash
+                final = {"cid": vcid, "cdir": vdir, "source": res["chosen_source"], "cand": vcand, "proposal": tuned, "version": e["version"]}
                 wf.log("parameters_chosen", candidate=vcid, base=cid, values=record["chosen_values"], evaluations=res["evaluations"])
         else:
             skip(reason_skip)

@@ -1,4 +1,4 @@
-"""Validate the env: python -m pacman_gym.check  (run from c:/Users/ryanm/SkillForge).
+"""Validate the env: python -m pacman_gym.check  (run from the repository root).
 Exit code: 0 if every check passed, non-zero if any failed."""
 import sys, time
 import numpy as np

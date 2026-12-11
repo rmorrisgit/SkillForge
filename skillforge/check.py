@@ -612,7 +612,7 @@ def check_run_replays(tmp, runs):
     os.makedirs(hybrid)
     json.dump(dict(json.load(open(os.path.join(d, "config.json"))), hybrid={"manifest": "x.json"}),
               open(os.path.join(hybrid, "config.json"), "w"))
-    check("run replays: existing replays are never overwritten; hybrid runs are refused",
+    check("run replays: existing replays are never overwritten; a hybrid run whose capability manifest is not on this machine is refused",
           raises(lambda: run_replays.main([d, "--games", "2"]), FileExistsError)
           and raises(lambda: run_replays.main([hybrid]), SystemExit))
     run_replays.main([d, "--suite", "sto_fixed", "--games", "1", "--checkpoint", "128", "--pick", "first"])

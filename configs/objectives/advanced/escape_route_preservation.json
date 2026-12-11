@@ -1,0 +1,10 @@
+{
+ "name": "escape_route_preservation",
+ "description": "Keep several safe escape routes open while collecting pellets: avoid moves that lead into dead ends or corridors where ghosts can cut off the way out.",
+ "weakness": "Advanced capability target (human-directed). The existing situation/metric pair is only a proxy for the target; delayed value is judged by the gameplay gate and the delayed-outcome advice diagnostic.",
+ "situation": "danger_near",
+ "metric": "danger_distance_gain",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "Human-directed advanced target. States the goal, not how to implement it."
+}

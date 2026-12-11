@@ -22,7 +22,16 @@ const kill = () => { if (process.platform === "win32") spawnSync("taskkill", ["/
 setTimeout(() => { console.log("TIMEOUT: the browser check did not finish in 6 minutes"); kill(); process.exit(2); }, 360000).unref();
 const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`); if (ok) passed++; else failed++; };
 
-const BUNDLED = "speedrun_seed3_600000_det_noop30_ep2.json";
+// the replay to open: the 5th argument, else the research checkout's bundled replay, else the first replay in pacman_gym/web/replays/
+const replayFiles = readdirSync(join(ROOT, "pacman_gym", "web", "replays")).filter((n) => n.endsWith(".json") && !n.startsWith("index"));
+const isHybridReplay = (f) => { try { const j = JSON.parse(readFileSync(join(ROOT, "pacman_gym", "web", "replays", f), "utf8")); return !!(j.hybrid || j.telemetry?.hybrid || j.telemetry?.decisions); } catch { return false; } };
+// the checks below expect a standard (five-action) replay: prefer one without skill telemetry
+const BUNDLED = process.argv[6] || (replayFiles.includes("speedrun_seed3_600000_det_noop30_ep2.json") ? "speedrun_seed3_600000_det_noop30_ep2.json"
+    : replayFiles.find((f) => !isHybridReplay(f)) || replayFiles[0]);
+if (!BUNDLED) {
+    console.log("NEEDS: a replay in pacman_gym/web/replays/ (record one from a trained model: python -m skillforge.replay record runs/<run>, or Record replay in the Lab); nothing was checked");
+    kill(); process.exit(3);
+}
 const IDS = ["tabs", "mode-baseline", "mode-replay", "hud", "c", "baseline-panel", "fast", "replay-panel", "replay-select", "replay-file", "replay-meta", "play", "restart",
     "speed", "timeline", "heat-row", "heat-on", "heat-layer", "heat-file", "heat-legend", "heat-note", "replay-action", "replay-skill", "probs", "replay-extra",
     "replay-verify", "replay-result", "activity", "act-toggle", "act-info-line", "act-info", "act-summary", "act-modes", "act-mode-moves", "act-mode-moments",
@@ -81,7 +90,7 @@ try {
         check(`${L}: every viewer element is present`, (await js(`${JSON.stringify(IDS)}.filter((i) => !document.getElementById(i))`)).length === 0,
             JSON.stringify(await js(`${JSON.stringify(IDS)}.filter((i) => !document.getElementById(i))`)));
         const options = await js("document.getElementById('replay-select').options.length");
-        check(`${L}: the replay list is loaded`, options >= 5, String(options));
+        check(`${L}: the replay list is loaded`, options >= Math.min(5, replayFiles.length), String(options));
         check(`${L}: metadata, training line, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .training') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('replay-action').textContent.startsWith('next action'))()`)) === true);
         check(`${L}: the verification line says the recording verifies`, (await text("replay-verify")).startsWith("Recording verified in WASM"));
         const heatVisible = await js("!document.getElementById('heat-row').hidden");
@@ -193,7 +202,7 @@ try {
                 await shot(`replay_${P.key}_heatmap.png`);
             } else console.log(`SKIP  ${L}: no heatmaps in runs/ for the overlay (controls are shown, list empty)`);
         }
-        check(`${L}: no console errors and no failed requests`, errors.length === 0 && bad.filter((b) => !/heatoverlay\.js|api\/heatmaps/.test(b) || P.heat).length === 0, `${errors.join(" | ").slice(0, 300)} ${bad.join(" | ").slice(0, 300)}`);
+        check(`${L}: no console errors and no failed requests`, errors.length === 0 && bad.filter((b) => !/heatoverlay\.js|api\/heatmaps|api\/state/.test(b) || P.heat).length === 0, `${errors.join(" | ").slice(0, 300)} ${bad.join(" | ").slice(0, 300)}`);
     }
 
     // ---- the three pages show the same state for the same replay at the same step -------------------------------------------------

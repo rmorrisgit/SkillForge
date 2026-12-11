@@ -14,7 +14,7 @@ import copy, functools, hashlib, inspect, json, os, tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT = os.path.join(ROOT, "configs", "default.toml")
-OBJECTIVES = ("score", "speedrun", "balanced")
+OBJECTIVES = ("score", "speedrun", "balanced", "safe_speedrun", "survival")   # the last two: untested candidate profiles (docs/REWARD_PROFILES.md)
 REWARD_TERMS = ("score", "pellet", "level_clear", "step", "life_loss")
 MASK_MODES = ("none", "stationary")                # skillforge.masking.MODES
 SECTIONS = {
@@ -30,8 +30,15 @@ SECTIONS = {
     "features": {"timers"},                                      # optional: timers = true adds the engine timing facts to the observation (information control)
 }
 # Keys a config may omit (and that are not added to saved configs), so every earlier config.json and training hash is unchanged.
-OPTIONAL_KEYS = {"hybrid": {"allow_experimental", "availability_only"},     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
+OPTIONAL_KEYS = {"hybrid": {"allow_experimental", "availability_only",     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
+                            # skill_obs = each skill's availability and recommended primitive action as an observation key (skills/hybrid_env.py SKILL_OBS_*);
+                            # skill_obs_outcomes = plus 4 simulated-outcome numbers of that action from the skill's own predictive cache (needs skill_obs)
+                            "skill_obs", "skill_obs_outcomes",
+                            # max_option_steps = K > 1: multi-step hybrid PPO, a selected capability runs as an option for up to K primitive steps
+                            # (skills/hybrid_env.py, skills/options.py, trained by skills/option_ppo.py); 1 (or absent) = single-step hybrid PPO
+                            "max_option_steps"},
                  }
+MAX_OPTION_STEPS_LIMIT = 200
 # Sections a config file may leave out, with the values they take then. A config saved before a section existed (every run before masking,
 # hybrid PPO or timer features) means exactly these defaults, so readers that compare configurations use with_optional_sections().
 OPTIONAL_SECTIONS = {"mask": {"mode": "none"}, "hybrid": {"manifest": "", "library": "", "allow_non_production": False}, "features": {"timers": False}}
@@ -113,6 +120,19 @@ def resolve(raw):
         raise ConfigError(f"mask.mode must be one of {MASK_MODES}, got {cfg['mask']['mode']!r}")
     if cfg["hybrid"]["manifest"] and (cfg["mask"]["mode"] == "none" or not cfg["hybrid"]["library"]):
         raise ConfigError("hybrid.manifest needs hybrid.library and a masked run (mask.mode = stationary): unavailable skills must be masked")
+    for k in ("skill_obs", "skill_obs_outcomes"):
+        if k in cfg["hybrid"] and not isinstance(cfg["hybrid"][k], bool):
+            raise ConfigError(f"hybrid.{k} must be true or false")
+    if (cfg["hybrid"].get("skill_obs") or cfg["hybrid"].get("skill_obs_outcomes")) and not cfg["hybrid"]["manifest"]:
+        raise ConfigError("hybrid.skill_obs needs hybrid.manifest (the skills to observe)")
+    if cfg["hybrid"].get("skill_obs_outcomes") and not cfg["hybrid"].get("skill_obs"):
+        raise ConfigError("hybrid.skill_obs_outcomes needs hybrid.skill_obs = true")
+    if "max_option_steps" in cfg["hybrid"]:
+        k = cfg["hybrid"]["max_option_steps"]
+        if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= MAX_OPTION_STEPS_LIMIT:
+            raise ConfigError(f"hybrid.max_option_steps must be an integer from 1 to {MAX_OPTION_STEPS_LIMIT}")
+        if k > 1 and (not cfg["hybrid"]["manifest"] or cfg["hybrid"].get("availability_only")):
+            raise ConfigError("hybrid.max_option_steps > 1 needs selectable capabilities (hybrid.manifest, not availability_only)")
     if cfg["env"]["noop_max"] < 0 or cfg["train"]["total_timesteps"] < 1 or cfg["train"]["n_envs"] < 1:
         raise ConfigError("env.noop_max must be >= 0, train.total_timesteps and train.n_envs >= 1")
     suites = cfg["eval"]["suites"]
@@ -146,6 +166,12 @@ def _digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def option_steps(cfg):
+    """The multi-step bound of a hybrid run (hybrid.max_option_steps); 1 = single-step hybrid PPO and every standard run."""
+    hy = (cfg or {}).get("hybrid") or {}
+    return int(hy.get("max_option_steps", 1)) if hy.get("manifest") else 1
+
+
 def mask_mode(cfg):
     """The run's action-mask mode; configs saved before masking existed have none."""
     return cfg.get("mask", {}).get("mode", "none")
@@ -161,9 +187,11 @@ def training_hash(cfg):
     if cfg.get("hybrid", {}).get("manifest"):
         with open(cfg["hybrid"]["manifest"], encoding="utf-8") as f:
             parts["hybrid"] = {"manifest_hash": json.load(f)["manifest_hash"], "allow_non_production": bool(cfg["hybrid"].get("allow_non_production"))}
-        for k in sorted(OPTIONAL_KEYS["hybrid"]):                      # hashed only when set, so earlier hashes are unchanged
+        for k in sorted(OPTIONAL_KEYS["hybrid"] - {"max_option_steps"}):   # hashed only when set, so earlier hashes are unchanged
             if cfg["hybrid"].get(k):
                 parts["hybrid"][k] = True
+        if option_steps(cfg) > 1:                                      # multi-step hybrid PPO: its duration bound; 1 hashes as single-step
+            parts["hybrid"]["max_option_steps"] = option_steps(cfg)
     if cfg.get("features", {}).get("timers"):
         parts["features"] = cfg["features"]
     return _digest(parts)

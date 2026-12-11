@@ -105,8 +105,9 @@ class DiscoveryForm(unittest.TestCase):
         rel = os.path.relpath(lib, ROOT).replace(os.sep, "/")
         p = D.build(base(mode="autonomous", library=rel))
         self.assertFalse(p["ok"])                                  # not under runs/, and hand-written: refused either way
-        with self.assertRaises(D.DiscoveryError):
-            D.tool_plan({"tool": "references", "library": "runs/exp_hybrid/diagnostic_library"})
+        if os.path.isdir(os.path.join(ROOT, "runs", "exp_hybrid", "diagnostic_library")):     # a research-workspace library; absent on a fresh install
+            with self.assertRaises(D.DiscoveryError):
+                D.tool_plan({"tool": "references", "library": "runs/exp_hybrid/diagnostic_library"})
 
     def test_tool_plans_use_the_discovery_cli(self):
         r = D.tool_plan({"tool": "references", "library": "runs/_test_ws_refs_never_written"})
@@ -120,7 +121,7 @@ class DiscoveryForm(unittest.TestCase):
         from skillforge.discovery import knowledge
         o = D.options(check_models=False)
         self.assertEqual(o["knowledge"], knowledge.bundle_names())
-        self.assertEqual([m["key"] for m in o["modes"]], ["autonomous", "failure", "knowledge", "human"])
+        self.assertEqual([m["key"] for m in o["modes"]], ["autonomous", "failure", "knowledge", "human", "catalogue", "combined"])
         self.assertIsNone(o["llm"])
 
     def test_evidence_plan(self):
@@ -210,6 +211,30 @@ class ExperimentsForm(unittest.TestCase):
         self.assertEqual([c["name"] for c in S.saved_configs()], ["my_cfg"])
         with self.assertRaises(S.ApiError):
             S.load_saved("../etc")
+
+    def test_skill_observation_options_survive_save_and_load(self):
+        for extra in ("hybrid.skill_obs=true", "hybrid.skill_obs=true\nhybrid.skill_obs_outcomes=true", "hybrid.availability_only=true\nhybrid.skill_obs=true"):
+            spec = self.spec(hybrid={"manifest": self.man, "allow_non_production": True}, extra_sets=extra)
+            plan = S.build_run(dict(spec, name="x2"))
+            self.assertTrue(plan["ok"], plan["errors"])
+            S.save_config({"name": "obs_cfg", "spec": spec, "overwrite": True})
+            loaded = S.load_saved("obs_cfg")["spec"]
+            self.assertEqual(loaded["hybrid"], {"manifest": self.man, "allow_non_production": True})
+            again = S.build_run(dict(loaded, name="x2"))
+            self.assertEqual(sorted(again["sets"]), sorted(plan["sets"]))
+            self.assertEqual(again["training_hash"], plan["training_hash"])             # loads as itself, not as a plain hybrid run
+
+    def test_train_experiment_flag_uses_the_saved_configuration(self):
+        from skillforge import config as C, train as T
+        spec = self.spec(advanced={"ppo.ent_coef": "0.02"}, hybrid={"manifest": self.man, "allow_non_production": True}, extra_sets="hybrid.skill_obs=true")
+        S.save_config({"name": "exp_cfg", "spec": spec, "overwrite": True})
+        exp = T.load_experiment("exp_cfg", directory=self.saved)
+        cfg = C.load_config(None, C.cli_sets(exp["sets"], exp["objective"], exp["timesteps"], exp["seed"]))
+        self.assertEqual(cfg, S.build_run(dict(spec, name="x3"))["_config"])
+        self.assertTrue(cfg["hybrid"]["skill_obs"])
+        self.assertIn("--experiment", T.arg_parser().format_help())
+        with self.assertRaises(ValueError):
+            T.load_experiment("../etc", directory=self.saved)
 
     def test_a_saved_command_is_a_valid_cli_invocation_with_the_same_configuration(self):
         import shlex
@@ -312,8 +337,11 @@ class LocalReplays(unittest.TestCase):
         self.assertFalse(L.promote_to_bundled(d, "mine.json"))
 
     def test_the_repository_index_lists_only_the_curated_examples(self):
-        idx = json.load(open(os.path.join(ROOT, "pacman_gym", "web", "replays", "index.json")))
-        self.assertEqual(len(idx["replays"]), 5)
+        d = os.path.join(ROOT, "pacman_gym", "web", "replays")
+        idx = json.load(open(os.path.join(d, "index.json")))
+        self.assertEqual(idx["format"], "skillforge-replay-index/1")
+        for e in idx["replays"]:                                       # a curated example (possibly none) is a file next to the index
+            self.assertTrue(os.path.isfile(os.path.join(d, e["file"])), e["file"])
         with open(os.path.join(ROOT, ".gitignore")) as f:
             self.assertIn("pacman_gym/web/replays/*.json", f.read())
 

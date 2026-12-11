@@ -1,0 +1,19 @@
+{
+ "name": "predictive_escape",
+ "description": "Near chasing or scattering ghosts, choose moves whose future keeps Pac-Man alive, judged over many steps rather than by the next step's distance.",
+ "weakness": "Human-directed strategic target (predictive escape); measured by survival_gain in situation danger_near (strategic protocol).",
+ "situation": "danger_near",
+ "metric": "survival_gain",
+ "min_effect": 0.05,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-1",
+  "title": "predictive escape",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

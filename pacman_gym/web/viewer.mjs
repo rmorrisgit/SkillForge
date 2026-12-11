@@ -7,7 +7,7 @@
 // The page's <body> carries the dataset flags the browser checks read (replayVerified, replayEnd, activity..., replayList ...).
 import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
 import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
-import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS } from "./activity.mjs";
+import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant } from "./activity.mjs";
 
 const VIEWER_MARKUP = `
 <div id="tabs"><button id="mode-baseline">Pathfinding baseline</button> <button id="mode-replay">Replays</button></div>
@@ -137,14 +137,18 @@ function skillRow(s, A) {
     const row = el("div", "arow skill");
     if (s.subtype === "selected") {
         row.append(el("span", "t", `step ${s.k}  `), el("span", "sel", s.skill.label), el("span", "pp", s.p !== null ? `  ${pct(s.p)}` : ""),
-            el("span", "chip skill", s.newStreak ? "selected" : `re-selected ×${s.runLength}`),
+            el("span", "chip skill", s.continuing ? `still running, step ${s.decision.optionStep + 1}` : s.newStreak ? (s.decision.optionStep === 0 ? "started by the policy" : "selected")
+                : `re-selected ×${s.runLength}`),
             el("div", "exec", `skill executed ${arrow(s.executed)} ${actionLabel(A, s.executed)}`));
         row.lastChild.append(el("span", "src", "recorded"));
     } else {
         const acts = s.actions.map((x) => `${x.action}${x.count > 1 ? "×" + x.count : ""}`).join(" ");
-        row.append(el("span", "t", `steps ${s.startStep}–${s.endStep}  `), el("span", "sel", s.skill.label), el("span", "chip", `run of ${s.length}`),
-            el("div", "exec", `consecutive selections ended: ${acts}` + (s.next ? `; next decision: ${s.next.label}` : `; ${s.reason}`)));
-        row.lastChild.append(el("span", "src", "reconstructed from the recorded selections"));
+        const option = A.decisions.some((d) => d.optionStep !== null);       // multi-step recording: one row per execution, with its recorded end
+        row.append(el("span", "t", `steps ${s.startStep}–${s.endStep}  `), el("span", "sel", s.skill.label),
+            el("span", "chip", option ? `ran ${s.length} step${s.length === 1 ? "" : "s"}` : `run of ${s.length}`),
+            el("div", "exec", (option ? `execution ended (${s.reason}): ${acts}` : `consecutive selections ended: ${acts}`) +
+                (s.next ? `; next decision: ${s.next.label}` : option ? "" : `; ${s.reason}`)));
+        row.lastChild.append(el("span", "src", option ? "recorded" : "reconstructed from the recorded selections"));
     }
     return row;
 }
@@ -245,7 +249,7 @@ function renderInfo() {
     // one-line summary shown while the details are closed
     $("act-info-line").textContent = [A.deterministic === null ? "eval mode not recorded" : A.deterministic ? "deterministic" : "sampled",
         A.hasProbs ? "probabilities recorded" : "no probabilities", A.hasMask ? "mask recorded" : "mask not recorded",
-        A.isHybrid ? "hybrid" : null].filter(Boolean).join(" · ") + (A.notes.length ? " · telemetry problems" : "");
+        replay ? replayVariant(replay).label : (A.isHybrid ? "hybrid" : null)].filter(Boolean).join(" · ") + (A.notes.length ? " · telemetry problems" : "");
 }
 
 function renderSummary(k) {
@@ -383,9 +387,18 @@ function drawReplay() {
     const h = hy(), executed = replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
     const chosen = analysis?.decisions[i]?.selected ?? (h ? h.selected[i] : executed);
     const nameOf = (a) => (analysis ? actionLabel(analysis, a) : actionName(a) ?? `action ${a}`);
+    // multi-step hybrid recordings (telemetry.option_step): 0 = a policy decision, j > 0 = step j + 1 of a capability that kept control
+    // (the policy did not decide; its probabilities and value are those of the decision that started the capability)
+    const optStep = Array.isArray(tel?.option_step) ? tel.option_step[i] : undefined;
+    const optEnd = Array.isArray(tel?.option_end) ? tel.option_end[i] : "";
+    let optLen = 0;
+    if (optStep !== undefined) { let j = i - optStep; optLen = 1; while (j + optLen < tel.option_step.length && tel.option_step[j + optLen] > 0) optLen++; }
+    const optText = optStep === undefined || !isSkill(chosen) ? "" :
+        `   [capability step ${optStep + 1} of ${optLen}${optStep > 0 ? ", still running (no new policy decision)" : ", started by the policy"}` +
+        `${optEnd ? `; ended: ${optEnd.replace(/_/g, " ")}` : ""}]`;
     $("replay-action").textContent = player.k === 0 ? `next action: ${nameOf(chosen)}` :
         `step ${i + 1}: ${h || analysis?.isHybrid ? `policy chose ${nameOf(chosen)}, executed ${ACTIONS[executed]}` : nameOf(chosen)} (${how})` +
-        (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "");
+        (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "") + optText;
     // skill availability: telemetry.action_mask (decoded by activity.mjs, one bit per move and skill) or the legacy hybrid.available
     const avail = analysis?.decisions[i]?.available ?? (h ? h.available[i] : null);
     if (h || analysis?.isHybrid) {
@@ -397,7 +410,7 @@ function drawReplay() {
     } else $("replay-skill").textContent = "";
     // further per-step series a recording may carry (record(..., extra_telemetry)); shown only where recorded. The series the
     // Activity panel already shows (action_mask, decisions) are left out.
-    const shown = new Set(["action_probs", "value", "action_mask", "decisions"]);
+    const shown = new Set(["action_probs", "value", "action_mask", "decisions", "option_step", "option_end"]);
     const extra = Object.entries(tel || {}).filter(([k, v]) => !shown.has(k) && Array.isArray(v) && v[i] !== undefined);
     $("replay-extra").textContent = extra.map(([k, v]) => `${k}: ${typeof v[i] === "object" ? JSON.stringify(v[i]) : v[i]}`).join(" | ");
     const probs = tel?.action_probs?.[i];
@@ -485,6 +498,14 @@ function trainingLine(s) {
         `seed ${v(t.seed)} | ${ck}` + (t.timesteps ? ` (${t.timesteps.toLocaleString("en-US")} steps)` : "");
 }
 
+// the policy variant (same labels as the Lab's Model Library, Training and Compare), from the replay's own configuration and telemetry
+function policyLine(data) {
+    const v = replayVariant(data);
+    const obs = v.observesCapabilities ? `observes capabilities (${v.observationLevel === "availability" ? "availability only" : v.observationLevel === "outcomes" ? "availability, action and predicted outcomes" : "availability and primitive action"})` : "no capability observations";
+    const exe = !v.executesCapabilities ? "executes no capabilities" : v.maxOptionSteps > 1 ? `selects and executes capabilities as options of up to ${v.maxOptionSteps} steps` : "selects and executes capabilities, one step each";
+    return `policy: ${v.label}${v.inferred ? " (inferred: no training configuration in this file)" : ""} | ${obs} | ${exe}`;
+}
+
 // full metadata of the loaded replay, one fact group per line
 function showMeta(data, name) {
     const s = data.source ?? {}, o = data.outcome ?? {};
@@ -496,6 +517,7 @@ function showMeta(data, name) {
         [`run ${s.run ?? "?"} | ${checkpoint}` + (s.timesteps ? ` (${s.timesteps.toLocaleString("en-US")} steps)` : "") +
          (s.objective ? ` | objective ${s.objective}` : "") + (s.seed != null ? ` | seed ${s.seed}` : "") +
          (s.action_mask ? ` | mask ${s.action_mask}` : "")],
+        [policyLine(data), "policy"],
         [trainingLine(s), "training"],
         [`suite ${s.suite ?? "?"}` + (s.deterministic != null ? ` (${s.deterministic ? "argmax" : "sampled"} actions)` : "") +
          ` | episode ${s.episode ?? "?"} | no-op start ${data.noop_start} | ${data.actions.length} actions`],
@@ -559,8 +581,8 @@ async function loadList() {
     }
     if (entries.length === 0) {
         sel.hidden = true;
-        $("replay-meta").textContent = "No bundled replays. Open a replay file " +
-            "(record one with: python -m skillforge.replay record runs/<run>).";
+        $("replay-meta").textContent = "No replays yet. Record one from a trained model (Training page, Record a replay, or " +
+            "python -m skillforge.replay record runs/<run>), import a model package that carries replays, or open a replay file.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
         return;

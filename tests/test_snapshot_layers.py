@@ -2,7 +2,6 @@
 
 The tests use a PRIVATE build of the current pacman_core.c (tests/helpers.snapshot_library); the shared pacman_gym/pacman_core.dll is never rebuilt."""
 import os
-import struct
 import subprocess
 import sys
 import tempfile
@@ -477,8 +476,22 @@ class WrappedSnapshotTests(SnapBase):
                 env.close()
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(ROOT, "runs", "speedrun_1M_maskstationary_seed2", "model.zip")) and os.path.exists(os.path.join(ROOT, "runs", "protocol_ppo_speedrun_v1.json")),
-                     "reference policy and frozen protocol not in runs/")
+def _restore_evaluator(fz):
+    """The frozen feasibility evaluator when the research reference and protocol are in runs/; otherwise the same configuration and
+    protocol-3 options with a tiny trained speedrun reference (tests/reference_fixtures.py): these tests compare two restore paths, not policies."""
+    if os.path.exists(os.path.join(ROOT, "runs", "speedrun_1M_maskstationary_seed2", "model.zip")) and os.path.exists(os.path.join(ROOT, "runs", "protocol_ppo_speedrun_v1.json")):
+        return fz.build_evaluator(9061, integrity=True)[:2]
+    from skillforge.discovery import config as dcfg
+    from skillforge.discovery.evaluator import SkillEvaluator
+    from tests import reference_fixtures as RF
+    ref = next(r for r in RF.references() if r["name"] == "speedrun_ppo")
+    cfg = dcfg.load(os.path.join(ROOT, "configs", "discovery_ppo_speedrun.toml"), [RF.toml_references([ref])])
+    p = cfg["evaluation"]["ppo_relative"]
+    p.update(start_random_steps=20, pellet_accounting="reward_wrapper", outside_branches=30, dev_seed=9061, commits=list(fz.COMMITS))
+    cfg["evaluation"]["seed_ledger"] = ""
+    return cfg, SkillEvaluator(cfg)
+
+
 class EvaluatorRestoreTests(SnapBase):
     """The PPO-relative evaluator's ReferenceRunner: snapshot restore is opt-in, replay stays the default, and the outcomes are identical."""
 
@@ -487,7 +500,7 @@ class EvaluatorRestoreTests(SnapBase):
         super().setUpClass()
         from diagnostics import feasibility as fz
         cls.fz = fz
-        cls.cfg, cls.ev, _ = fz.build_evaluator(9061, integrity=True)
+        cls.cfg, cls.ev = _restore_evaluator(fz)
         cls.runner = cls.ev._reference_runners()[0]
         cls.points = cls.runner.collect_points(9061, 24, capture_snapshots=True)
 

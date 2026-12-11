@@ -1,0 +1,1 @@
+Unchanged copies of 03_power_pellet_baiting.json, 05_scatter_exploitation.json, 07_tunnel_exploitation.json, 12_ghost_house_timing.json from configs/objectives/catalogue_strategic: the non-ghost-avoidance subset, for objective-catalogue discovery runs that should not spend their budget on ghost avoidance.

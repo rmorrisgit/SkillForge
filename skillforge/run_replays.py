@@ -30,6 +30,20 @@ def policy_name(checkpoint):
     return "final" if checkpoint is None else f"ckpt{checkpoint}"
 
 
+def hybrid_unsupported(cfg):
+    """Why the games of this run cannot be recorded here, or None. A hybrid run (skillforge.config.is_hybrid) needs its capability manifest and
+    library on this machine (the policy's actions are the 5 moves plus the capabilities); a standard run's empty hybrid section is not hybrid."""
+    if not config_mod.is_hybrid(cfg):
+        return None
+    hy = cfg.get("hybrid") or {}
+    root = config_mod.ROOT
+    path = lambda p: p if os.path.isabs(p) else os.path.join(root, p)
+    if not hy.get("manifest") or not os.path.exists(path(hy["manifest"])) or not os.path.isdir(path(hy.get("library") or "")):
+        return ("a hybrid run (PPO picks moves and capabilities) whose capability manifest or library is not on this machine "
+                f"({hy.get('manifest')!r}); its games cannot be replayed here")
+    return None
+
+
 def file_name(checkpoint, suite, pick, episode):
     return f"{policy_name(checkpoint)}__{suite}__{pick}__ep{episode}.json"
 
@@ -71,9 +85,14 @@ def record_games(run_dir, suite_name="sto_fixed", games=DEFAULT_GAMES, checkpoin
                   "eval_hash": meta.get("eval_hash"), "suite": suite_name, "deterministic": suite["deterministic"],
                   "eval_seed": cfg["eval"]["seed"], "episode": i, "selected_by": pick, "rank": rank, "of": len(eps),
                   "training": replay_mod.training_params(run_dir, checkpoint, int(model.num_timesteps))}
+        telemetry = dict(ep["telemetry"])
+        if telemetry.get("decisions") is not None:           # hybrid run: the action order and the capabilities (telemetry.hybrid)
+            info = replay_mod.hybrid_info(cfg)
+            if info is not None:
+                telemetry["hybrid"] = info
         out.append(replay_mod.build(ep["noop_start"], ep["actions"], source,
                                     title=f"{run} · game {i + 1} of {len(eps)} (rank {rank} by score)",
-                                    telemetry=ep["telemetry"], frame_skip=cfg["env"]["frame_skip"],
+                                    telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
                                     max_episode_steps=cfg["env"]["max_episode_steps"],
                                     native_library_sha256=meta.get("native_library_sha256"), expect=ep["metrics"]))
     return out
@@ -91,14 +110,13 @@ def main(argv=None):
     if a.games < 1:
         p.error("--games must be at least 1")
     try:
-        # the one rule every reader uses (skillforge.config.is_hybrid): a standard run's config carries an empty hybrid section
-        from skillforge import config as config_mod
-        hybrid = config_mod.is_hybrid(json.load(open(os.path.join(a.run, "config.json"))))
+        cfg = json.load(open(os.path.join(a.run, "config.json")))
     except OSError:
-        hybrid = False                       # a missing run fails below with the usual message
-    if hybrid:
-        p.error(f"{a.run} is a hybrid run (PPO picks moves and skills); replays can only be recorded for runs whose "
-                "actions are the 5 moves")
+        cfg = None                           # a missing run fails below with the usual message
+    # hybrid runs (single- and multi-step) are played by their own capability action space, which needs the run's frozen manifest on this machine
+    why = hybrid_unsupported(cfg) if cfg is not None else None
+    if why:
+        p.error(f"{a.run}: {why}")
     out_dir = os.path.join(a.run, REPLAYS_DIR)
     prefix = f"{policy_name(a.checkpoint)}__{a.suite}__{a.pick}__"
     if os.path.isdir(out_dir) and any(f.startswith(prefix) for f in os.listdir(out_dir)):

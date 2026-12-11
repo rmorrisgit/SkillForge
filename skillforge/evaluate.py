@@ -178,6 +178,10 @@ def algorithm(cfg):
     if mask_mode(cfg) == "none":
         from stable_baselines3 import PPO
         return PPO
+    from skillforge.config import option_steps
+    if option_steps(cfg) > 1:                       # multi-step hybrid PPO: duration-aware MaskablePPO (identical policy, SMDP targets)
+        from skillforge.skills.option_ppo import OptionMaskablePPO
+        return OptionMaskablePPO
     from sb3_contrib import MaskablePPO
     return MaskablePPO
 
@@ -191,9 +195,40 @@ def load_model(run_dir, checkpoint=None):
     return algorithm(cfg).load(path, device="cpu")
 
 
+class ManifestMismatch(ValueError):
+    pass
+
+
+def verify_run_manifest(run_dir, cfg=None):
+    """A hybrid run must be evaluated and replayed with exactly the manifest it was trained with: the manifest its config names must carry the
+    manifest_hash that training recorded in meta.json (hybrid.manifest_hash). Returns that hash (None for a standard run). Raises ManifestMismatch
+    on a different manifest; a run whose meta.json records no hash (none written before hybrid metadata existed) is allowed with a warning."""
+    cfg = cfg if cfg is not None else run_config(run_dir)
+    path = (cfg.get("hybrid") or {}).get("manifest")
+    if not path:
+        return None
+    from skillforge.skills.library import load_manifest
+    if not os.path.isabs(path) and not os.path.exists(path):
+        path = os.path.join(ROOT, path)
+    loaded = load_manifest(path)["manifest_hash"]
+    meta_path = os.path.join(run_dir, "meta.json")
+    recorded = None
+    if os.path.exists(meta_path):
+        with open(meta_path, encoding="utf-8") as f:
+            recorded = ((json.load(f).get("hybrid") or {}).get("manifest_hash"))
+    if recorded is None:
+        print(f"warning: {run_dir}/meta.json records no hybrid.manifest_hash; the manifest {loaded[:16]} cannot be checked against training", file=sys.stderr)
+        return loaded
+    if recorded != loaded:
+        raise ManifestMismatch(f"{run_dir} was trained with manifest {recorded[:16]}..., but its config now loads {loaded[:16]}... ({path}); "
+                               "evaluation and replay need the exact manifest recorded at training")
+    return loaded
+
+
 def evaluate_run(run_dir, checkpoint=None):
     """Evaluate a run's final model or checkpoint with the run's own evaluation protocol. Returns the record."""
     cfg = run_config(run_dir)
+    verify_run_manifest(run_dir, cfg)
     model = load_model(run_dir, checkpoint)
     envs = make_eval_envs(cfg)
     try:

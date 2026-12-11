@@ -1,0 +1,41 @@
+# Bounded PREDICTIVE capability discovery under the STRATEGIC protocol (skillforge/predictive/strategic.py): objectives use the strategic metrics,
+# which compare simulated futures (the capability playing for a while, then a fixed continuation) with the controller's own future from the same
+# exact state. Everything else is configs/discovery_predictive.toml. The original protocol stays the default everywhere.
+#   python -m skillforge.discovery run --config configs/discovery_predictive_strategic.toml --objective-file configs/objectives/catalogue_strategic/<file>.json
+#   python -m skillforge.discovery run --config configs/discovery_predictive_strategic.toml --set discovery.objective_policy="catalogue"
+# KP3 = autonomous knowledge; --set discovery.knowledge="KP3R" (+ --research) = research-guided; an --objective-file makes the input human-directed.
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"
+temperature = 0.4
+num_ctx = 20480                # KP3 / KP3R need it
+max_tokens = 1536
+seed = 1
+timeout_s = 900.0
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"
+capability_kind = "predictive"
+knowledge = "KP3"
+search = "independent"
+sampling_budget = 6
+shortlist = 2
+format_retries = 2
+critic_mode = "none"
+optimize_parameters = true
+optimizer_max_evaluations = 4
+optimizer_total_evaluations = 8
+max_objectives = 1
+objective_catalogue = "configs/objectives/catalogue_strategic"
+# Predictive runtime repair stays off: in the guided campaign it recovered 0 of 15 crashing predictive samples and spent the shared call budget
+# (runs/diagnostics/guided_campaign/analysis.json). The option is unchanged; the campaign's own runs set it explicitly and keep that record.
+runtime_repair = false
+# deterministic None guard for generated code (skillforge/discovery/none_guard.py); the unmodified condition is --set discovery.none_guard=false
+none_guard = true
+
+[predictive]
+library = "runs/predictive_strategic_library"   # separate from the original-protocol libraries
+protocol = "strategic"

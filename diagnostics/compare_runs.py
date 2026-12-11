@@ -5,7 +5,7 @@
 Layout expected (made by scripts/run_speedrun_matrix.ps1): <root>/<arm>/s<seed>/discovery/<run id>/{result.json, candidates/*/{candidate,evaluation}.json}.
 Per arm: runs, screened or accepted, how far candidates got, how many behaviourally distinct candidates were evaluated, the objectives the curriculum
 chose, the best primary-reference net-benefit lower bound reached in the development stage, programmer calls, and wall time (generation + evaluation).
-These are the comparison metrics of docs/EXPERIMENTS_SPEEDRUN.md. Three seeds per arm cannot separate small differences; the table is descriptive."""
+These are the comparison metrics of docs/research/EXPERIMENTS_SPEEDRUN.md. Three seeds per arm cannot separate small differences; the table is descriptive."""
 import argparse
 import collections
 import glob

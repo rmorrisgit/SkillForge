@@ -3,30 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SkillForge Lab · Library</title>
+<title>SkillForge Lab · Model Library</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
-        <a href="/discovery.html">Discovery</a>
-        <a href="/library.html" class="active">Library</a>
-        <a href="/compare.html">Compare</a>
-        <a href="/runs.html">Runs</a>
-        <a href="/replay.html">Replay</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" class="active" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
 </header>
 
-<div id="collection" class="collection-bar"></div>
-<main class="lib-layout" style="max-width:1700px;margin:0 auto;padding:20px 24px 48px">
+<main class="lib-layout">
     <section class="panel" id="list-panel">
-        <h2>Experiments <span class="hint" id="count"></span>
+        <h2>Model Library <span class="hint" id="count"></span>
             <span class="right">
-                <button class="small" id="import-btn" type="button">Import experiment…</button>
+                <button class="small" id="import-btn" type="button">Import model package…</button>
                 <input type="file" id="import-file" accept=".zip,application/zip" hidden>
             </span></h2>
         <div id="import-msg"></div>
@@ -37,7 +43,12 @@
             <label>Objective<select id="f-objective"></select></label>
             <label>Training budget<select id="f-budget"></select></label>
             <label>Seed<select id="f-seed"></select></label>
-            <label>Training status<select id="f-status"></select></label>
+            <label>Learning algorithm<select id="f-algo"></select></label>
+            <label>Policy type<select id="f-policy"></select></label>
+            <label>Capability execution<select id="f-exec"></select></label>
+            <label>Capability set<select id="f-capset"></select></label>
+            <label>Max option duration<select id="f-maxopt"></select></label>
+            <label>Kind<select id="f-status"></select></label>
             <label>Artifacts<select id="f-artifact">
                 <option value="">any</option>
                 <option value="config">configuration</option>
@@ -56,7 +67,7 @@
     </section>
 
     <section class="panel" id="detail-panel">
-        <div id="detail"><div class="empty">Select an experiment to see its configuration, evaluation, replays and provenance.</div></div>
+        <div id="detail"><div class="empty">Select a model to see its configuration, evaluation, replays and provenance.</div></div>
     </section>
 </main>
 
@@ -65,5 +76,6 @@
 <script src="charts.js"></script>
 <script src="skillview.js"></script>
 <script src="library.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>

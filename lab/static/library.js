@@ -14,6 +14,24 @@ const params = new URLSearchParams(location.search);
 
 const SOURCE_LABEL = { bundled: "Bundled example", local: "Local", imported: "Imported" };
 const STATUS_LABEL = { finished: "finished", running: "running", incomplete: "incomplete", replay_only: "replay only" };
+// What a Model Library entry is, from the artifacts it really has (never from its name): a complete model, a run still training, an incomplete run,
+// a replay-only example (a recording and settings, no weights) or a configuration-only package (settings, no trained model or recording).
+const KINDS = {
+    complete: { label: "Complete model", badge: "done", help: "training finished and the final model is stored" },
+    in_progress: { label: "Training in progress", badge: "running", help: "a training run that is still writing its files" },
+    incomplete: { label: "Incomplete run", badge: "stopped", help: "training did not finish: no final model (checkpoints or logs may exist)" },
+    replay_only: { label: "Replay-only example", badge: "", help: "a recorded replay and its settings; no model weights" },
+    config_only: { label: "Configuration-only package", badge: "", help: "settings, hashes and recorded results only: no trained model weights, checkpoints or replay" },
+};
+function modelKind(e) {
+    const a = e.artifacts || {}, replays = have(a, "replays"), weights = have(a, "model") || have(a, "checkpoints");
+    if (e.status === "running") return "in_progress";
+    if (e.status === "replay_only") return "replay_only";
+    if (e.status === "finished") return have(a, "model") ? "complete" : replays ? "replay_only" : "config_only";
+    if (!weights && e.source === "imported") return "config_only";
+    return "incomplete";
+}
+let CAPSETS = {};                // manifest_hash -> capability set row (/api/capsets), to name and link the set a Hybrid model was trained with
 const ARTIFACTS = [["config", "config"], ["model", "model"], ["checkpoints", "checkpoints"], ["training_progress", "progress log"],
                    ["evaluation_history", "eval history"], ["replays", "replays"]];
 
@@ -31,14 +49,21 @@ function levelBadge(level) { return level === "ok" ? "done" : level === "bad" ? 
 function filtered() {
     const q = $("f-search").value.trim().toLowerCase();
     const f = { env: $("f-env").value, objective: $("f-objective").value, budget: $("f-budget").value, seed: $("f-seed").value,
-                status: $("f-status").value, artifact: $("f-artifact").value };
+                status: $("f-status").value, artifact: $("f-artifact").value, algo: $("f-algo").value, policy: $("f-policy").value,
+                exec: $("f-exec").value, capset: $("f-capset").value, maxopt: $("f-maxopt").value };
     return ENTRIES.filter((e) => {
         if (tab !== "all" && e.source !== tab) return false;
+        const c = e.classification;
+        if (f.algo && (c?.algorithm?.name || "") !== f.algo) return false;
+        if (f.policy && c?.variant !== f.policy) return false;
+        if (f.exec && c?.execution !== f.exec) return false;
+        if (f.capset && (f.capset === NO_CAPSET ? capsetKey(c) !== "" : capsetKey(c) !== f.capset)) return false;
+        if (f.maxopt && String(c?.max_option_steps ?? "") !== f.maxopt) return false;
         if (f.env && e.environment !== f.env) return false;
         if (f.objective && e.objective !== f.objective) return false;
         if (f.budget && String(e.training_budget) !== f.budget) return false;
         if (f.seed && String(e.seed) !== f.seed) return false;
-        if (f.status && e.status !== f.status) return false;
+        if (f.status && modelKind(e) !== f.status) return false;
         if (f.artifact && !have(e.artifacts, f.artifact)) return false;
         if (q) {
             const hay = [e.name, e.id, e.objective, e.action_mask, e.hashes.training, e.hashes.evaluation, e.hashes.stored_training,
@@ -65,13 +90,44 @@ function renderFilters() {
     fillSelect("f-objective", uniq("objective"), "objective");
     fillSelect("f-budget", uniq("training_budget", true), "budget", (v) => `${fmt.steps(v)} (${fmt.int(v)})`);
     fillSelect("f-seed", uniq("seed", true), "seed");
-    fillSelect("f-status", uniq("status"), "status", (v) => STATUS_LABEL[v] || v);
+    fillSelect("f-status", [...new Set(ENTRIES.map(modelKind))].sort(), "kind", (v) => KINDS[v].label);
+    const cls = ENTRIES.map((e) => e.classification).filter(Boolean);
+    const set = (f) => [...new Set(cls.map(f).filter((v) => v !== null && v !== undefined && v !== ""))];
+    fillSelect("f-algo", set((c) => c.algorithm?.name).sort(), "algorithm");
+    // the four policy variants and the three execution modes are always offered, whether or not a model of that kind exists
+    fillSelect("f-policy", MODEL_VARIANTS.map((v) => v.id), "policy", (id) => MODEL_VARIANTS.find((v) => v.id === id).label);
+    fillSelect("f-exec", Object.keys(EXEC_LABEL), "execution", (v) => EXEC_LABEL[v]);
+    const keys = new Map();
+    for (const c of cls) { const k = capsetKey(c); if (k && !keys.has(k)) keys.set(k, capsetName(c)); }
+    fillSelect("f-capset", [NO_CAPSET, ...[...keys.keys()].sort((a, b) => keys.get(a).localeCompare(keys.get(b)))], "capability set",
+               (k) => (k === NO_CAPSET ? "no capability set" : keys.get(k)));
+    fillSelect("f-maxopt", set((c) => c.max_option_steps).sort((a, b) => a - b), "duration", (v) => `${v} step${v === 1 ? "" : "s"}`);
+}
+const NO_CAPSET = "__none";
+let CAPSET_BY_FILE = {};         // manifest file name -> capability set row: a skill-aware run records the manifest path, not its hash
+function fileBase(p) { return String(p || "").split(/[\\/]/).pop(); }
+// The capability set row (/api/capsets) a classification refers to: by manifest hash, else by manifest file name; null when not on this machine.
+function capsetOf(c) {
+    const s = c?.capability_set;
+    if (!s) return null;
+    return (s.manifest_hash && CAPSETS[s.manifest_hash]) || (s.manifest && CAPSET_BY_FILE[fileBase(s.manifest)]) || null;
+}
+// Filter key of the capability set: its hash (so one set is one entry however the model recorded it), else what the model recorded.
+function capsetKey(c) { const k = modelCapsetKey(c); return k ? (capsetOf(c)?.manifest_hash || k) : ""; }
+// Name of the capability set in a classification: the Lab's own name for its manifest hash, else the manifest file name, else a short hash.
+function capsetName(c) {
+    const s = c?.capability_set;
+    if (!s) return "none";
+    const known = capsetOf(c);
+    if (known) return known.name;
+    if (s.manifest) return String(s.manifest).split(/[\\/]/).pop();
+    return s.manifest_hash ? `${s.manifest_hash.slice(0, 8)} (not on this machine)` : "not recorded";
 }
 
 function renderTabs() {
     const counts = { all: ENTRIES.length };
     for (const s of Object.keys(SOURCE_LABEL)) counts[s] = ENTRIES.filter((e) => e.source === s).length;
-    const tabs = [["all", "All"], ["bundled", "Bundled examples"], ["local", "Local experiments"], ["imported", "Imported"]];
+    const tabs = [["all", "All"], ["bundled", "Bundled examples"], ["local", "Local models"], ["imported", "Imported"]].filter(([k]) => k !== "bundled" || counts.bundled);   // no bundled examples, no tab
     $("tabs").replaceChildren(...tabs.map(([k, label]) => el("button", {
         class: `small chip-btn${tab === k ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(tab === k),
         onclick: () => { tab = k; renderList(); renderTabs(); } }, `${label} (${counts[k] || 0})`)));
@@ -85,17 +141,37 @@ function artifactTags(a) {
     });
 }
 
+// Card tags that keep observing capabilities apart from executing them. Standard models have none.
+function capabilityTags(c) {
+    if (!c || !c.capability_set) return [];
+    const name = capsetName(c);
+    if (c.variant === "skill_aware") {
+        return [el("span", { class: "tag", "data-capset-role": "observed", title: "The capability set this model could observe. It cannot select or execute these capabilities." }, `observes capability set: ${name}`),
+                el("span", { class: "tag", title: "Information-only control: primitive actions only" }, "executes none")];
+    }
+    return [el("span", { class: "tag", "data-capset-role": "executed", title: "the frozen capability set this model selects and executes" }, `capability set: ${name}`),
+            el("span", { class: "tag", title: "longest a selected capability may run before the policy chooses again" }, `max option ${c.max_option_steps} step${c.max_option_steps === 1 ? "" : "s"}`)];
+}
+
 function renderList() {
     const rows = filtered();
     $("count").textContent = `${rows.length} of ${ENTRIES.length}`;
     const box = $("list");
-    if (!ENTRIES.length) { box.replaceChildren(el("div", { class: "empty" }, "No experiments found. Bundled examples need pacman_gym/web/replays/index.json; run training from the Lab or import a package.")); return; }
+    if (!ENTRIES.length) {
+        box.replaceChildren(el("div", { class: "empty-state", id: "models-empty" },
+            el("b", {}, "No models yet"),
+            el("div", { class: "hint" }, "Models you train appear here with their configuration, evaluation results and replays. You can also import a model package a teammate exported."),
+            el("div", { class: "actions" }, el("a", { class: "btn primary-link", href: "/experiments.html" }, "Train your first model"),
+                el("button", { class: "small", type: "button", onclick: () => $("import-file").click() }, "Import a model"))));
+        $("detail").replaceChildren(el("div", { class: "empty" }, "Train or import a model to see its configuration, evaluation, replays and provenance here."));
+        return;
+    }
     if (!rows.length) {
         const msg = tab === "local" && !ENTRIES.some((e) => e.source === "local")
-            ? "No local experiments yet. Runs you train from the Lab (or with python -m skillforge.train) appear here automatically."
+            ? "No local models yet. Runs you train from the Lab (or with python -m skillforge.train) appear here automatically."
             : tab === "imported" && !ENTRIES.some((e) => e.source === "imported")
-                ? "Nothing imported yet. Use Import experiment… to add a package a teammate exported."
-                : "No experiments match these filters.";
+                ? "Nothing imported yet. Use Import model package… to add a package a teammate exported."
+                : "No models match these filters.";
         box.replaceChildren(el("div", { class: "empty" }, msg));
         return;
     }
@@ -106,7 +182,9 @@ function renderList() {
         const node = el("div", { class: `lib-item${e.id === selectedId ? " sel" : ""}`, tabindex: 0, role: "button", "data-id": e.id },
             el("div", { class: "t" }, cb, el("b", {}, e.name),
                 el("span", { class: "tag" }, SOURCE_LABEL[e.source] || e.source),
-                el("span", { class: `badge ${statusBadgeClass(e.status)}` }, STATUS_LABEL[e.status] || e.status),
+                el("span", { class: `badge ${KINDS[modelKind(e)].badge}`, title: KINDS[modelKind(e)].help }, KINDS[modelKind(e)].label),
+                modelClassBadge(e.classification),
+                ...capabilityTags(e.classification),
                 el("span", { class: `badge ${levelBadge(e.config_status.level)}`, title: e.config_status.label }, e.config_status.verification === "match" ? "hashes verified" : e.config_status.verification === "mismatch" ? "hash mismatch" : e.config_status.verification === "none" ? "no config" : e.config_status.verification === "unsupported_schema" ? "unsupported schema" : "unverified")),
             el("div", { class: "m" }, `${e.environment} · ${e.objective ?? "?"} · seed ${e.seed ?? "?"} · budget ${e.training_budget ? fmt.steps(e.training_budget) : "?"}` +
                 (e.action_mask && e.action_mask !== "none" ? ` · mask ${e.action_mask}` : "") +
@@ -158,15 +236,17 @@ function renderDetail(e) {
     box.replaceChildren(...[      // replaceChildren turns null into the text "null", so absent sections are filtered out
         el("h2", { style: "margin:0 0 6px;font-size:17px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, e.name,
             el("span", { class: "tag" }, SOURCE_LABEL[e.source] || e.source),
-            el("span", { class: `badge ${statusBadgeClass(e.status)}` }, STATUS_LABEL[e.status] || e.status)),
+            el("span", { class: `badge ${KINDS[modelKind(e)].badge}`, title: KINDS[modelKind(e)].help }, KINDS[modelKind(e)].label),
+            modelClassBadge(e.classification)),
         el("div", { class: "hint" }, `${e.environment_info?.label || e.environment} · ${e.algorithm || "algorithm unknown"} · id ${e.id}`),
         e.source === "bundled" ? el("div", { class: "msg info" }, e.bundled_evaluation
             ? "Bundled example: read-only. It ships with the repository as a replay, its stored training configuration and the original run's aggregate evaluation (training summary, evaluation history and checkpoint results, copied from that run). Model weights, per-episode evaluation results and training logs are not included. You can inspect it, compare it, watch its replay and use its settings to train a new model."
             : "Bundled example: read-only. It ships with the repository as a replay plus its stored training configuration; it has no evaluation history, model weights or training logs. You can inspect it, watch its replay and use its settings to train a new model.") : null,
         e.source === "imported" ? el("div", { class: "msg warn" }, "Imported from another SkillForge user. Everything here is shown as data: nothing from the package has been run, loaded as a model or queued for training.") : null,
-        e.environment_claimed && e.environment_claimed !== e.environment ? el("div", { class: "msg warn" }, `The package says its environment is ${e.environment_claimed}, which this Lab does not know; it is shown with Pac-Man labels.`) : null,
+        e.environment_claimed && e.environment_claimed !== e.environment ? el("div", { class: "msg warn" }, `The package says its environment is ${e.environment_claimed}, which this Lab does not know; it is shown with the default environment's labels.`) : null,
         e.notes ? el("div", { class: "hint" }, `Notes from exporter: ${e.notes}`) : null,
         actionsSection(e),
+        classSection(e),
         configSection(e),
         hybridSection(e),
         trainingSection(e),
@@ -189,7 +269,7 @@ function actionsSection(e) {
     cells.push(replay
         ? el("div", {}, el("b", {}, "Watch replay"), el("div", {}, el("a", { class: "btn", href: replay.url, target: "_blank", rel: "noopener" }, "Open in replay viewer")),
               el("div", { class: "reason" }, replay.title))
-        : disabledAction("Watch replay", "No replay is recorded for this experiment. Record one from a model (below).", "Open in replay viewer"));
+        : disabledAction("Watch replay", "No replay is recorded for this model. Record one from a model (below).", "Open in replay viewer"));
 
     const opts = replay?.budget_options || e.budget_options || [];
     const unsup = e.config_status.unsupported_sections || [];
@@ -198,13 +278,13 @@ function actionsSection(e) {
         ? el("div", {}, el("b", {}, "Load settings into the Lab"),
             el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=original` }, "Fill the training form")),
             el("div", { class: "reason" }, "Opens the Lab with every recoverable setting filled in. Nothing is queued."))
-        : disabledAction("Load settings into the Lab", "This experiment has no configuration (config.json is missing).", "Fill the training form"));
+        : disabledAction("Load settings into the Lab", "This model has no configuration (config.json is missing).", "Fill the training form"));
     cells.push(unsup.length ? disabledAction("Retrain with these settings", unsupWhy, "Retrain") : e.has_config && opts.length
         ? el("div", {}, el("b", {}, "Retrain with these settings"),
             ...opts.map((o) => el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=${o.key}`, title: o.note || "" }, o.label),
                 o.reproduces_original ? null : el("div", { class: "reason" }, o.note))),
             el("div", { class: "reason" }, "Trains a new model from scratch. Resuming a trained model is a separate operation that needs compatible model files."))
-        : disabledAction("Retrain with these settings", "Needs the experiment's configuration; model weights are not needed.", "Retrain"));
+        : disabledAction("Retrain with these settings", "Needs the model's configuration; model weights are not needed.", "Retrain"));
     cells.push(el("div", {}, el("b", {}, "Compare"), el("div", {}, el("a", { class: "btn", href: `/compare.html?runs=${encodeURIComponent(compareKey(e))}` }, "Open in Compare")),
         el("div", { class: "reason" }, e.artifacts.evaluation_history ? "Has evaluation history: curves and results are comparable." : "No evaluation history: Compare shows settings and individual replays only.")));
     cells.push(e.has_config
@@ -220,10 +300,10 @@ function actionsSection(e) {
     const hasCaps = !!(e.hybrid?.enabled || e.shared_capabilities);
     const inclCaps = el("input", { type: "checkbox", id: "incl-caps", checked: hasCaps, disabled: !hasCaps });
     exportLink.addEventListener("click", () => { exportLink.href = `/api/library/export?id=${encodeURIComponent(e.id)}&models=${incl.checked ? 1 : 0}&evals=${inclEvals.checked ? 1 : 0}&caps=${inclCaps.checked ? 1 : 0}`; });
-    cells.push(el("div", {}, el("b", {}, "Export experiment"), el("div", {}, exportLink),
+    cells.push(el("div", {}, el("b", {}, "Export model package"), el("div", {}, exportLink),
         el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, incl, hasModel ? "include model weights and checkpoints (large)" : "no model weights to include"),
         el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclEvals, hasEvals ? "include full evaluation records (evals.jsonl)" : "no evaluation records to include"),
-        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclCaps, hasCaps ? "include the skill manifest and capability sources (inert on import)" : "no capabilities (standard PPO)"),
+        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclCaps, hasCaps ? "include the capability set and skill sources (inert on import)" : "no capability set (standard model)"),
         el("div", { class: "reason" }, "Lightweight by default: configuration, summaries, evaluation history, replays, provenance, hashes.")));
 
     const ma = e.actions || {};
@@ -267,7 +347,7 @@ function configSection(e) {
     const parts = [];
     parts.push(el("div", { class: `msg ${cs.level === "ok" ? "ok" : cs.level === "bad" ? "bad" : "warn"}` }, el("b", {}, cs.label), el("div", {}, cs.detail)));
     if (!c) {
-        parts.push(el("div", { class: "empty" }, "No configuration is available for this experiment, so settings, hyperparameters and hashes cannot be shown."));
+        parts.push(el("div", { class: "empty" }, "No configuration is available for this model, so settings, hyperparameters and hashes cannot be shown."));
         return section("Configuration", ...parts);
     }
     const ppo = c.ppo || {};
@@ -278,7 +358,7 @@ function configSection(e) {
         ["Reward normalization", c.normalize ? String(c.normalize.reward) : null],
         ["Network architecture", c.policy ? JSON.stringify(c.policy.net_arch) : null],
         ["Parallel environments", c.train?.n_envs], ["Checkpoint frequency", c.train?.checkpoint_freq ? `${fmt.int(c.train.checkpoint_freq)} steps (not covered by any hash)` : null],
-        ["PPO hyperparameters", el("div", {}, Object.entries(ppo).map(([k, v]) => el("div", {}, `${k} = ${fmt.value(v)}`)))],
+        ["Learning hyperparameters", el("div", {}, Object.entries(ppo).map(([k, v]) => el("div", {}, `${k} = ${fmt.value(v)}`)))],
         ["Environment settings", c.env ? `frame_skip ${c.env.frame_skip} · max_episode_steps ${fmt.int(c.env.max_episode_steps)} · training no-op max ${c.env.noop_max}` : null],
         ["Observation", e.environment_info ? `${e.environment_info.observation.id}: ${e.environment_info.observation.description}` : null],
         ["Actions", e.environment_info?.actions?.join(", ")],
@@ -313,7 +393,7 @@ function trainingSection(e) {
     if (!hasData) {
         parts.push(el("div", { class: "empty" }, e.source === "bundled"
             ? "This bundled example is replay-only: it ships no training log or aggregate evaluation. Train it yourself with “Retrain with these settings” to get curves."
-            : "No training progress or evaluation history is available for this experiment."));
+            : "No training progress or evaluation history is available for this model."));
         return section("Training and evaluation", ...parts);
     }
     if (e.bundled_evaluation) {
@@ -377,7 +457,7 @@ function drawCharts(e) {
 
 function replaysSection(e) {
     const parts = [el("div", { class: "hint" }, "Each replay is one recorded episode. Replays were often chosen because they show interesting or successful play, so they are not typical of the model's average performance; use the aggregate evaluation above for that.")];
-    if (!e.replays.length) { parts.push(el("div", { class: "empty" }, "No replays are associated with this experiment.")); return section("Replays (single episodes)", ...parts); }
+    if (!e.replays.length) { parts.push(el("div", { class: "empty" }, "No replays are associated with this model.")); return section("Replays (single episodes)", ...parts); }
     parts.push(el("div", { class: "table-wrap" }, el("table", { class: "data compact" },
         el("thead", {}, el("tr", {}, ["model", "suite", "episode", "replay score", "levels", "pellets", "deaths", "duration", ""].map((x) => el("th", {}, x)))),
         el("tbody", {}, e.replays.map((r) => { const o = r.outcome; return el("tr", { "data-replay": r.file, class: r.file === selectedReplay ? "sel" : "" },
@@ -419,26 +499,46 @@ function replayExperiment(r, e) {
         x.extensions.length ? el("div", {}, `extensions: ${x.extensions.join(", ")}`) : null);
 }
 
+// The policy variant and what it can do, derived from the stored configuration and metadata (lab/model_class.py), never from the name.
+function classSection(e) {
+    const c = e.classification;
+    if (!c) return null;
+    const obsLevel = { none: "none", availability: "availability bit per capability", skill: "availability and the primitive action each would play", outcomes: "availability, action and simulated outcomes" };
+    return section("Policy variant", el("div", { id: "model-class" }, modelClassBadge(c), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(c))),
+        kv([["Action space", c.action_space === "primitive" ? "primitive actions only (5)" : "primitive actions and capability actions"],
+            ["Capability observations", c.observations?.capabilities ? `yes: ${obsLevel[c.observations.level] || c.observations.level}` : "no"],
+            ["Capability execution", `${EXEC_LABEL[c.execution] || c.execution}${c.max_option_steps && c.execution === "multi_step" ? ` (options of up to ${c.max_option_steps} steps)` : ""}`],
+            ["Maximum option duration", c.max_option_steps ? `${c.max_option_steps} step${c.max_option_steps === 1 ? "" : "s"}` : null],
+            ["Learning algorithm", c.algorithm?.name], ["Derived from", (c.derived_from || []).join(", ") || "nothing recorded"]]));
+}
+
 function hybridSection(e) {
     const h = e.hybrid;
     if (!h) return null;
     // Skills used (Skill Library): read-only, from the same run files plus the skill catalogue; absent telemetry stays absent.
     const skillsBox = el("div", { class: "hint" }, "Loading skill usage…");
-    if (h.enabled) {
+    const observedOnly = e.classification?.variant === "skill_aware";      // capabilities observed, never selected: there is no selection telemetry
+    if (h.enabled && observedOnly) skillsBox.replaceChildren(el("div", { class: "hint" }, "Skill-aware PPO never selects or executes capabilities, so there is no skill usage to show."));
+    else if (h.enabled) {
         api("skills/experiment?id=" + encodeURIComponent(e.id)).then((d) => renderExperimentSkills(skillsBox, d)).catch((err) => skillsBox.replaceChildren(el("span", { class: "na" }, `Skill usage unavailable: ${err.message}`)));
     } else skillsBox.replaceChildren();
-    return section("Hybrid configuration and skills",
+    const cs = capsetOf(e.classification) || (h.manifest_hash ? CAPSETS[h.manifest_hash] : null);
+    const setRow = h.enabled ? el("div", { class: "msg info", id: "model-capset" }, observedOnly ? "Capability set (observed, not executed): " : "Capability set (executed): ",
+        cs ? el("a", { href: `/skills.html?set=${encodeURIComponent(cs.id)}`, title: "open the capability set in the Skill Library" }, cs.name)
+           : el("b", {}, h.manifest_hash ? `not on this machine (${h.manifest_hash.slice(0, 12)})` : "not recorded"),
+        cs ? ` · ${cs.skill_count} skill${cs.skill_count === 1 ? "" : "s"} · ${cs.production ? "production" : "non-production"} · ${cs.integrity.ok ? "integrity verified" : "integrity check failed"}` : "") : null;
+    return section(observedOnly ? "Capability set (observations only)" : "Capability set and skills", setRow,
         el("div", { class: "hint" }, "Recorded as stored in the run's config.json and meta.json."),
-        e.shared_capabilities ? el("div", { class: "msg info" }, `This package carries the manifest ${(e.shared_capabilities.manifest_hash || "?").slice(0, 12)} and ` +
+        e.shared_capabilities ? el("div", { class: "msg info" }, `This package carries the capability set ${(e.shared_capabilities.manifest_hash || "?").slice(0, 12)} and ` +
             `${e.shared_capabilities.skills.filter((s) => s.source).length} capability source(s) as inert data: they are shown for inspection and are never executed, ` +
             "registered or used for training here.") : null,
-        kv([["Hybrid skills", h.enabled ? "enabled" : "not enabled (the hybrid section is present with an empty manifest: a standard-arm control)"], ["Skill manifest", h.manifest], ["Manifest hash", h.manifest_hash], ["Skill library", h.library], ["Allow non-production skills", h.allow_non_production === null || h.allow_non_production === undefined ? null : String(h.allow_non_production)],
+        kv([["Capability set", h.enabled ? "in use" : "not in use (the hybrid section is present with an empty set: a standard-model control)"], ["Capability set file", h.manifest], ["Capability set hash", h.manifest_hash], ["Library holding the skills", h.library], ["Allow non-production skills", h.allow_non_production === null || h.allow_non_production === undefined ? null : String(h.allow_non_production)],
             ["Skill API", h.api_version], ["Action space", h.action_space_size ? `${h.action_space_size} actions (${h.n_primitive} primitive)` : null],
             ["Steps per selection", h.steps_per_selection], ["Action mask", h.mask_mode], ["Timer features in observation", h.timer_features === null || h.timer_features === undefined ? null : String(h.timer_features)],
             ["Skill information", h.skill_information], ["Action map", h.action_map ? h.action_map.join(", ") : null]]),
         h.skills.length ? el("table", { class: "data compact", style: "margin-top:8px" }, el("thead", {}, el("tr", {}, ["skill", "version", "sha256"].map((x) => el("th", {}, x)))),
             el("tbody", {}, h.skills.map((s) => el("tr", {}, el("td", { class: "mono" }, s.skill_id), el("td", {}, s.version), el("td", { class: "mono" }, s.sha256))))) : null,
-        h.enabled ? el("h4", { style: "margin-top:14px" }, "Skills used and how the policy used them ", el("a", { class: "btn", href: "/skills.html" }, "Skill Library")) : null, skillsBox);
+        h.enabled ? el("h4", { style: "margin-top:14px" }, "Skills used and how the policy used them ", el("a", { class: "btn", href: "/skills.html" }, "Open the Skill Library")) : null, skillsBox);
 }
 
 function artifactsSection(e) {
@@ -457,7 +557,7 @@ function provenanceSection(e) {
     const p = e.provenance, cs = e.config_status;
     const v = p.versions;
     const rows = [
-        ["Original experiment name", p.original_name], ["Training hash", e.hashes.stored_training || e.hashes.training], ["Evaluation hash", e.hashes.stored_evaluation || e.hashes.evaluation],
+        ["Original model name", p.original_name], ["Training hash", e.hashes.stored_training || e.hashes.training], ["Evaluation hash", e.hashes.stored_evaluation || e.hashes.evaluation],
         ["Repository commit", p.git_commit ? `${p.git_commit}${p.git_dirty ? " (working tree was modified)" : ""}` : null],
         ["Package versions", v ? Object.entries(v).map(([k, x]) => `${k} ${x}`).join(" · ") : null],
         ["Original configuration source", `${cs.kind}: ${cs.detail}`], ["Training started", p.started],
@@ -491,7 +591,23 @@ async function importFile(file) {
 
 // ---- start -----------------------------------------------------------------------------------------------------
 
+function setLabel(h) {
+    const cs = h.manifest_hash ? CAPSETS[h.manifest_hash] : null;
+    return cs ? cs.name : h.manifest_hash ? `${h.manifest_hash.slice(0, 8)} (not on this machine)` : "not recorded";
+}
+
+async function loadCapsets() {
+    try {
+        const sets = (await api("capsets")).sets;
+        CAPSETS = Object.fromEntries(sets.map((s) => [s.manifest_hash, s]));
+        CAPSET_BY_FILE = {};
+        for (const s of sets) { const b = fileBase(s.file); CAPSET_BY_FILE[b] = b in CAPSET_BY_FILE ? null : s; }       // two sets with one file name: ambiguous, not guessed
+        for (const b of Object.keys(CAPSET_BY_FILE)) if (CAPSET_BY_FILE[b] === null) delete CAPSET_BY_FILE[b];
+    } catch { CAPSETS = {}; CAPSET_BY_FILE = {}; }
+}
+
 async function load() {
+    await loadCapsets();
     try { const d = await api("library"); ENTRIES = d.entries; $("server-status").textContent = d.problems?.length ? `${d.problems.length} problem(s) reading the library` : ""; }
     catch { $("server-status").textContent = "server not reachable"; return; }
     renderFilters();
@@ -500,19 +616,19 @@ async function load() {
     renderCompareButton();
 }
 
-for (const id of ["f-search", "f-env", "f-objective", "f-budget", "f-seed", "f-status", "f-artifact"]) $(id).addEventListener("input", renderList);
+for (const id of ["f-search", "f-env", "f-objective", "f-budget", "f-seed", "f-status", "f-artifact", "f-algo", "f-policy", "f-exec", "f-capset", "f-maxopt"]) $(id).addEventListener("input", renderList);
 $("clear-filters").addEventListener("click", () => {
-    for (const id of ["f-search", "f-env", "f-objective", "f-budget", "f-seed", "f-status", "f-artifact"]) $(id).value = "";
+    for (const id of ["f-search", "f-env", "f-objective", "f-budget", "f-seed", "f-status", "f-artifact", "f-algo", "f-policy", "f-exec", "f-capset", "f-maxopt"]) $(id).value = "";
     tab = "all"; renderTabs(); renderList();
 });
 $("import-btn").addEventListener("click", () => $("import-file").click());
 $("import-file").addEventListener("change", (ev) => { const f = ev.target.files[0]; ev.target.value = ""; if (f) importFile(f); });
 
-collectionSwitch("experiments");
+renderFilters();            // the policy variants and execution modes are listed before (and without) any model
 load().then(() => {
     const id = params.get("id");
     if (id && ENTRIES.some((e) => e.id === id)) select(id, params.get("replay"));
-    else if (id) $("detail").replaceChildren(el("div", { class: "msg bad" }, `No experiment ${id}.`));
+    else if (id) $("detail").replaceChildren(el("div", { class: "msg bad" }, `No model ${id}.`));
 });
 setInterval(async () => {
     if (!ENTRIES.some((e) => e.status === "running")) return;

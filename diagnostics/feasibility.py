@@ -14,7 +14,6 @@ Every entry of the catalogue is labelled:
   llm         a candidate an LLM wrote in an earlier run (screened or rejected); NOT a production skill
 """
 import argparse
-import copy
 import glob
 import json
 import os

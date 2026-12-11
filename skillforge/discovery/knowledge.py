@@ -19,7 +19,8 @@ from dataclasses import dataclass
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 API_PATH = os.path.join(ROOT, "docs", "SKILL_API.md")
 CHARS_PER_TOKEN = 3.8                     # median characters per token measured on recorded Qwen2.5-Coder prompts (3.75 to 3.91); Llama 3.1 is not measured
-PROTOCOLS = ("global", "specialist", "ppo_relative_v1", "ppo_relative_v2")
+PROTOCOLS = ("global", "specialist", "ppo_relative_v1", "ppo_relative_v2", "predictive_strategic", "predictive_ppo_single_step", "predictive_ppo_option",
+             "predictive_option_nav")
 GOALS = ("speedrun", "score", "general")
 ROLES = ("curriculum", "programmer", "critic")
 
@@ -85,6 +86,14 @@ def find(blocks, name, where):
 def protocol_key(cfg):
     """global | specialist | ppo_relative_v1 | ppo_relative_v2, from the acceptance mode (and the PPO-relative outcome)."""
     mode = cfg["acceptance"]["mode"]
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol", "original") == "strategic":
+        return "predictive_strategic"            # the strategic predictive protocol (skillforge.predictive.strategic); every other config keeps its key
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "ppo_single_step":
+        return "predictive_ppo_single_step"      # the single-step PPO-relative predictive protocol (skillforge.predictive.evaluator)
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "ppo_option":
+        return "predictive_ppo_option"           # the same with option execution (skillforge/skills/options.py)
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "option_nav":
+        return "predictive_option_nav"           # navigation objectives measured with option execution (skillforge/predictive/navigation.py)
     if mode == "ppo_relative":
         return "ppo_relative_v2" if cfg["evaluation"]["ppo_relative"].get("outcome") == "reward" else "ppo_relative_v1"
     return mode
@@ -139,7 +148,9 @@ class Knowledge:
 
     def _resolve(self, entry, where):
         fmt = entry.format_map({"protocol": self.protocol, "goal": self.goal})
-        api_rel = self._bundles["api"].get("doc", "docs/SKILL_API.md")          # the environment's one live API document (bundles.toml [api] doc)
+        # the environment's one live API document (bundles.toml [api] doc); a recorded bundle may pin a frozen copy (its own api_doc), so that a
+        # later correction of the live document does not change what that recorded condition told the agents
+        api_rel = self._bundles[self.name].get("api_doc") or self._bundles["api"].get("doc", "docs/SKILL_API.md")
         api_path = os.path.join(ROOT, api_rel)
         if fmt == "api:full":
             return [Section("api:full", api_rel, read(api_path).strip("\n"))]

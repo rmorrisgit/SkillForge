@@ -13,7 +13,7 @@ An independent repository review raised four issues with the PPO-relative counte
 
 **Mechanism.** The reference policies play deterministic argmax actions, and the only variation between games is the number of initial no-op steps, drawn from `0..noop_max` (31 values in the frozen protocol). At most 31 distinct games exist whatever the seed. `ReferenceRunner.collect_points` keeps a state once (state key), so a repeated game adds nothing, but a different seed still replays the same openings.
 
-**Measurement** (`python -m diagnostics.pool_independence`, primary reference, development pools of 1,500 points):
+**Measurement** (`diagnostics.pool_independence`, a research script kept only in Git history, see [research/README.md](research/README.md); primary reference, development pools of 1,500 points):
 
 | | frozen protocol 2 | with `start_random_steps = 20` |
 |---|---|---|
@@ -26,7 +26,7 @@ Confirmatory seeds 9341 and 9342 draw no-op counts with 20 distinct values in th
 **Consequences.**
 - Effective sample size: the 150 branch states of a pool come from about 21 to 25 games, and those games are a large share of the 31 that can exist. The game-clustered bootstrap treats them as independent clusters; within a pool that is right, but across pools they are not independent.
 - Pool independence: development pools of different seeds share 81 to 85% of their observations, and a confirmatory pool shares games with the development pool. "Fresh seed" therefore does not mean "new games". Replication across such pools tests the sampling of time points, not generalisation to new trajectories.
-- **Correction to docs/FEASIBILITY_RESULTS.md.** The statement that the restrained flee passes on three development pools overstated robustness: pools 9021, 9031 and 9032 overlap by about 83%. Re-evaluated under seed-dependent starts (protocol 3 options, pools 9021 and 9031 with about 5% overlap), the same policy gives net benefit +0.05 (lower bound -0.05) and +0.25 (+0.13) at commit 20: it fails `net_benefit` on one pool and, on the other, fails only `no_harm_score_ppo` (net +0.08, secondary reference). Radius 4 passes one of the two. Controls keep their sign (random legal -0.52 and -0.41; keep going -0.13 and -0.04). So the evaluator still separates harmful from neutral policies, but "a feasible policy passes the development protocol" is **not established** under independent pools: the effect (about +0.05 to +0.25) is near the threshold and pool-dependent.
+- **Correction to docs/research/FEASIBILITY_RESULTS.md.** The statement that the restrained flee passes on three development pools overstated robustness: pools 9021, 9031 and 9032 overlap by about 83%. Re-evaluated under seed-dependent starts (protocol 3 options, pools 9021 and 9031 with about 5% overlap), the same policy gives net benefit +0.05 (lower bound -0.05) and +0.25 (+0.13) at commit 20: it fails `net_benefit` on one pool and, on the other, fails only `no_harm_score_ppo` (net +0.08, secondary reference). Radius 4 passes one of the two. Controls keep their sign (random legal -0.52 and -0.41; keep going -0.13 and -0.04). So the evaluator still separates harmful from neutral policies, but "a feasible policy passes the development protocol" is **not established** under independent pools: the effect (about +0.05 to +0.25) is near the threshold and pool-dependent.
 
 **Fix.** `evaluation.ppo_relative.start_random_steps = k` (default 0): after the no-op prefix a game takes a seeded number (0..k) of random legal primitive actions. The actions are recorded in the replay prefix, so branch replay is unchanged. With the option off no random number is drawn, so protocol 1 and 2 pools are reproduced exactly (tested). A frozen protocol 3 needs fresh development and confirmatory seeds because its pools are different.
 
@@ -34,7 +34,7 @@ Confirmatory seeds 9341 and 9342 draw no-op counts with 20 distinct values in th
 
 Branches start only in the objective's declared situation, but a hybrid policy can select a skill wherever it returns an action. The report now always carries, per reference, `summary["outside"]`: states outside the situation, how many the skill is usable in, how many of those differ from the policy. With `outside_branches = N` up to N such states (evenly spaced over the pool) are branched like the gate states; with `outside_min_net_benefit_lb = x` the requirement `no_harm_outside_situation` (lower bound of the outside net benefit at least x; vacuously met when the skill never differs outside) is added. The threshold is a deliberate choice of the protocol-3 freezer; no default value is imposed.
 
-Measured (`python -m diagnostics.deployment_check`, development pool 9021, primary reference, 40 outside branches):
+Measured (`diagnostics.deployment_check`, a research script kept only in Git history; development pool 9021, primary reference, 40 outside branches):
 
 | skill | usable outside | differs from the policy | net inside | net outside |
 |---|---|---|---|---|

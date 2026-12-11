@@ -1,0 +1,1 @@
+Unchanged copies of 02_pellet_lure.json, 03_window_sweep.json, 04_route_planner.json, 05_pressured_clearing.json from configs/objectives/catalogue: the non-ghost-avoidance subset, for objective-catalogue discovery runs that should not spend their budget on ghost avoidance.

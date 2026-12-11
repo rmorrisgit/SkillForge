@@ -1,0 +1,10 @@
+{
+ "name": "endgame_cleanup",
+ "description": "Clear the remaining pellets efficiently and safely, avoiding leaving isolated pellets far apart that need long risky trips later.",
+ "weakness": "Advanced capability target (human-directed). The existing situation/metric pair is only a proxy for the target; delayed value is judged by the gameplay gate and the delayed-outcome advice diagnostic.",
+ "situation": "any",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "Human-directed advanced target. States the goal, not how to implement it."
+}

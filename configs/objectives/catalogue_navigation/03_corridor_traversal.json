@@ -1,0 +1,18 @@
+{
+ "name": "corridor_traversal",
+ "description": "Traverse corridors productively without unnecessary direction reversals.",
+ "weakness": "Policies reverse direction inside corridors without a reason, wasting steps.",
+ "situation": "corridor",
+ "metric": "corridor_progress_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Navigation foundation objective (nav-v1); the capability is executed as an option and judged on this outcome, then against trained PPO policies.",
+ "catalogue": {
+  "id": "NAV-3",
+  "title": "Corridor traversal",
+  "sources": [
+   "configs/objectives/catalogue_navigation (nav-v1)"
+  ],
+  "statement": "objective only: what to achieve, not how"
+ }
+}

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab · Overview</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+<header class="top">
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
+    <nav>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" class="active">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="overview-main">
+    <div class="page-head">
+        <h1>Overview</h1>
+    </div>
+
+    <div class="ov-grid">
+        <section class="panel" id="ov-workspace">
+            <h2>Workspace <span class="right"><a class="btn" href="/capabilities.html">Capabilities</a></span></h2>
+            <div class="ov-facts" id="ov-facts"></div>
+            <div class="hint" id="ov-focus"></div>
+        </section>
+
+        <section class="panel" id="ov-jobs">
+            <h2>Jobs <span class="right"><a class="btn" href="/runs.html">All jobs on Runs</a></span></h2>
+            <div class="ov-facts" id="ov-jobfacts"></div>
+            <div id="ov-running"></div>
+        </section>
+
+        <section class="panel ov-wide" id="ov-board">
+            <h2>Policy leaderboard <span class="hint" id="lb-count"></span>
+                <span class="right"><a class="btn" href="/compare.html" title="evaluation curves and the full final-results table">Compare</a></span></h2>
+            <div class="lb-controls">
+                <label>Results<select id="lb-view">
+                    <option value="aggregate">Aggregate evaluations</option><option value="games">Individual games</option></select></label>
+                <label>Sort by<select id="lb-sort">
+                    <option value="score_max">Highest score</option><option value="score_mean">Average score</option>
+                    <option value="pellets">Most pellets</option><option value="level">Highest level reached</option>
+                    <option value="completion">Level completion rate</option><option value="fastest">Fastest completion</option>
+                    <option value="survival">Survival</option></select></label>
+                <label>Reward objective<select id="lb-objective"></select></label>
+                <label>Evaluation suite<select id="lb-suite"></select></label>
+                <label>Training budget<select id="lb-budget"></select></label>
+                <label>Policy type<select id="lb-type"></select></label>
+            </div>
+            <div class="hint" id="lb-note"></div>
+            <div class="table-wrap"><table class="data compact" id="lb-table"></table></div>
+            <div class="actions" style="margin-top:6px"><button type="button" class="small" id="lb-more" hidden></button></div>
+        </section>
+
+        <section class="panel ov-wide" id="ov-recent">
+            <h2>Recent models <span class="hint" id="ov-recent-count"></span>
+                <span class="right"><a class="btn" href="/library.html">Model Library</a></span></h2>
+            <div class="table-wrap"><table class="data compact" id="ov-runs"></table></div>
+        </section>
+
+        <section class="panel ov-wide" id="ov-discovery">
+            <h2>Recent discovery runs <span class="right"><a class="btn" href="/discovery.html">Discovery</a></span></h2>
+            <div class="table-wrap"><table class="data compact" id="ov-disc"></table></div>
+        </section>
+    </div>
+</main>
+
+<script src="common.js"></script>
+<script src="overview.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -109,6 +109,9 @@ class StateFacts:
             return self.dist("frightened")[self.player] >= 0
         if name == "power_pellet_present":
             return self.dist("pill")[self.player] >= 0
+        from skillforge.predictive import navigation            # additive: the option-navigation situations (nav-v1); the four above are unchanged
+        if navigation.is_nav_situation(name):
+            return navigation.situation(name, self)
         raise KeyError(name)
 
     def effect(self, metric, action):

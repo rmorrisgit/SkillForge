@@ -16,7 +16,7 @@ from skillforge.discovery import mock
 from skillforge.discovery.cli import build_workflow
 from skillforge.discovery.evaluator import _count_errors
 from skillforge.discovery.llm import Agents, MockProvider, OllamaProvider
-from skillforge.discovery.schemas import (METRICS, NO_SOURCE, PROPOSAL_SCHEMA, SITUATIONS, SOURCE_ONLY_SCHEMA, SchemaError,
+from skillforge.discovery.schemas import (METRICS, NO_SOURCE, PROPOSAL_SCHEMA, SITUATIONS, SchemaError,
                                           objective_semantics, parse_objective, parse_proposal)
 from skillforge.discovery.workflow import RETRY_SEED_STRIDE, retry_seed
 from skillforge.skills.api import api_doc, build_state

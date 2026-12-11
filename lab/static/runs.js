@@ -805,9 +805,12 @@ function layout() {
         root.style.gridTemplateColumns = "";
         return;
     }
-    const header = document.querySelector("header.top").offsetHeight;
+    // the window height the page itself has: the sidebar (fixed, on the left) takes none of it, the status bar does
+    const top_ = document.querySelector("header.top");
+    const statusBar = document.getElementById("statusbar")?.offsetHeight || 0;
+    const header = (getComputedStyle(top_).position === "fixed" ? 0 : top_.offsetHeight) + statusBar;
     const top = root.getBoundingClientRect().top + window.scrollY;        // position with the page scrolled to the top
-    let height = window.innerHeight - top - 12;
+    let height = window.innerHeight - top - 12 - statusBar;
     if (height < 0.6 * (window.innerHeight - header)) height = window.innerHeight - header - 28;
     const width = root.clientWidth;
     let mode = want === "compact" ? "compact" : "full";
@@ -967,7 +970,7 @@ async function loadRuns() {
     runs.sort((a, b) => (b.status === "running") - (a.status === "running") || String(b.started || "").localeCompare(String(a.started || "")));
     RUNS = runs;
     const sel = $("run"), keep = sel.value;
-    sel.replaceChildren(...runs.map((r) => el("option", { value: r.name }, `${r.name} · ${r.status}`)));
+    sel.replaceChildren(...runs.map((r) => el("option", { value: r.name }, `${r.name} · ${modelClassLabel(r.classification)} · ${r.status}`)));
     const want = new URLSearchParams(location.search).get("run");
     const running = runs.find((r) => r.status === "running");
     const has = (n) => runs.some((r) => r.name === n);
@@ -987,6 +990,8 @@ let runStatus = null;
 function selectRun(name) {
     RUN = name; heat.setRun(name); Training.setRun(name);
     runStatus = RUNS.find((r) => r.name === name)?.status ?? null;
+    const cls = RUNS.find((r) => r.name === name)?.classification, slot = $("run-class");      // the run's policy variant, next to the selector
+    if (slot) slot.replaceChildren(...(cls ? [modelClassBadge(cls), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(cls))] : []));
     LIVE = null; lastWritten = null; lastCurve = 0;
     $("skills-panel").hidden = true;
     $("curve-panel").hidden = true;

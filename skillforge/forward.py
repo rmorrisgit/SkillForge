@@ -1,6 +1,6 @@
 """Bounded forward simulation for PREDICTIVE capabilities. Environment independent: no game vocabulary here. EXPERIMENTAL; not part of the production skill API.
 
-Division of labour (docs/PREDICTIVE_HEADROOM.md section 6):
+Division of labour (docs/research/PREDICTIVE_HEADROOM.md section 6):
 
   infrastructure (this module + an environment's ForwardModel)       a capability (a scoring function, possibly written by an LLM)
   -----------------------------------------------------------       -------------------------------------------------------------
@@ -15,7 +15,7 @@ and budget always give the same outcomes. The infrastructure contains no gamepla
 to the nearest threat"), and what to do with the facts is the capability's score function.
 
 The continuation policy (what is assumed to happen after the first action) is a first-class, explicit choice, because predictions are only as good as that assumption
-(docs/ADVANCED_CAPABILITY_FEASIBILITY.md section P7)."""
+(docs/research/ADVANCED_CAPABILITY_FEASIBILITY.md section P7)."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 

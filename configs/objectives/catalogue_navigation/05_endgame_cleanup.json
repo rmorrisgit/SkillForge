@@ -1,0 +1,18 @@
+{
+ "name": "endgame_cleanup",
+ "description": "Collect the final remaining pellets of a level efficiently and safely.",
+ "weakness": "Lost games end with tens of pellets left; the last pellets are scattered and slow to collect.",
+ "situation": "endgame",
+ "metric": "endgame_pellet_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Navigation foundation objective (nav-v1); the capability is executed as an option and judged on this outcome, then against trained PPO policies.",
+ "catalogue": {
+  "id": "NAV-5",
+  "title": "Endgame cleanup",
+  "sources": [
+   "configs/objectives/catalogue_navigation (nav-v1)"
+  ],
+  "statement": "objective only: what to achieve, not how"
+ }
+}

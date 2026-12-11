@@ -59,12 +59,17 @@ Not available: ghost targets, ghost AI internals, the future, and anything not l
 | `.phase`, `.phase_ticks_left` | `state.time` | the mode the global clock asks for now (`GHOST_SCATTER` or `GHOST_CHASE`) and the ticks until it changes (`-1` once the last chase phase has begun). Individual ghosts can differ: frightened, eyes, in the house |
 
 ## How a skill is used
-Wherever `skill(state)` returns an action, that action is played for that step **instead of** the action the policy in control would have chosen. Which policy that is
-depends on how the skill is evaluated: the handcrafted pathfinding controller (the global and specialist evaluations), or a frozen trained PPO policy (the PPO-relative
-evaluation). The controller walks to the nearest dot or power pellet and never steps onto a tile within Manhattan distance 2 of a chasing or scattering ghost
-(`danger_tiles(state)`); a trained policy has no such rule. In a hybrid agent a learned policy chooses between the five primitive actions and the skills that are
-available, and a chosen skill plays its action for one primitive step. In every case, returning an action takes over responsibility for that step including safety, and returning
-`None` leaves the decision to the policy in control (that is how a skill says "not here"). The evaluation guide in your instructions explains how the result is judged.
+A skill never takes control by itself. Returning an action makes the skill **available** in that state, with that action; returning `None` makes it
+unavailable there (that is how a skill says "not here").
+- **In the agent the skill is built for (hybrid PPO)**, a learned policy chooses at every step between the five primitive actions and the skills that are
+  available. A skill acts only when the policy selects it, and then plays its action for one primitive step; the policy decides again at the next step.
+  Whether and when the skill is used is the policy's decision, learned from the game's reward.
+- **In an evaluation**, the skill's action is applied wherever the skill is available, so that its effect can be measured against a reference: the
+  handcrafted pathfinding controller (the global, specialist and controller-relative predictive evaluations), or a frozen trained PPO policy (the
+  PPO-relative evaluations). The controller walks to the nearest dot or power pellet and never steps onto a tile within Manhattan distance 2 of a chasing
+  or scattering ghost (`danger_tiles(state)`); a trained policy has no such rule. How many steps the skill's action is applied for depends on the
+  evaluation (the evaluation guide in your instructions says).
+Because a returned action is the step that is played whenever it is applied, it must be safe on its own. The evaluation guide in your instructions explains how the result is judged.
 
 ## Helper functions (all take `state` first; tiles are `(x, y)` tuples)
 Helpers are plain functions, not methods: `maze_distance(state, a, b)`, never `state.maze_distance(a, b)`.

@@ -2,7 +2,8 @@
 
     .\\.venv\\Scripts\\python -m unittest tests.test_library -v
 
-They read the repository's bundled replays and configs/examples; everything else happens in temporary folders. No training
+Bundled examples are synthetic (tests/example_fixtures.py: real engine games, files written by the platform's own code); everything else
+happens in temporary folders. No training
 is started and no model is loaded."""
 import copy, io, json, os, re, shutil, stat, sys, tempfile, unittest, zipfile
 from unittest import mock
@@ -14,16 +15,17 @@ if ROOT not in sys.path:
 from lab import library as L          # noqa: E402
 from lab import server as S           # noqa: E402
 from skillforge import config as C    # noqa: E402
+from tests import example_fixtures as FX   # noqa: E402
 
 STATIC = os.path.join(ROOT, "lab", "static")
-EXPECTED = [  # (objective, seed, checkpoint, recorded timesteps, display name, training hash)
-    ("score", 1, "final", 1001472, "Score — seed 1, final model", "607dddba02554ff8"),
-    ("speedrun", 3, 600000, 600000, "Speedrun — seed 3, 600K checkpoint", "fdc4ee563c7026d5"),
-    ("balanced", 1, 1000000, 1000000, "Balanced — seed 1, 1M checkpoint", "c53bf3d3f67b1035"),
-    ("speedrun", 2, "final", 1001472, "Speedrun — seed 2, final model", "fdc4ee563c7026d5"),
-    ("speedrun", 1, "final", 1001472, "Speedrun — seed 1, entropy coefficient 0.01, final model", "9f0ed64d62cc03d6"),
-]
-EVAL_HASH = "7d0bf23cd2c43538"
+def EXPECTED():
+    """(objective, seed, checkpoint, recorded timesteps, display name, training hash) of each fixture example, from its own configuration."""
+    FX.fixture()
+    return [(s["config"]["reward"]["objective"], s["config"]["train"]["seed"], s["checkpoint"], s["timesteps"], s["name"], s["training_hash"])
+            for s in FX.SPECS]
+
+
+EVAL_HASH = C.eval_hash(C.load_config(None, []))       # the default evaluation protocol every example was evaluated with
 
 
 def make_run(runs_dir, name, cfg, summary=True, model=True, checkpoints=(), history=True, meta=True):
@@ -57,6 +59,7 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.runs = os.path.join(self.tmp, "runs")
         os.makedirs(self.runs)
+        FX.install(self)                                       # the bundled examples of these tests (synthetic)
         self.lib = L.Library(runs_dir=self.runs)
         p = mock.patch.object(S, "RUNS_DIR", self.runs)
         p.start()
@@ -98,19 +101,21 @@ class Base(unittest.TestCase):
 class BundledExamples(Base):
     def test_five_examples_are_discovered_from_the_replay_index(self):
         rows = self.lib.examples()
-        self.assertEqual([r["name"] for r in rows], [e[4] for e in EXPECTED])
+        self.assertEqual([r["name"] for r in rows], [e[4] for e in EXPECTED()])
         index = json.load(open(os.path.join(L.REPLAY_DIR, "index.json")))
         self.assertEqual([r["replay_file"] for r in rows], [e["file"] for e in index["replays"]])
-        for r, (obj, seed, ck, ts, _, th) in zip(rows, EXPECTED):
+        for r, (obj, seed, ck, ts, _, th) in zip(rows, EXPECTED()):
             self.assertEqual((r["objective"], r["seed"], r["checkpoint"], r["recorded_timesteps"]), (obj, seed, ck, ts))
             self.assertEqual(r["training_budget"], 1_000_000)
             self.assertEqual(r["config_status"]["training_hash"]["computed"], th)
 
     def test_example_shows_replay_result_and_config_status(self):
         r = self.example(1)
-        self.assertEqual(r["replay"]["outcome"]["score"], 5940)
-        self.assertEqual(r["replay"]["outcome"]["levels_cleared"], 1)
-        self.assertEqual(r["replay"]["outcome"]["level_clear_ticks"], [4129])
+        o = FX.SPECS[1]["outcome"]                             # the recorded game, re-simulated on the engine
+        self.assertEqual(r["replay"]["outcome"]["score"], o["score"])
+        self.assertGreaterEqual(o["levels_cleared"], 1)
+        self.assertEqual(r["replay"]["outcome"]["levels_cleared"], o["levels_cleared"])
+        self.assertEqual(r["replay"]["outcome"]["level_clear_ticks"], o["level_clear_ticks"])
         self.assertEqual(r["config_status"]["verification"], "match")
         self.assertEqual(r["config_status"]["kind"], "original")
         self.assertEqual(self.example(4)["notable"], [{"key": "ppo.ent_coef", "value": 0.01, "default": 0.05}])
@@ -183,7 +188,7 @@ class Reconstruction(Base):
                 self.assertEqual(e["config_status"]["verification"], "match", e["id"])
             fs = S.form_settings(self.example(1)["id"], self.example(1)["replay_file"], "original")
             self.assertTrue(fs["reproduces_settings"])         # and loading them restores the original values over the new defaults
-            self.assertEqual(fs["plan"]["training_hash"], "fdc4ee563c7026d5")
+            self.assertEqual(fs["plan"]["training_hash"], FX.SPECS[1]["training_hash"])
 
     def test_missing_metadata_gives_partial_reconstruction_without_silent_defaults(self):
         cfg, assumed, missing, notes = L.reconstruct_config({"objective": "speedrun", "seed": 4, "action_mask": "stationary"})
@@ -218,7 +223,7 @@ class Reconstruction(Base):
 
 class RetrainingForm(Base):
     def test_loading_each_example_reproduces_its_training_hash_at_the_original_budget(self):
-        for r, (obj, seed, ck, ts, _, th) in zip(self.lib.examples(), EXPECTED):
+        for r, (obj, seed, ck, ts, _, th) in zip(self.lib.examples(), EXPECTED()):
             fs = S.form_settings(r["id"], r["replay_file"], "original")
             self.assertEqual(fs["spec"]["timesteps"], "1000000", r["name"])
             self.assertTrue(fs["plan"]["ok"], (r["name"], fs["plan"]["errors"]))
@@ -402,9 +407,9 @@ class SharingExperiments(Base):
         self.assertEqual(e["config_status"]["verification"], "match")
         self.assertEqual(e["config_status"]["kind"], "exported")
         self.assertIn("original", e["config_status"]["detail"])
-        self.assertEqual(e["hashes"]["stored_training"], "fdc4ee563c7026d5")
+        self.assertEqual(e["hashes"]["stored_training"], FX.SPECS[1]["training_hash"])
         self.assertEqual(len(e["replays"]), 1)
-        self.assertEqual(e["replays"][0]["outcome"]["score"], 5940)
+        self.assertEqual(e["replays"][0]["outcome"]["score"], FX.SPECS[1]["outcome"]["score"])
         self.assertEqual(e["provenance"]["git_commit"], self.lib.get(src)["provenance"]["git_commit"])
         self.assertEqual(e["provenance"]["export"]["id"], src)
         self.assertEqual(e["provenance"]["import"]["package_format"], L.FORMAT_PACKAGE)
@@ -615,7 +620,7 @@ class CompareIntegration(Base):
         self.assertEqual(r["history"]["rows"], [])
         self.assertIsNone(r["summary"])
         self.assertEqual(len(r["replays"]), 1)
-        self.assertEqual(r["replays"][0]["outcome"]["score"], 4460)
+        self.assertEqual(r["replays"][0]["outcome"]["score"], FX.SPECS[0]["outcome"]["score"])
         self.assertEqual(r["replays"][0]["kind"], "single_episode")
 
     def test_different_evaluation_hashes_are_flagged(self):
@@ -646,8 +651,10 @@ class CompareIntegration(Base):
 
 
 class Pages(unittest.TestCase):
-    PAGES = ("experiments.html", "discovery.html", "library.html", "skills.html", "compare.html", "runs.html", "replay.html")
-    ORDER = ["Experiments", "Discovery", "Library", "Compare", "Runs", "Replay"]
+    PAGES = ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "capabilities.html", "compare.html", "runs.html", "replay.html")
+    # the sidebar: Workspace (Overview, Model Library, Skill Library), Development (Discovery, Capabilities, Training), Analysis (Runs, Compare, Replay)
+    ORDER = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"]
+    GROUPS = ["Workspace", "Development", "Analysis"]
 
     def read(self, name):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
@@ -656,11 +663,16 @@ class Pages(unittest.TestCase):
         for page in self.PAGES:
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r">([^<]+)</a>", nav), self.ORDER, page)
+            self.assertEqual(re.findall(r'<div class="nav-group">([^<]+)</div>', nav), self.GROUPS, page)
             self.assertIn('href="/library.html"', nav)
-        for page, active in (("experiments.html", "Experiments"), ("discovery.html", "Discovery"), ("compare.html", "Compare"), ("runs.html", "Runs"),
-                             ("library.html", "Library"), ("skills.html", "Library"), ("replay.html", "Replay")):
+            html = self.read(page)
+            self.assertIn('<a class="brand" href="/"', html, page)               # the logo opens the standalone home page
+            self.assertNotIn('expert-mode', html, page)                          # one interface: no Standard/Expert display modes
+            self.assertIn('<script src="shell.js"></script>', html, page)
+        for page, active in (("overview.html", "Overview"), ("experiments.html", "Training"), ("discovery.html", "Discovery"), ("compare.html", "Compare"), ("runs.html", "Runs"),
+                             ("library.html", "Model Library"), ("skills.html", "Skill Library"), ("capabilities.html", "Capabilities"), ("replay.html", "Replay")):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
-            self.assertEqual(re.findall(r'class="active">([^<]+)<', nav), [active], page)
+            self.assertEqual(re.findall(r'class="active"[^>]*>([^<]+)<', nav), [active], page)
 
     def test_bundled_examples_are_in_the_library_and_on_the_experiments_page(self):
         html = self.read("experiments.html")
@@ -691,7 +703,7 @@ class Pages(unittest.TestCase):
         html, js = self.read("library.html"), self.read("library.js")
         for fid in ("f-env", "f-objective", "f-budget", "f-seed", "f-status", "f-artifact", "f-search", "import-file", "compare-selected"):
             self.assertIn(f'id="{fid}"', html)
-        for text in ("Bundled examples", "Local experiments", "Imported", "Watch replay", "Download configuration", "Export experiment",
+        for text in ("Bundled examples", "Local models", "Imported", "Watch replay", "Download configuration", "Export model package",
                      "Record a new replay", "Evaluate a trained model", "Retrain with these settings", "Load settings into the Lab"):
             self.assertIn(text, js)
 

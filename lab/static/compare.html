@@ -5,17 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillForge Lab · Compare</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
-        <a href="/discovery.html">Discovery</a>
-        <a href="/library.html">Library</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
         <a href="/compare.html" class="active">Compare</a>
-        <a href="/runs.html">Runs</a>
-        <a href="/replay.html">Replay</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
@@ -23,14 +30,14 @@
 
 <main class="stack">
     <section class="panel">
-        <h2>Experiments <span class="hint" id="run-count"></span>
+        <h2>Models <span class="hint" id="run-count"></span>
             <span class="right">
                 <label class="hint" style="display:inline-flex;gap:5px;align-items:center">Source
                     <select id="source-filter" style="width:auto;padding:2px 6px"><option value="">all</option><option value="local">local runs</option>
                         <option value="bundled">bundled examples</option><option value="imported">imported</option></select></label>
                 <button class="small" id="refresh" type="button">Refresh</button>
                 <button class="small" id="select-none" type="button">Clear selection</button></span></h2>
-        <div class="hint" style="margin-bottom:8px">Click rows to select two or more experiments: local runs in <code>runs/</code>, bundled examples and imported packages (the <a href="/library.html">Library</a>).
+        <div class="hint" style="margin-bottom:8px">Click rows to select two or more models: local runs in <code>runs/</code>, bundled examples and imported packages (the <a href="/library.html">Model Library</a>).
             Replay-only entries have settings and individual replays but no evaluation curves.</div>
         <div class="table-wrap"><table class="data selectable" id="runs-table">
             <thead><tr><th></th><th>Experiment</th><th>Source</th><th>Status</th><th>Objective</th><th>Reward weights</th><th class="num">Timesteps</th>
@@ -83,5 +90,6 @@
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="charts.js"></script>
 <script src="compare.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>

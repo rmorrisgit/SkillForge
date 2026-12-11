@@ -15,7 +15,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     eval_history.csv    one row per evaluation, columns <suite>_<metric>
     train_summary.json  wall time, throughput, final evaluation, first level clears in evaluation and in training
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
-import argparse, csv, glob, hashlib, json, os, platform, subprocess, sys, time
+import argparse, csv, glob, hashlib, json, os, sys, time
 
 from skillforge import config as config_mod, experiment_meta
 from skillforge.envs import make_training_env
@@ -37,7 +37,7 @@ def run_metadata(cfg):
     with open(LIB, "rb") as f:
         lib_hash = hashlib.sha256(f.read()).hexdigest()
     # general fields (experiment_type, author, started, git_commit, git_dirty, python, platform, cpu_count) are shared with discovery
-    # run.json (skillforge.experiment_meta.general, docs/WORKSPACE.md); experiment_type, author and cpu_count are absent in older runs
+    # run.json (skillforge.experiment_meta.general, docs/lab-interface.md, Metadata contract); experiment_type, author and cpu_count are absent in older runs
     return {
         **experiment_meta.general(experiment_meta.experiment_type(cfg)),
         "torch": torch.__version__, "torch_threads": torch.get_num_threads(),
@@ -131,6 +131,56 @@ def make_evaluator(cfg, run_dir):
     return PeriodicEval()
 
 
+EXPERIMENTS_DIR = os.path.join(ROOT, "configs", "experiments")
+EXPERIMENT_FORMAT = "skillforge-run-config/1"          # the Lab's saved-configuration format (lab/server.py SAVED_FORMAT)
+
+
+def load_experiment(name, directory=None):
+    """A saved configuration (configs/experiments/<name>.json): {objective, timesteps, seed, sets}. Raises ValueError when missing or malformed."""
+    import re
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", name or ""):
+        raise ValueError(f"bad experiment name {name!r}")
+    path = os.path.join(directory or EXPERIMENTS_DIR, f"{name}.json")
+    if not os.path.exists(path):
+        raise ValueError(f"no saved configuration {path}")
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    if d.get("format") != EXPERIMENT_FORMAT or d.get("objective") not in config_mod.OBJECTIVES:
+        raise ValueError(f"{path} is not a {EXPERIMENT_FORMAT} file with a known objective")
+    return {"objective": d["objective"], "timesteps": int(d["timesteps"]), "seed": int(d["seed"]), "sets": [str(s) for s in d.get("sets") or []]}
+
+
+def _skill_obs_meta(space, cfg):
+    """What the skill-aware observation key holds, so a checkpoint is tied to its layout (skills/hybrid_env.py SKILL_OBS_*)."""
+    from skillforge.skills import hybrid_env as he
+    outcomes = bool(cfg["hybrid"].get("skill_obs_outcomes"))
+    per = ["available"] + [f"action_{i}" for i in range(5)] + ([f"{f}/{s:g}" for f, s in he.SKILL_OBS_OUTCOME_FIELDS] if outcomes else [])
+    return {"key": he.SKILL_OBS_KEY, "size": he.skill_obs_size(space, outcomes), "per_skill": per, "outcomes": outcomes,
+            "skills": [space.action_name(space.n_primitive + k) for k in range(space.n_skills)],
+            "note": "observation only: the policy selects skills itself; no reward or rule favours them"}
+
+
+def StepCheckpoint(freq, path):
+    """checkpoints/model_<N>_steps.zip each time the run passes a multiple of `freq` ENVIRONMENT steps (multi-step hybrid PPO, where one callback
+    call is one decision of up to K steps; N is the environment step count at the save)."""
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    class _StepCheckpoint(BaseCallback):
+        def __init__(self):
+            super().__init__()
+            self.next = freq
+
+        def _on_step(self):
+            if self.num_timesteps >= self.next:
+                while self.next <= self.num_timesteps:
+                    self.next += freq
+                os.makedirs(path, exist_ok=True)
+                self.model.save(os.path.join(path, f"model_{self.num_timesteps}_steps.zip"))
+            return True
+
+    return _StepCheckpoint()
+
+
 def default_name(cfg):
     n = cfg["train"]["total_timesteps"]
     budget = f"{n / 1e6:g}M" if n >= 1_000_000 else f"{n / 1e3:g}k"
@@ -165,15 +215,29 @@ def train(cfg, run_dir, live_hz=None):
         meta_path = os.path.join(run_dir, "meta.json")
         meta = json.load(open(meta_path))
         meta["hybrid"] = hybrids[0].space.training_metadata()
+        if config_mod.option_steps(cfg) > 1:                       # multi-step hybrid PPO: how a selection executes (absent for single-step runs)
+            from skillforge.skills.option_ppo import OPTION_PPO_VERSION
+            from skillforge.skills.options import VERSION as OPTION_VERSION
+            meta["hybrid"]["steps_per_selection"] = "variable"
+            meta["hybrid"]["options"] = {"max_option_steps": config_mod.option_steps(cfg), "semantics": OPTION_VERSION, "trainer": OPTION_PPO_VERSION,
+                                         "timesteps": "primitive environment steps", "gamma": cfg["ppo"]["gamma"]}
         meta["timer_features"] = bool(cfg.get("features", {}).get("timers"))
+        if cfg["hybrid"].get("skill_obs"):                            # only runs that use the option carry the key
+            meta["skill_obs"] = _skill_obs_meta(hybrids[0].space, cfg)
         json.dump(meta, open(meta_path, "w"), indent=2)
     elif cfg.get("hybrid", {}).get("availability_only"):          # information control: skills observed, not selectable
         meta_path = os.path.join(run_dir, "meta.json")
         meta = json.load(open(meta_path))
         meta["skill_availability_features"] = {"manifest": cfg["hybrid"]["manifest"], "allow_experimental": bool(cfg["hybrid"].get("allow_experimental"))}
+        if cfg["hybrid"].get("skill_obs"):
+            from skillforge.skills.hybrid_env import build_space
+            meta["skill_obs"] = _skill_obs_meta(build_space(cfg), cfg)
         json.dump(meta, open(meta_path, "w"), indent=2)
-    checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
-                                     save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
+    if config_mod.option_steps(cfg) > 1:          # decisions are not environment steps: checkpoint by environment steps
+        checkpoints = StepCheckpoint(t["checkpoint_freq"], os.path.join(run_dir, "checkpoints"))
+    else:
+        checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
+                                         save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
     evaluator = make_evaluator(cfg, run_dir)
     callbacks = [checkpoints, evaluator]
     if live_hz:
@@ -184,6 +248,7 @@ def train(cfg, run_dir, live_hz=None):
     model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList(callbacks))
     wall = time.perf_counter() - t0
     model.save(os.path.join(run_dir, "model.zip"))
+    model.logger.close()                          # releases progress.csv (an open handle blocks moving or removing the run on Windows)
     hybrid_training = collect_telemetry(venv)
     venv.close()
 
@@ -210,6 +275,18 @@ def train(cfg, run_dir, live_hz=None):
 def main(argv=None):
     p = arg_parser()
     a = p.parse_args(argv)
+    if a.experiment:
+        try:
+            exp = load_experiment(a.experiment)
+        except ValueError as e:
+            p.error(str(e))
+        # the saved configuration first, then anything given on the command line (explicit flags win, as with --set)
+        a.sets = list(exp["sets"]) + list(a.sets)
+        a.objective = a.objective or exp["objective"]
+        a.timesteps = a.timesteps if a.timesteps is not None else exp["timesteps"]
+        seed_changed = a.seed is not None and a.seed != exp["seed"]
+        a.seed = a.seed if a.seed is not None else exp["seed"]
+        a.name = a.name or (f"{a.experiment}_seed{a.seed}" if seed_changed else a.experiment)
     sets = config_mod.cli_sets(a.sets, a.objective, a.timesteps, a.seed, a.noop_max, a.mask)
     cfg = config_mod.load_config(a.config, sets)
     run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
@@ -230,6 +307,8 @@ def arg_parser():
     p.add_argument("--mask", choices=config_mod.MASK_MODES, help="action mask (mask.mode): none = PPO, stationary = MaskablePPO")
     p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE",
                    help="override any config value, e.g. ppo.ent_coef=0.02 (repeatable)")
+    p.add_argument("--experiment", metavar="NAME",
+                   help="start from a saved configuration configs/experiments/NAME.json (the Lab's 'Start from' list); other flags override it")
     p.add_argument("--name", help="run name (directory under runs/)")
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
     p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")

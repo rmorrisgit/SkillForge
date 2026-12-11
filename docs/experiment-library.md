@@ -1,13 +1,13 @@
-# Experiment library
+# Model Library (experiment catalogue)
 
-The Lab's **Library** page (`/library.html`) and the **Example experiments** panel on the Lab page read one catalogue,
-`lab/library.py`. There is no database and no extra dependency.
+The Lab's **Model Library** page (`/library.html`) and the **Example experiments** panel on the Training page read one catalogue,
+`lab/library.py`. There is no database and no extra dependency. Skills have their own catalogue, the Skill Library ([skill-library.md](skill-library.md)).
 
 ## Collections
 
 | Collection | Where it comes from | Notes |
 |---|---|---|
-| Bundled examples | `pacman_gym/web/replays/index.json` and the replay files, grouped by the run that produced them, plus the stored configuration in `configs/examples/<run>.json` and the original run's aggregate evaluation in `configs/examples/<run>.evaluation.json` | Read-only. Present right after cloning, with learning curves and checkpoint tables. No model weights, per-episode results or training logs. |
+| Bundled examples | `pacman_gym/web/replays/index.json` and the replay files, grouped by the run that produced them, plus the stored configuration in `configs/examples/<run>.json` and the original run's aggregate evaluation in `configs/examples/<run>.evaluation.json` | Read-only, with learning curves and checkpoint tables. No model weights, per-episode results or training logs. A fresh clone has none; a team adds them by committing them (see *Contributing a lightweight bundled example*). |
 | Local experiments | Folders in `runs/` that hold a `config.json` | Found automatically, including runs started from the Lab (they appear while training). |
 | Imported experiments | `runs/_library/imported/<id>/` | Created by importing a package. Never overwritten. |
 
@@ -29,10 +29,10 @@ A matching training hash confirms the settings it covers (env, reward, ppo, poli
 n_envs). It does not cover the seed, checkpoint frequency, evaluation frequency or logging, and it does not guarantee
 identical weights or gameplay.
 
-### Bundled evaluation of the five examples
+### Bundled evaluation of an example
 
-`configs/examples/<run>.evaluation.json` (`skillforge-example-evaluation/1`, 27-34 KB each, 146 KB in total) is copied from the
-original local runs by `python -m lab.library freeze-evaluation runs/<run>`, using only their existing files:
+`configs/examples/<run>.evaluation.json` (`skillforge-example-evaluation/1`, about 30 KB) is copied from the
+original local run by `python -m lab.library freeze-evaluation runs/<run>`, using only their existing files:
 
 - `train_summary.json` verbatim (wall time, throughput, first level clears, final evaluation),
 - `eval_history.csv` verbatim (one row per evaluation: 200k, 400k, 600k, 800k, 1M and the final model),
@@ -44,28 +44,24 @@ Freezing refuses runs whose stored hashes do not match their configuration, eval
 that disagree with the records, and it never overwrites. The Library re-checks each record's hashes against the example's
 configuration and ignores (and reports) an inconsistent file. A test compares the bundled data with the local runs when they are present.
 
-With it, a fresh clone can plot the original learning curves, read the checkpoint table, and compare the examples with each other
-and with local runs (same evaluation protocol, `eval_hash 7d0bf23cd2c43538`) without any model weights.
+With it, a clone can plot the original learning curves, read the checkpoint table, and compare the examples with each other
+and with local runs (when their `eval_hash` matches) without any model weights.
 
 **Aggregate evaluation versus a replay.** The curves, the final-results table and the checkpoint table are aggregates over all
-test games of a suite (30 for `sto_fixed` and `det_noop30`). A replay is one selected episode, often the best of those games: the
-speedrun seed 3 replay scored 5,940 while the same model's 600k checkpoint averaged about 3,083 on `det_noop30` (max 5,940). The
-detail page shows the aggregate for the replay's checkpoint next to each replay and labels it "not this episode".
+test games of a suite (30 for `sto_fixed` and `det_noop30`). A replay is one selected episode, often the best of those games, so
+its score can be far above the checkpoint's average. The detail page shows the aggregate for the replay's checkpoint next to each replay and labels it "not this episode".
 
-### The five bundled examples
+### Configuration of a bundled example
 
-Reconstructing them from the replay metadata, `configs/default.toml` and a 1,000,000-step budget reproduces all five
-training hashes and the evaluation hash `7d0bf23cd2c43538`. The original `config.json` files agree with the
-reconstruction except `train.checkpoint_freq`: three runs used 200,000, the default is 500,000. That setting is in no
-hash, which is why the examples ship the complete stored configuration instead of relying on today's defaults.
-`python -m lab.library check` re-verifies them.
+An example ships its complete stored configuration (`configs/examples/<run>.json`) rather than relying on today's defaults, because some
+settings, such as `train.checkpoint_freq`, are in no hash. `python -m lab.library check` re-verifies every bundled example.
 
 ## What a new replay records
 
 `python -m skillforge.replay record runs/<run> ...` (and the Lab's *Record a replay*) now embed the experiment in the replay
 JSON as `experiment` (schema `skillforge-replay-experiment/1`, about 6 KB). The replay format is still
 `skillforge-replay/1`: the browser viewer, `replay.mjs` and older tools ignore the extra field, and replays without it
-(the five bundled ones) still play, verify and appear in the Library ("legacy replay").
+(recorded before this field existed) still play, verify and appear in the Library ("legacy replay").
 
 Everything is read from the run's own files, nothing is reconstructed or re-evaluated:
 
@@ -78,7 +74,7 @@ Everything is read from the run's own files, nothing is reconstructed or re-eval
 | `provenance`: git commit/dirty, Python and package versions, native library hash, start time | selected `meta.json` keys |
 | `evaluation.aggregate`: headline numbers of the evaluation `evals.jsonl` already holds for this checkpoint (or `aggregate_unavailable` with the reason, e.g. no evaluation at that step) | `evals.jsonl` |
 | `artifacts`: size and sha256 of `config.json`, `meta.json`, `train_summary.json`, `eval_history.csv`, `evals.jsonl` and of the model or checkpoint file | the run folder |
-| `engine`, `config_schema` | environment id, frame skip, episode limit, engine source and native library hashes; which configuration sections this branch does not know |
+| `engine`, `config_schema` | environment id, frame skip, episode limit, engine source and native library hashes; which configuration sections this version does not know |
 | `extensions` | caller supplied (see below); filled automatically for hybrid runs |
 
 "Requested" and "trained" are separate on purpose: a finished run trains `1,001,472` steps for a `1,000,000`-step budget,
@@ -138,25 +134,15 @@ python -m skillforge.replay record runs/<run> --suite <suite> --select auto --au
   queued training run, so a long queue may slow both a little; it plays one evaluation suite and does not train or re-evaluate.
 - It changes no PPO behaviour, uses no new dependency and no LLM.
 
-## Hybrid runs and other branches
+## Configurations from another SkillForge version
 
-`exp_hybrid_B_hybrid_s1` used to show *Configuration hash mismatch*. The cause is a configuration schema difference, not a
-reconstruction error and not a bug in the hash:
-
-- The run was trained on the `skill-discovery` branch (commit `63e915d`, working tree modified). Its `config.json` has two sections this
-  branch's `skillforge.config` does not know: `hybrid` (skill manifest, library, `allow_non_production`) and `features` (`timers`).
-- Its `meta.json` stores `training_hash e8191d373ba1d2a2`, computed by that branch's algorithm, which also hashes those sections.
-  `training_hash()` here covers only env, reward, ppo, policy, normalize, mask, budget and `n_envs`, so it computes
-  `fdc4ee563c7026d5` - the same value as the plain speedrun runs, because every setting it covers is identical.
-- The evaluation hash (`7d0bf23cd2c43538`) matches. The standard-arm control `exp_hybrid_A_standard_s1` has the same sections
-  (hybrid disabled, empty manifest); its stored hash happens to equal this branch's because the extra sections are empty.
-
-The hash algorithm was not changed. The Library now reports such configurations as **Unsupported configuration schema** (sections
-named, training hash "not comparable", evaluation hash still verified); a mismatch of an ordinary configuration, or of the evaluation
-hash, is still a mismatch. For these experiments *Load settings*, *Retrain*, *Record replay* and *Evaluate* are disabled with the reason
-(this branch cannot reproduce a skill action space), while the configuration, the evaluation history, the hybrid configuration
-(manifest, manifest hash, skill ids/versions/sha256, action map, API version, steps per selection) and the hybrid files
-(`hybrid_eval.jsonl`, `hybrid_telemetry.json`, listed as optional export items) stay visible and exportable.
+A run trained by a different SkillForge version can store configuration sections this version does not hash (`experiment_meta.unsupported_sections`).
+Its stored training hash then differs for a reason that is not a wrong configuration, so the Library reports it as **Unsupported configuration schema**:
+the sections are named, the training hash is "not comparable", and the evaluation hash is still verified. A mismatch of an ordinary configuration, or of
+the evaluation hash, is still a mismatch. For such experiments *Load settings*, *Retrain*, *Record replay* and *Evaluate* are disabled with the reason
+(the training form cannot reproduce the configuration), while the configuration, the evaluation history, any hybrid configuration (manifest, manifest
+hash, skill ids, versions and sha256, action map, API version, steps per selection) and the hybrid files (`hybrid_eval.jsonl`, `hybrid_telemetry.json`,
+listed as optional export items) stay visible and exportable. Hybrid runs of this version are ordinary experiments.
 
 ## Retraining
 
@@ -166,7 +152,7 @@ model from scratch; resuming a trained model is a different operation. Settings 
 
 For a checkpoint replay there are two budgets, shown separately: the *original training budget* (reproduces the
 experiment's settings and training hash) and *train a new model for the checkpoint timestep* (for example 600,000 steps
-for the speedrun seed 3 replay). The second is a different experiment with a different hash, not a reproduction of the
+for a replay of the 600k checkpoint). The second is a different experiment with a different hash, not a reproduction of the
 checkpoint. Replays of final models record the steps actually taken (1,001,472), which is a rollout-rounded 1,000,000.
 
 ## Sharing
@@ -207,14 +193,14 @@ model.zip, checkpoints/model_<N>_steps.zip             only if "include model we
    `python -m lab.library freeze pacman_gym/web/replays/<file>.json --original-config runs/<run>/config.json --meta runs/<run>/meta.json`
    This writes `configs/examples/<run>.json` and refuses to write if the configuration's hashes do not match the replay's.
    Without the run folder, omit `--original-config` and pass `--budget <original training budget>` to reconstruct.
-3. Run `python -m lab.library check` and `python -m unittest tests.test_library`
-   (the tests expect exactly the five current examples; update `EXPECTED` in `tests/test_library.py` when you add one).
+3. Run `python -m lab.library check` and `python -m unittest tests.test_library`. The tests build their own synthetic examples
+   (`tests/example_fixtures.py`), so they do not depend on which examples are bundled.
 4. Commit only the replay, the index entry and the small `configs/examples/<run>.json`. Do not commit run folders, models
    or checkpoints.
 
 ## Other environments and skills
 
-Skills now have their own collection next to the experiments: see [skill-library.md](skill-library.md) (catalogue, evaluation inspector, history, parameters, comparison, manifests, hybrid connections, sharing) and [lab-architecture.md](lab-architecture.md) (what is environment-independent and how a second environment would plug in). Still not implemented here:
+Skills have their own collection next to the experiments: see [skill-library.md](skill-library.md) (catalogue, evaluation inspector, history, parameters, comparison, manifests, hybrid connections, sharing) and [lab-architecture.md](lab-architecture.md) (what is environment-independent and how a second environment would plug in). Still not implemented here:
 
 Entries keep environment-independent information at the top level (id, algorithm, configuration, budget, seed,
 hashes, evaluation history, artifact manifest, provenance). Game-specific vocabulary (reward terms, observation,
@@ -228,9 +214,9 @@ bundled/local/imported; the discovery workflow itself was not touched.
 
 - Bundled examples have the original run's aggregate evaluation but no training log (`progress.csv`), per-episode results,
   checkpoints or weights; replays recorded now also carry the aggregate evaluation of their checkpoint when `evals.jsonl` had one.
-- Hybrid (skill) configurations are inspected, compared and exported but not trained, evaluated or replayed here.
-- The five existing replays are not rewritten; they stay legacy (their configurations come from `configs/examples/`).
-- `training_hash` does not cover `checkpoint_freq`; the bundled examples carry the original values, recorded in their files.
+- Configurations from another SkillForge version are inspected, compared and exported but not retrained, evaluated or replayed.
+- Replays recorded before the embedded experiment record are not rewritten; they stay legacy (their configurations come from `configs/examples/`).
+- `training_hash` does not cover `checkpoint_freq`; bundled examples carry the original values, recorded in their files.
 - Imported model weights are inert; there is no "promote to local run" step.
 - A local run is listed only if its folder has a parseable `config.json`.
 - Replays are not re-simulated by the library (use `python -m skillforge.replay verify`); the viewer verifies in WASM.

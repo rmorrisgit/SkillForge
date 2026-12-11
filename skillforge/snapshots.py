@@ -88,4 +88,5 @@ def restore(env, snap):
             obs = w._observe(obs, info)
         elif name == "HybridActions":
             w._resolve(info)
+            obs = w._augment(obs)                 # the skill-aware observation key (hybrid.skill_obs); a no-op when the option is off
     return obs, info

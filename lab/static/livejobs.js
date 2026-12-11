@@ -4,6 +4,7 @@
 
 (function () {
     const KIND = { train: "Training", discovery: "Discovery", evidence: "Evidence", replay: "Replay", evaluate: "Evaluation",
+                   capability_eval: "Capability vs PPO", library_validate: "Validate import", library_refine: "Refine capability",
                    heatmap: "Heatmap", games: "Run replays" };
 
     async function act(job, action) {
@@ -51,20 +52,24 @@
     let sig = null;
     async function refresh() {
         let st;
-        try { st = await api("state"); } catch { return; }
+        try { st = await api("state"); } catch { window.SFShell?.stateError(); return; }
+        window.SFShell?.state(st);
         const paused = { train: st.paused, discovery: st.discovery_paused, evidence: st.discovery_paused };
         const jobs = [...st.train_jobs, ...(st.discovery_jobs || []), ...st.replay_jobs, ...st.eval_jobs, ...(st.heatmap_jobs || []), ...(st.games_jobs || [])]
             .filter((j) => j.status === "queued" || j.status === "running")
             .sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || a.created - b.created);
         $("q-train").checked = st.paused;
         $("q-discovery").checked = st.discovery_paused;
+        const finished = ["train_jobs", "discovery_jobs", "eval_jobs", "replay_jobs", "heatmap_jobs", "games_jobs"].map((k) => (st[k] || []).filter((j) => j.finished).length);
+        const fsig = JSON.stringify(finished);
+        if (fsig !== refresh._fsig && $("queue-finished") && typeof WS !== "undefined") { refresh._fsig = fsig; WS.finishedQueues($("queue-finished"), st, refresh); }
         const s = JSON.stringify([jobs, paused]);
         if (s === sig) return;
         sig = s;
         const t = $("jobs-table");
         t.replaceChildren(jobs.length
             ? el("tbody", {}, jobs.map((j) => row(j, paused)))
-            : el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Nothing queued or running. Start training on ", el("a", { href: "/experiments.html" }, "Experiments"),
+            : el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Nothing queued or running. Start training on ", el("a", { href: "/experiments.html" }, "Training"),
                 " or a run on ", el("a", { href: "/discovery.html" }, "Discovery"), "."))));
     }
 

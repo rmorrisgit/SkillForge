@@ -1,0 +1,19 @@
+{
+ "name": "strategic_stalling",
+ "description": "While a ghost is in, leaving or entering the ghost house, keep Pac-Man alive, waiting where that is safer than walking on.",
+ "weakness": "Human-directed strategic target (strategic stalling); measured by survival_gain in situation ghost_in_house (strategic protocol).",
+ "situation": "ghost_in_house",
+ "metric": "survival_gain",
+ "min_effect": 0.05,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-13",
+  "title": "strategic stalling",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

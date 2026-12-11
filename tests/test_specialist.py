@@ -1,7 +1,6 @@
 """Skill API 2 (engine timing facts), the specialist acceptance methodology, protocol freezing and the related guards.
 Native-core tests are skipped when the core is not built."""
 import contextlib
-import copy
 import io
 import json
 import os
@@ -12,8 +11,7 @@ import unittest
 import numpy as np
 
 from skillforge.discovery import config as dcfg
-from skillforge.discovery import mock, specialist
-from skillforge.discovery import selective as sel
+from skillforge.discovery import specialist
 from skillforge.discovery.cli import main as cli_main
 from skillforge.discovery.evaluator import EVALUATOR_VERSION, SkillEvaluator, diagnosis_lines, feedback_text, gameplay_floor_requirements, gameplay_requirements
 from skillforge.discovery.scenarios import state_key

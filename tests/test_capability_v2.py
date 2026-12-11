@@ -1,6 +1,5 @@
 ﻿"""capability_v2: separate version, retained and diagnostic-only criteria, protocol validation, verified pool independence, exact-availability decoys, tier separation."""
 import copy
-import json
 import os
 import tempfile
 import unittest

@@ -5,18 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillForge Lab · Replay</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- the viewer's own stylesheet (scoped under .sfv) comes after the Lab's, so the viewer looks the same here as on its standalone page -->
 <link rel="stylesheet" href="/viewer.css">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
-        <a href="/discovery.html">Discovery</a>
-        <a href="/library.html">Library</a>
-        <a href="/compare.html">Compare</a>
-        <a href="/runs.html">Runs</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
         <a href="/replay.html" class="active">Replay</a>
     </nav>
     <div class="spacer"></div>
@@ -27,12 +34,13 @@
     <section class="panel" id="replay-viewer-panel">
         <h2>Replay</h2>
         <div class="hint" style="margin-bottom:10px">Recorded games re-played and verified on the game engine in your browser, with the policy's action probabilities, the Activity log and
-            (for runs that have one) a heatmap overlay. Replays from the Library and the Experiments page open here. The same viewer is also the SkillForge home page, <a href="/?mode=replay">/</a>.</div>
+            (for runs that have one) a heatmap overlay. Replays from the Model Library and the Training page open here. The same viewer is also the SkillForge home page, <a href="/?mode=replay">/</a>.</div>
         <!-- the viewer module (pacman_gym/web/viewer.mjs) is the one implementation shared with the standalone page; it mounts into this element -->
         <div id="viewer-root" class="sfv in-lab" data-default-mode="replay"></div>
     </section>
 </main>
 
 <script type="module" src="/viewer.mjs"></script>
+<script src="shell.js"></script>
 </body>
 </html>

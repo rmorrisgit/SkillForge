@@ -1,0 +1,10 @@
+{
+ "name": "hunt_frightened_ghosts",
+ "description": "While at least one ghost is frightened, close the distance to an edible ghost so it can be eaten before the frightened time runs out.",
+ "weakness": "Human-directed target: eating frightened ghosts is the largest score source in Pac-Man (200-1600 points per power pellet) and trained PPO policies rarely convert power pellets into ghost captures.",
+ "situation": "frightened_present",
+ "metric": "frightened_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement. It names the quantity to improve and the situation, not an algorithm."
+}

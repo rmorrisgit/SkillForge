@@ -9,17 +9,38 @@ completion under forced use is very likely to help under selection. Reports comp
 intervals over games, steps to clear, deaths, pellets, score and the speedrun return (10 per pellet, 1000 per level, -0.5 per step).
 Diagnostic only: it is not an acceptance requirement of any protocol and never changes a library."""
 import argparse
+import json
+import math
 import os
 
 import numpy as np
 
-from diagnostics.common import write_json
-from diagnostics.reference_selection import wilson
 from skillforge.discovery import config as dcfg
 from skillforge.discovery import reference as ref_mod
 from skillforge.discovery.stats import mean_ci
 from skillforge.skills.api import build_state
 from skillforge.skills.runtime import compile_skill
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "runs", "diagnostics")
+
+
+def write_json(name, obj):
+    """Write a result to runs/diagnostics/<name> (git-ignored)."""
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, name), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(obj, f, indent=1, default=str)
+
+
+def wilson(k, n, z=1.96):
+    """95% Wilson score interval of k successes in n trials, rounded to 3 places; (None, None) when n is 0."""
+    if n == 0:
+        return (None, None)
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (round(c - h, 3), round(c + h, 3))
 
 W = {"pellet": 10.0, "level_clear": 1000.0, "step": -0.5}
 

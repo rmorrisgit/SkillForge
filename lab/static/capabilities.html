@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab — Capabilities</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+    .cap-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); gap: 16px; align-items: start; }
+    @media (max-width: 1150px) { .cap-grid { grid-template-columns: minmax(0, 1fr); } }
+    .cap-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .cap-side .tabbar { margin-bottom: 0; }
+    .cap-steps { margin: 6px 0 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
+    .cap-lib { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+    .cap-lib h3 { margin: 0 0 4px; font-size: 15px; }
+    .cap-lib .meta { font-size: 12px; opacity: .8; margin-bottom: 6px; }
+    table.data td, table.data th { font-size: 12px; padding: 3px 6px; }
+    .cap-form label { display: block; margin: 6px 0; font-size: 13px; }
+    .cap-form input[type=text], .cap-form input[type=number], .cap-form select { width: 100%; box-sizing: border-box; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .warn { color: #a05a00; }
+</style>
+</head>
+<body>
+<header class="top">
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
+    <nav>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" class="active">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main>
+    <div class="page-head">
+        <h1>Capabilities</h1>
+        <span class="hint">Every capability version in this workspace. Tick versions to build a capability set (manifest), evaluate one against a trained
+            policy, or manage libraries. Training with a set happens on <a href="/experiments.html">Training</a>.</span>
+    </div>
+    <div class="cap-grid">
+    <section class="panel">
+        <h2>Capability libraries <span class="hint" id="lib-count"></span>
+            <span class="right">
+                <button class="small" id="refresh" type="button">Refresh</button>
+                <button class="small" id="import-btn" type="button">Import library package…</button>
+                <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+            </span></h2>
+        <div class="hint">Every version of every capability, with its identity (<span class="mono">library_id/skill_id@vN</span>), origin (human-written or
+            LLM-generated), acceptance protocol and evidence level, and lineage. Tick versions of <b>one</b> library to freeze a manifest. Imported versions
+            stay unusable until they are validated on this machine. Source, evaluation evidence, discovery history and training telemetry open in the
+            Skill library.</div>
+        <div id="import-msg"></div>
+        <div id="cap-focus"></div>
+        <div id="libs"></div>
+        <div id="problems"></div>
+    </section>
+
+    <div class="cap-side">
+        <div class="tabbar" data-tabs="cap" data-default="caps">
+            <button data-tab="caps">Capabilities</button>
+            <button data-tab="sets">Capability sets</button>
+            <button data-tab="eval">Evaluation</button>
+            <button data-tab="manage">Library management</button>
+        </div>
+
+        <!-- Capabilities: what the list shows and the usual path -->
+        <section class="panel" data-tabgroup="cap" data-tabpane="caps">
+            <h2>Working with capabilities</h2>
+            <ol class="cap-steps">
+                <li>Discover capabilities on <a href="/discovery.html">Discovery</a> (or import a library package); accepted candidates appear on the left as versions.</li>
+                <li>Tick versions of one library and freeze them as a <b>capability set</b> (Capability sets tab).</li>
+                <li>Train Hybrid PPO with the set on <b>Training</b>: PPO learns when to select an available capability.</li>
+                <li>Measure a single capability against a trained policy without retraining (Evaluation tab).</li>
+            </ol>
+            <div class="hint" style="margin-top:8px">Source code, evaluation evidence and discovery history of each version open in <a href="/skills.html">Skill Library</a>.</div>
+        </section>
+
+        <!-- Capability sets -->
+        <section class="panel cap-form" data-tabgroup="cap" data-tabpane="sets" hidden>
+            <h2>Freeze a capability set (manifest)</h2>
+            <div class="hint">A manifest pins exact versions (and their source hashes) in action order. It is written once and never edited.</div>
+            <div id="selection" class="mono">nothing selected</div>
+            <label><input type="checkbox" id="m-non-llm"> include non-LLM versions (fixtures, hand-written; the manifest is then non-production)</label>
+            <label><input type="checkbox" id="m-mixed"> predictive: mix origins on purpose (for example human references with LLM capabilities)</label>
+            <button id="m-build" type="button" disabled>Freeze manifest</button>
+            <div id="m-msg"></div>
+        </section>
+
+        <section class="panel cap-form" id="train-panel" data-tabgroup="cap" data-tabpane="sets" hidden>
+            <h2>Train Hybrid PPO with a capability set</h2>
+            <div class="hint">PPO chooses at every step between the primitive actions and the available capabilities; no skill reward or forced selection is added.
+                The Training page opens with this set selected, so every other training setting (reward, PPO, observations, evaluation) is set in one place.</div>
+            <label>Capability set<select id="t-manifest"></select></label>
+            <label><input type="checkbox" id="t-nonprod"> allow non-production manifest (predictive, human-written or fixture capabilities)</label>
+            <div class="actions" style="margin-top:8px">
+                <a class="btn primary-link" id="t-open" href="/experiments.html">Open in Training</a>
+                <span class="hint">Nothing is queued until you press Add to queue there.</span>
+            </div>
+            <details class="advanced" id="t-quick" style="margin-top:12px">
+                <summary>Quick queue from this page</summary>
+                <div class="hint" style="margin-top:6px">A shortcut that queues a Hybrid PPO run with the defaults for everything not listed here. Objective, timesteps and seed
+                    you change here travel along when you open the set in Training.</div>
+                <label>Objective<select id="t-objective"></select></label>
+                <label>Timesteps<input type="number" id="t-timesteps" value="400000" min="1"></label>
+                <label>Seed<input type="number" id="t-seed" value="1" min="0"></label>
+                <label>Run name<input type="text" id="t-name" placeholder="generated when empty" spellcheck="false"></label>
+                <div id="t-options"></div>
+                <button id="t-check" type="button">Check</button> <button id="t-queue" type="button">Queue training</button>
+                <div id="t-msg"></div>
+            </details>
+        </section>
+
+        <!-- Library management -->
+        <section class="panel cap-form" data-tabgroup="cap" data-tabpane="manage" hidden>
+            <h2>Start a fresh library</h2>
+            <div id="fresh-lib"></div>
+            <div class="hint">Archive or delete old discovery history from <a href="/skills.html?manage=1">Skill Library > Manage workspace</a>; registered versions are always kept.
+                Import and export library packages with the buttons on the left.</div>
+        </section>
+
+        <section class="panel cap-form" id="combine-panel" data-tabgroup="cap" data-tabpane="manage" hidden>
+            <h2>Combine versions from several libraries</h2>
+            <div class="hint">Adopts the ticked versions into one library: each is registered there with its own accepted report, and its lineage names the
+                original identity (<span class="mono">imported_from</span>). Source versions are only read (a source without an identity gets its
+                write-once <span class="mono">library_id.json</span>). The default target is a new library, so no
+                existing library changes; a version whose source is already in the target is reused. Reactive and predictive versions are not mixed.</div>
+            <div id="c-selection" class="mono">nothing selected</div>
+            <label>Target<select id="c-target"></select></label>
+            <label id="c-new-wrap">New library name<input type="text" id="c-new" placeholder="combo_..." spellcheck="false"></label>
+            <label><input type="checkbox" id="c-freeze" checked> freeze a manifest of the combination</label>
+            <label><input type="checkbox" id="c-non-llm"> include non-LLM versions (the manifest is then non-production)</label>
+            <label><input type="checkbox" id="c-mixed"> predictive: mix origins on purpose</label>
+            <button id="c-run" type="button" disabled>Adopt and combine</button>
+            <div id="c-msg"></div>
+        </section>
+
+        <!-- Evaluation -->
+        <section class="panel cap-form" data-tabgroup="cap" data-tabpane="eval" hidden>
+            <h2>Evaluate a capability against a trained PPO policy</h2>
+            <div class="hint">Individual capability screening with no retraining (diagnostics.selection_quality). Role of the PPO policy: it <b>generates the evaluation states</b>
+                (it plays games and its states are sampled) and it is the <b>comparison policy</b>: where the capability is available and its action differs from the policy's own,
+                both actions are taken for one step from the same snapshot and the same frozen policy plays on. One step matches how Hybrid PPO executes a selection.
+                Reports availability, advantage and its heterogeneity; it is evidence about usefulness, not that a policy will learn to select it.</div>
+            <label>Capability<input type="text" id="e-ref" class="mono" placeholder="choose 'Evaluate' on a version" readonly></label>
+            <label>Standard PPO policy<select id="e-run"></select></label>
+            <label>Model<select id="e-ck"></select></label>
+            <div class="hint" id="e-policy"></div>
+            <label>Games<input type="number" id="e-games" value="12" min="1"></label>
+            <label>Different decisions simulated<input type="number" id="e-states" value="60" min="1"></label>
+            <label>Seed<input type="number" id="e-seed" value="7811" min="0"></label>
+            <button id="e-queue" type="button" disabled>Queue evaluation</button>
+            <div id="e-msg"></div>
+        </section>
+
+        <section class="panel cap-form" data-tabgroup="cap" data-tabpane="eval" hidden>
+            <h2>Analyse a trained Hybrid PPO policy's capability selection</h2>
+            <div class="hint">The same diagnostic on a Hybrid PPO run: its own manifest capabilities, one step against the policy's own primitive choice, plus the policy's
+                selection probability where a capability helps and where it hurts (rank AUC). Role of the policy: generates the states, is the comparison and is the
+                selector under study. Compare a Standard and a Hybrid run's results with <a href="/compare.html">Compare</a>.</div>
+            <label>Hybrid PPO run<select id="h-run"></select></label>
+            <label>Model<select id="h-ck"></select></label>
+            <div class="hint" id="h-policy"></div>
+            <button id="h-queue" type="button" disabled>Queue analysis</button>
+            <div id="h-msg"></div>
+        </section>
+
+        <section class="panel" data-tabgroup="cap" data-tabpane="eval" hidden>
+            <h2>Evaluations against PPO <span class="hint" id="ev-count"></span> <span class="right"><button class="small" id="ev-all" type="button">Show all</button></span></h2>
+            <div class="hint" id="ev-caveat"></div>
+            <div id="evals"></div>
+        </section>
+    </div>
+    </div>
+</main>
+
+<script src="common.js"></script>
+<script src="workspace.js"></script>
+<script src="capabilities.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

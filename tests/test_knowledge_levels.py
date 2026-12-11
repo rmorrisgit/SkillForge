@@ -13,8 +13,8 @@ from tests.helpers import needs_native
 ROOT = dcfg.ROOT
 SPEEDRUN = os.path.join(ROOT, "configs", "discovery_ppo_speedrun.toml")
 ROLES = ("curriculum", "programmer", "critic")
-AUTONOMOUS = ("K1", "K1P", "K1R", "K2", "K3", "KP3")
-RESEARCH = ("K3R", "KP3R")
+AUTONOMOUS = ("K1", "K1P", "K1R", "K2", "K3", "KP3", "KP4", "KP4C")
+RESEARCH = ("K3R", "KP3R", "KP4R")
 STRATEGY_DERIVED_FIELDS = ("end_safe_tiles", "end_isolated_pellets", "isolated_pellets_start", "dangerous_near_power_pellet")
 RECOMMENDED_NUM_CTX = 20480
 
@@ -178,8 +178,9 @@ class PromptSizeTests(unittest.TestCase):
         acc = dcfg.resolve({})["acceptance"]
         ctx = {"baseline": {}, "library": {"accepted_skills": [], "recent_attempts": [{"signature": "x/y"}] * 6}, "research_inputs": {},
                "trajectory_evidence": {"how_to_read": "E" * 2500}}
-        for name in ("K3", "K3R", "KP3", "KP3R"):
-            k = kb(name)
+        navcfg = os.path.join(ROOT, "configs", "discovery_predictive_option_nav.toml")
+        for name, path in [(n, SPEEDRUN) for n in ("K3", "K3R", "KP3", "KP3R")] + [(n, navcfg) for n in ("KP3", "KP4", "KP4R", "KP4C")]:
+            k = kb(name, path)
             prompts = {"curriculum": agent_mod.curriculum_prompt_kb(k, ctx, acc),
                        "programmer": agent_mod.programmer_prompt_kb(k, obj, [], "x = 1\n" * 60, "F" * 4600, None, structured=True,
                                                                     comparison="C" * 1500, evidence="E" * 1800),
@@ -191,6 +192,33 @@ class PromptSizeTests(unittest.TestCase):
     def test_budgets_hold(self):
         for name in ("K3", "K3R", "KP3", "KP3R"):
             self.assertEqual(kb(name).budget_report(), [], name)
+        navcfg = os.path.join(ROOT, "configs", "discovery_predictive_option_nav.toml")
+        for name in ("KP3", "KP3R", "KP4", "KP4R", "KP4C"):
+            self.assertEqual(kb(name, navcfg).budget_report(), [], name)               # under the option-nav protocol section too
+
+
+class ReliabilityBundleTests(unittest.TestCase):
+    NAV = os.path.join(ROOT, "configs", "discovery_predictive_option_nav.toml")
+
+    def test_kp4_family_adds_reliability_and_only_that(self):
+        has = lambda k, role, part: any(part in i for i in ids(k, role))
+        for name in ("KP4", "KP4R", "KP4C"):
+            k = kb(name, self.NAV)
+            for role in ("programmer", "critic"):
+                for sec in ("fields and metrics", "None, empty collections", "cost limits", "ties and degenerate"):
+                    self.assertTrue(has(k, role, sec), (name, role, sec))
+            self.assertFalse(has(k, "curriculum", "reliability.md"), name)
+            self.assertTrue(has(k, "programmer", "protocol:predictive_option_nav"), name)       # the protocol's own section, not the one-step guide
+        base = {"KP4": "KP3", "KP4R": "KP3R"}
+        for new, old in base.items():
+            for role in ROLES:
+                rest = [i for i in ids(kb(new, self.NAV), role) if "reliability.md" not in i]
+                self.assertEqual(rest, ids(kb(old, self.NAV), role), (new, role))               # KP4 = KP3 + reliability, KP4R = KP3R + reliability
+        c = kb("KP4C", self.NAV)
+        self.assertFalse(c.research)
+        self.assertFalse(any("mechanics.md" in i or "research.md" in i for r in ROLES for i in ids(c, r)))
+        self.assertTrue(kb("KP4R", self.NAV).research)
+        self.assertFalse(kb("KP4", self.NAV).research)
 
 
 class LevelsDesignTests(unittest.TestCase):

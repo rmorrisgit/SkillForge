@@ -22,6 +22,7 @@ keep_alive = ""             # "" = automatic: unload after each call when agents
 # model = "llama3.1:8b"
 
 [discovery]
+none_guard = true           # deterministic None guard for generated code (skillforge/discovery/none_guard.py); unmodified condition: --set discovery.none_guard=false
 provider = "ollama"         # ollama | mock (mock = scripted replies, see `demo-mock`)
 backend = "crewai"          # crewai | direct (direct skips CrewAI: same prompts, same provider, no extra dependency)
 max_objectives = 1          # objectives pursued per run

@@ -16,7 +16,7 @@ from skillforge.skills.api import build_state
 from skillforge.skills.lang import SkillValidationError
 from skillforge.skills.library import Library
 from skillforge.skills.maze import blocked_bytes, graph_for
-from skillforge.skills.runtime import code_fingerprint, compile_skill, source_hash
+from skillforge.skills.runtime import code_fingerprint, compile_skill
 from tests.helpers import fast_config, jload, needs_native, synthetic_raw
 
 ACC = fast_config()["acceptance"]

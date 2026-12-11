@@ -1,0 +1,10 @@
+{
+ "name": "predictive_escape",
+ "description": "Avoid being trapped or ambushed: when ghosts are close, choose the move whose simulated future keeps Pac-Man alive and away from where ghosts will converge, not just the move that is farthest from the nearest ghost now.",
+ "weakness": "Advanced capability target (human-directed). The existing situation/metric pair is only a proxy for the target; delayed value is judged by the gameplay gate and the delayed-outcome advice diagnostic.",
+ "situation": "danger_near",
+ "metric": "danger_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Human-directed advanced target. States the goal, not how to implement it."
+}

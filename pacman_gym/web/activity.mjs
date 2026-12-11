@@ -76,7 +76,11 @@ export function readTelemetry(replay) {
     }
     if (hybrid && !decisions) { notes.push("hybrid telemetry without usable decisions was ignored"); hybrid = null; }
     if (!hybrid && decisions) decisions = null;
-    return { probs, value, mask, decisions, hybrid, size, notes };
+    // multi-step hybrid recordings: option_step[i] = 0 for a policy decision, j > 0 when a capability started j steps earlier still had
+    // control (no new decision); option_end[i] = why that execution ended, on its last step
+    const optionStep = hybrid ? series("option_step", (x) => Number.isInteger(x) && x >= 0) : null;
+    const optionEnd = optionStep ? series("option_end", (x) => typeof x === "string") : null;
+    return { probs, value, mask, decisions, hybrid, size, notes, optionStep, optionEnd };
 }
 
 function skillInfo(hybrid, index) {
@@ -106,7 +110,8 @@ function countTile(tiles, v) { let c = 0; for (let i = 0; i < tiles.length; i++)
 export function analyzeReplay(game, replay) {
     const n = replay.actions.length, T = readTelemetry(replay), src = replay.source ?? {};
     const p = createPlayer(game, replay).reset();
-    const hybrid = T.hybrid, stepsPerSelection = hybrid?.steps_per_selection ?? 1;
+    // every recorded action is one primitive step; multi-step recordings ("variable") list each step a capability executed
+    const hybrid = T.hybrid, stepsPerSelection = Number.isInteger(hybrid?.steps_per_selection) ? hybrid.steps_per_selection : 1;
     const A = { n, hybrid, size: T.size, notes: T.notes, decisions: [], events: [], noopStart: replay.noop_start,
         deterministic: typeof src.deterministic === "boolean" ? src.deterministic : null,
         maskMode: src.action_mask ?? null, hasProbs: !!T.probs, hasMask: !!T.mask, hasValue: !!T.value, isHybrid: !!hybrid,
@@ -160,6 +165,7 @@ export function analyzeReplay(game, replay) {
             how: A.deterministic === null ? null : A.deterministic ? "argmax" : "sampled",
             movement: movementOf(before, after, lifeLost > 0 || levelUp),
             pellets, lifeLost, levelUp, power, ghostsEaten, fruit, tags: [],
+            optionStep: T.optionStep ? T.optionStep[i] : null, optionEnd: T.optionEnd ? T.optionEnd[i] || null : null,
         };
         A.decisions.push(d);
         // reconstructed events of this step
@@ -204,14 +210,18 @@ function buildSkillEntries(A) {
         entries.push(streak);
         cur = null;
     };
+    const multi = A.decisions.some((d) => d.optionStep !== null);
     ds.forEach((d, i) => {
-        if (cur && !(d.skill && d.selected === cur.skill.index)) close(d, d.k, "different selection");
+        // multi-step recordings: one streak per EXECUTION (a new policy decision, option_step 0, starts a new one), ended by its recorded reason
+        if (cur && multi && d.skill && d.selected === cur.skill.index && d.optionStep === 0) close(d, d.k, cur.endReason || "capability started again");
+        if (cur && !(d.skill && d.selected === cur.skill.index)) close(d, d.k, cur.endReason || "different selection");
         if (!d.skill) return;
         if (!cur) cur = { skill: d.skill, start: i, end: i, actions: [] };
         cur.end = i; cur.actions.push(d.executed);
+        if (d.optionEnd) cur.endReason = d.optionEnd.replace(/_/g, " ");
         const runLength = i - cur.start + 1;
         entries.push({ id: `k${i}`, kind: "skill", subtype: "selected", k: d.k, decision: d, skill: d.skill, p: d.p, executed: d.executed,
-            newStreak: runLength === 1, reselected: runLength > 1, runLength, source: "recorded" });
+            newStreak: runLength === 1, reselected: runLength > 1 && !multi, continuing: multi && d.optionStep > 0, runLength, source: "recorded" });
     });
     if (cur) close(null, A.n, "episode ended");
     A.skillEntries = entries;
@@ -327,3 +337,27 @@ export function summaryAt(A, k) {
     return s;
 }
 
+
+// ---- policy variant of a replay -------------------------------------------------------------------------------------------
+// The same four variants as the Lab's model classification (lab/model_class.py), read from what the replay itself records: the embedded training
+// configuration (replay.experiment.config) and the hybrid telemetry. Never from the run's name. A replay without either (the bundled ones recorded
+// before the experiment block existed) is reported as Standard with `inferred: true`, because nothing in it says otherwise.
+export const POLICY_VARIANTS = {
+    standard: "Standard", skill_aware: "Skill-aware", hybrid_single_step: "Single-step Hybrid", hybrid_multi_step: "Multi-step Hybrid",
+};
+
+export function replayVariant(replay) {
+    const cfg = replay?.experiment?.config ?? null, hy = cfg?.hybrid ?? {}, tel = replay?.telemetry ?? {}, th = tel.hybrid ?? null;
+    const algo = replay?.experiment?.policy?.algorithm ?? null;
+    const family = !algo ? "PPO" : /PPO/i.test(algo) ? "PPO" : algo;
+    const selects = !!th && Array.isArray(tel.decisions);                  // hybrid telemetry exists only for episodes the hybrid environment played
+    const steps = Number.isInteger(hy.max_option_steps) ? hy.max_option_steps : th?.steps_per_selection === "variable" ? 2 : 1;
+    let variant, inferred = false;
+    if (hy.manifest && hy.availability_only && !selects) variant = "skill_aware";
+    else if (selects || hy.manifest) variant = steps > 1 ? "hybrid_multi_step" : "hybrid_single_step";
+    else { variant = "standard"; inferred = !cfg; }
+    const level = hy.skill_obs_outcomes ? "outcomes" : hy.skill_obs ? "skill" : variant === "skill_aware" ? "availability" : "none";
+    return { variant, label: `${POLICY_VARIANTS[variant]} ${family}`, inferred, observesCapabilities: level !== "none", observationLevel: level,
+             executesCapabilities: variant.startsWith("hybrid"), maxOptionSteps: variant.startsWith("hybrid") ? steps : null,
+             manifest: hy.manifest ?? null };
+}

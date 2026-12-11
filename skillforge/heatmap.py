@@ -71,6 +71,11 @@ def record(run_dir, suite_name="sto_fixed", checkpoint=None, reference=None, epi
     model = None if reference else load_model(run_dir, checkpoint)
     envs = make_eval_envs(cfg)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
+    from skillforge.skills.hybrid_env import find_hybrid
+    for e in venv.envs:                                    # multi-step hybrid runs: count every primitive step a capability executed
+        h = find_hybrid(e)
+        if h is not None:
+            h.trace = True
     layers = {k: np.zeros((ROWS, COLS), np.int64) for k in LAYERS}
     results, maze = [], None
     t0 = time.perf_counter()
@@ -87,22 +92,29 @@ def record(run_dir, suite_name="sto_fixed", checkpoint=None, reference=None, epi
                 if maze is None:
                     maze = maze_rows(raw["tiles"])
                 while True:
-                    px, py, pdir = (int(v) for v in raw["pacman"])
-                    r, c = tile_of(px, py)
-                    layers["visits"][r, c] += 1
-                    layers["close_calls"][r, c] += dangerous_ghost_near(raw, r, c)
                     obs, _, dones, infos = venv.step(act(obs))
                     info, done = infos[0], bool(dones[0])
                     new = raw_observation(env)                 # after a done this is already the next episode
                     died = info["lives"] < lives
                     lives = info["lives"]
+                    # every primitive step the decision executed (a multi-step hybrid decision executes several: option_trace holds the raw
+                    # observation before each of them); single-step runs: one step from `raw` to `new`
+                    befores = info.get("option_trace") or [raw]
+                    for j, before in enumerate(befores):
+                        last = j == len(befores) - 1
+                        after = new if last else befores[j + 1]
+                        px, py, pdir = (int(v) for v in before["pacman"])
+                        r, c = tile_of(px, py)
+                        layers["visits"][r, c] += 1
+                        layers["close_calls"][r, c] += dangerous_ghost_near(before, r, c)
+                        stopped = not (last and done) and stood_still(before, after)
+                        if died and last:
+                            layers["deaths"][r, c] += 1
+                        elif not (last and done):
+                            layers["stops"][r, c] += stopped
+                            layers["reversals"][r, c] += int(after["pacman"][2]) == (pdir + 2) % 4
                     stopped = not done and stood_still(raw, new)
                     tracker.update(info, stopped=stopped)
-                    if died:
-                        layers["deaths"][r, c] += 1
-                    elif not done:
-                        layers["stops"][r, c] += stopped
-                        layers["reversals"][r, c] += int(new["pacman"][2]) == (pdir + 2) % 4
                     if done:
                         layers["pellets_left"] += np.isin(raw["tiles"], (DOT, PILL))   # the level he ended in
                         results.append(tracker.finish(info, info.get("TimeLimit.truncated", False)))

@@ -58,9 +58,10 @@ CONTROLLER_READING = {
 }
 
 
-PPO_NOTE = ("How the skill is used: a learned policy (a frozen PPO checkpoint) normally chooses every action. Wherever skill(state) returns an action, that action "
-            "is played INSTEAD of the learned policy's action, for a short run of steps, after which the learned policy plays on. Everywhere skill(state) returns "
-            "None, the learned policy plays. The evaluator compares this with the learned policy alone from the identical game state.")
+PPO_NOTE = ("How the skill is used in THIS evaluation: a learned policy (a frozen PPO checkpoint) normally chooses every action. To measure the skill, "
+            "wherever skill(state) returns an action that action is applied instead of the learned policy's action, for a short run of steps, after which the "
+            "learned policy plays on; everywhere skill(state) returns None, the learned policy plays. The evaluator compares this with the learned policy alone "
+            "from the identical game state. (In a hybrid agent the policy itself decides whether to select an available skill.)")
 
 
 def _mean(xs):
@@ -249,6 +250,29 @@ class SkillEvaluator:
     def _obj_dict(self, objective):
         return objective.to_dict() if hasattr(objective, "to_dict") else dict(objective)
 
+    RUNTIME_PROBE_STATES = 60
+
+    def runtime_probe(self, source):
+        """The first runtime error of `source` on the first development states (structural problems included), or None. A cheap check that decides
+        nothing about acceptance; the discovery workflow uses it to ask for a repair (discovery.runtime_repair)."""
+        try:
+            skill = compile_skill(source)
+        except SkillValidationError as e:
+            return "structural: " + "; ".join(e.issues[:2])
+        seen, first_state = {}, None
+        states = self.dev()[:self.RUNTIME_PROBE_STATES]
+        for s in states:
+            r = skill.run(self._state(s), self.ev["step_budget"])
+            if r.error_kind:
+                msg = f"{r.error_kind}: {r.error}"
+                seen[msg] = seen.get(msg, 0) + 1
+                if first_state is None:
+                    first_state = s
+        if not seen:
+            return None
+        parts = [f"{m} [in {c} of the first {len(states)} development states]" for m, c in list(seen.items())[:2]]
+        return "; ".join(parts) + f"; first failing state: {self.facts(first_state).describe()}"
+
     def screen_cheap(self, source, objective):
         """Structure and development behaviour only (about 0.1 s). Used to filter and deduplicate candidates before the expensive stages."""
         obj = self._obj_dict(objective)
@@ -271,7 +295,18 @@ class SkillEvaluator:
         out.update(structural_ok=True, runtime_clean=dev["errors"] == 0 and dev["masked_actions"] == 0, dev_passed=all(r["passed"] for r in reqs),
                    requirements_met=sum(r["passed"] for r in reqs), requirements_total=len(reqs), failed=[r["name"].split(":", 1)[1] for r in reqs if not r["passed"]],
                    fingerprint=dev["fingerprint"], effect=dev["mean_effect"], effect_random=dev["mean_effect_random_legal"], coverage=round(dev["usable_in_situation"] / sit, 4) if sit else 0.0,
-                   usable_in_situation=dev["usable_in_situation"], situation_states=sit, errors=dev["errors"], masked=dev["masked_actions"])
+                   usable_in_situation=dev["usable_in_situation"], situation_states=sit, errors=dev["errors"], masked=dev["masked_actions"],
+                   # additive: what failed and where, kept for the candidate record (the screen used to measure these and drop them)
+                   error_counts=dev["error_counts"][:3], error_examples=dev["error_examples"][:3], mean_steps=dev["mean_steps"], max_steps=dev["max_steps"],
+                   requirements=[{k: r[k] for k in ("name", "passed", "value", "threshold")} for r in reqs])
+        if dev.get("navigation"):
+            out["navigation"] = dev["navigation"]
+        if dev.get("action_hist") is not None:                  # additive (predictive measures): actions returned per id, read by discovery.degeneracy_repair
+            out["action_hist"] = list(dev["action_hist"])
+        if dev["error_examples"]:
+            s = next((x for x in self.dev() if x.index == dev["error_examples"][0]["state"]), None)
+            if s is not None:
+                out["first_failing_state"] = {"state": s.index, "situation": self.facts(s).describe()}
         out["seconds"] = round(time.perf_counter() - t0, 4)
         self._memo[key] = copy.deepcopy(out)
         return out
@@ -439,7 +474,9 @@ class SkillEvaluator:
             seed = p["dev_seed"] if pool == "dev" else p["confirm_seeds"][pool[1]]
             exclude = {state_key(q["raw"]) for (j, other), pts in self._pcf_points.items() if j == i for q in pts}
             runner = self._reference_runners()[i]
-            self._pcf_points[key] = runner.collect_points(seed + 1000 * i, p["pool_states"], exclude)       # a different game stream per reference
+            # a different game stream per reference; predictive capabilities (PredictiveEvaluator) need each point's native snapshot for their simulator
+            self._pcf_points[key] = runner.collect_points(seed + 1000 * i, p["pool_states"], exclude,
+                                                          capture_native=bool(getattr(self, "pcf_capture_native", False)))
             self._pcf_facts[key], self._pcf_cache[key] = {}, {}
         return self._pcf_points[key]
 
@@ -906,7 +943,13 @@ HINTS = {
     "execution_reliable": "the skill raised runtime errors; fix the API misuse named in the runtime errors",
     "legal_actions": "the skill returned actions the primitive action mask forbids; check state.legal_actions before returning",
     "deterministic": "the skill gave different answers for the same state; remove any dependence on anything but `state`",
-    "bounded_cost": "the skill is too expensive to run; avoid scanning the whole maze repeatedly",
+    "bounded_cost": "the skill is too expensive to run: the MEAN cost per decision must stay at most 8000 interpreter steps (and every decision at most "
+                    "20000); maze-search helpers charge one step per tile visited, predict() charges 4 x horizon x legal actions, and score() runs once per "
+                    "legal action, so a search inside score() costs up to 5 times; compute such values once per decision",
+    "non_degenerate": "the capability returns (almost) always the same action; with predictive scoring, equal scores go to the lowest action id (NOOP)",
+    "objective_vs_random": "executed as an option, the capability does not achieve the objective's outcome better than random actions of the same length",
+    "option_safety": "the capability's futures lose lives more often than the controller's; return None where it cannot act safely",
+    "decisive_evidence": "too few states where the capability's future differs from a random option's to judge it",
     "sufficient_evidence": "too few states of the declared situation were available to judge the skill",
     "coverage": "the skill returns None in too many states of its declared situation",
     "objective_effect": "where it acts, the skill does not move toward the objective's target often enough",

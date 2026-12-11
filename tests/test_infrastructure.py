@@ -9,12 +9,12 @@ import urllib.error
 import numpy as np
 
 from skillforge.discovery import config as dcfg
-from skillforge.discovery.llm import Agents, CallRecorder, LLMUnavailable, MockProvider, OllamaProvider
+from skillforge.discovery.llm import Agents, LLMUnavailable, MockProvider, OllamaProvider
 from skillforge.discovery.schemas import (SchemaError, extract_json, parse_critique, parse_objective, parse_proposal)
 from skillforge.masking import action_mask
 from skillforge.skills import fixtures
 from skillforge.skills.hybrid import HybridActionSpace
-from skillforge.skills.library import Library, RegistrationError, load_manifest, make_manifest, verify_manifest
+from skillforge.skills.library import Library, RegistrationError, load_manifest, verify_manifest
 from skillforge.skills.runtime import source_hash
 from tests.helpers import synthetic_raw
 

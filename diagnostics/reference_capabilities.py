@@ -1,6 +1,6 @@
 """HUMAN-INFORMED reference capabilities (non-production, never registered, never presented as autonomous discoveries).
 
-origin_class: human_reference. They were written by hand from docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7 and first evaluated in docs/ADVANCED_CAPABILITY_FEASIBILITY.md (the sources
+origin_class: human_reference. They were written by hand from docs/research/ADVANCED_GAMEPLAY_RESEARCH.md section 7 and first evaluated in docs/research/ADVANCED_CAPABILITY_FEASIBILITY.md (the sources
 below are copied VERBATIM from the feasibility probes, runs/diagnostics/advanced_feasibility/caps.py, so those results stay comparable). They serve three purposes:
 benchmarks for autonomous discovery, starting points for LLM-guided refinement, and positive/negative controls for predictive-capability studies.
 
@@ -11,7 +11,6 @@ PARAMETERIZED   the three priority capabilities (pellet_lure, route_planner, mar
 SCORES          compact scoring functions over simulated outcome facts (skillforge/forward.py) written by hand as stand-ins for what an LLM would be asked to write; origin_class
                 human_reference, not LLM output
 """
-import copy
 
 ORIGIN_CLASS = "human_reference"
 STATUS = "non-production; human-informed; not registered in any library"
@@ -350,7 +349,7 @@ def skill(state):
 PARAMETERIZED = {"margin_escape": MARGIN_ESCAPE_P, "pellet_lure": PELLET_LURE_P, "route_planner": ROUTE_PLANNER_P}
 
 # the five reference sources, labelled, for provenance records
-PROVENANCE = {name: {"origin_class": ORIGIN_CLASS, "status": STATUS, "design": "docs/ADVANCED_GAMEPLAY_RESEARCH.md section 7", "evaluation": "docs/ADVANCED_CAPABILITY_FEASIBILITY.md",
+PROVENANCE = {name: {"origin_class": ORIGIN_CLASS, "status": STATUS, "design": "docs/research/ADVANCED_GAMEPLAY_RESEARCH.md section 7", "evaluation": "docs/research/ADVANCED_CAPABILITY_FEASIBILITY.md",
                      "source_ids": ["advanced_gameplay_research_7"]} for name in ORIGINAL}
 
 

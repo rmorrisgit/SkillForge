@@ -36,6 +36,7 @@ Termination: accepted | rejected_budget_exhausted | rejected_abandoned (critic a
 No path accepts a candidate without an accepted evaluator report."""
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import time
@@ -49,7 +50,7 @@ from skillforge.discovery import weakness
 from skillforge.discovery.evaluator import EVALUATOR_VERSION, rank_key, summary_metrics
 from skillforge.discovery.llm import LLMUnavailable, origin_for, public_settings
 from skillforge.discovery.schemas import (NO_SOURCE, OUTPUT_SCHEMAS, SOURCE_ONLY_SCHEMA, SchemaError, extract_json, parse_critique,
-                                          parse_objective, parse_proposal)
+                                          parse_objective, parse_proposal, strategic_objective_schema, vocabulary_for)
 from skillforge import adapters
 from skillforge.skills.library import RegistrationError
 from skillforge.skills.runtime import code_fingerprint, source_hash
@@ -57,6 +58,25 @@ from skillforge.skills.runtime import code_fingerprint, source_hash
 
 class BackendError(RuntimeError):
     """The agent backend failed in a way that is not a malformed reply (treated like an unavailable model)."""
+
+
+# Who reads a research-findings file (--research); recorded in run.json research_delivery.rule. Runs without that key predate the rule: there,
+# a fixed objective or a catalogue meant that no agent read the file.
+FINDINGS_DELIVERY = "findings-v1: curriculum when it runs; otherwise programmer and critic (critic only when called)"
+
+
+def _pipeline_record(d):
+    """What happened to generated code between the model's reply and the evaluator, with versions (run.json generation_pipeline; additive)."""
+    from skillforge.discovery import none_guard
+    from skillforge.skills import options, static_check
+    return {"static_check": {"mode": d.get("static_check", "off"), "version": static_check.VERSION},
+            "none_guard": {"enabled": bool(d.get("none_guard")), "version": none_guard.VERSION},
+            "runtime_repair": bool(d.get("runtime_repair")), "parameter_declarations": d.get("parameter_declarations"),
+            **({"degeneracy_repair": "degeneracy-repair-v1"} if d.get("degeneracy_repair") else {}),
+            "repair_budget": {"format_retries_per_reply": d["format_retries"],
+                              "counted_in": "sampling_budget (independent search)" if d.get("search") == "independent" else "max_programmer_calls / the refine bound"},
+            "option_semantics": options.VERSION,
+            "original_source_kept": "candidates/<id>/programmer_response<k>.txt (the model's exact reply); skill.py is the evaluated source"}
 
 
 RETRY_SEED_STRIDE = 7919
@@ -166,6 +186,9 @@ class DiscoveryWorkflow:
         if os.path.exists(self.run_dir):
             raise FileExistsError(f"{self.run_dir} exists; discovery runs are never overwritten")
         self.t0, self.candidates, self.last_attempts = time.perf_counter(), [], 1
+        self.normalized = {}                                # source sha256 -> what discovery.none_guard rewrote
+        self.static_reports = {}                            # source sha256 -> static report (discovery.static_check; skillforge/skills/static_check.py)
+        self.last_static_failure = False                    # the most recent parse failure was a static-check error (failure accounting)
         # Knowledge bundle (discovery.knowledge): K0 = the original prompts and the frozen original API text, K1/K2 = the sectioned bundles.
         self.kb = knowledge_mod.load(cfg, self.evidence)
         if cfg["discovery"]["parameter_declarations"] == "required" and not (not self.kb.legacy and self.kb.tail_sections("programmer")):
@@ -184,15 +207,59 @@ class DiscoveryWorkflow:
     def _parse_proposal(self, text):
         """parse_proposal, then (predictive runs) compose the scoring function into the complete capability source. A reply that cannot be
         composed is an unreadable reply (targeted repair, same budget), never a behavioural revision."""
+        self.last_static_failure = False
         proposal = parse_proposal(text)
-        if not self.predictive:
+        if self.predictive:
+            from skillforge.predictive.language import ComposeError, compose
+            try:
+                proposal = dataclasses.replace(proposal, source=compose(proposal.source))
+            except ComposeError as e:
+                raise SchemaError(["predictive capability: " + p for p in e.problems])
+        report = self._static_check(proposal.source)          # on the model's code (after composition, before any normalization)
+        guarded = self._none_guard(proposal)
+        if report is not None:
+            self.static_reports[source_hash(guarded.source)] = report
+            if self.d.get("static_check") == "repair" and report["errors"]:
+                from skillforge.skills.static_check import repair_lines
+                self.last_static_failure = True
+                raise SchemaError(["static check: " + m for m in repair_lines(report)])
+        return guarded
+
+    def _static_check(self, source):
+        """discovery.static_check: the static report of the model's code (skillforge/skills/static_check.py), or None when off."""
+        if self.d.get("static_check", "off") == "off":
+            return None
+        from skillforge.discovery.schemas import all_metric_names
+        from skillforge.skills import static_check
+        ids = [s.id for role in ("programmer", "critic") for s in (self.kb.sections(role) + self.kb.tail_sections(role))] if not self.kb.legacy else []
+        hidden = static_check.PLAIN_OUTCOME_HIDDEN if any(i.endswith("plain outcomes") for i in ids) else ()
+        return static_check.check(source, all_metric_names(), predictive=self.predictive, hidden_fields=hidden)
+
+    def static_of(self, source):
+        """{"static_check": report} for a source this run checked, else {}."""
+        rec = self.static_reports.get(source_hash(source)) if source else None
+        return {"static_check": rec} if rec else {}
+
+    def _none_guard(self, proposal):
+        """discovery.none_guard: the deterministic guard of skillforge.discovery.none_guard. Remembers, by the hash of the guarded source, what was
+        rewritten, for candidate.json and the registered provenance (source_normalization)."""
+        if not self.d.get("none_guard"):
             return proposal
-        from skillforge.predictive.language import ComposeError, compose
-        try:
-            source = compose(proposal.source)
-        except ComposeError as e:
-            raise SchemaError(["predictive capability: " + p for p in e.problems])
-        return dataclasses.replace(proposal, source=source)
+        from skillforge.discovery import none_guard
+        guarded, n = none_guard.guard(proposal.source)
+        if not n:
+            return proposal
+        self.normalized[source_hash(guarded)] = {"version": none_guard.VERSION, "none_guard": n, "llm_source_sha256": source_hash(proposal.source)}
+        return dataclasses.replace(proposal, source=guarded)
+
+    def normalization_of(self, source):
+        """{"source_normalization": ...} for a source the guard produced, else {} (nothing recorded for unchanged code)."""
+        rec = self.normalized.get(source_hash(source)) if source else None
+        if rec is None and self.normalized:                 # e.g. a parameter-optimised variant of guarded code: same guard, other PARAM_* values
+            from skillforge.discovery import none_guard
+            if none_guard.contains_guard(source):
+                rec = {"version": none_guard.VERSION, "derived_from_guarded_source": True}
+        return {"source_normalization": rec} if rec else {}
 
     def _shown_source(self, source):
         """The code a programmer sees as its previous version (predictive runs: without the marker and the standard skeleton)."""
@@ -212,7 +279,11 @@ class DiscoveryWorkflow:
 
     # -- agent calls with bounded, targeted formatting retries
     def _schema(self, role):
-        return OUTPUT_SCHEMAS[role] if self.d["structured_output"] else None
+        if not self.d["structured_output"]:
+            return None
+        if role == "curriculum" and vocabulary_for(self.cfg) is not None:
+            return strategic_objective_schema(vocabulary_for(self.cfg))
+        return OUTPUT_SCHEMAS[role]
 
     def _annotate(self, call_count_before, **fields):
         """Attach how a reply parsed to the call record it came from (the call recorder keeps the exact prompt and raw reply)."""
@@ -232,6 +303,18 @@ class DiscoveryWorkflow:
                         reply, _merge_json, SOURCE_ONLY_SCHEMA)
             return ("Your previous reply had the metadata but no ```python code block. Reply with ONLY one ```python block that defines "
                     "`def skill(state):` and implements the behaviour you described. Your metadata is kept.", reply, _merge_text, None)
+        if role == "programmer" and problems and all(p.startswith("runtime error:") for p in problems):
+            what = "\n".join("- " + p[len("runtime error:"):].strip() for p in problems)
+            return (f"Your previous reply was readable, but its code raised a runtime error on a development state:\n{what}\nYour previous reply was:\n{_clip(reply)}\n"
+                    "Reply again with the complete JSON object (same keys). Fix the cause of the error (for example test helpers that can return None before "
+                    "comparing them, and use only documented fields); keep your strategy unless the error requires otherwise.",
+                    None, None, self._schema(role))
+        if role == "programmer" and problems and all(p.startswith("static check:") for p in problems):
+            what = "\n".join("- " + p[len("static check:"):].strip() for p in problems)
+            return (f"Your previous reply was readable, but a static check of its code against the documented API found mistakes that fail when the code runs "
+                    f"(lines marked (risk) fail only in some states):\n{what}\nYour previous reply was:\n{_clip(reply)}\n"
+                    "Reply again with the complete JSON object (same keys). Fix each listed expression using only documented names and fields; keep your strategy "
+                    "unless a fix requires otherwise.", None, None, self._schema(role))
         if role == "programmer" and problems and all(p.startswith("parameter declaration:") for p in problems):
             what = "\n".join("- " + p[len("parameter declaration:"):].strip() for p in problems)
             return (f"Your previous reply was readable, but its tunable-parameter declaration was rejected:\n{what}\nYour previous reply was:\n{_clip(reply)}\n"
@@ -285,6 +368,13 @@ class DiscoveryWorkflow:
                                        f"{', research sections' if self.kb.research else ''}{', a research-findings file' if self.research else ''}"
                                        f"{', a human objective' if fixed_objective or catalogue else ''})")
         self.knowledge_sources = sorted(set(self.kb.knowledge_sources()) | ({"research-findings-file"} if self.research else set()))
+        # Who reads the research-findings file (--research). Rule (FINDINGS_DELIVERY): the curriculum agent when it runs, unchanged; when a fixed
+        # objective or a catalogue skips it, the programmer and the critic (when the critic is called). Before this rule a skipped curriculum meant
+        # no agent read the file (runs recorded without `research_delivery`). Research SECTIONS of a K3R/KP3R bundle are a separate channel.
+        skipped = bool(fixed_objective or catalogue)
+        self.findings_text = agent_mod.findings_block(self.research) if (self.research and skipped) else None
+        self.findings_delivered_to = ([] if not self.research else ["curriculum"] if not skipped else
+                                      [r for r in ("programmer", "critic") if self.findings_text and not (r == "critic" and self.d["critic_mode"] == "none")])
         self.catalogue_skipped = []
         self.catalogue_queue = self._catalogue_queue() if catalogue else None
         self.catalogue_id = None
@@ -303,13 +393,21 @@ class DiscoveryWorkflow:
                               "programmer_first_call_per_round": [generation_seed(settings["programmer"]["seed"], revision=r)
                                                                    for r in range(1 + self.d["max_revisions"])]},
             "budgets": {k: self.d[k] for k in ("max_revisions", "proposals_per_revision", "duplicate_retries", "format_retries", "max_programmer_calls")},
+            # additive: how generated code was checked, repaired and normalized before evaluation (versions), and the call budgets that bound repairs
+            "generation_pipeline": _pipeline_record(self.d),
             "knowledge": self.kb.record(), "environment": self.adapter.name, "search": self.d["search"], "parameter_declarations": self.d["parameter_declarations"],
             "library": os.path.abspath(self.lib.root), "library_skills_at_start": [e["skill_id"] for e in self.lib.skills()],
             "input_class": self.input_class, "knowledge_sources": self.knowledge_sources, "research_inputs": bool(self.research),
+            "research_delivery": {"rule": FINDINGS_DELIVERY, "findings_file_given": bool(self.research), "findings_file_read_by": self.findings_delivered_to,
+                                  "findings_block_sha256": hashlib.sha256(self.findings_text.encode("utf-8")).hexdigest() if self.findings_text else None,
+                                  # roles that are actually called: the curriculum is skipped for a fixed objective or a catalogue, the critic when critic_mode = none
+                                  "bundle_research_sections_to": [r for r in ROLES if self.kb.research
+                                                                  and not (r == "curriculum" and (fixed_objective or catalogue))
+                                                                  and not (r == "critic" and self.d["critic_mode"] == "none")]},
             "objective_catalogue": ({"directory": self.d["objective_catalogue"], "queued": [n for n, _ in self.catalogue_queue],
                                      "skipped": self.catalogue_skipped} if self.catalogue_queue is not None else None),
             "note": "origin 'mock' means every model reply was scripted; such skills are not discoveries" if self.origin == "mock" else "",
-            # the general fields every SkillForge run records, same keys as training meta.json (docs/WORKSPACE.md); additive
+            # the general fields every SkillForge run records, same keys as training meta.json (docs/lab-interface.md, Metadata contract); additive
             **_general_metadata(self.d.get("capability_kind", "reactive"))})
         _dump(os.path.join(self.run_dir, "knowledge.json"), self.kb.record())
         for role, est, budget in self.kb.budget_report():
@@ -371,10 +469,10 @@ class DiscoveryWorkflow:
             name, entry = self.catalogue_queue[index]
             self.catalogue_id = (entry.get("catalogue") or {}).get("id") or name
             _dump(os.path.join(odir, "catalogue_entry.json"), {"file": name, **entry})
-            return parse_objective(json.dumps(entry), acc)
+            return parse_objective(json.dumps(entry), acc, vocabulary_for(self.cfg))
         if fixed:
             try:
-                return parse_objective(json.dumps(fixed), acc)
+                return parse_objective(json.dumps(fixed), acc, vocabulary_for(self.cfg))
             except (SchemaError, TypeError, ValueError) as e:
                 self.objective_error = "invalid fixed objective: " + "; ".join(getattr(e, "problems", [str(e)]))
                 return None
@@ -390,7 +488,7 @@ class DiscoveryWorkflow:
                                     {"objective_index": index, "attempt": attempt, "seed": seed}, {"seed": seed, "schema": self._schema("curriculum")})
             _text(os.path.join(odir, f"curriculum_response{attempt}.txt"), text)
             try:
-                obj = parse_objective(text, acc)
+                obj = parse_objective(text, acc, vocabulary_for(self.cfg))
             except SchemaError as e:
                 error = "; ".join(e.problems)[:500]
                 self._annotate(before, ok=False, problems=e.problems)
@@ -412,7 +510,7 @@ class DiscoveryWorkflow:
         queue, self.catalogue_skipped = [], []
         for name, entry in load_catalogue(self.d["objective_catalogue"]):
             try:
-                obj = parse_objective(json.dumps(entry), self.cfg["acceptance"])
+                obj = parse_objective(json.dumps(entry), self.cfg["acceptance"], vocabulary_for(self.cfg))
             except SchemaError as e:
                 raise DiscoveryConfigError(f"objective catalogue {name}: " + "; ".join(e.problems))
             why = self._duplicate(obj)
@@ -433,7 +531,8 @@ class DiscoveryWorkflow:
         if d["objective_policy"] == "evidence":
             self.allowed = {f"{r['situation']}/{r['metric']}" for r in ranked}
         context["trajectory_evidence"] = weakness.compact(self.evidence, ranked if d["objective_policy"] == "evidence" else None)
-        if d["objective_policy"] != "evidence":
+        if d["objective_policy"] != "evidence" and vocabulary_for(self.cfg) is None:
+            # (the ranking is over the original one-step metrics; a strategic run gets the measured evidence without those suggestions)
             context["trajectory_evidence"]["suggested_objectives"] = [{k: r[k] for k in ("situation", "metric", "why", "attempts")} for r in ranked]
 
     def _evidence_text(self, seed):
@@ -461,7 +560,8 @@ class DiscoveryWorkflow:
         sig = obj.signature
         if self.allowed is not None and sig not in self.allowed:
             return f"{sig} is not one of the scheduled objectives this round ({sorted(self.allowed)}); choose one of them."
-        if any(e["signature"] == sig for e in self.lib.skills()):
+        refined = (self.d.get("refine_from") or "").split("@v")[0]            # a refinement run pursues the refined capability's own signature
+        if any(e["signature"] == sig and e["skill_id"] != refined for e in self.lib.skills()):
             return f"an accepted skill already covers {sig}; choose a different situation/metric pair."
         tried = sum(a.get("signature") == sig for a in self.lib.attempts())
         if tried >= self.d["max_attempts_per_signature"]:
@@ -498,14 +598,19 @@ class DiscoveryWorkflow:
     def _programmer_prompt(self, objective, doc, lib_summary, prev_src, feedback, fp, label, comparison, notice, ev_text):
         if self.kb.legacy:
             return agent_mod.programmer_prompt(objective, doc, lib_summary, prev_src, feedback, fp, structured=self.d["structured_output"],
-                                               previous_label=label, comparison=comparison, notice=notice, evidence=ev_text)
+                                               previous_label=label, comparison=comparison, notice=notice, evidence=ev_text, findings=self._findings("programmer"))
         return agent_mod.programmer_prompt_kb(self.kb, objective, lib_summary, prev_src, feedback, fp, structured=self.d["structured_output"],
-                                              previous_label=label, comparison=comparison, notice=notice, evidence=ev_text)
+                                              previous_label=label, comparison=comparison, notice=notice, evidence=ev_text, findings=self._findings("programmer"))
+
+    def _findings(self, role):
+        """The research-findings section for this role, or None (see FINDINGS_DELIVERY)."""
+        return self.findings_text if role in getattr(self, "findings_delivered_to", ()) else None
 
     def _critic_prompt(self, objective, source, evaluation_feedback, history, fp, comparison):
         if self.kb.legacy:
-            return agent_mod.critic_prompt(objective, source, evaluation_feedback, history, fp, api_doc=self.doc, comparison=comparison)
-        return agent_mod.critic_prompt_kb(self.kb, objective, source, evaluation_feedback, history, fp, comparison)
+            return agent_mod.critic_prompt(objective, source, evaluation_feedback, history, fp, api_doc=self.doc, comparison=comparison,
+                                           findings=self._findings("critic"))
+        return agent_mod.critic_prompt_kb(self.kb, objective, source, evaluation_feedback, history, fp, comparison, findings=self._findings("critic"))
 
     def _compose_feedback(self, best, target, critique):
         notes = []
@@ -591,7 +696,7 @@ class DiscoveryWorkflow:
                     _dump(os.path.join(cdir, "proposal.json"), {"name": proposal.name, "description": proposal.description,
                                                                  "applicability": proposal.applicability, "notes": proposal.notes})
                     fp = code_fingerprint(proposal.source)
-                    cand.update(sha256=source_hash(proposal.source), fingerprint=fp)
+                    cand.update(sha256=source_hash(proposal.source), fingerprint=fp, **self.normalization_of(proposal.source), **self.static_of(proposal.source))
                     if fp in by_fp:                     # identical code under identical conditions: never evaluated twice
                         prev = by_fp[fp]
                         cand.update(outcome="duplicate", duplicate_of=prev["cid"])
@@ -732,8 +837,14 @@ class DiscoveryWorkflow:
                       "knowledge_bundle": self.kb.name, "knowledge_bundle_sha256": self.kb.record()["bundle_sha256"],
                       "objective_catalogue_id": getattr(self, "catalogue_id", None) if self.objective_source == "catalogue" else None}
         provenance.update(extra or {})                       # e.g. skill_class (pure_llm | llm_parameter_optimized), search strategy, base candidate
+        provenance.update(self.normalization_of(proposal.source))      # only when discovery.none_guard rewrote this code
+        version = {}
+        if self.d.get("refine_from"):                        # this run refines a registered capability: its accepted result is that capability's next version
+            from skillforge.skills.library import parse_selection
+            sid, pv = parse_selection(self.d["refine_from"])
+            version = {"skill_id": sid, "parent_version": pv, "derivation": "refined", "lineage": {"refinement_run": self.run_id}}
         return self.lib.register(proposal.source, proposal.name, proposal.description, objective.to_dict(), proposal.applicability,
-                                 report, provenance, self.origin)
+                                 report, provenance, self.origin, **version)
 
     # -- summary with the comparison metrics the spec asks to record
     def _summary(self, results, status):

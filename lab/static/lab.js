@@ -16,12 +16,89 @@ function spec() {
     for (const a of INFO.advanced) advanced[a.key] = $(`adv-${a.key}`).value;
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
-        name: $("name").value.trim(), weights, advanced, extra_sets: $("extra-sets").value, live: $("live").checked,
-        auto_replay: $("auto-replay").checked, hybrid: hybridSpec(),
+        name: $("name").value.trim(), weights, advanced, extra_sets: extraSets(), live: $("live").checked,
+        auto_replay: $("auto-replay").checked, hybrid: hybridSpec(), variant: variantId(),
     };
 }
 
-function ppoType() { return document.querySelector('input[name="ppo-type"]:checked').value; }
+// The four explicit PPO policy variants (common.js MODEL_VARIANTS): standard, skill_aware, hybrid_single_step, hybrid_multi_step. Everything that needs
+// a capability set (the three non-standard variants) is "hybrid" for the form's older logic: ppoType() is "standard" or "hybrid".
+function variantId() { return document.querySelector('input[name="ppo-type"]:checked').value; }
+function ppoType() { return variantId() === "standard" ? "standard" : "hybrid"; }
+function variantInfo(id = variantId()) { return MODEL_VARIANTS.find((v) => v.id === id); }
+
+// A variant choice sets the switches that make it: skill-aware = availability only and no option duration; single-step = duration 1;
+// multi-step = a duration of 2 or more (20 when it was 1). The option-duration field is only live for multi-step.
+function onVariantChange() {
+    const v = variantId(), steps = $("hy-option-steps");
+    $("hy-availability-only").checked = v === "skill_aware";
+    if (v === "hybrid_multi_step") { if (optionSteps() < 2) steps.value = "20"; }
+    else steps.value = "1";
+    syncStepsField();
+}
+
+function syncStepsField() {
+    const v = variantId(), steps = $("hy-option-steps");
+    steps.disabled = v !== "hybrid_multi_step";
+    steps.min = v === "hybrid_multi_step" ? "2" : "1";
+    $("hy-steps-field").classList.toggle("disabled", steps.disabled);
+    $("hy-steps-field").title = v === "skill_aware" ? "Not applicable: Skill-aware PPO never executes a capability."
+        : v === "hybrid_single_step" ? "Not applicable: Single-step Hybrid PPO plays one primitive step per selection (hybrid.max_option_steps = 1)." : "";
+    $("skill-aware-note").hidden = v !== "skill_aware";
+}
+
+// After "hybrid.<switch>=true" lines were absorbed (a loaded configuration, or lines typed in the extra settings): the variant they make.
+function syncVariantFromSwitches() {
+    if (ppoType() !== "hybrid") return;
+    const id = $("hy-availability-only").checked ? "skill_aware" : optionSteps() > 1 ? "hybrid_multi_step" : "hybrid_single_step";
+    document.querySelector(`input[name="ppo-type"][value="${id}"]`).checked = true;
+    syncStepsField();
+}
+
+// ---- hybrid observation and control switches --------------------------------------------------------------------
+// The switches own hybrid.skill_obs, hybrid.skill_obs_outcomes and hybrid.availability_only. They are sent the way they always were, as
+// extra --set lines (appended after the user's own lines, where the server puts them when it loads a configuration), and only for a
+// Hybrid PPO run: these keys need a manifest. A loaded "=true" line moves into its switch; "=false" lines and every other line stay
+// in the text box as typed, so a configuration's command and training hash are unchanged.
+
+const HY_SWITCHES = [["skill_obs", "hy-skill-obs"], ["skill_obs_outcomes", "hy-skill-obs-outcomes"], ["availability_only", "hy-availability-only"]];
+const HY_LINE = /^\s*hybrid\.(skill_obs|skill_obs_outcomes|availability_only)\s*=\s*true\s*$/;
+
+// hybrid.max_option_steps: the capability execution field (1 = single-step, sent as no line at all so single-step runs keep their command and hash)
+const HY_STEPS_LINE = /^\s*hybrid\.max_option_steps\s*=\s*(\d+)\s*$/;
+function optionSteps() {
+    const n = Number($("hy-option-steps")?.value || 1);
+    return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+function switchSets() {
+    if (ppoType() !== "hybrid") return [];
+    const out = HY_SWITCHES.filter(([, id]) => $(id).checked).map(([k]) => `hybrid.${k}=true`);
+    if (optionSteps() > 1) out.push(`hybrid.max_option_steps=${optionSteps()}`);        // Skill-aware PPO with a duration is reported by validation, not dropped
+    return out;
+}
+
+function extraSets() {
+    const own = $("extra-sets").value, sw = switchSets();
+    if (!sw.length) return own;
+    return [own.replace(/\s+$/, ""), ...sw].filter((s) => s !== "").join("\n");
+}
+
+// move "hybrid.<switch>=true" lines from the text box into their switches (Hybrid PPO only; a Standard run keeps them as typed)
+function absorbSwitchLines() {
+    if (ppoType() !== "hybrid") return false;
+    const lines = $("extra-sets").value.split(/\r?\n/);
+    const keep = [];
+    let moved = false;
+    for (const line of lines) {
+        const m = line.match(HY_LINE), s = line.match(HY_STEPS_LINE);
+        if (m) { $(HY_SWITCHES.find(([k]) => k === m[1])[1]).checked = true; moved = true; }
+        else if (s && $("hy-option-steps")) { $("hy-option-steps").value = s[1]; moved = true; }
+        else keep.push(line);
+    }
+    if (moved) { $("extra-sets").value = keep.join("\n").replace(/^\s+$/, ""); syncVariantFromSwitches(); }
+    return moved;
+}
 
 function hybridSpec() {
     if (ppoType() !== "hybrid" || !$("manifest").value) return null;
@@ -31,18 +108,89 @@ function hybridSpec() {
 function fillManifests() {
     const sel = $("manifest");
     sel.replaceChildren(...(INFO.manifests.length ? INFO.manifests.map((m) => el("option", { value: m.id },
-        `${m.skills.join(", ") || "(no skills)"} · ${m.manifest_hash ? m.manifest_hash.slice(0, 12) : "?"}${m.production ? "" : " · non-production"}`))
+        `${m.name || m.skills.join(", ") || "(no skills)"} · ${m.manifest_hash ? m.manifest_hash.slice(0, 12) : "?"}${m.production ? "" : " · non-production"}`))
         : [el("option", { value: "" }, "no skill manifests in runs/ (write one with: python -m skillforge.discovery library snapshot)")]));
     showManifest();
 }
 
+function selectedManifest() { return ppoType() === "hybrid" ? INFO.manifests.find((x) => x.id === $("manifest").value) : null; }
+
 function showManifest() {
     const hybrid = ppoType() === "hybrid";
+    syncStepsField();
     $("hybrid-fields").hidden = !hybrid;
+    $("hy-obs").hidden = !hybrid;
+    $("hy-obs-note").hidden = hybrid;
     const m = INFO.manifests.find((x) => x.id === $("manifest").value);
-    $("manifest-info").textContent = !m ? "" : `Library ${m.library}${m.tier ? " · tier " + m.tier : ""}. ` +
-        "Hybrid PPO uses mask.mode = stationary; the manifest hash becomes part of the training hash.";
+    $("manifest-info").textContent = !m ? "" : `${m.skills.length} capabilit${m.skills.length === 1 ? "y" : "ies"} (${m.skills.join(", ")}) · library ${m.library}` +
+        `${m.tier ? " · tier " + m.tier : ""} · manifest ${m.manifest_hash?.slice(0, 12)}. The manifest hash becomes part of the training hash.`;
     $("manifest-info").title = m ? m.file : "";
+    // explicit authorization is visible whenever the chosen set needs it, and never given automatically
+    const needs = hybrid && m && !m.production;
+    $("auth-note").hidden = !needs;
+    if (needs) {
+        const ok = $("allow-nonprod").checked;
+        $("auth-note").className = `msg ${ok ? "info" : "warn"}`;
+        $("auth-note").textContent = `This capability set is not a production manifest (${m.tier === "experimental" ? "experimental tier: also hybrid.allow_experimental" : "diagnostic, fixture, predictive or hand-written capabilities"}). ` +
+            (ok ? "Authorized below; the run's metadata and training hash record it." : "Training with it needs your explicit authorization below.");
+    }
+    syncMask();
+    showVariant();
+}
+
+// Hybrid PPO needs the stationary action mask (unavailable capabilities are masked). The server adds mask.mode="stationary" when the form
+// leaves it at the default; the field shows that value instead of "none", so what is displayed is what runs. Switching back to Standard PPO
+// restores the default the Lab put there.
+let maskAuto = false;
+function syncMask() {
+    const inp = $("adv-mask.mode");
+    if (!inp) return;
+    const def = INFO.advanced.find((a) => a.key === "mask.mode")?.default || '"none"';
+    const norm = (v) => String(v).replace(/\s/g, "");
+    if (ppoType() === "hybrid" && (norm(inp.value) === norm(def) || inp.value.trim() === "") && norm(def) === '"none"') {
+        inp.value = '"stationary"';
+        maskAuto = true;
+    } else if (ppoType() !== "hybrid" && maskAuto && norm(inp.value) === '"stationary"') {
+        inp.value = def;
+        maskAuto = false;
+    }
+    const note = $("eff-mask.mode");
+    if (note) {
+        note.hidden = !(maskAuto && ppoType() === "hybrid");
+        note.textContent = 'Set to "stationary" because Hybrid PPO masks unavailable capabilities; Standard PPO restores "none".';
+    }
+}
+
+// What the chosen variant gives PPO: actions, observations, whether capabilities execute, predicted outcomes, manifest. A combination of the
+// existing settings (hybrid.* and mask.mode), never a separate training implementation.
+function variant() {
+    const m = selectedManifest(), hybrid = ppoType() === "hybrid";
+    const so = hybrid && $("hy-skill-obs").checked, out = hybrid && $("hy-skill-obs-outcomes").checked, avail = hybrid && $("hy-availability-only").checked;
+    const n = m ? m.skills.length : 0;
+    const name = variantInfo().label + (out ? " with predicted-outcome observations" : so ? " with capability observations" : "");
+    const obs = ["the game-state features"];
+    if (avail) obs.push(`one availability bit per capability (${n})`);
+    if (so) obs.push("per capability: available or not, and the primitive action it would play now");
+    if (out) obs.push("per capability: four simulated-outcome numbers of that action (zeros for reactive capabilities)");
+    return {
+        name, obs, observes: avail || so || out ? "yes (observation only)" : "no",
+        selects: !hybrid || avail ? "no" : "yes",
+        actions: !hybrid || avail ? "the 5 primitive actions" : `the 5 primitive actions and ${n || "the"} capabilit${n === 1 ? "y" : "ies"} of the set (unavailable ones masked)`,
+        executes: !hybrid ? "no capabilities" : avail ? "no: capabilities are observed, never selected or executed"
+            : optionSteps() > 1 ? `yes, as an option: a selected capability keeps control for up to ${optionSteps()} steps (until it returns None, its action is not allowed, a life is lost, a level clears or the episode ends), then PPO decides again`
+            : "yes: selecting a capability plays its action for the current state, for one step (then PPO decides again)",
+        outcomes: out ? "yes (hybrid.skill_obs_outcomes)" : "no",
+        manifest: hybrid ? (m ? `${m.manifest_hash?.slice(0, 12)} · ${m.skills.join(", ")}` : "none chosen") : "none",
+    };
+}
+
+function showVariant() {
+    const v = variant();
+    const row = (k, x) => el("tr", {}, el("td", { class: "key" }, k), el("td", {}, x));
+    $("variant").replaceChildren(el("div", { class: "variant-name" }, v.name),
+        el("table", { class: "data compact", id: "variant-table" }, el("tbody", {}, row("PPO can select", v.actions), row("PPO observes", v.obs.join("; ")),
+            row("Capability observations", v.observes), row("Capabilities selectable", v.selects),
+            row("Capabilities execute", v.executes), row("Predicted outcomes exposed", v.outcomes), row("Capability manifest", v.manifest))));
 }
 
 function setRunKind(text) { $("run-kind").textContent = text; }
@@ -51,7 +199,7 @@ function fillSaved(selected) {
     const sel = $("saved");
     sel.replaceChildren(el("option", { value: "" }, "configs/default.toml"),
         ...INFO.saved_configs.map((c) => el("option", { value: c.name, title: c.command || "" },
-            `${c.name}${c.description ? " · " + c.description : ""}${c.experiment_type === "hybrid_ppo" ? " · hybrid" : ""}`)));
+            `${c.name}${c.description ? " · " + c.description : ""}${c.policy_variant ? " · " + (MODEL_VARIANTS.find((v) => v.id === c.policy_variant)?.label || c.policy_variant) : ""}`)));
     if (selected) sel.value = selected;
 }
 
@@ -102,6 +250,85 @@ function markChanged() {
     for (const a of INFO.advanced) {
         const inp = $(`adv-${a.key}`);
         inp.classList.toggle("changed", inp.value.trim() !== "" && inp.value.replace(/\s/g, "") !== a.default.replace(/\s/g, ""));
+        syncSlider(a.key);
+    }
+    for (const [, id] of HY_SWITCHES) $(id).closest("label")?.classList.toggle("changed", $(id).checked);       // the availability-only switch has no label of its own: the Policy choice owns it
+    $("hy-option-steps").closest("label").classList.toggle("changed", optionSteps() > 1);
+    $("extra-sets").classList.toggle("changed", $("extra-sets").value.trim() !== "");
+    $("allow-nonprod").closest("label").classList.toggle("changed", $("allow-nonprod").checked);
+    noteMore();
+}
+
+// Where each optional setting (/api/info "advanced", lab/server.py ADVANCED) is shown: [tab container, in the tab's collapsible "more" section,
+// slider]. Display only: every setting stays in the form and in spec() wherever it is shown, and a collapsed section that holds a changed or
+// invalid setting says so in its summary. Sliders exist only for continuous values; they write into the exact text box next to them, and only when moved.
+const ADV_PLACE = {
+    "mask.mode": ["adv-policy", false],
+    "ppo.learning_rate": ["adv-ppo", false, { log: true, min: 1e-5, max: 1e-2 }],
+    "ppo.ent_coef": ["adv-ppo", false, { min: 0, max: 0.1, step: 0.001 }],
+    "ppo.gamma": ["adv-ppo", false, { min: 0.9, max: 0.9999, step: 0.0001 }],
+    "ppo.gae_lambda": ["adv-ppo", true, { min: 0.8, max: 1, step: 0.005 }],
+    "ppo.clip_range": ["adv-ppo", true, { min: 0.05, max: 0.5, step: 0.01 }],
+    "ppo.vf_coef": ["adv-ppo", true, { min: 0.05, max: 1.5, step: 0.05 }],
+    "train.n_envs": ["adv-ppo", false],
+    "ppo.n_steps": ["adv-ppo", true], "ppo.batch_size": ["adv-ppo", true], "ppo.n_epochs": ["adv-ppo", true],
+    "ppo.max_grad_norm": ["adv-ppo", true], "policy.net_arch": ["adv-ppo", true], "normalize.reward": ["adv-ppo", true],
+    "env.noop_max": ["adv-obs", false], "env.frame_skip": ["adv-obs", true], "env.max_episode_steps": ["adv-obs", true],
+    "eval.freq": ["adv-eval", false], "eval.seed": ["adv-eval", true], "train.checkpoint_freq": ["adv-eval", false],   // standard: the Lab starts it at 200k, unlike default.toml
+};
+
+function sliderPos(s, v) { return s.log ? Math.log10(v) : v; }
+function sliderValue(s, pos) {
+    if (s.log) return String(Number((10 ** pos).toPrecision(2)));
+    const d = Math.max(0, -Math.floor(Math.log10(s.step)));
+    return String(Number(Number(pos).toFixed(d)));
+}
+
+// the slider follows the text box (never the other way round, except when the slider itself is moved)
+function syncSlider(key) {
+    const r = $(`sl-${key}`);
+    if (!r) return;
+    const v = Number($(`adv-${key}`).value);
+    const s = ADV_PLACE[key][2];
+    r.disabled = !(isFinite(v) && $(`adv-${key}`).value.trim() !== "" && (!s.log || v > 0));
+    if (!r.disabled) r.value = String(sliderPos(s, Math.min(Math.max(v, s.min), s.max)));
+    r.classList.toggle("out", !r.disabled && (v < s.min || v > s.max));
+}
+
+const MORE_LABEL = { "adv-ppo": "More PPO settings (rollout, optimisation, network, reward normalisation)",
+                     "adv-obs": "More environment settings (frame skip, episode length)", "adv-eval": "More evaluation settings (evaluation seed)" };
+
+function advField(a) {
+    const [, , s] = ADV_PLACE[a.key] || ["adv-grid", false];
+    const input = el("input", { type: "text", id: `adv-${a.key}`, value: a.start ?? a.default, spellcheck: "false" });
+    let control = input;
+    if (s) {
+        const range = el("input", { type: "range", id: `sl-${a.key}`, class: "adv-slider", "aria-label": `${a.key} slider`,
+                                    min: sliderPos(s, s.min), max: sliderPos(s, s.max), step: s.log ? 0.01 : s.step });
+        range.addEventListener("input", () => { input.value = sliderValue(s, Number(range.value)); });
+        control = el("div", { class: "adv-pair" }, input, range);
+    }
+    return el("label", { title: `default ${a.default}` }, el("span", {}, a.key), control,
+              el("small", { class: "eff", id: `eff-${a.key}`, hidden: true }), el("small", {}, a.help));
+}
+
+// the collapsible "more settings" section of a tab (created once, right after the tab's main grid)
+function moreBox(container) {
+    let d = $(`${container}-more`);
+    if (!d) {
+        d = el("details", { class: "advanced more", id: `${container}-more` }, el("summary", {}, MORE_LABEL[container] || "More settings",
+              el("span", { class: "more-note", id: `${container}-more-note` })), el("div", { class: "adv-grid" }));
+        $(container).after(d);
+    }
+    return d.querySelector(".adv-grid");
+}
+
+// a collapsed section never hides a change silently: its summary counts changed and invalid settings
+function noteMore() {
+    for (const d of document.querySelectorAll("details.more")) {
+        const ch = d.querySelectorAll("input.changed").length, bad = d.querySelectorAll("input.has-error").length;
+        d.querySelector(".more-note").textContent = bad ? ` · ${bad} with a problem` : ch ? ` · ${ch} changed` : "";
+        d.classList.toggle("bad", bad > 0);
     }
 }
 
@@ -114,17 +341,20 @@ function buildForm() {
         w.append(el("label", {}, el("span", {}, t, el("em", { id: `wp-${t}` })),
                     el("input", { type: "number", step: "any", id: `w-${t}` })));
     }
-    const g = $("adv-grid");
     for (const a of INFO.advanced) {
-        g.append(el("label", {}, el("span", {}, a.key), el("input", { type: "text", id: `adv-${a.key}`, value: a.start ?? a.default, spellcheck: "false" }),
-                    el("small", {}, a.help)));
+        const [where, more] = ADV_PLACE[a.key] || ["adv-grid", false];
+        (more ? moreBox(where) : $(where)).append(advField(a));
     }
+    $("adv-grid").hidden = !$("adv-grid").children.length;
+    $("extra-sets").addEventListener("change", () => { if (absorbSwitchLines()) { markChanged(); scheduleValidate(); } });
     $("timesteps").value = INFO.default_timesteps;
     $("seed").value = INFO.default_seed;
     fillWeights();
     fillManifests();
     fillSaved();
-    document.querySelectorAll('input[name="ppo-type"]').forEach((r) => r.addEventListener("change", () => { showManifest(); scheduleValidate(); }));
+    document.querySelectorAll('input[name="ppo-type"]').forEach((r) => r.addEventListener("change", () => {
+        onVariantChange(); absorbSwitchLines(); showManifest(); markChanged(); scheduleValidate();
+    }));
     $("manifest").addEventListener("change", showManifest);
     $("load-saved").addEventListener("click", loadSaved);
     $("save-config").addEventListener("click", saveConfig);
@@ -137,7 +367,11 @@ function buildForm() {
     }));
     $("name").addEventListener("input", () => { nameAuto = $("name").value.trim() === ""; scheduleValidate(); });
     $("suggest-name").addEventListener("click", () => { nameAuto = true; $("name").value = ""; validate(); });
-    $("new-run").addEventListener("input", (ev) => { if (ev.target.id !== "name") { markChanged(); scheduleValidate(); } });
+    $("new-run").addEventListener("input", (ev) => {
+        if (ev.target.id === "adv-mask.mode") maskAuto = false;             // the user's own mask setting is left alone
+        if (ev.target.id !== "name") { markChanged(); scheduleValidate(); }
+        if (ev.target.type === "checkbox" || ev.target.id === "manifest") showManifest();
+    });
     $("validate").addEventListener("click", () => validate());
     $("copy-command").addEventListener("click", () => lastPlan && copyText(lastPlan.command));
     $("add-queue").addEventListener("click", addToQueue);
@@ -160,21 +394,90 @@ async function validate() {
     showValidation(plan);
 }
 
+// The setting a validation message is about (the server's messages name their key), or null. Used to mark the setting and to jump to it.
+const TAB_LABEL = { general: "General", policy: "Policy and capabilities", reward: "Reward", ppo: "PPO", obs: "Observations and features", eval: "Evaluation and recording" };
+function fieldForError(msg) {
+    const m = (re) => msg.match(re);
+    let x;
+    if ((x = m(/reward weight '(\w+)'/))) return $(`w-${x[1]}`);
+    if ((x = m(/^([a-z_]+\.[a-z_.]+): .* is not a valid value/))) return $(`adv-${x[1]}`);
+    if (/hybrid\.skill_obs_outcomes/.test(msg)) return $("hy-skill-obs-outcomes");
+    if (/hybrid\.skill_obs\b/.test(msg)) return $("hy-skill-obs");
+    if (/not a production manifest|allow_non_production|Allow non-production/.test(msg)) return $("allow-nonprod");
+    if (/needs a capability set|capability set with at least one|uses no capability set/.test(msg)) return ppoType() === "standard" ? $("ppo-type") : $("manifest");
+    if (/max_option_steps|option duration/.test(msg)) return $("hy-option-steps");
+    if (/PPO|availability_only/.test(msg) && /Skill-aware|Single-step|Multi-step|these settings make/.test(msg)) return $("ppo-type");
+    if (/skill manifest|hybrid\.manifest needs/.test(msg)) return /mask/.test(msg) ? $("adv-mask.mode") : $("manifest");
+    if (/^objective must/.test(msg)) return $("objective");
+    if (/^timesteps|train\.total_timesteps/.test(msg)) return $("timesteps");
+    if (/^seed must/.test(msg)) return $("seed");
+    if (/run name|^runs\/.* already exists|already in the queue/.test(msg)) return $("name");
+    if (/extra --set line|--set '|unknown keys|no section/.test(msg)) return $("extra-sets");
+    for (const a of INFO.advanced) if (msg.includes(a.key)) return $(`adv-${a.key}`);
+    return null;
+}
+
+function errorItem(msg) {
+    const f = fieldForError(msg);
+    if (!f) return el("li", {}, msg);
+    (f.closest("label") || f).classList.add("has-error");
+    f.classList.add("has-error");
+    const tab = f.closest("[data-tabpane]")?.dataset.tabpane;
+    return el("li", {}, msg, el("button", { class: "link goto", type: "button", onclick: () => window.SFShell?.reveal(f) },
+        `Go to the setting${tab ? ` (${TAB_LABEL[tab]})` : ""}`));
+}
+
+// what each setting will actually be (the server's resolved configuration), next to fields whose shown value differs from it
+function showEffective(plan) {
+    const norm = (v) => String(v ?? "").replace(/\s/g, "");
+    for (const a of INFO.advanced) {
+        const note = $(`eff-${a.key}`), eff = plan.effective?.[a.key];
+        if (!note || eff === undefined || (a.key === "mask.mode" && maskAuto && ppoType() === "hybrid")) continue;
+        const shown = norm($(`adv-${a.key}`).value);
+        const same = shown === norm(eff) || (shown !== "" && isFinite(Number(shown)) && isFinite(Number(eff)) && Number(shown) === Number(eff));
+        const t = shown === "" ? `empty: the run uses ${eff}` : !same ? `the run uses ${eff}` : "";
+        note.textContent = t;
+        note.hidden = !t;
+    }
+}
+
 function showValidation(plan) {
     const box = $("validation");
     box.innerHTML = "";
-    if (plan.errors?.length) box.append(el("div", { class: "msg bad" }, el("ul", {}, plan.errors.map((e) => el("li", {}, e)))));
+    document.querySelectorAll("#new-run .has-error").forEach((n) => n.classList.remove("has-error"));
+    if (plan.errors?.length) box.append(el("div", { class: "msg bad" }, el("ul", {}, plan.errors.map(errorItem))));
+    if (plan.ok) showEffective(plan);
+    noteMore();
     if (plan.name_queued) box.append(el("div", { class: "msg bad" }, `A run named ${plan.name} is already in the queue.`));
     if (plan.warnings?.length) box.append(el("div", { class: "msg warn" }, el("ul", {}, plan.warnings.map((e) => el("li", {}, e)))));
     if (plan.ok && !plan.name_queued) {
         const w = plan.resolved.reward.weights;
         const nonzero = Object.entries(w).filter(([, v]) => v !== 0).map(([k, v]) => `${k} ${v}`).join(" · ") || "all zero";
-        const kind = plan.experiment_type === "hybrid_ppo" ? `Hybrid PPO with ${plan.hybrid.manifest.skills.length} skill(s)` : "Standard PPO";
+        const kind = modelClassLabel(plan.classification) + (plan.hybrid ? ` with ${plan.hybrid.manifest.skills.length} capabilit${plan.hybrid.manifest.skills.length === 1 ? "y" : "ies"}` : "");
         box.append(el("div", { class: "msg ok" }, `Valid: load_config accepted these settings. ${kind}. Weights: ${nonzero}.`));
     }
     $("command").querySelector("span").textContent = plan.command || "";
     $("add-queue").disabled = !(plan.ok && !plan.name_queued);
+    const nErr = (plan.errors?.length || 0) + (plan.name_queued ? 1 : 0), nWarn = plan.warnings?.length || 0;
+    if (plan.name_queued) $("name").classList.add("has-error");
+    $("action-status").textContent = nErr ? `${nErr} problem${nErr > 1 ? "s" : ""} to fix (see above; each links to its setting)` : plan.ok
+        ? `Valid · ${plan.name}${nWarn ? ` · ${nWarn} warning${nWarn > 1 ? "s" : ""}` : ""}` : "";
+    $("action-status").className = nErr ? "hint bad-text" : nWarn ? "hint warn-text" : "hint";
+    showSummary(plan);
     if (loadedCtx) renderLoaded(plan.ok ? plan : null);
+}
+
+// one line on the General tab with what the other tabs set, so nothing that matters is out of sight
+function showSummary(plan) {
+    const hybrid = ppoType() === "hybrid";
+    const m = hybrid ? INFO.manifests.find((x) => x.id === $("manifest").value) : null;
+    const sw = switchSets().map((s) => s.replace(/^hybrid\.|=true$/g, "")).map((s) => s.replace(/^max_option_steps=(\d+)$/, "options up to $1 steps"));
+    const changedAdv = INFO.advanced.filter((a) => $(`adv-${a.key}`).classList.contains("changed")).map((a) => a.key);
+    const bits = [hybrid ? `${variantInfo().label} · ${m ? `${m.skills.length} capabilit${m.skills.length === 1 ? "y" : "ies"}` : "no capability set"}${sw.length ? ` · ${sw.join(", ")}` : ""}` : variantInfo().label,
+                  `objective ${$("objective").value}`];
+    if (changedAdv.length) bits.push(`changed: ${changedAdv.join(", ")}`);
+    if (plan?.training_hash) bits.push(`training hash ${plan.training_hash}`);
+    $("exp-summary").textContent = bits.join(" · ");
 }
 
 async function addToQueue() {
@@ -193,7 +496,8 @@ async function addToQueue() {
 async function refreshState() {
     let st;
     try { st = await api("state"); $("server-status").textContent = ""; }
-    catch { $("server-status").textContent = "server not reachable"; return; }
+    catch { $("server-status").textContent = "server not reachable"; window.SFShell?.stateError(); return; }
+    window.SFShell?.state(st);
     $("pause").checked = st.paused;
     renderQueue(st.train_jobs, st.paused);
     renderReplayJobs(st.replay_jobs);
@@ -202,7 +506,7 @@ async function refreshState() {
 }
 
 function jobButtons(job, kind) {
-    const b = [];
+    const b = [terminalButton({ job: job.id })];
     if (job.status === "queued") {
         b.push(el("button", { class: "small", title: "move up", onclick: () => act(job, "up") }, "↑"));
         b.push(el("button", { class: "small", title: "move down", onclick: () => act(job, "down") }, "↓"));
@@ -219,6 +523,11 @@ function jobButtons(job, kind) {
             }
             b.push(el("a", { class: "small btn", href: `/compare.html?runs=${encodeURIComponent(job.name)}` }, "Compare"));
             b.push(el("button", { class: "small", onclick: () => prefillReplay(job.name) }, "Record replay"));
+            // the trained policy is a research asset: weaknesses for failure-driven discovery, and the policy capabilities are evaluated against
+            b.push(el("a", { class: "small btn", href: `/discovery.html?policy=${encodeURIComponent(job.name)}`,
+                             title: "Measure this policy's weaknesses (failure evidence) and use them for failure-driven discovery" }, "Find weaknesses"));
+            b.push(el("a", { class: "small btn", href: `/capabilities.html?tab=eval&run=${encodeURIComponent(job.name)}`,
+                             title: "Evaluate capabilities against this policy (counterfactual, no retraining); for a Hybrid PPO run, analyse its own capability selection" }, "Evaluate capabilities"));
         }
         b.push(el("button", { class: "small", onclick: () => toggleLog(job) }, openLogs.has(job.id) ? "Hide output" : "Output"));
         b.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
@@ -271,7 +580,7 @@ function jobMeta(job) {
 // the automatic replay of a finished training run: its own job, so a failure here says nothing about the training
 function replayLine(r) {
     if (r.status === "queued" || r.status === "running") return el("div", { class: "hint", style: "margin-top:6px" }, `Recording a replay of the final model (${r.status})…`);
-    if (r.file) return el("div", { class: "hint", style: "margin-top:6px" }, `Replay saved as ${r.file} and listed in the `, el("a", { href: "/library.html" }, "Library"), ".");
+    if (r.file) return el("div", { class: "hint", style: "margin-top:6px" }, `Replay saved as ${r.file} and listed in the `, el("a", { href: "/library.html" }, "Model Library"), ".");
     if (r.status === "dismissed") return null;
     return el("div", { class: "hint", style: "margin-top:6px;color:var(--warn)" },
         `Training finished successfully, but the automatic replay was not saved (${r.status === "not_started" ? "not started" : r.status}${r.error ? ": " + r.error : ""}). You can record one under Record a replay.`);
@@ -464,6 +773,7 @@ function renderReplayJobs(jobs) {
             if (file) actions.push(el("a", { href: `/replay.html?replay=${encodeURIComponent(file)}`, target: "_blank" }, "Open in viewer"));
             actions.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
         }
+        actions.unshift(terminalButton({ job: job.id, stream: "replay" }));
         box.append(el("div", { class: `job ${job.status}` },
             el("div", { class: "head" }, el("span", { class: `badge ${job.status}` }, job.status), el("span", { class: "name" }, job.name),
                el("span", { class: "meta" }, `${i.checkpoint ?? "final"} · ${i.suite} · ${i.select}${job.exit_code !== null && job.exit_code !== undefined ? " · exit code " + job.exit_code : ""}`),
@@ -508,12 +818,14 @@ function applySpec(s) {
     $("extra-sets").value = s.extra_sets || "";
     $("live").checked = s.live !== false;
     const hy = s.hybrid && INFO.manifests.some((m) => m.id === s.hybrid.manifest) ? s.hybrid : null;
-    document.querySelector(`input[name="ppo-type"][value="${hy ? "hybrid" : "standard"}"]`).checked = true;
+    document.querySelector(`input[name="ppo-type"][value="${hy ? "hybrid_single_step" : "standard"}"]`).checked = true;
     if (hy) { $("manifest").value = hy.manifest; $("allow-nonprod").checked = !!hy.allow_non_production; }
+    for (const [, id] of HY_SWITCHES) $(id).checked = false;
+    $("hy-option-steps").value = "1";
+    if (!absorbSwitchLines()) syncStepsField();        // a loaded "hybrid.availability_only=true" or "hybrid.max_option_steps=K" line selects Skill-aware or Multi-step PPO
     showManifest();
     $("name").value = s.name;
     nameAuto = false;
-    $("advanced").open = true;
     markChanged();
 }
 
@@ -538,10 +850,35 @@ function renderLoaded(plan) {
         el("div", { class: "hint" }, "Nothing is queued. Change any setting you like, then press Add to queue."));
 }
 
+// ?manifest=<id> (from the Capabilities page's "Train with this set"): Hybrid PPO with that capability set; the rest of the form keeps
+// its defaults. Optional: objective, timesteps, seed, allow_non_production=1 and the observation switches (skill_obs=1, ...). Nothing is queued.
+function useManifest(q) {
+    history.replaceState(null, "", location.pathname);
+    const id = q.get("manifest");
+    if (!INFO.manifests.some((m) => m.id === id)) { toast(`Capability set ${id} is not among the manifests under runs/`); return Promise.resolve(); }
+    document.querySelector('input[name="ppo-type"][value="hybrid_single_step"]').checked = true;
+    $("manifest").value = id;
+    $("allow-nonprod").checked = q.get("allow_non_production") === "1";
+    for (const [k, sid] of HY_SWITCHES) $(sid).checked = q.get(k) === "1";
+    $("hy-option-steps").value = /^\d+$/.test(q.get("max_option_steps") || "") ? q.get("max_option_steps") : "1";
+    const asked = q.get("variant");                      // ?variant=skill_aware|hybrid_single_step|hybrid_multi_step; otherwise the switches decide
+    if (asked === "skill_aware") { $("hy-availability-only").checked = true; $("hy-option-steps").value = "1"; }
+    syncVariantFromSwitches();
+    if (q.get("objective") && INFO.objectives.includes(q.get("objective"))) { $("objective").value = q.get("objective"); fillWeights(); }
+    if (/^\d+$/.test(q.get("timesteps") || "")) $("timesteps").value = q.get("timesteps");
+    if (/^\d+$/.test(q.get("seed") || "")) $("seed").value = q.get("seed");
+    showManifest();
+    markChanged();
+    setRunKind("New Hybrid PPO run with a capability set (opened from the Skill Library or Capabilities)");
+    window.SFShell?.showTab("exp", "policy");
+    return Promise.resolve();
+}
+
 function handleQuery() {
     const q = new URLSearchParams(location.search);
-    const load = q.get("load"), record = q.get("record"), config = q.get("config");
+    const load = q.get("load"), record = q.get("record"), config = q.get("config"), manifest = q.get("manifest");
     if (config) { history.replaceState(null, "", location.pathname); fillSaved(config); return loadSaved(); }
+    if (manifest) return useManifest(q);
     if (!load && !record) return Promise.resolve();
     history.replaceState(null, "", location.pathname);
     if (record) {

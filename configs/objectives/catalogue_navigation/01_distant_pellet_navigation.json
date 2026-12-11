@@ -1,0 +1,18 @@
+{
+ "name": "distant_pellet_navigation",
+ "description": "Reach the remaining pellets efficiently when none are close to Pac-Man.",
+ "weakness": "Learned policies lose many steps between pellet groups once the nearby pellets are gone.",
+ "situation": "pellets_far",
+ "metric": "pellet_reach_time_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Navigation foundation objective (nav-v1); the capability is executed as an option and judged on this outcome, then against trained PPO policies.",
+ "catalogue": {
+  "id": "NAV-1",
+  "title": "Distant pellet navigation",
+  "sources": [
+   "configs/objectives/catalogue_navigation (nav-v1)"
+  ],
+  "statement": "objective only: what to achieve, not how"
+ }
+}

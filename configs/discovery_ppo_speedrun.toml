@@ -37,6 +37,7 @@ max_programmer_calls = 0    # hard cap on programmer calls per objective (0 = th
 format_retries = 2          # targeted repair requests after an unreadable reply (each with its own recorded seed); never use up max_revisions
 structured_output = true
 critic_mode = "llm"            # llm | none: none = evaluator feedback only (ablation)
+none_guard = true              # deterministic None guard for generated code (skillforge/discovery/none_guard.py); unmodified condition: --set discovery.none_guard=false
 evidence = "runs/evidence_speedrun_v1.json"   # made by the evidence command; the curriculum and programmer agents read it
 objective_policy = "evidence"      # free | evidence: evidence restricts the curriculum to the top explore_top_k not-yet-exhausted objectives
 explore_top_k = 4                # the scheduled pairs the curriculum may choose from (7 pairs exist in total); ghost avoidance is one of them, not a restriction
