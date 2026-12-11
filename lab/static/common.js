@@ -69,6 +69,45 @@ async function copyText(text) {
     }
 }
 
+// Model classification (lab/model_class.py): one set of labels and badges for the Library, Overview, Runs and Compare.
+const EXEC_LABEL = { none: "None", single_step: "Single-step", multi_step: "Multi-step" };
+const POLICY_LABEL = { standard: "Standard", skill_aware: "Skill-aware", hybrid: "Hybrid" };
+// The four PPO policy variants (lab/model_class.py VARIANTS is the source; /api/info "variants" carries it too). Always listed by every filter and
+// selector, whether or not a model of that variant exists. Labels name the algorithm family PPO; a model of another algorithm shows its own label.
+const MODEL_VARIANTS = [
+    { id: "standard", label: "Standard PPO", short: "Standard", policy: "standard", execution: "none",
+      help: "Primitive actions and ordinary observations. No capabilities." },
+    { id: "skill_aware", label: "Skill-aware PPO", short: "Skill-aware", policy: "skill_aware", execution: "none",
+      help: "Primitive actions plus capability observations. Capabilities are observed only, never selected or executed (information-only control)." },
+    { id: "hybrid_single_step", label: "Single-step Hybrid PPO", short: "Single-step Hybrid", policy: "hybrid", execution: "single_step",
+      help: "Primitive actions and selectable single-step capabilities." },
+    { id: "hybrid_multi_step", label: "Multi-step Hybrid PPO", short: "Multi-step Hybrid", policy: "hybrid", execution: "multi_step",
+      help: "Primitive actions and selectable multi-step capabilities (options of up to K steps)." },
+];
+function modelClassLabel(c) { return c && c.label ? c.label : "Unclassified"; }
+// One sentence a reader can use to tell observing capabilities from executing them.
+function modelClassObserveExecute(c) {
+    if (!c) return "";
+    const obs = c.observations && c.observations.capabilities
+        ? `observes capabilities (${{ availability: "availability only", skill: "availability and primitive action", outcomes: "availability, action and predicted outcomes" }[c.observations.level] || c.observations.level})`
+        : "no capability observations";
+    const exe = c.execution === "none" ? "executes no capabilities" : c.execution === "single_step" ? "selects and executes capabilities, one step each"
+        : `selects and executes capabilities as options of up to ${c.max_option_steps} steps`;
+    return `${obs}; ${exe}`;
+}
+function modelClassBadge(c) {
+    const tip = !c ? "no configuration or metadata to classify from"
+        : `${modelClassLabel(c)}: ${modelClassObserveExecute(c)}` + (c.algorithm && c.algorithm.name ? ` · ${c.algorithm.name}` : "") + " (from config and metadata)";
+    return el("span", { class: `badge ${c ? "v-" + c.variant : ""}`, "data-class": c ? `${c.policy}/${c.execution}` : "none", "data-variant": c ? c.variant : "none", title: tip }, modelClassLabel(c));
+}
+// Stable identity of the capability set a model used (hash when recorded, else the manifest path); "" when none.
+function modelCapsetKey(c) { const s = c && c.capability_set; return s ? (s.manifest_hash || s.manifest || "") : ""; }
+
+// "View in Terminal": opens the Lab terminal (console.js) filtered to a job, a discovery run, a candidate or an agent role. Nothing is run.
+function terminalButton(filter, label = "View in Terminal") {
+    return el("button", { class: "small", type: "button", "data-terminal": JSON.stringify(filter), title: "Open the terminal with this activity selected (nothing is run)" }, label);
+}
+
 // Two-click confirmation without browser dialogs: first click arms the button for 3 s.
 function armedClick(button, action) {
     button.addEventListener("click", () => {
@@ -77,15 +116,6 @@ function armedClick(button, action) {
         button.classList.add("armed"); button.textContent = "Click again to confirm";
         setTimeout(() => { button.classList.remove("armed"); button.textContent = label; }, 3000);
     });
-}
-
-// The Library has two collections that share navigation, filters and components: Experiments (library.html) and Skills (skills.html).
-function collectionSwitch(active) {
-    const host = $("collection");
-    if (!host) return;
-    host.replaceChildren(el("div", { class: "collection-switch", role: "tablist" },
-        el("a", { href: "/library.html", class: active === "experiments" ? "on" : "", role: "tab" }, "Experiments"),
-        el("a", { href: "/skills.html", class: active === "skills" ? "on" : "", role: "tab" }, "Skills")));
 }
 
 const RUN_COLORS = ["#2f6fdf", "#e07b00", "#14965a", "#d43a2f", "#7b4fd6", "#0a96ad", "#c93a8c", "#6b8f00"];

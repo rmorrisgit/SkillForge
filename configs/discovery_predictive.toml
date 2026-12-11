@@ -24,6 +24,7 @@ sampling_budget = 6            # programmer CALLS per objective, format repairs 
 shortlist = 2                  # distinct candidates that get the full predictive development evaluation (about 30-60 s each)
 format_retries = 2
 critic_mode = "none"           # the critic is advisory in independent search; skipping it saves calls
+none_guard = true              # deterministic None guard for generated code (skillforge/discovery/none_guard.py); unmodified condition: --set discovery.none_guard=false
 optimize_parameters = true     # PARAM_* in a scoring function get the bounded deterministic search (development evidence only)
 optimizer_max_evaluations = 4
 optimizer_total_evaluations = 8

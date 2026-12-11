@@ -1,9 +1,9 @@
 # Predictive capabilities: implementation record
 
-See also [PREDICTIVE_HEADROOM.md](PREDICTIVE_HEADROOM.md): the wrapped-environment snapshots, the generic forward model, batched stepping
+See also [PREDICTIVE_HEADROOM.md](research/PREDICTIVE_HEADROOM.md): the wrapped-environment snapshots, the generic forward model, batched stepping
 (`PacmanEnv.step_many`) and the headroom diagnostics built on the same native snapshots.
 
-This document follows `docs/ADVANCED_CAPABILITY_FEASIBILITY.md`, which recommended a native snapshot (P8) and simulated lookahead (P7). It records what was built, the design decisions, the measured performance, the limitations and the reproduction commands.
+This document follows `docs/research/ADVANCED_CAPABILITY_FEASIBILITY.md`, which recommended a native snapshot (P8) and simulated lookahead (P7). It records what was built, the design decisions, the measured performance, the limitations and the reproduction commands.
 
 Scope and evidence:
 - Development seeds only: scenarios 101, gameplay 303 and 404. All three were already in `inspected_seeds`. No confirmatory seed was used.
@@ -22,7 +22,7 @@ Scope and evidence:
 | Predictive tier | `skillforge/predictive/library.py` (`PredictiveLibrary`, `build_reference_library`), `skillforge/predictive/evaluator.py` (`PredictiveEvaluator`) | working |
 | LLM discovery pathway | `discovery.capability_kind = "predictive"`, knowledge bundle `KP` (`knowledge/pacman/predictive.md`), `demo-predictive`, `predictive-references` CLI commands, `skillforge/predictive/mock.py` | working (mocked; no Ollama on this machine) |
 | Hybrid PPO | `skillforge/skills/hybrid.py`, `skillforge/skills/hybrid_env.py` (simulator per env, `needs_simulation`, metadata) | working, smoke test passes |
-| Tools | `bench/snapshot_bench.py`, `diagnostics/predictive_dev_eval.py`, `diagnostics/predictive_smoke.py` | |
+| Tools | `bench/snapshot_bench.py`, `diagnostics/predictive_smoke.py` | |
 | Tests | `tests/test_snapshots.py` (9), `tests/test_predictive.py` (14) | pass |
 
 Small additive edits to existing code:
@@ -59,8 +59,8 @@ An older DLL without the exports still loads (`has_snapshots = False`), so plain
 **Compatibility.**
 - Engine parity: the new DLL and a build of the unmodified HEAD `pacman_core.c` ran in lockstep for 12 games and 16,219 steps (controller with 20% random actions). There were 0 mismatches in observation, reward, termination, info, timers and controller action.
 - Standard PPO: identical 4,096-step MaskablePPO runs (speedrun reward, 2 envs, seed 1) in a HEAD worktree with the HEAD-source DLL and in this tree gave the same `policy.pth` hash (`de3e14bed82aa4f4`), `progress.csv`, `evals.jsonl` and `training_hash` (`bda045a95ba043c3`). Only the native library hash differs.
-- Replays: the 5 shipped replays still verify. The "engine sources differ" note also appears at HEAD, so it is not new.
-- The shared `pacman_gym/pacman_core.dll` was rebuilt (`python pacman_gym/build.py`). The previous binary is in `.tmp/native_backup/pacman_core_before_snapshots.dll`. It lacked `pm_timers_size`, so it could not load with this branch's `env.py` anyway.
+- Replays: the replays shipped at the time still verified. The "engine sources differ" note also appears at HEAD, so it is not new.
+- The shared `pacman_gym/pacman_core.dll` was rebuilt (`python pacman_gym/build.py`). The previous binary lacked `pm_timers_size`, so it could not load with the current `env.py`.
 
 **Benchmark** (`python bench/snapshot_bench.py`; one process on this machine, no other training job running):
 
@@ -139,7 +139,7 @@ These three are written by hand from `ADVANCED_GAMEPLAY_RESEARCH.md` (CAP-2, CAP
 
 These were chosen on gameplay seed 303, so the 303 numbers below are optimistic for `route_planner`. Seed 404 was not used for any choice.
 
-**Bounded development evaluation** (`python -m diagnostics.predictive_dev_eval`). Forced use means the capability plays wherever it is available and the controller plays elsewhere. Each table uses 8 matched episodes with a 3,000-step limit. The gated-random control plays a random legal action exactly where the capability is available.
+**Bounded development evaluation** (measured with `diagnostics.predictive_dev_eval`, a development script kept only in Git history; see [research/README.md](research/README.md)). Forced use means the capability plays wherever it is available and the controller plays elsewhere. Each table uses 8 matched episodes with a 3,000-step limit. The gated-random control plays a random legal action exactly where the capability is available.
 
 Seed 303:
 
@@ -276,10 +276,8 @@ How the wrapper works:
 ```
 .\.venv\Scripts\python pacman_gym\build.py                                          # rebuild the native core with snapshots
 .\.venv\Scripts\python -m unittest tests.test_snapshots tests.test_predictive       # 23 tests, about 15 s
-.\.venv\Scripts\python -m unittest discover -s tests -t .                           # full suite: 442 tests, about 6 min
+.\.venv\Scripts\python -m unittest discover -s tests -t .                           # full suite
 .\.venv\Scripts\python bench\snapshot_bench.py                                      # section 2 benchmark
-.\.venv\Scripts\python -m diagnostics.predictive_dev_eval --out runs\predictive_dev_eval\final_303
-.\.venv\Scripts\python -m diagnostics.predictive_dev_eval --out runs\predictive_dev_eval\final_404 --gameplay-seed 404
 .\.venv\Scripts\python -m skillforge.discovery demo-predictive                      # mocked predictive discovery (refine)
 .\.venv\Scripts\python -m skillforge.discovery demo-predictive --search independent --set discovery.optimize_parameters=true
 .\.venv\Scripts\python -m diagnostics.predictive_smoke --out runs\predictive_smoke\final
@@ -302,22 +300,13 @@ Experimental hybrid PPO with the reference capabilities (not run beyond the smok
 .\.venv\Scripts\python -m skillforge.replay record runs\pred_hybrid_s1 --suite det_fixed --out runs\pred_hybrid_s1\replay.json
 ```
 
-The current reference manifest is `runs/predictive_library/manifests/nonproduction_97654a266b075f7a662f91ee943c8d82841906295afdffff0dd31fa1f3f5c4de.json`.
-
-**Known pre-existing failure.** `tests.test_feasibility_tools.GateWrapperTests.test_catalogue_is_labelled_and_compiles` fails identically at HEAD. It needs earlier `runs/` artifacts (LLM candidates) that are not on this machine.
+`predictive-references` prints the path of the manifest it writes; use that path for `hybrid.manifest`.
 
 ## 11. Running predictive discovery with a real local LLM
 
-### 11.1 Status of this machine (checked 2026-12-09)
+### 11.1 Requirements
 
-| Item | Found |
-|---|---|
-| Ollama binary, models directory, process | none |
-| Ports 11434 (Ollama), 1234 (LM Studio), 8080 (llama.cpp) | closed |
-| `check-llm --config configs/discovery_predictive.toml` | `NOT FOUND` for all three roles |
-| CrewAI in `.venv` | not installed. It is not needed: the config uses `backend = "direct"` |
-| GPU | NVIDIA RTX 4050 Laptop, 6,141 MiB, driver 610.74 |
-| RAM, disk free on C: | 15.7 GB, 86 GB |
+An Ollama server with a pulled code model. CrewAI is not needed: the predictive configurations use `backend = "direct"`.
 
 The code supports one real backend: an Ollama server over HTTP (`skillforge/discovery/llm.py`). LM Studio and llama.cpp servers are not supported.
 
@@ -332,7 +321,7 @@ ollama list                           # the exact model name to use
 
 The Ollama app starts the server on `127.0.0.1:11434` automatically. If it is not running, use `ollama serve`. `check-llm` must report `available, digest ...` for curriculum, programmer and critic. All three use the same model. For another model, add `--set llm.model=llama3.1:8b` to every command below.
 
-A 7B Q4 model with the 12,288-token context fits mostly into 6 GB of VRAM. Ollama moves layers to the CPU when it does not fit, which is slower but works. `timeout_s = 900` allows for that.
+A 7B Q4 model with the 12,288-token context fits mostly into 6 GB of VRAM (measured on one development laptop). Ollama moves layers to the CPU when it does not fit, which is slower but works. `timeout_s = 900` allows for that.
 
 ### 11.3 The bounded configuration (`configs/discovery_predictive.toml`)
 

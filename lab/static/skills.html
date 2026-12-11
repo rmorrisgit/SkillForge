@@ -5,68 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillForge Lab — Skill Library</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
-        <a href="/discovery.html">Discovery</a>
-        <a href="/library.html" class="active">Library</a>
-        <a href="/compare.html">Compare</a>
-        <a href="/runs.html">Runs</a>
-        <a href="/replay.html">Replay</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" class="active" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
 </header>
 
-<div id="collection" class="collection-bar"></div>
-<main class="lib-layout" style="max-width:1700px;margin:0 auto;padding:12px 24px 48px">
+<main class="sk-page">
+    <!-- page views (skills.js): one card whose top edge holds the Catalogue tab, then one closable tab per opened skill and the comparison -->
+    <div class="panel sk-shell">
+    <div class="subtabs sk-doctabs" id="doc-tabs" role="tablist" aria-label="Skill Library views"></div>
+    <div id="doc-catalogue">
     <section class="panel" id="list-panel">
+        <div class="lib-tabs sk-tabs" id="tabs" role="tablist" aria-label="catalogue sections"></div>
         <h2><span id="title">Skills</span> <span class="hint" id="count"></span>
             <span class="right">
                 <button class="small" id="import-btn" type="button">Import skill package…</button>
                 <input type="file" id="import-file" accept=".zip,application/zip" hidden>
             </span></h2>
         <div id="import-msg"></div>
-        <div class="lib-tabs" id="tabs" role="tablist"></div>
         <div id="catalogue">
-            <div class="chips" id="status-chips" aria-label="filter by status"></div>
-            <div class="lib-filters">
-                <label>Search<input type="text" id="f-search" placeholder="name, objective, hash, run…" spellcheck="false" autocomplete="off"></label>
-                <label>Capability type<select id="f-capability_kind"></select></label>
-        <label>Environment<select id="f-environment"></select></label>
-                <label>Skill provenance<select id="f-skill_class"></select></label>
-                <label>Objective<select id="f-objective"></select></label>
-                <label>Situation<select id="f-situation"></select></label>
-                <label>Discovery run<select id="f-run"></select></label>
-                <label>LLM model<select id="f-model"></select></label>
-                <label>Discovery backend<select id="f-backend"></select></label>
-                <label>Search methodology<select id="f-search_method"></select></label>
-                <label>Evaluation protocol<select id="f-protocol"></select></label>
-                <label>Parameter optimization<select id="f-optimization"></select></label>
-                <label>Skill version<select id="f-version"></select></label>
+            <div class="sk-toolbar" role="search">
+                <label class="sk-search"><span>Search</span><input type="text" id="f-search" placeholder="name, objective, hash, run…" spellcheck="false" autocomplete="off"></label>
+                <label><span>Capability type</span><select id="f-capability_kind"></select></label>
+                <label><span>Skill provenance</span><select id="f-skill_class"></select></label>
+                <label><span>Objective</span><select id="f-objective"></select></label>
+                <label><span>Sort by</span><select id="f-sort">
+                    <option value="default">Status, then name</option><option value="name">Name</option><option value="requirements">Requirements met</option>
+                    <option value="version">Version (newest first)</option><option value="run">Discovery run</option></select></label>
             </div>
-            <div class="actions" style="margin-bottom:10px">
-                <button class="small" id="compare-selected" type="button" disabled>Compare selected (0)</button>
-                <label class="inline"><input type="checkbox" id="f-duplicates"> show duplicates</label>
+            <div class="sk-toolbar-row">
+                <div class="chips" id="status-chips" aria-label="filter by status"></div>
+                <span class="sk-spacer"></span>
+                <label class="inline" id="dup-label" hidden title="duplicates are hidden unless this is ticked or the Duplicate chip is selected"><input type="checkbox" id="f-duplicates"> show duplicates</label>
+                <label class="inline" title="entries hidden from the active workspace (their files are untouched)"><input type="checkbox" id="f-hidden"> show hidden <span id="hidden-count"></span></label>
                 <button class="small" id="clear-filters" type="button">Clear filters</button>
+                <button class="small" id="compare-selected" type="button" disabled>Compare selected (0)</button>
+                <button class="small" id="manage-toggle" type="button" title="select entries to archive or delete; protected entries are never changed">Manage workspace…</button>
             </div>
-            <div class="lib-list" id="list"></div>
+            <details class="advanced sk-adv" id="adv-filters">
+                <summary id="adv-summary">Advanced filters</summary>
+                <div class="lib-filters">
+                    <label>Environment<select id="f-environment"></select></label>
+                    <label>Situation<select id="f-situation"></select></label>
+                    <label>Discovery run<select id="f-run"></select></label>
+                    <label>LLM model<select id="f-model"></select></label>
+                    <label>Discovery backend<select id="f-backend"></select></label>
+                    <label>Search methodology<select id="f-search_method"></select></label>
+                    <label>Evaluation protocol<select id="f-protocol"></select></label>
+                    <label>Parameter optimization<select id="f-optimization"></select></label>
+                    <label>Skill version<select id="f-version"></select></label>
+                    <label>Origin<select id="f-origin"></select></label>
+                </div>
+            </details>
+            <div class="ws-manage" id="manage-bar" hidden>
+                <label>Age<select id="f-age">
+                    <option value="">any age</option><option value="o1">older than 1 day</option><option value="o7">older than 7 days</option>
+                    <option value="o30">older than 30 days</option><option value="o90">older than 90 days</option>
+                    <option value="n1">newer than 1 day</option><option value="n7">newer than 7 days</option></select></label>
+                <label>Protection<select id="f-protected"><option value="">protected or not</option><option value="no">not protected</option><option value="yes">protected</option></select></label>
+                <button class="small" id="m-select-shown" type="button" title="select every entry that matches the current search and filters">Select all matching</button>
+                <button class="small" id="m-select-failed" type="button" title="select every matching rejected or invalid entry">Select all failed</button>
+                <button class="small" id="m-select-none" type="button">Deselect all</button>
+                <span class="hint" id="m-usage"></span>
+            </div>
+            <div class="sk-legend hint" aria-label="card colours">
+                <span><i class="dot g-registered"></i>registered</span><span><i class="dot g-candidate"></i>discovery candidate</span><span><i class="dot g-reference"></i>reference / diagnostic</span>
+                <span><i class="dot g-failed"></i>failed attempt</span><span><i class="dot g-other"></i>duplicate / other</span>
+                <span class="sk-legend-manage" id="legend-manage" hidden><span class="badge protected">protected</span> kept by a dependency <span class="badge done">removable</span> can be archived or deleted</span>
+            </div>
+            <div id="ws-focus"></div>
+            <div class="sk-grid" id="list"></div>
         </div>
-        <div id="manifest-list" hidden></div>
+        <div id="sets-list" hidden></div>
+        <div id="archive-list" hidden><div id="arch-skills"></div><div id="arch-sets" class="cs-arch"></div></div>
     </section>
 
-    <section class="panel" id="detail-panel">
-        <div id="detail"><div class="empty">Select a skill to see its source, evaluation, discovery history and parameters. Nothing here runs or registers a skill.</div></div>
-    </section>
+    <div class="sk-bulk" id="bulk-bar" hidden role="region" aria-label="selected entries">
+        <span class="sk-bulk-count" id="m-count">0 selected</span>
+        <span class="sk-spacer"></span>
+        <button class="small" id="m-archive" type="button" disabled>Archive…</button>
+        <button class="small danger" id="m-delete" type="button" disabled>Permanent delete…</button>
+        <button class="small" id="m-hide" type="button" disabled title="hide from the active workspace; protected history too; nothing is moved or deleted">Hide</button>
+        <button class="small" id="m-unhide" type="button" disabled>Unhide</button>
+        <button class="small" id="m-clear" type="button">Clear selection</button>
+    </div>
+    </div>
+    <div id="doc-panes"></div>
+    </div>
 </main>
+
+<!-- capability-set details (capsets.js); skill details and the comparison open as page tabs instead -->
+<div class="sk-backdrop" id="sk-modal" hidden>
+    <div class="sk-modal" role="dialog" aria-modal="true" aria-labelledby="sk-m-title">
+        <div class="sk-m-head">
+            <div class="sk-m-titles">
+                <h2 class="detail-title" id="sk-m-title"></h2>
+                <div class="sk-m-sub hint" id="sk-m-sub"></div>
+            </div>
+            <button class="sk-m-close" id="sk-m-close" type="button" aria-label="Close (Escape)" title="Close (Escape)">×</button>
+        </div>
+        <div class="lib-tabs sk-m-tabs" id="sk-m-tabs" role="tablist"></div>
+        <div class="sk-m-body" id="detail"></div>
+        <div class="sk-m-foot" id="sk-m-foot"></div>
+    </div>
+</div>
 
 <script src="common.js"></script>
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="charts.js"></script>
 <script src="skillview.js"></script>
+<script src="workspace.js"></script>
+<script src="capsets.js"></script>
 <script src="skills.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>

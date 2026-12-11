@@ -1,4 +1,4 @@
-"""Fresh evaluation of trained PPO runs on INDEPENDENT games (docs/HYBRID_POSITIVE_CONTROL_RESULTS.md, section 11).
+"""Fresh evaluation of trained PPO runs on INDEPENDENT games (docs/research/HYBRID_POSITIVE_CONTROL_RESULTS.md, section 11).
 
     python -m diagnostics.fresh_eval freeze                                          # writes runs/protocol_hybrid_eval_v1.json once; refuses to overwrite
     python -m diagnostics.fresh_eval evaluate runs/exp_hybrid_A_standard_s2 runs/exp_hybrid_B_hybrid_s2 --reference controller --out runs/fresh_eval/s2
@@ -6,7 +6,7 @@
     python -m diagnostics.fresh_eval evaluate RUN --smoke                            # 4 games on a test seed; no fresh seed is spent, nothing is written to the ledger
 
 Why this exists. The training-time suites `det_fixed` and `det_noop30` cannot tell games apart: with `noop_max = 30` the start is only a count of no-op steps, and the game opens with an
-automatic run that most actions do not change, so many counts give the identical game (docs/HYBRID_POSITIVE_CONTROL_RESULTS.md: the 30 `det_noop30` games of run B are 6 distinct games, 23 of them the same one).
+automatic run that most actions do not change, so many counts give the identical game (docs/research/HYBRID_POSITIVE_CONTROL_RESULTS.md: the 30 `det_noop30` games of run B are 6 distinct games, 23 of them the same one).
 This protocol fixes that:
   * every game starts after a seeded number (0..20) of random LEGAL primitive actions (the stationary mask), the same device as protocol 3's `start_random_steps`;
   * the start list is a function of the seed only, so every policy plays the SAME starts (paired comparison), and a start is rejected unless its post-prefix state is new, so no two games
@@ -245,6 +245,7 @@ def check_frozen(smoke):
 def evaluate_run(run, a):
     from skillforge import evaluate as ev
     cfg = ev.run_config(run)
+    ev.verify_run_manifest(run, cfg)                    # the exact manifest recorded at training
     model = ev.load_model(run, a.checkpoint)
     suites = ("deterministic", "stochastic") if a.suite == "both" else (a.suite,)
     out = {}

@@ -36,7 +36,7 @@ import argparse, hashlib, json, os, sys
 from skillforge import config as config_mod
 from skillforge import experiment_meta
 from skillforge.envs import raw_observation, vec_action_masks
-from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config
+from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config, verify_run_manifest
 from skillforge.masking import stood_still
 from skillforge.metrics import EpisodeTracker
 
@@ -93,8 +93,12 @@ def hybrid_info(cfg):
             except Exception:
                 name = None
         skills.append({"index": space.n_primitive + k, "skill_id": sid, "version": version, "name": name, "sha256": s["sha256"]})
-    return {"n_primitive": space.n_primitive, "steps_per_selection": meta["steps_per_selection"],
-            "manifest_hash": meta["manifest_hash"], "action_map": meta["action_map"], "skills": skills}
+    out = {"n_primitive": space.n_primitive, "steps_per_selection": meta["steps_per_selection"],
+           "manifest_hash": meta["manifest_hash"], "action_map": meta["action_map"], "skills": skills}
+    if config_mod.option_steps(cfg) > 1:                 # multi-step hybrid: telemetry.option_step / option_end describe each execution
+        out["steps_per_selection"] = "variable"
+        out["max_option_steps"] = config_mod.option_steps(cfg)
+    return out
 
 
 def obs_digest(pacman_env):
@@ -118,12 +122,14 @@ def play(run_dir, checkpoint, suite_name):
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), None)
     if suite is None:
         raise ValueError(f"no suite {suite_name!r}; suites: {[s['name'] for s in cfg['eval']['suites']]}")
+    verify_run_manifest(run_dir, cfg)                  # a hybrid replay uses exactly the manifest recorded at training
     model = load_model(run_dir, checkpoint)
     mode = config_mod.mask_mode(cfg)
     envs = make_eval_envs(cfg)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
     hybrid_env = find_hybrid(venv.envs[0])
     hybrid = hybrid_env is not None
+    multi = hybrid and config_mod.option_steps(cfg) > 1
     out = []
     try:
         with isolated_rng(seed):
@@ -139,6 +145,9 @@ def play(run_dir, checkpoint, suite_name):
                     ep["telemetry"]["action_mask"] = []
                 if hybrid:
                     ep["telemetry"]["decisions"] = []
+                if multi:                               # multi-step hybrid: which primitive steps a running capability executed (0 = a policy decision)
+                    ep["telemetry"]["option_step"] = []
+                    ep["telemetry"]["option_end"] = []
                 act = policy_act(model, cfg, venv, suite["deterministic"])
                 while True:
                     # Everything below only reads: the mask is the one the action is drawn from, the distribution is computed
@@ -170,6 +179,21 @@ def play(run_dir, checkpoint, suite_name):
                         raise RuntimeError(f"hybrid step {len(ep['actions'])}: resolved primitive {executed}, environment executed "
                                            f"{infos[0]['primitive_action']}")
                     ep["actions"].append(executed)
+                    if multi:
+                        # one decision executed k primitive steps: the replay keeps every primitive action (what the engine verifies); the
+                        # decision's telemetry (probabilities, value, mask, the selected capability) is repeated for the steps the capability
+                        # kept control, marked by option_step = 1, 2, ...; option_end names why the execution ended, on its last step
+                        steps = [int(a) for a in infos[0]["option_actions"]]
+                        tel = ep["telemetry"]
+                        for j, a in enumerate(steps):
+                            if j:
+                                ep["actions"].append(a)
+                                for name in ("action_probs", "value", "action_mask", "decisions"):
+                                    if name in tel:
+                                        tel[name].append(tel[name][-1])
+                            tel["option_step"].append(j)
+                            last_of_skill = j == len(steps) - 1 and infos[0].get("hybrid_kind") == "skill"
+                            tel["option_end"].append((infos[0].get("option_reason") or "") if last_of_skill else "")
                     if dones[0]:
                         ep["metrics"] = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
                         out.append(ep)

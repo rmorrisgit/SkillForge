@@ -1,0 +1,18 @@
+{
+ "name": "pellet_cluster_clearing",
+ "description": "Clear concentrated groups of nearby pellets safely.",
+ "weakness": "Policies leave dense groups of pellets partly eaten and must return for them later.",
+ "situation": "pellet_cluster",
+ "metric": "cluster_pellet_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Navigation foundation objective (nav-v1); the capability is executed as an option and judged on this outcome, then against trained PPO policies.",
+ "catalogue": {
+  "id": "NAV-6",
+  "title": "Pellet cluster clearing",
+  "sources": [
+   "configs/objectives/catalogue_navigation (nav-v1)"
+  ],
+  "statement": "objective only: what to achieve, not how"
+ }
+}

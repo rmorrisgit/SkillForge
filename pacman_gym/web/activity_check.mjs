@@ -131,7 +131,8 @@ for (const [name, r] of replays) {
 }
 
 const base = replays.find(([n]) => /seed3_600000/.test(n)) ?? replays[0];
-if (!base) { console.log("no replay to build fixtures from"); process.exit(1); }
+if (!base) { console.log("no replay to check: none are bundled (replays/index.json is empty). Pass replay files, for example the test replays " +
+    "written by python -c \"from skillforge.check import write_web_fixtures; write_web_fixtures('<dir>')\" (pacman_gym/run_web_checks.py does this)."); process.exit(1); }
 const [baseName, baseReplay] = base;
 
 // ---- missing and corrupt telemetry ------------------------------------------------------------------------------------------
@@ -160,7 +161,13 @@ const [baseName, baseReplay] = base;
 // ---- recorded masks ---------------------------------------------------------------------------------------------------------
 {
     const r = clone(baseReplay), P = r.telemetry.action_probs;
-    r.telemetry.action_mask = P.map((row, i) => row.reduce((m, p, a) => m | ((p > 0 || a === r.actions[i]) ? 1 << a : 0), 0));
+    // available: every action with probability > 0, and on every third step one more action is withheld (the least likely one that
+    // was not chosen), so the replay has masked steps whatever policy recorded it; the chosen action is always available
+    r.telemetry.action_mask = P.map((row, i) => {
+        let m = row.reduce((acc, p, a) => acc | ((p > 0 || a === r.actions[i]) ? 1 << a : 0), 0);
+        if (i % 3 === 0) { const off = row.map((p, a) => [p, a]).filter(([, a]) => a !== r.actions[i]).sort((x, y) => x[0] - y[0])[0]; if (off) m &= ~(1 << off[1]); }
+        return m;
+    });
     const A = analyzeReplay(game, r);
     const withMask = A.decisions.filter((d) => d.maskAffected);
     check("recorded mask: unavailable actions are listed per decision and never include the chosen one",
@@ -217,6 +224,39 @@ function hybridFixture(stepsPerSelection = 1) {
         Math.abs(s2.skillDecisionPct - 100 * skillCount / n) < 1e-9 && Math.abs(s2.skillStepPct - 100 * (2 * skillCount) / (2 * n)) < 1e-9);
     const r3 = hybridFixture().r; r3.telemetry.decisions[3] = 99;
     check("hybrid fixture with an invalid decision index: hybrid data ignored with a note", !analyzeReplay(game, r3).isHybrid);
+}
+
+// ---- synthetic MULTI-STEP hybrid replay (test fixture): consecutive selections of a skill split into executions by option_step -----------
+{
+    const { r, decisions, n } = hybridFixture();
+    r.telemetry.hybrid.steps_per_selection = "variable";
+    r.telemetry.hybrid.max_option_steps = 3;
+    // executions of at most 3 steps: inside a run of the same skill, every third step is a new policy decision (option_step 0)
+    const optionStep = [], optionEnd = [];
+    let j = 0;
+    decisions.forEach((d, i) => {
+        j = d >= 5 && i > 0 && decisions[i - 1] === d && j < 2 ? j + 1 : 0;
+        optionStep.push(d >= 5 ? j : 0);
+    });
+    optionStep.forEach((s, i) => {
+        const lastOfExecution = decisions[i] >= 5 && (i === n - 1 || decisions[i + 1] !== decisions[i] || optionStep[i + 1] === 0);
+        optionEnd.push(lastOfExecution ? (s === 2 ? "max_steps" : "capability_none") : "");
+    });
+    r.telemetry.option_step = optionStep;
+    r.telemetry.option_end = optionEnd;
+    const A = analyzeReplay(game, r);
+    const sk = feedEntries(A, "skills"), sel = sk.filter((e) => e.subtype === "selected"), ends = sk.filter((e) => e.subtype === "streak_end");
+    const executions = optionStep.filter((s, i) => decisions[i] >= 5 && s === 0).length;
+    check("multi-step fixture: recognised as hybrid; every recorded action is one primitive step", A.isHybrid && A.stepsPerSelection === 1, A.notes.join("; "));
+    check("multi-step fixture: one execution entry per policy decision that started a capability", ends.length === executions, `${ends.length} vs ${executions}`);
+    check("multi-step fixture: executions cover every capability step exactly once", sum(ends.map((e) => e.length)) === decisions.filter((d) => d >= 5).length);
+    check("multi-step fixture: no execution is longer than the bound", ends.every((e) => e.length <= 3));
+    check("multi-step fixture: continuation steps are marked and never called re-selections",
+        sel.every((e) => e.continuing === (e.decision.optionStep > 0) && !e.reselected));
+    check("multi-step fixture: each execution carries its recorded end", ends.every((e) => ["max steps", "capability none", "episode ended"].includes(e.reason)), ends.map((e) => e.reason).join(","));
+    for (const m of ["moments", "skills"]) check(`multi-step fixture: ${m} feed ordered, nothing from the future`, orderOk(feedEntries(A, m)) && !noFuture(A, m), noFuture(A, m));
+    const bad = clone(r); bad.telemetry.option_step = optionStep.slice(1);
+    check("multi-step fixture: an option_step series of the wrong length is ignored with a note", analyzeReplay(game, bad).notes.some((x) => x.includes("option_step")));
 }
 
 console.log(`${failed ? "FAIL" : "PASS"}: ${passed} checks passed, ${failed} failed (${baseName} used for fixtures)`);

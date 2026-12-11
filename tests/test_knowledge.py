@@ -61,7 +61,7 @@ class FrozenControlTests(unittest.TestCase):
 
 class LoaderTests(unittest.TestCase):
     def test_bundle_names_and_config_validation(self):
-        self.assertEqual(kn.bundle_names("knowledge/pacman"), ["K0", "K1", "K1P", "K1R", "K2", "K3", "K3R", "KP", "KP3", "KP3R"])
+        self.assertEqual(kn.bundle_names("knowledge/pacman"), ["K0", "K1", "K1P", "K1R", "K2", "K3", "K3R", "KP", "KP3", "KP3R", "KP4", "KP4C", "KP4R"])
         self.assertEqual(dcfg.resolve({"discovery": {"knowledge": "K2"}})["discovery"]["knowledge"], "K2")
         with self.assertRaises(dcfg.DiscoveryConfigError):
             dcfg.resolve({"discovery": {"knowledge": "K9"}})

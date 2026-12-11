@@ -5,139 +5,307 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillForge Lab · Discovery</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
         <a href="/discovery.html" class="active">Discovery</a>
-        <a href="/library.html">Library</a>
-        <a href="/compare.html">Compare</a>
-        <a href="/runs.html">Runs</a>
-        <a href="/replay.html">Replay</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
 </header>
 
-<main class="grid">
+<main class="disc-main">
+    <div class="page-head">
+        <h1>Discovery</h1>
+        <span class="hint">Discover gameplay capabilities with the local LLM. Choose how the agents are guided (six methodologies), what kind of capability and which
+            acceptance protocol judges it, the strategic objective, the knowledge and evidence the agents receive, the search budget and the target library.
+            The LLM designs the strategy and writes the capability; accepted versions appear on <a href="/capabilities.html">Capabilities</a>.</span>
+    </div>
+    <div class="work-grid">
     <div class="stack">
         <section class="panel" id="disc-form">
             <h2>New discovery run <span class="right hint" id="config-file"></span></h2>
+            <div class="exp-summary hint" id="disc-summary"></div>
 
-            <div class="row">
-                <div class="field" style="flex:0 0 auto">
-                    <span class="lbl">Capability type</span>
-                    <div class="chips" id="cap-type"></div>
+            <div class="tabbar" data-tabs="disc" data-default="method">
+                <button data-tab="method">Methodology</button>
+                <button data-tab="protocol">Capability and protocol</button>
+                <button data-tab="objective">Strategic objective</button>
+                <button data-tab="inputs">Knowledge and evidence</button>
+                <button data-tab="search">Search and agents</button>
+                <button data-tab="library">Target library</button>
+            </div>
+
+            <!-- Methodology -->
+            <div data-tabgroup="disc" data-tabpane="method">
+                <div class="field">
+                    <span class="lbl">Discovery methodology <small>how the agents are guided; compare them to study how guidance affects what is discovered</small></span>
+                    <div class="chips" id="mode"></div>
+                    <div class="hint" id="mode-help"></div>
                 </div>
-                <label class="field"><span class="lbl">Configuration <small>discovery settings file; the form adds only changes</small></span>
-                    <select id="preset"></select></label>
-            </div>
-            <div class="hint" id="cap-help" style="margin:-4px 0 10px"></div>
-
-            <div class="field">
-                <span class="lbl">Mode</span>
-                <div class="chips" id="mode"></div>
-                <div class="hint" id="mode-help"></div>
+                <div class="info-grid" id="mode-agents"></div>
             </div>
 
-            <div class="row">
-                <label class="field"><span class="lbl">LLM model <small id="llm-status"></small></span>
-                    <select id="model"></select></label>
-                <label class="field" style="flex:0 0 150px"><span class="lbl">Knowledge bundle</span>
+            <!-- Capability and protocol -->
+            <div data-tabgroup="disc" data-tabpane="protocol" hidden>
+                <div class="row">
+                    <div class="field" style="flex:0 0 auto">
+                        <span class="lbl">Capability type</span>
+                        <div class="chips" id="cap-type"></div>
+                    </div>
+                    <label class="field"><span class="lbl">Evaluation protocol <small>a configs/discovery*.toml file: acceptance protocol and its thresholds; the form adds only changes</small></span>
+                        <select id="preset"></select></label>
+                </div>
+                <div class="hint" id="cap-help" style="margin:-4px 0 10px"></div>
+                <div id="protocol-card"></div>
+                <div class="row" id="protocol-wrap">
+                    <label class="field"><span class="lbl">Frozen protocol file <small>optional: refuse to run unless the acceptance settings match it (run --protocol)</small></span>
+                        <select id="protocol-file"></select></label>
+                </div>
+                <div class="hint">Acceptance thresholds, evaluation seeds and reference policies come from the configuration file and are part of its protocol hash; the Lab does not change them.</div>
+            </div>
+
+            <!-- Strategic objective -->
+            <div data-tabgroup="disc" data-tabpane="objective" hidden>
+                <div class="msg info" id="objective-who"></div>
+                <div class="mode-block" data-mode="catalogue" hidden>
+                    <label class="field"><span class="lbl">Objective catalogue <small>a folder of human objective statements; only catalogues that fit the protocol's vocabulary</small></span>
+                        <select id="objective-catalogue"></select></label>
+                    <div id="catalogue-view"></div>
+                </div>
+                <div id="objectives-wrap">
+                    <label class="field" style="max-width:220px"><span class="lbl">Objectives per run <small>discovery.max_objectives; approaches with a fixed objective pursue it once</small></span>
+                        <input type="number" id="max_objectives" min="1"></label>
+                </div>
+                <div class="mode-block" data-mode="human combined" hidden>
+                    <label class="field"><span class="lbl">Objective <small>an objective statement from configs/objectives/, or describe your own</small></span>
+                        <select id="objective-file"></select></label>
+                    <div id="objective-view"></div>
+                    <div id="objective-form" hidden>
+                        <div class="hint" style="margin-bottom:8px">Describe what the capability should accomplish and why, not how: the programmer agent designs the strategy and
+                            writes the code. The situation and metric say where it acts and how the protocol measures the intended outcome.</div>
+                        <div class="row">
+                            <label class="field"><span class="lbl">Name</span><input type="text" id="o-name" spellcheck="false" placeholder="avoid_ghost_flee"></label>
+                            <label class="field"><span class="lbl">Situation <small>where it acts</small></span><select id="o-situation"></select></label>
+                            <label class="field"><span class="lbl">Metric <small>how the outcome is measured</small></span><select id="o-metric"></select></label>
+                        </div>
+                        <label class="field"><span class="lbl">Description <small>what to accomplish, not how</small></span><input type="text" id="o-description"></label>
+                        <label class="field"><span class="lbl">Weakness <small>the observed problem this addresses</small></span><input type="text" id="o-weakness"></label>
+                        <div class="row">
+                            <label class="field"><span class="lbl">Minimum effect</span><input type="number" id="o-effect" step="0.05" value="0.5"></label>
+                            <label class="field"><span class="lbl">Minimum coverage</span><input type="number" id="o-coverage" step="0.05" value="0.3"></label>
+                        </div>
+                        <div class="hint" id="o-help"></div>
+                    </div>
+                </div>
+                <details class="advanced" id="strategy-box" open>
+                    <summary>Advanced gameplay strategies as discovery objectives</summary>
+                    <div class="hint" id="strategy-note" style="margin:6px 0"></div>
+                    <div class="table-wrap"><table class="data compact obj-table" id="strategy-table"></table></div>
+                </details>
+            </div>
+
+            <!-- Knowledge and evidence -->
+            <div data-tabgroup="disc" data-tabpane="inputs" hidden>
+                <label class="field" style="max-width:280px"><span class="lbl">Knowledge bundle <small>versioned prompt sections per agent role</small></span>
                     <select id="knowledge"></select></label>
-            </div>
+                <div class="hint" id="knowledge-help" style="margin:-4px 0 6px"></div>
+                <div id="knowledge-detail"></div>
 
-            <!-- mode-specific inputs: only the block of the selected mode is shown -->
-            <div class="mode-block" data-mode="failure" hidden>
-                <label class="field"><span class="lbl">Evidence <small>measured failures of a trained PPO policy</small></span>
-                    <select id="evidence"></select></label>
+                <div class="mode-block" data-mode="failure" hidden>
+                    <h3>Failure evidence of a trained PPO policy</h3>
+                    <label class="field"><span class="lbl">Evidence file <small>measured weaknesses of a policy; the curriculum and programmer agents receive it</small></span>
+                        <select id="evidence"></select></label>
+                    <div id="evidence-view"></div>
+                </div>
                 <details class="advanced" id="evidence-build">
-                    <summary>Build evidence from a trained PPO run</summary>
+                    <summary>Measure a trained PPO policy's weaknesses (build failure evidence)</summary>
+                    <div class="hint" style="margin-top:6px">Role of the policy here: <b>failure-evidence source</b>. It plays matched games beside the pathfinding controller; its deaths, death
+                        circumstances, situation table and a ranked list of objectives are written to an evidence file. No LLM, no acceptance decision. This is not the
+                        comparison policy of a PPO-relative protocol (that one is pinned in the protocol's configuration).</div>
                     <div class="row" style="margin-top:10px">
-                        <label class="field"><span class="lbl">Source PPO experiment</span><select id="ev-run"></select></label>
+                        <label class="field"><span class="lbl">Trained PPO policy <small>Standard PPO runs</small></span><select id="ev-run"></select></label>
+                        <label class="field" style="flex:0 0 170px"><span class="lbl">Model</span><select id="ev-ck"></select></label>
                         <label class="field" style="flex:0 0 100px"><span class="lbl">Games</span><input type="number" id="ev-games" min="1" max="1000" value="40"></label>
                     </div>
+                    <div class="hint" id="ev-policy"></div>
                     <div class="cmd" id="ev-command"><button type="button" id="ev-copy">Copy</button><span></span></div>
                     <div id="ev-msg"></div>
                     <div class="actions"><button type="button" id="ev-queue" disabled>Add evidence build to queue</button>
-                        <span class="hint">Plays games with the model; no LLM is used.</span></div>
+                        <span class="hint">Plays games with the model (a few minutes); no LLM is used.</span></div>
+                </details>
+
+                <div class="mode-block" data-mode="knowledge combined" hidden>
+                    <h3>Research findings</h3>
+                    <label class="field"><span class="lbl">Research-findings file <small id="research-note">JSON given to the curriculum agent (run --research)</small></span>
+                        <select id="research"></select></label>
+                    <div id="research-view"></div>
+                </div>
+                <div class="hint" style="margin-top:8px">Human-written strategy implementations are never put into discovery prompts: bundles carry mechanics, the API, evaluation
+                    guides and (research bundles only) human gameplay research; objectives say what to achieve.</div>
+            </div>
+
+            <!-- Search and agents -->
+            <div data-tabgroup="disc" data-tabpane="search" hidden>
+                <div class="row">
+                    <label class="field"><span class="lbl">LLM model <small id="llm-status"></small></span>
+                        <select id="model"></select></label>
+                    <label class="field" style="flex:0 0 160px"><span class="lbl">Agent backend</span><select id="backend"></select></label>
+                </div>
+                <div class="hint" id="backend-help" style="margin:-4px 0 10px"></div>
+                <div class="row">
+                    <label class="field" style="flex:0 0 170px"><span class="lbl">Search</span>
+                        <select id="search"><option value="independent">independent sampling</option><option value="refine">critic refinement</option></select></label>
+                    <label class="field budget-new" style="flex:0 0 220px"><span class="lbl">Search budget <small>sets the search-size fields below</small></span>
+                        <select id="budget-preset"><option value="quick">Quick</option><option value="extended">Extended</option><option value="deep">Deep</option>
+                            <option value="custom">Custom</option></select></label>
+                </div>
+                <div class="hint" id="search-help" style="margin:-4px 0 4px"></div>
+                <div class="hint budget-new" id="budget-preset-help" style="margin:0 0 10px"></div>
+                <div class="msg warn" id="budget-stale" hidden></div>
+
+                <div class="budget-group search-independent">
+                    <div class="budget-title">Generation and evaluation</div>
+                    <div class="row">
+                        <label class="field"><span class="lbl">Candidate budget <small>programmer calls per objective, repairs included</small></span><input type="number" id="sampling_budget" min="1" step="1"></label>
+                        <label class="field"><span class="lbl">Evaluation budget <small>full evaluations (shortlist)</small></span><input type="number" id="shortlist" min="1" step="1"></label>
+                    </div>
+                </div>
+                <div class="budget-group search-refine" hidden>
+                    <div class="budget-title">Refinement</div>
+                    <div class="row">
+                        <label class="field"><span class="lbl">Revision rounds <small>after the first round</small></span><input type="number" id="max_revisions" min="0" step="1"></label>
+                        <label class="field"><span class="lbl">Proposals per round</span><input type="number" id="proposals_per_revision" min="1" step="1"></label>
+                        <label class="field budget-new"><span class="lbl">Duplicate retries <small>per proposal</small></span><input type="number" id="duplicate_retries" min="0" step="1"></label>
+                        <label class="field budget-new"><span class="lbl">Programmer call cap <small>per objective; 0 = no extra cap</small></span><input type="number" id="max_programmer_calls" min="0" step="1"></label>
+                    </div>
+                </div>
+                <div class="budget-group search-independent">
+                    <div class="budget-title">Optimisation and runtime repair</div>
+                    <div class="row">
+                        <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer">
+                            <input type="checkbox" id="optimize_parameters"> Parameter optimisation (development evidence only)</label>
+                        <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer" title="a sample is run on the first development states as soon as it is read; a runtime error goes back to the programmer once, within the same call budget; acceptance is unchanged">
+                            <input type="checkbox" id="runtime_repair"> Runtime repair</label>
+                    </div>
+                    <div class="row" id="opt-budget-wrap" hidden>
+                        <label class="field"><span class="lbl">Optimisation budget <small>development evaluations in all</small></span>
+                            <input type="number" id="optimizer_total_evaluations" min="1" step="1"></label>
+                        <label class="field budget-new"><span class="lbl">Per-candidate limit <small>development evaluations</small></span><input type="number" id="optimizer_max_evaluations" min="1" step="1"></label>
+                        <label class="field budget-new"><span class="lbl">Grid values <small>per parameter</small></span><input type="number" id="optimizer_grid" min="1" step="1"></label>
+                    </div>
+                </div>
+                <div class="budget-group budget-new">
+                    <div class="budget-title">Repairs, critic and replies</div>
+                    <div class="row">
+                        <label class="field"><span class="lbl">Format retries <small>per unreadable reply</small></span><input type="number" id="format_retries" min="0" step="1"></label>
+                        <label class="field" id="objective-retries-wrap"><span class="lbl">Objective retries <small>curriculum re-asks</small></span><input type="number" id="objective_retries" min="0" step="1"></label>
+                        <label class="field" id="explore-wrap"><span class="lbl">Ranked weaknesses offered <small>failure-driven (explore_top_k)</small></span><input type="number" id="explore_top_k" min="1" step="1"></label>
+                    </div>
+                    <div class="row">
+                        <label class="field" style="flex:0 0 170px" title="static-check-v1: documented fields, helper signatures and supported operations are checked before evaluation; report records the findings, repair also asks the programmer for a targeted fix inside the candidate budget"><span class="lbl">Static check</span>
+                            <select id="static_check"><option value="off">off</option><option value="report">report</option><option value="repair">repair</option></select></label>
+                        <label class="field" style="flex:0 0 170px"><span class="lbl">Critic reviews</span>
+                            <select id="critic_mode"><option value="llm">llm (critic agent)</option><option value="none">none (evaluator only)</option></select></label>
+                        <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer" title="one advisory critic call when a candidate is accepted; it never changes acceptance">
+                            <input type="checkbox" id="critic_reviews_accepted"> Review accepted candidates</label>
+                        <label class="field"><span class="lbl">Reply token limit <small>Ollama num_predict; -1 = no limit</small></span><input type="number" id="max_tokens" min="-2" step="1"></label>
+                        <label class="field"><span class="lbl">Context length <small>tokens per call</small></span><input type="number" id="num_ctx" min="1" step="1"></label>
+                    </div>
+                </div>
+                <div class="hint">The protocol's evaluation sizes, seeds and acceptance thresholds are not search budgets: they come from the configuration file (Capability and protocol tab).</div>
+            </div>
+
+            <!-- Target library -->
+            <div data-tabgroup="disc" data-tabpane="library" hidden>
+                <label class="field"><span class="lbl">Target library <small>under runs/; accepted capabilities are registered here</small></span><input type="text" id="library" spellcheck="false"></label>
+                <details class="advanced" id="fresh-lib-box">
+                    <summary>Start a fresh discovery library</summary>
+                    <div id="fresh-lib" style="margin-top:8px"></div>
+                </details>
+                <details class="advanced" id="tools">
+                    <summary>Library tools: manifest snapshot and human references</summary>
+                    <div class="hint" style="margin-top:8px">Capability sets for Hybrid PPO are usually built on <a href="/capabilities.html?tab=sets">Capabilities › Capability sets</a>; these are the equivalent discovery CLI tools.</div>
+                    <div class="row" style="margin-top:10px">
+                        <label class="field"><span class="lbl">Freeze a manifest of <small>a library under runs/, for hybrid PPO</small></span><select id="mf-library"></select></label>
+                        <label class="field" style="flex:0 0 170px" id="mf-origin-wrap" hidden><span class="lbl">Origin <small>one per manifest</small></span><select id="mf-origin"></select></label>
+                    </div>
+                    <div class="cmd" id="mf-command"><button type="button" id="mf-copy">Copy</button><span></span></div>
+                    <div id="mf-msg"></div>
+                    <div class="actions"><button type="button" id="mf-queue" disabled>Add manifest snapshot to queue</button></div>
+                    <div class="row" style="margin-top:12px">
+                        <label class="field"><span class="lbl">Human-reference predictive capabilities <small>hand-written; never presented as discoveries</small></span>
+                            <input type="text" id="rf-library" value="runs/predictive_library" spellcheck="false"></label>
+                    </div>
+                    <div class="cmd" id="rf-command"><button type="button" id="rf-copy">Copy</button><span></span></div>
+                    <div id="rf-msg"></div>
+                    <div class="actions"><button type="button" id="rf-queue" disabled>Add reference library to queue</button>
+                        <span class="hint">Writes the references and their manifest; no LLM, no games.</span></div>
                 </details>
             </div>
-            <div class="mode-block" data-mode="knowledge" hidden>
-                <label class="field"><span class="lbl">Research findings <small>JSON given to the curriculum agent (run --research)</small></span>
-                    <select id="research"></select></label>
-            </div>
-            <div class="mode-block" data-mode="human" hidden>
-                <label class="field"><span class="lbl">Objective <small>from the objective catalogue (configs/objectives/), or define one</small></span>
-                    <select id="objective-file"></select></label>
-                <div id="objective-form" hidden>
-                    <div class="row">
-                        <label class="field"><span class="lbl">Name</span><input type="text" id="o-name" spellcheck="false" placeholder="avoid_ghost_flee"></label>
-                        <label class="field"><span class="lbl">Situation</span><select id="o-situation"></select></label>
-                        <label class="field"><span class="lbl">Metric</span><select id="o-metric"></select></label>
-                    </div>
-                    <label class="field"><span class="lbl">Description <small>what to improve, not how</small></span><input type="text" id="o-description"></label>
-                    <label class="field"><span class="lbl">Weakness <small>the observed problem this addresses</small></span><input type="text" id="o-weakness"></label>
-                    <div class="row">
-                        <label class="field"><span class="lbl">Minimum effect</span><input type="number" id="o-effect" step="0.05" value="0.5"></label>
-                        <label class="field"><span class="lbl">Minimum coverage</span><input type="number" id="o-coverage" step="0.05" value="0.3"></label>
-                    </div>
-                    <div class="hint" id="o-help"></div>
-                </div>
-            </div>
 
-            <div class="row">
-                <label class="field" style="flex:0 0 170px"><span class="lbl">Search</span>
-                    <select id="search"><option value="independent">independent sampling</option><option value="refine">critic refinement</option></select></label>
-                <label class="field search-independent"><span class="lbl">Candidate budget <small>programmer calls</small></span><input type="number" id="sampling_budget" min="1"></label>
-                <label class="field search-independent"><span class="lbl">Evaluation budget <small>full evaluations</small></span><input type="number" id="shortlist" min="1"></label>
-                <label class="field search-refine" hidden><span class="lbl">Revision rounds</span><input type="number" id="max_revisions" min="0"></label>
-                <label class="field search-refine" hidden><span class="lbl">Proposals per round</span><input type="number" id="proposals_per_revision" min="1"></label>
-            </div>
-            <div class="row search-independent">
-                <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer">
-                    <input type="checkbox" id="optimize_parameters"> Parameter optimisation (development evidence only)</label>
-                <label class="field" id="opt-budget-wrap" hidden><span class="lbl">Optimisation budget <small>evaluations in all</small></span>
-                    <input type="number" id="optimizer_total_evaluations" min="1"></label>
-            </div>
-
-            <details class="advanced">
-                <summary>Advanced settings</summary>
-                <div class="row" style="margin-top:10px">
-                    <label class="field"><span class="lbl">Target library <small>under runs/</small></span><input type="text" id="library" spellcheck="false"></label>
-                    <label class="field" style="flex:0 0 140px"><span class="lbl">Agent backend</span><select id="backend"></select></label>
-                </div>
-                <div class="hint">Acceptance thresholds and evaluation seeds come from the configuration file and cannot be changed here.</div>
-            </details>
-
-            <details class="advanced" id="tools">
-                <summary>Capability libraries and manifests</summary>
-                <div class="row" style="margin-top:10px">
-                    <label class="field"><span class="lbl">Freeze a manifest of <small>a library under runs/, for hybrid PPO</small></span><select id="mf-library"></select></label>
-                    <label class="field" style="flex:0 0 170px" id="mf-origin-wrap" hidden><span class="lbl">Origin <small>one per manifest</small></span><select id="mf-origin"></select></label>
-                </div>
-                <div class="cmd" id="mf-command"><button type="button" id="mf-copy">Copy</button><span></span></div>
-                <div id="mf-msg"></div>
-                <div class="actions"><button type="button" id="mf-queue" disabled>Add manifest snapshot to queue</button></div>
-                <div class="row" style="margin-top:12px">
-                    <label class="field"><span class="lbl">Human-reference predictive capabilities <small>hand-written; never presented as discoveries</small></span>
-                        <input type="text" id="rf-library" value="runs/predictive_library" spellcheck="false"></label>
-                </div>
-                <div class="cmd" id="rf-command"><button type="button" id="rf-copy">Copy</button><span></span></div>
-                <div id="rf-msg"></div>
-                <div class="actions"><button type="button" id="rf-queue" disabled>Add reference library to queue</button>
-                    <span class="hint">Writes the references and their manifest; no LLM, no games.</span></div>
-            </details>
-
+            <div class="budget-estimate" id="budget-estimate" hidden></div>
             <div id="validation"></div>
             <div class="hint">Command (runs from the repo root):</div>
             <div class="cmd" id="command"><button type="button" id="copy-command">Copy</button><span></span></div>
-            <div class="actions">
+            <div class="actionbar">
                 <button class="primary" id="add-queue" type="button" disabled>Add to queue</button>
                 <button type="button" id="validate">Validate</button>
+                <span class="hint" id="disc-status"></span>
+                <span class="spacer"></span>
+                <span class="hint">Discovery uses the local LLM; queued jobs run one at a time.</span>
             </div>
+        </section>
+
+        <section class="panel" id="refcfg">
+            <h2>Reference configurations <span class="right hint" id="rc-counts"></span></h2>
+            <div class="hint" style="margin-bottom:8px">PPO-relative protocols compare every candidate with trained PPO reference policies. Make a configuration that uses
+                your own models: pick a protocol template, choose a trained or imported Standard PPO model for each reference, and save it under a new name.
+                The Lab pins each model by its sha256 checksum and can freeze the new protocol. Templates and frozen protocols are never changed or overwritten.</div>
+            <div class="tabbar" data-tabs="rc" data-default="new">
+                <button data-tab="new">New configuration</button>
+                <button data-tab="mine">Your configurations</button>
+                <button data-tab="templates">Protocol templates</button>
+                <button data-tab="frozen">Frozen protocols</button>
+            </div>
+            <div data-tabgroup="rc" data-tabpane="new">
+                <div class="row">
+                    <label class="field"><span class="lbl">Protocol template <small>its acceptance and evaluation settings are copied unchanged</small></span>
+                        <select id="rc-template"></select></label>
+                    <label class="field" style="flex:0 0 240px"><span class="lbl">Name <small id="rc-name-help">lower-case letters, digits and _</small></span>
+                        <input type="text" id="rc-name" spellcheck="false" placeholder="team_speedrun"></label>
+                </div>
+                <div class="hint" id="rc-template-help"></div>
+                <label class="field"><span class="lbl">Description <small>optional; shown in the Evaluation protocol list</small></span>
+                    <input type="text" id="rc-description" maxlength="200"></label>
+                <div id="rc-slots"></div>
+                <div class="hint" id="rc-models-note"></div>
+                <label class="hint" id="rc-freeze-wrap" style="display:flex;gap:6px;align-items:center;margin-top:6px">
+                    <input type="checkbox" id="rc-freeze" checked> <span id="rc-freeze-label">Freeze its protocol after saving</span></label>
+                <div id="rc-preview"></div>
+                <div class="actionbar">
+                    <button class="primary" type="button" id="rc-save" disabled>Save configuration</button>
+                    <button type="button" id="rc-check">Check</button>
+                    <span class="hint" id="rc-status"></span>
+                </div>
+            </div>
+            <div data-tabgroup="rc" data-tabpane="mine" hidden><div id="rc-mine"></div></div>
+            <div data-tabgroup="rc" data-tabpane="templates" hidden><div id="rc-templates"></div></div>
+            <div data-tabgroup="rc" data-tabpane="frozen" hidden><div id="rc-frozen"></div></div>
         </section>
     </div>
 
@@ -147,6 +315,7 @@
                 <span class="right">
                     <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
                         <input type="checkbox" id="pause"> Pause queue</label>
+                    <button class="small" id="clear-finished" type="button" title="forget finished discovery jobs; their run folders and results stay">Clear finished</button>
                 </span>
             </h2>
             <div class="hint" style="margin-bottom:10px" id="queue-note">Discovery jobs run one at a time. A queued job also waits while a training or evaluation job runs.</div>
@@ -156,21 +325,44 @@
         <section class="panel" id="run-detail" hidden></section>
 
         <section class="panel">
-            <h2>Discovery runs <span class="hint" id="runs-count"></span></h2>
-            <div class="table-wrap" style="max-height:420px;overflow-y:auto"><table class="data compact selectable" id="runs">
-                <thead><tr><th>run</th><th>type</th><th>status</th><th>model</th><th>knowledge</th><th>search</th><th>objective</th></tr></thead>
+            <h2>Discovery runs <span class="hint" id="runs-count"></span>
+                <span class="right">
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="runs-all"> all runs</label>
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer" title="runs hidden from the active workspace (their files are untouched)"><input type="checkbox" id="runs-hidden"> show hidden</label>
+                    <button class="small" id="runs-manage" type="button" title="select runs to archive or delete; protected runs are never changed">Manage…</button>
+                    <a class="btn small" href="/skills.html?tab=archived" title="archived discovery history">Archived</a>
+                </span></h2>
+            <div class="ws-manage" id="runs-manage-bar" hidden>
+                <button class="small" id="runs-select-shown" type="button">Select all unprotected</button>
+                <button class="small" id="runs-select-every" type="button" title="every listed run, protected ones too (for hiding)">Select all shown</button>
+                <button class="small" id="runs-select-none" type="button">Select none</button>
+                <span class="hint" id="runs-selected">0 selected</span>
+                <button class="small" id="runs-archive" type="button" disabled>Preview archive…</button>
+                <button class="small danger" id="runs-delete" type="button" disabled>Preview permanent delete…</button>
+                <button class="small" id="runs-hide" type="button" disabled title="hide from the active workspace; protected history too; nothing is moved or deleted">Hide from workspace</button>
+                <button class="small" id="runs-unhide" type="button" disabled>Unhide</button>
+                <span class="hint" id="runs-usage"></span>
+            </div>
+            <div id="runs-focus"></div>
+            <div class="table-wrap" style="max-height:460px;overflow-y:auto"><table class="data compact selectable" id="runs">
+                <thead><tr><th class="ws-col" hidden></th><th>run</th><th>methodology</th><th>type · protocol</th><th>objective</th><th>result</th><th>model</th><th>knowledge · search</th>
+                    <th class="ws-col" hidden>size</th><th class="ws-col" hidden>protection</th></tr></thead>
                 <tbody></tbody>
             </table></div>
             <div class="actions" style="margin-top:8px">
                 <label class="hint">Import a discovery run package <input type="file" id="run-import" accept=".zip"></label>
-                <span class="hint">Candidates are also in the <a href="/skills.html">Library › Skills</a>.</span>
+                <span class="hint">Candidates are also in the <a href="/skills.html">Skill Library</a>.</span>
             </div>
             <div id="run-import-msg"></div>
         </section>
     </div>
+    </div>
 </main>
 
 <script src="common.js"></script>
+<script src="workspace.js"></script>
 <script src="discovery.js"></script>
+<script src="refconfigs.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>

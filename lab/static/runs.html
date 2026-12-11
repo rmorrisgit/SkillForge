@@ -5,17 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillForge Lab · Runs</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body>
 <header class="top">
-    <a class="brand" href="/" title="SkillForge home page">SkillForge <span>Lab</span></a>
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
     <nav>
-        <a href="/experiments.html">Experiments</a>
-        <a href="/discovery.html">Discovery</a>
-        <a href="/library.html">Library</a>
-        <a href="/compare.html">Compare</a>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
         <a href="/runs.html" class="active">Runs</a>
-        <a href="/replay.html">Replay</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
     <div class="spacer"></div>
     <div class="status" id="server-status"></div>
@@ -29,6 +36,7 @@
                 <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:10px"><input type="checkbox" id="q-discovery"> Pause discovery queue</label>
             </span></h2>
         <div class="table-wrap"><table class="data compact" id="jobs-table"></table></div>
+        <div class="ws-queues" id="queue-finished"></div>
     </section>
 
     <section class="panel">
@@ -39,6 +47,7 @@
                 <label title="Switch to the run that is training now, whenever there is one"><input type="checkbox" id="follow" checked> Follow the running job</label>
             </div>
             <div class="spacer" style="flex:1"></div>
+            <span id="run-class" title="the policy variant of this run, from its configuration"></span>
             <span id="run-badge"></span>
         </div>
         <div id="empty" class="empty" style="display:none"></div>
@@ -189,6 +198,12 @@
         <div class="table-wrap"><table class="data compact" id="tr-ckpts"></table></div>
     </section>
 
+    <section class="panel" id="tr-caps-panel" hidden>
+        <h2>Capabilities <span class="right hint" id="tr-caps-note"></span></h2>
+        <div class="hint">At each evaluation of this hybrid run: how often PPO started a capability, how much of the game the capabilities played, and (multi-step) how long one ran and what ended it. PPO alone decides when to start one.</div>
+        <div class="table-wrap" id="tr-caps"></div>
+    </section>
+
     <section class="panel" id="skills-panel" hidden>
         <h2>Skills <span class="right hint" id="skills-note"></span></h2>
         <div class="hint" title="A skill then makes one move for it. Recent rates cover the last 2,000 steps of every game. A skill is only allowed where it applies; &quot;picked when allowed&quot; shows whether PPO uses it when it can.">Each step PPO picks one of the 5 moves or a skill.</div>
@@ -212,6 +227,8 @@
 <script src="heatoverlay.js"></script>
 <script src="training.js"></script>
 <script src="runs.js"></script>
+<script src="workspace.js"></script>
 <script src="livejobs.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>

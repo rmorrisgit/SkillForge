@@ -25,7 +25,6 @@ Replication is built in: EVERY confirmatory pool must pass every requirement."""
 from skillforge.discovery import selective as sel
 from skillforge.discovery import specialist
 from skillforge.discovery.scenarios import StateFacts
-from skillforge.discovery.stats import ci_dict
 from skillforge.skills.api import build_state
 
 PROTOCOL_VERSION = "1"            # evaluation.ppo_relative.outcome = "objective": better/worse by game score and the objective's own progress
@@ -43,7 +42,30 @@ def integrity_options(cfg_ppo):
     return {k: cfg_ppo.get(k, d) for k, d in ADDITIVE_PPO_DEFAULTS.items() if cfg_ppo.get(k, d) != d}
 
 
+PROTOCOL_VERSION_OPTION = "4"     # execution = "option": the skill runs as an option of at most `commit` steps (skillforge.skills.options), see branches()
+
+
+def is_option(cfg_ppo):
+    return cfg_ppo.get("execution", "commit") == "option"
+
+
+def branches(runner, p, skill, c, cfg_ppo, ref_cache):
+    """The skill branch and its references at point p for one commit length c. Original window (execution = commit): the skill acts while applicable for
+    c steps and the random reference acts for c steps. Option execution: the skill runs as an option of at most c steps, and the random reference acts for
+    exactly as many steps as the option actually ran (matched duration), so the comparison isolates what the capability chose, not how long it acted."""
+    policy = _cached(ref_cache, ("policy", p["index"]), lambda: runner.play(p))
+    if not is_option(cfg_ppo):
+        return {"skill": runner.play(p, skill, commit=c),
+                "refs": {"policy": policy, "random_legal": _cached(ref_cache, ("random", c, p["index"]), lambda: runner.play(p, mode="random_legal", commit=c))}}
+    sk = runner.play(p, skill, commit=c, execution="option")
+    tau = max(int(sk["option"]["steps"]), 1)
+    return {"skill": sk, "refs": {"policy": policy, "random_legal": _cached(ref_cache, ("random", tau, p["index"]),
+                                                                              lambda: runner.play(p, mode="random_legal", commit=tau))}}
+
+
 def version(cfg_ppo):
+    if is_option(cfg_ppo):
+        return PROTOCOL_VERSION_OPTION
     if integrity_options(cfg_ppo):
         return PROTOCOL_VERSION_INTEGRITY
     return PROTOCOL_VERSION_REWARD if cfg_ppo.get("outcome") == "reward" else PROTOCOL_VERSION
@@ -71,6 +93,13 @@ def acceptance_view(acc):
         "max_skill_only_death_rate", "horizon_tolerance", "min_net_benefit_vs_random", "min_distinct_rate")}
 
 
+def _probe(runner, skill, p, mask_mode):
+    """The skill state at branch point p. A predictive capability gets the simulator view of the point's native snapshot, as in hybrid training;
+    a reactive skill's state is built exactly as before."""
+    sim = runner.sim_context(p) if getattr(skill, "kind", "reactive") == "predictive" else None
+    return build_state(p["raw"], p["ticks"], mask_mode, timers=p["timers"], sim=sim)
+
+
 def _cached(cache, key, make):
     if key not in cache:
         cache[key] = make()
@@ -88,7 +117,7 @@ def _outside(skill, objective, runner, points, facts_cache, ref_cache, cfg_ppo, 
         if f.situation(objective["situation"]):
             continue
         stats["states"] += 1
-        r = skill.run(build_state(p["raw"], p["ticks"], mask_mode, timers=p["timers"]), runner.step_budget)
+        r = skill.run(_probe(runner, skill, p, mask_mode), runner.step_budget)
         if not r.usable:
             continue
         stats["usable"] += 1
@@ -102,11 +131,7 @@ def _outside(skill, objective, runner, points, facts_cache, ref_cache, cfg_ppo, 
         rows = []
         step = max(len(chosen) // n, 1)                       # evenly spaced over the pool (not the first n, which would all come from the first game)
         for p, action in chosen[::step][:n]:
-            by_commit = {}
-            for c in spec["commits"]:
-                refs = {"policy": _cached(ref_cache, ("policy", p["index"]), lambda: runner.play(p)),
-                        "random_legal": _cached(ref_cache, ("random", c, p["index"]), lambda: runner.play(p, mode="random_legal", commit=c))}
-                by_commit[c] = {"skill": runner.play(p, skill, commit=c), "refs": refs}
+            by_commit = {c: branches(runner, p, skill, c, cfg_ppo, ref_cache) for c in spec["commits"]}
             rows.append({"kind": "branched", "point": p["index"], "episode": p["episode"], "action": action, "controller_action": p["policy_action"], "by_commit": by_commit,
                          "context": {"danger_bucket": "outside", "fright_bucket": specialist.fright_bucket(p["timers"]), "description": ""}})
         stats["summary"] = specialist.summarize(rows, objective, key, spec)
@@ -125,7 +150,7 @@ def evaluate_pool(skill, objective, runner, points, facts_cache, ref_cache, cfg_
             continue
         if sum(1 for r in rows if r["kind"] == "branched") >= spec["max_branches"]:
             break
-        r = skill.run(build_state(p["raw"], p["ticks"], mask_mode, timers=p["timers"]), runner.step_budget)
+        r = skill.run(_probe(runner, skill, p, mask_mode), runner.step_budget)
         if not r.usable:
             rows.append({"kind": "not_available", "point": p["index"]})
             continue
@@ -134,11 +159,7 @@ def evaluate_pool(skill, objective, runner, points, facts_cache, ref_cache, cfg_
             continue
         danger = f.dist("danger")[f.player]
         danger = None if danger < 0 else danger
-        by_commit = {}
-        for c in commits:
-            refs = {"policy": _cached(ref_cache, ("policy", p["index"]), lambda: runner.play(p)),
-                    "random_legal": _cached(ref_cache, ("random", c, p["index"]), lambda: runner.play(p, mode="random_legal", commit=c))}
-            by_commit[c] = {"skill": runner.play(p, skill, commit=c), "refs": refs}
+        by_commit = {c: branches(runner, p, skill, c, cfg_ppo, ref_cache) for c in commits}
         rows.append({"kind": "branched", "point": p["index"], "episode": p["episode"], "action": r.action, "controller_action": p["policy_action"], "by_commit": by_commit,
                      "context": {"danger_bucket": sel._bucket(danger), "fright_bucket": specialist.fright_bucket(p["timers"]), "description": f.describe()}})
     summary = specialist.summarize(rows, objective, key, spec)

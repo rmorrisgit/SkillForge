@@ -51,14 +51,21 @@ class SkillRuntimeError(Exception):
     """Runtime failure. kind: budget | memory | time | type | name | zero_division | overflow | bad_argument |
     invalid_output | runtime."""
 
+    located = False         # True once the message names the expression that failed (Interpreter.ev adds it; the kind never changes)
+
     def __init__(self, kind, message):
         super().__init__(f"{kind}: {message}")
         self.kind, self.message = kind, message
 
 
+# Outcome fields derived from the strategic vocabulary: readable, but not part of the plain outcome table (KP3/KP4/KP4C), so no error message names them
+UNDOCUMENTED_OUTCOME_FIELDS = ("end_safe_tiles", "end_isolated_pellets", "isolated_pellets_start", "dangerous_near_power_pellet")
+
+
 class Rec:
     """Immutable record with attribute and string-key read access (the game state is made of these)."""
     __slots__ = ("_fields", "_host")
+    UNLISTED = ()           # fields that exist but are never named in an error message (a subclass sets them: the plain-outcome table omits some)
 
     def __init__(self, fields, host=None):
         object.__setattr__(self, "_fields", fields)
@@ -69,7 +76,8 @@ class Rec:
 
     def get(self, name):
         if name.startswith("_") or name not in self._fields:
-            raise SkillRuntimeError("name", f"no field {name!r} (fields: {sorted(self._fields)})")
+            listed = sorted(f for f in self._fields if f not in self.UNLISTED)
+            raise SkillRuntimeError("name", f"no field {name!r} (fields: {listed})")
         return self._fields[name]
 
     def __repr__(self):
@@ -110,8 +118,21 @@ _HINTS = {
 }
 
 
+_LOCATED_NODES = frozenset({ast.Attribute, ast.Call, ast.Subscript, ast.BinOp, ast.Compare})
+_UNLOCATED_KINDS = frozenset({"budget", "time", "memory"})      # limits of the whole run, not of one expression
+
+
 def _issue(node, text):
     return f"line {getattr(node, 'lineno', '?')}: {text}"
+
+
+def _snippet(node, limit=100):
+    """Source text of an expression for runtime-error messages (the author sees where the error happened)."""
+    try:
+        text = ast.unparse(node)
+    except Exception:
+        return "?"
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 class _Strip(ast.NodeTransformer):
@@ -474,7 +495,17 @@ class Interpreter:
         f = self._dispatch.get(type(n))
         if f is None:
             f = self._dispatch[type(n)] = getattr(self, "e_" + type(n).__name__)
-        return f(n, sc)
+        if type(n) not in _LOCATED_NODES:
+            return f(n, sc)
+        try:
+            return f(n, sc)
+        except SkillRuntimeError as e:
+            if e.located or e.kind in _UNLOCATED_KINDS:
+                raise
+            # the innermost failing expression is named once (`in `<code>``), so a runtime error says WHERE it happened, not only what failed
+            err = SkillRuntimeError(e.kind, f"{e.message} in `{_snippet(n)}`")
+            err.located = True
+            raise err from None
 
     def e_Constant(self, n, sc):
         return n.value
@@ -567,12 +598,21 @@ class Interpreter:
         return self._num(r)
 
     def e_Compare(self, n, sc):
-        left = self.ev(n.left, sc)
+        left, left_node = self.ev(n.left, sc), n.left
         for op, right_node in zip(n.ops, n.comparators):
             right = self.ev(right_node, sc)
-            if not self.compare(op, left, right):
+            try:
+                ok = self.compare(op, left, right)
+            except SkillRuntimeError as e:
+                if e.kind == "type" and (left is None or right is None):    # say WHERE: the expression and the operand that was None (kind unchanged)
+                    culprit = left_node if left is None else right_node
+                    err = SkillRuntimeError("type", f"{e.message} in `{_snippet(n)}` (`{_snippet(culprit)}` is None)")
+                    err.located = True
+                    raise err from None
+                raise
+            if not ok:
                 return False
-            left = right
+            left, left_node = right, right_node
         return True
 
     @staticmethod

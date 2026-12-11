@@ -1,7 +1,7 @@
 // Headless browser check of the Skill Library pages via the DevTools protocol (Node 22+, no packages).
 //   node tests/skills_browser_check.mjs <browser.exe> <lab base url, e.g. http://127.0.0.1:8013> <screenshot dir>
 // Needs a running Lab server (python -m lab.server --port 8013). It is read-only: it never queues or starts training or discovery, and it does not import
-// anything. It opens the catalogue, one skill of each kind it finds, every detail tab, the comparison, the manifests, the experiment detail of a hybrid run,
+// anything. It opens the catalogue, one skill of each kind it finds, every detail tab, the comparison, the capability sets, the model detail of a hybrid run,
 // and the pages that existed before (Lab, Compare, Live, Library).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -36,8 +36,11 @@ try {
     const shot = async (name) => { const s = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(shotDir, name), Buffer.from(s.data, "base64")); };
     const open = async (path, ready) => { errors = []; await send("Page.navigate", { url: base + path }); await sleep(300); if (ready) await waitFor(ready, 20000); };
     // headings are upper-cased by CSS (innerText returns what is drawn), so text checks are case-insensitive
-    const tabText = async () => js(`(document.getElementById("tab-body")?.innerText ?? "").toLowerCase()`);
-    const clickTab = async (key) => { await js(`document.querySelector('[data-tab="${key}"]').click()`); await sleep(300); await waitFor(`!document.getElementById("tab-body").innerText.startsWith("Loading")`, 15000); };
+    // skill details and the comparison open as page tabs: PANE is the visible one, BODY its section body
+    const PANE = `document.querySelector(".sk-doc:not([hidden])")`, BODY = `${PANE}?.querySelector(".sk-tab-body")`;
+    const detailReady = `(${PANE}?.dataset.loaded === "1" && !${BODY}.innerText.startsWith("Loading"))`;
+    const tabText = async () => js(`(${BODY}?.innerText ?? "").toLowerCase()`);
+    const clickTab = async (key) => { await js(`${PANE}.querySelector('.sk-doc-tabs [data-tab="${key}"]').click()`); await sleep(300); await waitFor(`!${BODY}.innerText.startsWith("Loading")`, 15000); };
     await send("Runtime.enable"); await send("Page.enable"); await send("DOM.enable");
     await send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
     const jobsBefore = (await (await fetch(base + "/api/state")).json()).train_jobs.length;
@@ -47,9 +50,9 @@ try {
     await open("/skills.html", `document.querySelectorAll("#list .lib-item").length > 0 || document.querySelector("#list .empty")`);
     const listing = await api("skills");
     const items = await js(`document.querySelectorAll("#list .lib-item").length`);
-    check("skills page lists catalogue entries (duplicates hidden by default)", listing.entries.length === 0 ? items === 0 : items > 0, `${items} shown of ${listing.entries.length}`);
-    check("collection switch has Experiments and Skills, Skills active", await js(`[...document.querySelectorAll(".collection-switch a")].map(a => a.textContent + (a.classList.contains("on") ? "*" : "")).join(",")`) === "Experiments,Skills*");
-    check("the Library nav item stays active", await js(`document.querySelector("header.top nav a.active").textContent`) === "Library");
+    check("skills page lists catalogue entries (duplicates hidden by default)", listing.entries.filter((e) => e.registered || e.kind === "library").length === 0 ? true : items > 0, `${items} registered skills shown of ${listing.entries.length} entries`);
+    check("the five Skill Library tabs", (await js(`[...document.querySelectorAll("#tabs button")].map((b) => b.textContent.replace(/ \\(\\d+\\)$/, "")).join("|")`)) === "Registered Skills|Discovery Candidates|Failed Attempts|Capability Sets|Archived");
+    check("the Skill Library nav item is active and there is no collection switch", await js(`document.querySelector("header.top nav a.active").textContent`) === "Skill Library" && await js(`!document.querySelector(".collection-switch")`));
     check("status chips are drawn with counts", await js(`document.querySelectorAll("#status-chips button").length`) >= 1);
     check("no script errors on the catalogue", errors.length === 0, errors.join(" | ").slice(0, 300));
     await shot("skills_catalogue.png");
@@ -71,14 +74,17 @@ try {
                     registered: pick((e) => e.status === "registered_production"), optimized: pick((e) => e.skill_class === "llm_parameter_optimized") };
     for (const [kind, e] of Object.entries(kinds)) {
         if (!e) { console.log(`SKIP  no ${kind} entry in this checkout`); continue; }
-        await open(`/skills.html?id=${encodeURIComponent(e.id)}`, `document.querySelector("#detail .detail-title")`);
-        check(`${kind}: detail opens with its status badge`, await js(`document.querySelector("#detail .detail-title .badge")?.textContent`) === listing.status[e.status].label);
+        await open(`/skills.html?id=${encodeURIComponent(e.id)}`, detailReady);
+        check(`${kind}: detail opens with its status badge`, await js(`${PANE}?.querySelector(".detail-title .badge")?.textContent`) === listing.status[e.status].label);
         const ov = await tabText();
-        check(`${kind}: overview shows source hash, protocol and missing-field honesty`, ov.includes("source hash") && ov.includes("evaluation protocol") && ov.includes("record completeness"));
+        check(`${kind}: overview shows the summary, objective and evaluation protocol`, ov.includes("summary") && ov.includes("evaluation protocol") && ov.includes("objective and situation"));
+        await clickTab("provenance");
+        const pv = await tabText();
+        check(`${kind}: provenance shows source hash and missing-field honesty`, pv.includes("source hash") && pv.includes("record completeness") && pv.includes("generation provenance"));
         await clickTab("source");
-        const lines = await js(`document.querySelectorAll("#tab-body .src-line").length`);
-        check(`${kind}: source is shown read-only with line numbers`, e.has.source ? lines > 1 && (await js(`!!document.querySelector("#tab-body .src-no")`)) : true, `${lines} lines`);
-        check(`${kind}: copy and download controls exist`, e.has.source ? (await js(`[...document.querySelectorAll("#tab-body .src-bar button, #tab-body .src-bar a")].map(x => x.textContent).join(",")`)).includes("Copy") : true);
+        const lines = await js(`${BODY}.querySelectorAll(".src-line").length`);
+        check(`${kind}: source is shown read-only with line numbers`, e.has.source ? lines > 1 && (await js(`!!${BODY}.querySelector(".src-no")`)) : true, `${lines} lines`);
+        check(`${kind}: copy and download controls exist`, e.has.source ? (await js(`[...${BODY}.querySelectorAll(".src-bar button, .src-bar a")].map(x => x.textContent).join(",")`)).includes("Copy") : true);
         await clickTab("evaluation");
         const ev = await tabText();
         check(`${kind}: evaluation tab is meaningful`, e.has.evaluation ? (ev.includes("requirement") && ev.includes("measured") && ev.includes("required")) : ev.length > 10);
@@ -93,22 +99,22 @@ try {
         if (kind === "rejected_eval") { await clickTab("evaluation"); await shot("skills_detail_evaluation.png"); }
     }
     if (kinds.optimized) {
-        await open(`/skills.html?id=${encodeURIComponent(kinds.optimized.id)}`, `document.querySelector("#detail .detail-title")`);
+        await open(`/skills.html?id=${encodeURIComponent(kinds.optimized.id)}`, detailReady);
         await clickTab("parameters");
         check("optimized: sweep chart and before/after are drawn", (await js(`[...document.querySelectorAll("#tab-body .sweep canvas")].reduce((n, c) => n + (Chart.getChart(c)?.data.datasets[0].data.length || 0), 0)`)) > 0 && (await tabText()).includes("before and after optimization"));
         await shot("skills_parameters.png");
     }
 
     // ---- compare ----------------------------------------------------------------------------------------------------------------------
-    const cmp = listing.entries.filter((e) => e.has.evaluation && e.status !== "duplicate").slice(0, 2);
+    const cmp = listing.entries.filter((e) => e.has.evaluation && (e.registered || e.kind === "library")).slice(0, 2);
     if (cmp.length === 2) {
         await open("/skills.html", `document.querySelectorAll("#list .lib-item").length > 0`);
         await js(`(() => { const ids = ${JSON.stringify(cmp.map((e) => e.id))}; for (const row of document.querySelectorAll("#list .lib-item")) if (ids.includes(row.dataset.id)) row.querySelector("input").click(); })()`);
         const enabled = await js(`!document.getElementById("compare-selected").disabled`);
         if (enabled) {
             await js(`document.getElementById("compare-selected").click()`);
-            await waitFor(`document.querySelector("#detail h2")?.textContent.startsWith("Comparing")`, 15000);
-            const t = (await js(`document.getElementById("detail").innerText`)).toLowerCase();
+            await waitFor(`${PANE}?.dataset.doc === "compare" && ${PANE}.querySelector(".detail-title").textContent.startsWith("Comparing") && ${BODY}.innerText.includes("Source differences")`, 15000);
+            const t = (await js(`${BODY}.innerText`)).toLowerCase();
             check("comparison shows protocol and source-difference sections", t.includes("protocol") && t.includes("source differences"));
             check("comparison never ranks", !/winner|rank 1|best skill/i.test(t));
             await shot("skills_compare.png");
@@ -116,22 +122,24 @@ try {
     }
 
     // ---- manifests --------------------------------------------------------------------------------------------------------------------
-    await open("/skills.html", `document.querySelectorAll("#tabs button").length > 0`);
-    await js(`[...document.querySelectorAll("#tabs button")].find(b => b.textContent === "Manifests").click()`);
-    await waitFor(`document.getElementById("manifest-list").innerText.length > 20`);
-    const mans = (await api("skills/manifests")).manifests;
-    check("manifests tab lists the manifests", mans.length === 0 ? (await js(`document.getElementById("manifest-list").innerText`)).includes("No manifest found") : (await js(`document.querySelectorAll("#manifest-list .lib-item").length`)) === mans.length);
+    await open("/skills.html?tab=sets", `document.querySelectorAll("#tabs button").length > 0`);
+    await waitFor(`document.getElementById("sets-list").innerText.length > 20`);
+    const mans = (await api("capsets")).sets;
+    check("capability sets tab lists the sets", mans.length === 0 ? (await js(`document.getElementById("sets-list").innerText`)).includes("No capability sets found") : (await js(`document.querySelectorAll("#cs-grid .cs-card").length`)) === mans.length);
     if (mans.length) {
-        await js(`document.querySelector("#manifest-list .lib-item").click()`);
-        await waitFor(`document.getElementById("detail").innerText.includes("Action map")`);
-        const t = (await js(`document.getElementById("detail").innerText`)).toLowerCase();
-        check("manifest detail shows action map, hashes and eligibility", t.includes("action map") && t.includes("skills, versions and hashes") && t.includes("production eligibility"));
-        await shot("skills_manifest.png");
+        await js(`document.querySelector("#cs-grid .cs-card").click()`);
+        await waitFor(`!!document.getElementById("cs-train")`);
+        const t = (await js(`document.getElementById("sk-modal").innerText`)).toLowerCase();
+        check("capability set modal shows identity, eligibility, compatibility and Use in Training", t.includes("manifest hash") && t.includes("production eligibility") && t.includes("compatibility") && t.includes("use in training"));
+        await js(`document.querySelector('#sk-m-tabs [data-tab="actions"]').click()`);
+        check("capability set modal shows the action map", (await js(`document.getElementById("detail").innerText`)).toLowerCase().includes("action map"));
+        await shot("skills_capability_set.png");
     }
 
     // ---- hybrid experiment connection ----------------------------------------------------------------------------------------------------------
     const lib = await api("library");
-    const hy = lib.entries.find((e) => e.hybrid?.enabled);
+    // a run that executes capabilities: skill-aware PPO only observes them and has no skill usage to show
+    const hy = lib.entries.find((e) => e.hybrid?.enabled && (e.classification ? e.classification.policy === "hybrid" : true));
     if (hy) {
         await open(`/library.html?id=${encodeURIComponent(hy.id)}`, `document.querySelector("#detail .detail-section")`);
         const ok = await waitFor(`document.getElementById("detail").innerText.includes("Skills used and how the policy used them") && !document.getElementById("detail").innerText.includes("Loading skill usage")`, 15000);
@@ -143,8 +151,8 @@ try {
 
     // ---- pages that existed before ---------------------------------------------------------------------------------------------------------------
     await open("/library.html", `document.querySelectorAll("#list .lib-item").length > 0`);
-    check("experiments collection still lists experiments", (await js(`document.querySelectorAll("#list .lib-item").length`)) > 0);
-    check("collection switch on the experiments page", await js(`[...document.querySelectorAll(".collection-switch a")].map(a => a.textContent + (a.classList.contains("on") ? "*" : "")).join(",")`) === "Experiments*,Skills");
+    check("the Model Library still lists models", (await js(`document.querySelectorAll("#list .lib-item").length`)) > 0);
+    check("Model Library is the active sidebar item and there is no collection switch", await js(`document.querySelector("header.top nav a.active").textContent === "Model Library" && !document.querySelector(".collection-switch")`));
     check("library page has no script errors", errors.length === 0, errors.join(" | ").slice(0, 300));
     await open("/experiments.html", `document.querySelector(".panel")`);
     check("Lab page loads without errors", errors.length === 0, errors.join(" | ").slice(0, 300));

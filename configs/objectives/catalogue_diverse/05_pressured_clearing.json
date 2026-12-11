@@ -1,0 +1,12 @@
+{
+ "name": "pressured_clearing",
+ "description": "When a chasing or scattering ghost is close, keep collecting pellets without losing a life.",
+ "weakness": "Every recorded death of the speedrun PPO reference had a dangerous ghost within 2 tiles, and lost games end with a median of about 70 pellets left; fleeing alone gives up the pellets that finish the level (runs/evidence_speedrun_v1.json, docs/ADVANCED_GAMEPLAY_RESEARCH.md section 4).",
+ "situation": "danger_near",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement (catalogue CAP-11, collection under threat; the pellet side of CAP-2 and CAP-3). It names the quantity to improve and the situation, not an algorithm; survival is judged by the counterfactual stage, which counts a lost life before pellets.",
+ "catalogue": {"id": "CAP-11", "title": "pressured_clearing", "sources": ["S-szita-2007", "R-death-analysis"],
+               "statement": "objective only: what to improve, not how"}
+}

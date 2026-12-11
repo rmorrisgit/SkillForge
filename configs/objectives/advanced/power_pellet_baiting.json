@@ -1,0 +1,10 @@
+{
+ "name": "power_pellet_baiting",
+ "description": "Use power pellets deliberately: draw ghosts close, then eat the power pellet at a moment when several ghosts can be eaten, instead of eating it as soon as it is reachable.",
+ "weakness": "Advanced capability target (human-directed). The existing situation/metric pair is only a proxy for the target; delayed value is judged by the gameplay gate and the delayed-outcome advice diagnostic.",
+ "situation": "power_pellet_present",
+ "metric": "power_pellet_distance_gain",
+ "min_effect": 0.2,
+ "min_coverage": 0.2,
+ "rationale": "Human-directed advanced target. States the goal, not how to implement it."
+}

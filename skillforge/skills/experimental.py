@@ -26,9 +26,12 @@ class ExperimentalLibrary(Library):
 
     def register_experimental(self, source, name, description, objective, qualification, provenance):
         from skillforge.discovery import capability_v2
-        known = {capability.NAME: capability.spec_hash(), capability_v2.NAME: capability_v2.spec_hash()}
+        from skillforge.discovery import reward_aligned
+        # reward-aligned-v1 (additive): a TRAINING-READY record (reliable, legal, deterministic, bounded execution on the development pool) qualifies a
+        # capability for exploratory hybrid training only; it is not development screening and not acceptance (docs/CAPABILITY_EVIDENCE.md)
+        known = {capability.NAME: capability.spec_hash(), capability_v2.NAME: capability_v2.spec_hash(), reward_aligned.VERSION: reward_aligned.spec_hash()}
         if known.get(qualification.get("spec")) != qualification.get("spec_hash") or qualification.get("spec_hash") is None:
-            raise RegistrationError("qualification is not for a frozen capability specification (capability_v1 or capability_v2)")
+            raise RegistrationError("qualification is not for a frozen capability specification (capability_v1, capability_v2 or reward-aligned-v1)")
         if qualification.get("qualified") is not True or qualification.get("failures"):
             raise RegistrationError("capability_v1 qualification record is missing or not qualified")
         if (provenance or {}).get("provider") != "ollama":
@@ -48,7 +51,8 @@ class ExperimentalLibrary(Library):
         record = {"schema": SCHEMA, "skill_id": sid, "version": 1, "name": name, "description": description, "status": "experimental", "tier": "experimental",
                   "origin": EXPERIMENTAL_ORIGIN, "objective": objective, "sha256": digest, "api_version": API_VERSION, "language": LANGUAGE,
                   "qualification": qualification, "provenance": provenance,
-                  "acceptance": {"mode": qualification["spec"], "protocol_hash": qualification["spec_hash"], "evidence_level": "development_pools", "profile": None}}
+                  "acceptance": {"mode": qualification["spec"], "protocol_hash": qualification["spec_hash"],
+                                 "evidence_level": qualification.get("evidence_level") or "development_pools", "profile": None}}
         d = self.skill_dir(sid, 1)
         _write_atomic(os.path.join(d, "skill.py"), normalize_source(source), overwrite=False)
         _write_atomic(os.path.join(d, "record.json"), json.dumps(record, indent=1, sort_keys=True), overwrite=False)

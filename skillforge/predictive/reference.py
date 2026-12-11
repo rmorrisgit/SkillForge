@@ -1,5 +1,5 @@
-"""HUMAN-REFERENCE predictive capabilities. Written by hand from docs/ADVANCED_GAMEPLAY_RESEARCH.md (CAP-2, CAP-6, CAP-8) and the probes of
-docs/ADVANCED_CAPABILITY_FEASIBILITY.md. They are NOT LLM discoveries: every record made from them carries origin_class "human_reference",
+"""HUMAN-REFERENCE predictive capabilities. Written by hand from docs/research/ADVANCED_GAMEPLAY_RESEARCH.md (CAP-2, CAP-6, CAP-8) and the probes of
+docs/research/ADVANCED_CAPABILITY_FEASIBILITY.md. They are NOT LLM discoveries: every record made from them carries origin_class "human_reference",
 and they live only in a predictive library (skillforge.predictive.library), never in a production library.
 
 Each is a scoring function over simulated outcomes (skillforge.predictive.language); the simulator, the action enumeration and the choice of

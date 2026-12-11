@@ -39,20 +39,27 @@ class EpisodeTracker:
         self.stopped_steps = self.run = self.longest_stop = self.stalls = self.stall_deaths = 0
 
     def update(self, info, stopped=False):
-        """info: the step's info; stopped: a stationary step (masking.stood_still)."""
-        self.steps += 1
-        if info["lives"] < self.lives:
-            self.deaths += self.lives - info["lives"]
-            self.stall_deaths += self.run >= STALL_MIN_STEPS
-            stopped = False                              # Pac-Man restarts at his start position
+        """info: the step's info; stopped: a stationary step (masking.stood_still). A multi-step hybrid decision (info["option_stopped"]: one
+        stationary flag per executed primitive step, skills/hybrid_env.py) counts every primitive step it executed; `stopped` is then ignored.
+        Options end at a lost life or a cleared level, so those happen on the decision's last step."""
+        flags = info.get("option_stopped")
+        if flags is None:
+            flags = [stopped]
+        lost = info["lives"] < self.lives
+        for j, flag in enumerate(flags):
+            self.steps += 1
+            if lost and j == len(flags) - 1:
+                self.deaths += self.lives - info["lives"]
+                self.stall_deaths += self.run >= STALL_MIN_STEPS
+                flag = False                             # Pac-Man restarts at his start position
+            if flag:
+                self.stopped_steps += 1
+                self.run += 1
+                self.longest_stop = max(self.longest_stop, self.run)
+                self.stalls += self.run == STALL_MIN_STEPS
+            else:
+                self.run = 0
         self.lives = info["lives"]
-        if stopped:
-            self.stopped_steps += 1
-            self.run += 1
-            self.longest_stop = max(self.longest_stop, self.run)
-            self.stalls += self.run == STALL_MIN_STEPS
-        else:
-            self.run = 0
         if info["level"] > self.level:
             self.level_ticks.append(info["ticks"] - self.level_start_tick)
             self.pellets.append(PELLETS_PER_LEVEL)   # a level only ends by eating all of its pellets

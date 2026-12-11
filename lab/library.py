@@ -27,7 +27,7 @@ Standard library only (skillforge.config is imported for the hash functions; sta
 
     python -m lab.library check                          verify every bundled example (hashes, files)
     python -m lab.library freeze <replay.json> [...]     write configs/examples/<run>.json for a new bundled replay"""
-import argparse, copy, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, time, tomllib, zipfile
+import argparse, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, time, tomllib, zipfile
 
 LAB_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(LAB_DIR)
@@ -36,6 +36,10 @@ if ROOT not in sys.path:
 
 from skillforge import config as config_mod          # noqa: E402
 from skillforge import experiment_meta               # noqa: E402
+try:
+    from lab import model_class                      # noqa: E402
+except ImportError:                                  # run as `python lab/library.py`
+    import model_class                               # type: ignore  # noqa: E402
 
 RUNS_DIR = os.path.join(ROOT, "runs")
 REPLAY_DIR = os.path.join(ROOT, "pacman_gym", "web", "replays")
@@ -691,6 +695,7 @@ class Library:
                   "has_config": cfg is not None})
         e["provenance"] = self._provenance(meta, e.get("status"), replays, **(extra_prov or {}))
         e["hybrid"] = hybrid_summary(cfg, meta)
+        e["classification"] = model_class.classify(cfg, meta, e.get("algorithm"))
         e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist}
         return e
 

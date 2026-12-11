@@ -5,6 +5,7 @@ metadata object plus one ```python block (code inside JSON strings is escape-pro
 that does not match these schemas raises SchemaError with a list of problems, which is fed back to the model once
 per allowed format retry and otherwise recorded as a failed step. Nothing in a reply can change acceptance criteria:
 objectives choose a situation, a metric and thresholds from fixed menus, and thresholds are clamped to config floors."""
+import copy
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -131,8 +132,44 @@ class Objective:
         return asdict(self)
 
 
-def parse_objective(text, acceptance):
-    """Validate the curriculum agent's reply. Thresholds below the configured floors are raised to them (recorded)."""
+def strategic_vocabulary():
+    """The strategic protocol's menus (skillforge.predictive.strategic): situations, metric definitions, allowed pairs and per-metric effect floors."""
+    from skillforge.predictive import strategic as st
+    return {"name": st.PROTOCOL, "situations": dict(st.STRATEGIC_SITUATIONS), "metrics": st.public_metrics(),
+            "compatible": {k: tuple(v) for k, v in st.STRATEGIC_COMPATIBLE.items()},
+            "effect_floors": {k: st.metric_settings(k)["min_effect_floor"] for k in st.STRATEGIC_METRICS}}
+
+
+def all_metric_names():
+    """Every objective metric name of every vocabulary (the static check reports reading one of them as a record field)."""
+    from skillforge.predictive import navigation as nav
+    from skillforge.predictive import strategic as st
+    return set(METRICS) | set(st.STRATEGIC_METRICS) | set(nav.NAV_METRICS)
+
+
+def navigation_vocabulary():
+    """The option-navigation protocol's menus (skillforge.predictive.navigation): situations, metric definitions, allowed pairs, per-metric floors."""
+    from skillforge.predictive import navigation as nav
+    return {"name": nav.PROTOCOL, "situations": dict(nav.NAV_SITUATIONS), "metrics": nav.public_metrics(),
+            "compatible": {k: tuple(v) for k, v in nav.NAV_COMPATIBLE.items()},
+            "effect_floors": {k: nav.metric_settings(k)["min_effect_floor"] for k in nav.NAV_METRICS}}
+
+
+def vocabulary_for(cfg):
+    """The objective vocabulary of a discovery config: the strategic one for predictive.protocol = "strategic", otherwise None (the original tables)."""
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol", "original") == "strategic":
+        return strategic_vocabulary()
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "option_nav":
+        return navigation_vocabulary()
+    return None
+
+
+def parse_objective(text, acceptance, vocabulary=None):
+    """Validate the curriculum agent's reply. Thresholds below the configured floors are raised to them (recorded).
+    vocabulary=None: the original SITUATIONS/METRICS/COMPATIBLE (unchanged behaviour). A strategic vocabulary (strategic_vocabulary()) validates
+    against its own tables, and min_effect is in the metric's own units with the metric's own floor."""
+    if vocabulary is not None:
+        return _parse_objective_vocab(text, acceptance, vocabulary)
     d = extract_json(text)
     problems = []
     name = re.sub(r"[^a-z0-9_]+", "_", _str(d, "name", problems, 60).lower()).strip("_")[:40]
@@ -159,6 +196,59 @@ def parse_objective(text, acceptance):
         coverage = acceptance["min_coverage_floor"]
     return Objective(name, desc, weakness, d["situation"], d["metric"], effect, coverage,
                      str(d.get("rationale", ""))[:500], adjustments)
+
+
+# Phrases that state the OPPOSITE of what a strategic metric rewards (a curriculum reply that pairs "chase dangerous ghosts" with a survival metric
+# is rejected with a targeted message and asked again). Deliberately narrow: only explicit reversals of the metric's direction.
+_REVERSALS = {
+    "survival_gain": (r"\b(chase|approach|toward|towards|closer to|move to)\s+(the\s+)?(nearest\s+)?(dangerous|chasing|scattering)\s+ghosts?\b",),
+    "escape_room_gain": (r"\b(chase|approach|toward|towards|closer to)\s+(the\s+)?(nearest\s+)?(dangerous|chasing|scattering)\s+ghosts?\b",
+                         r"\b(reduce|less|fewer|narrow)\w*\s+(escape|safe)\s+(room|tiles|routes?)\b"),
+    "ghost_eat_gain": (r"\b(avoid|away from|flee|escape)\w*\s+(the\s+)?(frightened|edible)\s+ghosts?\b", r"\bnot eat(ing)?\s+(the\s+)?ghosts?\b"),
+    "safe_pellet_gain": (r"\b(avoid|skip|fewer)\s+(eating\s+)?(pellets|dots)\b",),
+    "stranded_pellet_reduction": (r"\b(more|leave|leaving)\s+(stranded|isolated)\s+pellets\b",),
+}
+
+
+def _contradicts(metric, text):
+    for pattern in _REVERSALS.get(metric, ()):
+        m = re.search(pattern, text or "", re.I)
+        if m:
+            return m.group(0)
+    return None
+
+
+def _parse_objective_vocab(text, acceptance, vocab):
+    d = extract_json(text)
+    problems = []
+    sits, mets, comp = vocab["situations"], vocab["metrics"], vocab["compatible"]
+    name = re.sub(r"[^a-z0-9_]+", "_", _str(d, "name", problems, 60).lower()).strip("_")[:40]
+    if d.get("name") and not name:
+        problems.append("'name' needs letters or digits")
+    if d.get("situation") not in sits:
+        problems.append(f"'situation' must be one of {sorted(sits)}")
+    if d.get("metric") not in mets:
+        problems.append(f"'metric' must be one of {sorted(mets)} (the {vocab['name']} protocol's metrics)")
+    if d.get("situation") in sits and d.get("metric") in mets and d["situation"] not in comp[d["metric"]]:
+        problems.append(f"metric {d['metric']!r} is only meaningful with situation {' or '.join(comp[d['metric']])}, not {d['situation']!r}")
+    desc = _str(d, "description", problems, 500)
+    weakness = _str(d, "weakness", problems, 500)
+    effect = _num(d, "min_effect", problems, 0.0, 50.0)
+    coverage = _num(d, "min_coverage", problems, 0.0, 1.0)
+    if problems:
+        raise SchemaError(problems)
+    contradiction = _contradicts(d["metric"], " ".join(str(d.get(k, "")) for k in ("name", "description", "rationale")))
+    if contradiction:
+        raise SchemaError([f"the description contradicts metric {d['metric']!r}: it says {contradiction!r}, but the metric rewards "
+                           f"{vocab['metrics'][d['metric']][:160]}... Describe what the metric measures."])
+    adjustments, floor = [], vocab["effect_floors"][d["metric"]]
+    if effect < floor:
+        adjustments.append(f"min_effect raised from {effect} to the {d['metric']} floor {floor}")
+        effect = floor
+    if coverage < acceptance["min_coverage_floor"]:
+        adjustments.append(f"min_coverage raised from {coverage} to the floor {acceptance['min_coverage_floor']}")
+        coverage = acceptance["min_coverage_floor"]
+    return Objective(name, desc, weakness, d["situation"], d["metric"], effect, coverage, str(d.get("rationale", ""))[:500], adjustments)
 
 
 @dataclass
@@ -234,6 +324,13 @@ def objective_semantics(objective):
     """What an objective's metric and situation mean, taken from METRICS and SITUATIONS (the one authoritative place), plus the
     pass condition. Every agent prompt that mentions an objective includes this so free-text descriptions cannot redefine it."""
     o = objective.to_dict() if hasattr(objective, "to_dict") else dict(objective)
+    if o.get("metric") not in METRICS:
+        from skillforge.predictive import navigation as nav
+        from skillforge.predictive import strategic as st
+        if st.is_strategic_metric(o.get("metric")):
+            return _strategic_semantics(o, st)
+        if nav.is_nav_metric(o.get("metric")):
+            return nav.semantics(o)
     return {
         "metric": o.get("metric"), "metric_definition": METRICS.get(o.get("metric"), "unknown metric"),
         "situation": o.get("situation"), "situation_definition": SITUATIONS.get(o.get("situation"), "unknown situation"),
@@ -242,6 +339,33 @@ def objective_semantics(objective):
         "authority": "The metric definition above is authoritative. If the objective's free-text description or rationale disagrees "
                      "with it (for example about moving closer or farther), follow the metric definition.",
     }
+
+
+def _strategic_semantics(o, st):
+    m = st.metric_settings(o["metric"])
+    return {
+        "metric": o["metric"], "metric_definition": st.public_metrics()[o["metric"]],
+        "situation": o.get("situation"), "situation_definition": st.STRATEGIC_SITUATIONS.get(o.get("situation"), "unknown situation"),
+        "how_it_is_measured": (f"On each development state in the situation where the capability acts, two futures are simulated from the same exact snapshot: "
+                               f"(a) the capability plays while it returns an action, for up to {m['commit']} steps, then the '{m['continuation']}' continuation "
+                               f"plays, {m['horizon']} steps in total; (b) the pathfinding controller's own action, then the same continuation. "
+                               "The metric is the definition above applied to (a) and (b). A random legal first action followed by the same continuation is the "
+                               "random reference."),
+        "pass_condition": (f"mean metric at least {o.get('min_effect')} where the capability acts, the capability acts on at least {o.get('min_coverage')} of the "
+                           f"situation's states, it beats the random reference by at least {m['margin_floor']}, and on the states where (a) and (b) differ at least "
+                           "the configured success fraction must favour (a); then matched gameplay games must be no worse than the controller's"),
+        "authority": "The metric definition above is authoritative. If the objective's free-text description or rationale disagrees "
+                     "with it, follow the metric definition.",
+    }
+
+
+def strategic_objective_schema(vocabulary=None):
+    """OBJECTIVE_SCHEMA with a vocabulary's enums (structured output of the curriculum agent); default the strategic protocol's."""
+    v = vocabulary or strategic_vocabulary()
+    s = copy.deepcopy(OBJECTIVE_SCHEMA)
+    s["properties"]["situation"]["enum"] = sorted(v["situations"])
+    s["properties"]["metric"]["enum"] = sorted(v["metrics"])
+    return s
 
 
 # JSON schemas for Ollama's constrained ("structured") output. The enums come from the tables above, not a second copy.

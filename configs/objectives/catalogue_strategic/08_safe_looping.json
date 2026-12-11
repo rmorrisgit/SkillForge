@@ -1,0 +1,19 @@
+{
+ "name": "safe_looping",
+ "description": "With ghosts near, keep eating pellets while staying alive: progress that is not paid for with a life.",
+ "weakness": "Human-directed strategic target (safe looping); measured by safe_pellet_gain in situation danger_near (strategic protocol).",
+ "situation": "danger_near",
+ "metric": "safe_pellet_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-8",
+  "title": "safe looping",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

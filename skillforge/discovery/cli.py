@@ -4,7 +4,11 @@
     python -m skillforge.discovery demo-mock                        # scripted end-to-end run in a temporary library
     python -m skillforge.discovery run [--objective-file F]         # real discovery with the configured Ollama model(s)
     python -m skillforge.discovery evaluate SKILL.py --objective-file F   # evaluate one source file (no LLM)
-    python -m skillforge.discovery library list|show ID|snapshot    # inspect accepted skills, freeze a manifest
+    python -m skillforge.discovery library list|show ID[@vN]|snapshot [--ids ID|ID@vN ...]    # inspect accepted skills, freeze a manifest (pinned versions)
+    python -m skillforge.discovery library identity|versions ID|recover [--apply]            # identity, version lineage, interrupted registrations
+    python -m skillforge.discovery library refine ID (--candidate DIR | --source FILE)       # evaluate a new implementation; accepted -> ID's next version
+    python -m skillforge.discovery library export --out F.zip | import --package F.zip --dest DIR | validate | adopt --from-library DIR --ref ID@vN
+    (docs/capability-workflow.md)
 Common options: --config FILE (default configs/discovery.toml), --set section.key=value (repeatable), --library DIR."""
 import argparse
 import json
@@ -55,8 +59,9 @@ def _fixed_objective(cfg, path):
     data = _json_file(path, "objective")
     if not data:
         return None
+    from skillforge.discovery.schemas import vocabulary_for
     try:
-        parse_objective(json.dumps(data), cfg["acceptance"])
+        parse_objective(json.dumps(data), cfg["acceptance"], vocabulary_for(cfg))
     except SchemaError as e:
         raise CliError(f"invalid objective in {path!r}: " + "; ".join(e.problems))
     return data
@@ -125,6 +130,14 @@ def cmd_run(a, mock=False, script=None):
     _check_protocol(a, cfg)
     research = _json_file(getattr(a, "research", None), "research")
     fixed = _fixed_objective(cfg, getattr(a, "objective_file", None))
+    if cfg["discovery"].get("refine_from") and not fixed and not mock:          # a refinement run pursues the parent's objective unless told otherwise
+        from skillforge.skills.library import parse_selection
+        sid, pv = parse_selection(cfg["discovery"]["refine_from"])
+        try:
+            parent, _ = _make_library(cfg, _library_root(cfg, a)).get(sid, pv)
+        except KeyError as e:
+            raise CliError(f"discovery.refine_from: {e}")
+        fixed = parent.get("objective")
     mock = mock or cfg["discovery"]["provider"] == "mock"
     if mock:
         from skillforge.discovery.llm import MockProvider
@@ -146,7 +159,8 @@ def cmd_run(a, mock=False, script=None):
     try:
         wf = build_workflow(cfg, _make_library(cfg, root), provider, research)
     except ImportError as e:
-        print(f"error: {e}\nInstall the discovery dependencies (pip install -r requirements-discovery.txt) or use --backend direct.", file=sys.stderr)
+        print(f"error: {e}\nInstall the discovery dependencies (pip install -r requirements-discovery.txt) or choose the direct backend: "
+              "--set discovery.backend=\"direct\" (in PowerShell: --set 'discovery.backend=\"direct\"').", file=sys.stderr)
         return 2
     try:
         summary = wf.run(fixed)
@@ -213,7 +227,6 @@ def cmd_replicate(a):
     from skillforge.discovery.evaluator import SkillEvaluator
     from skillforge.discovery.ledger import SeedLedger
     from skillforge.discovery.schemas import parse_objective
-    from skillforge.discovery.scenarios import state_key
     from skillforge.skills.runtime import compile_skill, source_hash
     base = _load(a)
     mode = base["acceptance"]["mode"]
@@ -291,7 +304,8 @@ def cmd_evaluate(a):
     _check_protocol(a, cfg)
     with open(a.skill, encoding="utf-8") as f:
         source = f.read()
-    obj = parse_objective(json.dumps(_fixed_objective(cfg, a.objective_file) or {}), cfg["acceptance"])
+    from skillforge.discovery.schemas import vocabulary_for
+    obj = parse_objective(json.dumps(_fixed_objective(cfg, a.objective_file) or {}), cfg["acceptance"], vocabulary_for(cfg))
     if cfg["discovery"]["capability_kind"] == "predictive":
         return _evaluate_predictive(a, cfg, source, obj)
     evaluator = SkillEvaluator(cfg)
@@ -324,7 +338,9 @@ def _register_confirmed(a, lib):
                   "objective_source": run.get("objective_source"), "agents": run.get("agents"), "screening_run_dir": run_dir,
                   "confirmed_by_report": os.path.abspath(a.report), "candidate_dir": cdir}
     try:
-        record = lib.register(source, prop["name"], prop["description"], report["objective"], prop["applicability"], report, provenance, run.get("origin"))
+        record = lib.register(source, prop["name"], prop["description"], report["objective"], prop["applicability"], report, provenance, run.get("origin"),
+                              skill_id=getattr(a, "as_version_of", None), parent_version=getattr(a, "parent_version", None),
+                              derivation="rediscovered" if getattr(a, "as_version_of", None) else None)
     except RegistrationError as e:
         raise CliError(f"not registered: {e}")
     print(f"registered {record['skill_id']} v{record['version']} ({record['acceptance']['mode']}, {record['acceptance']['evidence_level']})")
@@ -352,21 +368,154 @@ def _evaluate_predictive(a, cfg, source, obj):
     return 0 if report["accepted"] else 1
 
 
+def _evaluator_for(cfg, lib, exclude_skill=None):
+    """The evaluator a configuration describes, for re-evaluating library capabilities (refinement, validation of imports). A reactive candidate
+    must differ from the library's other usable skills, as at discovery time."""
+    if cfg["discovery"]["capability_kind"] == "predictive":
+        from skillforge.predictive.evaluator import PredictiveEvaluator
+        return PredictiveEvaluator(cfg)
+    from skillforge.discovery.evaluator import SkillEvaluator
+    ev = SkillEvaluator(cfg)
+    ev.set_known_skills([(e["skill_id"], lib.get(e["skill_id"])[1]) for e in lib.skills()
+                         if e["skill_id"] != exclude_skill and lib.usable(e["skill_id"], e["latest_version"])[0]])
+    return ev
+
+
+def _refine(a, cfg, lib, predictive):
+    """library refine: evaluate a new implementation of a registered capability and register it as that capability's next version (lineage kept)."""
+    from skillforge.skills.library import DERIVATIONS
+    if not a.id:
+        raise CliError("library refine needs the skill id of the capability to refine (library refine <id>)")
+    if bool(a.candidate) == bool(a.source):
+        raise CliError("give exactly one of --candidate DIR (a discovery candidate) or --source FILE (a hand-written implementation)")
+    entry = next((e for e in lib.skills() if e["skill_id"] == a.id), None)
+    if entry is None:
+        raise CliError(f"no capability {a.id!r} in {lib.root}")
+    pv = a.parent_version or entry["latest_version"]
+    parent, _ = lib.get(a.id, pv)
+    lineage = {}
+    if a.candidate:
+        cdir = os.path.abspath(a.candidate)
+        run = _json_file(os.path.join(os.path.dirname(os.path.dirname(cdir)), "run.json"), "run record")
+        with open(os.path.join(cdir, "skill.py"), encoding="utf-8") as f:
+            source = f.read()
+        origin = run.get("origin") or "llm"
+        provenance = {k: run.get(k) for k in ("run_id", "origin", "provider", "backend", "objective_source", "agents", "input_class", "knowledge_sources")}
+        provenance["candidate_dir"] = cdir
+        lineage["base_candidate"] = os.path.basename(cdir)
+    else:
+        with open(a.source, encoding="utf-8") as f:
+            source = f.read()
+        origin = "human_refined"
+        provenance = {"human_written": True, "source_file": os.path.abspath(a.source), "note": "hand-written refinement registered with `library refine`"}
+    if predictive:
+        from skillforge.predictive.language import compose, is_predictive
+        source = source if is_predictive(source) else compose(source)
+    derivation = a.derivation or "refined"
+    if derivation not in DERIVATIONS[1:]:
+        raise CliError(f"--derivation is one of {DERIVATIONS[1:]}")
+    if predictive and parent.get("origin") == "human_reference" and origin == "human_refined":
+        rec = lib.register_reference(parent["name"], a.description or parent.get("description"), source, provenance, skill_id=a.id, parent_version=pv,
+                                     derivation=derivation)
+        print(f"registered {rec['identity']['ref']} (human reference version; no acceptance claimed, as for the original)")
+        return 0
+    objective = _fixed_objective(cfg, a.objective_file) if a.objective_file else parent.get("objective")
+    if not objective:
+        raise CliError(f"{a.id} v{pv} records no objective; give --objective-file")
+    if a.report:
+        report = _json_file(a.report, "report")
+    else:
+        ev = _evaluator_for(cfg, lib, exclude_skill=a.id)
+        try:
+            report = ev.evaluate(source, objective)
+        finally:
+            if hasattr(ev, "close"):
+                ev.close()
+    if a.out:
+        _write_new(a.out, report)
+    print(report.get("feedback", "")[:4000])
+    if not report.get("accepted"):
+        print(f"not registered: the new implementation was not accepted ({report.get('status')}); {a.id} stays at v{entry['latest_version']}")
+        return 1
+    try:
+        rec = lib.register(source, parent["name"], a.description or parent.get("description"), objective, parent.get("applicability"), report, provenance, origin,
+                           skill_id=a.id, parent_version=pv, derivation=derivation, lineage=lineage)
+    except RegistrationError as e:
+        raise CliError(f"not registered: {e}")
+    print(f"registered {rec['identity']['ref']} ({derivation} from v{pv}; {rec['acceptance']['mode']}, {rec['acceptance']['evidence_level']})")
+    return 0
+
+
 def cmd_library(a):
+    from skillforge.skills import portable
     cfg = _load(a)
     predictive = cfg["discovery"]["capability_kind"] == "predictive"
+    if a.action == "import":
+        if not (a.package and a.dest):
+            raise CliError("library import needs --package FILE and --dest DIR (a new library directory)")
+        rec = portable.import_library(a.package, a.dest)
+        print(f"imported {len(rec['versions'])} version(s) of library {rec['source_library_id']} into {a.dest}: status {rec['status']}")
+        print("every imported version is unusable here until `library validate --library <dest> --config <the protocol's config>` accepts it again")
+        return 0
     lib = _make_library(cfg, _library_root(cfg, a))
+    if a.action == "adopt":
+        if not (a.from_library and a.ref):
+            raise CliError("library adopt needs --from-library DIR and --ref <id>@v<N>")
+        rec = portable.adopt(a.from_library, a.ref, lib.root, as_version_of=a.as_version_of, parent_version=a.parent_version)
+        print(f"adopted {rec['lineage'].get('imported_from')} as {rec['identity']['ref']}")
+        return 0
     if a.action == "register":
         if predictive:
-            raise CliError("predictive capabilities are registered by the discovery run itself (or `predictive-references` for the human references)")
+            raise CliError("predictive capabilities are registered by the discovery run itself, `library refine` or `predictive-references`")
         return _register_confirmed(a, lib)
+    if a.action == "refine":
+        return _refine(a, cfg, lib, predictive)
+    if a.action == "identity":
+        lid = lib.library_id(create=True)
+        imp = lib.import_record()
+        print(f"{lid}  {lib.root}" + (f"  (imported {imp['imported_at']} from {imp['source_library_id']}: {imp['status']})" if imp else ""))
+        return 0
+    if a.action == "versions":
+        if not a.id:
+            raise CliError("library versions <id>")
+        for v in lib.versions(a.id):
+            parent = v["parent"]
+            print(f"{v['ref']}  {v['sha256'][:12]}  {v['origin']:16s} {(v['acceptance'] or {}).get('mode') or '-':24s} {v['derivation']:20s}"
+                  f" parent {parent['skill_id'] + '@v' + str(parent['version']) if parent else '-':16s} {'usable' if v['usable'] else 'NOT VALIDATED'}")
+        return 0
+    if a.action == "export":
+        if not a.out:
+            raise CliError("library export needs --out FILE.zip")
+        pkg = portable.export_library(lib.root, a.out, a.ids, include_discovery=a.include_discovery)
+        print(f"exported {len(pkg['versions'])} version(s) of {pkg['library_id']} and {len(pkg['manifests'])} manifest(s) to {a.out}")
+        return 0
+    if a.action == "validate":
+        ev = _evaluator_for(cfg, lib)
+        try:
+            res = portable.validate_library(lib.root, lambda rec, src: ev.evaluate(src, rec["objective"]), keys=a.ids)
+        finally:
+            if hasattr(ev, "close"):
+                ev.close()
+        for k, r in res.items():
+            print(f"{k}: {'VERIFIED' if r['verified'] else 'not verified'} ({r['basis']})")
+        return 0 if res and all(r["verified"] for r in res.values()) else 1
+    if a.action == "recover":
+        r = lib.recover(apply=a.apply)
+        print(json.dumps(r, indent=1))
+        if not r["clean"] and not a.apply:
+            print("nothing was removed; rerun with --apply to remove the leftovers listed above (registered versions are never touched)")
+        return 0
     if a.action == "list":
+        lid = lib.library_id()
+        print(f"library {lid or '(no identity yet)'}  {lib.root}")
         for e in lib.skills():
             print(f"{e['skill_id']}  v{e['latest_version']}  {e['origin']:16s} {e['signature']:40s} {e['name']}")
         what = "predictive capability record(s)" if predictive else "accepted skill(s)"
         print(f"{len(lib.skills())} {what} in {lib.root}; {len(lib.attempts())} attempt(s) recorded")
     elif a.action == "show":
-        record, source = lib.get(a.id)
+        from skillforge.skills.library import parse_selection
+        sid, ver = parse_selection(a.id)
+        record, source = lib.get(sid, ver)
         print(json.dumps({k: v for k, v in record.items() if k not in ("evaluation", "provenance")}, indent=1))
         ev = record.get("evaluation")
         print("--- evaluation:", f"{ev['status']} failed: {ev['failed_requirements']}" if ev else "none (human-reference record: not evaluated for registration)")
@@ -383,14 +532,23 @@ def cmd_library(a):
             ids = [e["skill_id"] for e in entries if e["origin"] == a.origin]
         else:
             raise CliError(f"predictive snapshot needs --origin ({' | '.join(ORIGINS)}) or --ids, so origins are never mixed by accident")
-        origins = {e["origin"] for e in entries if e["skill_id"] in ids}
+        try:
+            chosen = lib.selection(ids)
+        except KeyError as e:
+            raise CliError(str(e))
+        origins = {lib.get(sid, v)[0]["origin"] for sid, v in chosen}
         if not ids or len(origins) != 1:
             raise CliError(f"a predictive manifest holds capabilities of exactly one origin; selected {sorted(origins) or 'none'}")
         m, path = lib.snapshot(ids)
         print(f"manifest {path}\n  {len(m['skills'])} capability(ies) of origin {origins.pop()}, action space {m['action_space_size']}, production false")
+        print("  " + ", ".join(f"{s['skill_id']}@v{s['version']}" for s in m["skills"]) + f"; library {m.get('library_id')}")
     else:
-        m = lib.snapshot(allow_non_llm=a.allow_non_llm)
-        print(f"manifest {m['manifest_hash']} with {len(m['skills'])} skill(s), action space {m['action_space_size']}")
+        try:
+            m = lib.snapshot(a.ids or None, allow_non_llm=a.allow_non_llm)       # ids or id@vN pin versions; default: every skill's latest version
+        except KeyError as e:
+            raise CliError(str(e))
+        print(f"manifest {m['manifest_hash']} with {len(m['skills'])} skill(s), action space {m['action_space_size']}: "
+              + ", ".join(f"{s['skill_id']}@v{s['version']}" for s in m["skills"]) + f"; library {m.get('library_id')}")
     return 0
 
 
@@ -409,7 +567,8 @@ def main(argv=None):
     pl.add_argument("--names", nargs="+", choices=["margin_escape", "route_planner", "pellet_lure"])
     r = sub.add_parser("run", parents=[common])
     r.add_argument("--objective-file", help="JSON objective: skip the curriculum agent and compare models on a fixed objective")
-    r.add_argument("--research", help="JSON file with existing research findings given to the curriculum agent")
+    r.add_argument("--research", help="JSON file with existing research findings: given to the curriculum agent, or, when a fixed --objective-file or an "
+                                      "objective catalogue skips the curriculum, to the programmer and the critic (recorded in run.json research_delivery)")
     r.add_argument("--provider", choices=["ollama", "mock"])
     r.add_argument("--backend", choices=["crewai", "direct"])
     rf = sub.add_parser("references", parents=[common])
@@ -435,14 +594,28 @@ def main(argv=None):
     e.add_argument("--objective-file", required=True)
     e.add_argument("--out")
     lib = sub.add_parser("library", parents=[common])
-    lib.add_argument("action", choices=["list", "show", "snapshot", "register"])
-    lib.add_argument("--candidate", help="register: candidate directory of a discovery run")
+    lib.add_argument("action", choices=["list", "show", "snapshot", "register", "identity", "versions", "refine", "export", "import", "validate", "adopt",
+                                        "recover"])
+    lib.add_argument("--candidate", help="register / refine: candidate directory of a discovery run")
+    lib.add_argument("--source", help="refine: a hand-written implementation (origin human_refined)")
+    lib.add_argument("--objective-file", help="refine: objective to evaluate against (default: the parent version's objective)")
+    lib.add_argument("--parent-version", type=int, help="refine / adopt: the version the new one derives from (default: the latest)")
+    lib.add_argument("--derivation", help="refine: refined | parameter_optimized | rediscovered (default refined)")
+    lib.add_argument("--description", help="refine: description of the new version (default: the parent's)")
+    lib.add_argument("--as-version-of", help="register / adopt: register as the next version of this skill id instead of a new capability")
+    lib.add_argument("--out", help="export: package file to write; refine: where to write the evaluation report")
+    lib.add_argument("--include-discovery", action="store_true", help="export: include the discovery run records the versions came from")
+    lib.add_argument("--package", help="import: package file")
+    lib.add_argument("--dest", help="import: new library directory")
+    lib.add_argument("--from-library", help="adopt: the library (for example an imported one) the version comes from")
+    lib.add_argument("--ref", help="adopt: <id>@v<N> in --from-library")
+    lib.add_argument("--apply", action="store_true", help="recover: remove the leftovers (default: report only)")
     lib.add_argument("--report", help="register: the accepted evaluation report written by `evaluate --out`")
     lib.add_argument("--protocol-file", help="register: frozen protocol file the report must have been made under")
     lib.add_argument("id", nargs="?")
     lib.add_argument("--allow-non-llm", action="store_true", help="include mock/fixture skills (tests only)")
     lib.add_argument("--origin", choices=["human_reference", "llm_predictive", "mock_predictive"], help="predictive snapshot: every capability of this origin")
-    lib.add_argument("--ids", nargs="+", help="predictive snapshot: these skill ids (one origin)")
+    lib.add_argument("--ids", nargs="+", help="snapshot: these skill ids or <id>@v<N> (pinned versions; predictive: one origin); export / validate: what to include")
     a = p.parse_args(argv)
     try:
         if a.cmd == "demo-mock":
@@ -465,7 +638,7 @@ def main(argv=None):
             return 0
         return {"check-llm": cmd_check_llm, "run": cmd_run, "evaluate": cmd_evaluate, "library": cmd_library, "protocol": cmd_protocol,
                 "references": cmd_references, "evidence": cmd_evidence, "replicate": cmd_replicate}[a.cmd](a)
-    except (CliError, dcfg.DiscoveryConfigError) as e:
+    except (CliError, dcfg.DiscoveryConfigError, RegistrationError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 

@@ -16,7 +16,6 @@ import collections
 import glob
 import json
 import os
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIONISH = ("action", "move", "direction", "act", "dir")

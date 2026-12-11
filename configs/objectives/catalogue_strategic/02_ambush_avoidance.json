@@ -1,0 +1,19 @@
+{
+ "name": "ambush_avoidance",
+ "description": "Avoid being trapped between ghosts that converge from different directions: keep Pac-Man's future escape room large when ghosts are near.",
+ "weakness": "Human-directed strategic target (ambush avoidance); measured by escape_room_gain in situation danger_near (strategic protocol).",
+ "situation": "danger_near",
+ "metric": "escape_room_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-2",
+  "title": "ambush avoidance",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

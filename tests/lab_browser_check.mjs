@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const [browserPath, base, shotDir] = process.argv.slice(2);
 const port = 9344;
-const NAV = ["Experiments", "Discovery", "Library", "Compare", "Runs", "Replay"];   // main's Runs page replaced Live
+const NAV = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"];   // the grouped sidebar (Workspace, Development, Analysis)
 const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-run", `--remote-debugging-port=${port}`,
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "lab_cdp_"))}`, "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,9 +37,18 @@ try {
     await send("Runtime.enable"); await send("Page.enable"); await send("DOM.enable");
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
     const jobsBefore = (await (await fetch(base + "/api/state")).json()).train_jobs.length;
+    // the bundled-example checks need a checkout that bundles examples (the research repository); a team installation bundles none and is
+    // checked for its empty states instead
+    const BUNDLED = (await (await fetch(base + "/api/library/examples")).json()).examples.length > 0;
+    console.log(BUNDLED ? "bundled examples present: checking them" : "no bundled examples: checking the empty states");
 
     // ---- Lab page ------------------------------------------------------------------------------------------------
     await open("/experiments.html", "document.getElementById('objective').options.length > 0");
+    if (!BUNDLED) {
+        await sleep(1500);
+        check("Training: no example panel without bundled examples", await js("document.getElementById('examples').hidden === true"));
+        check("Training: the queue says how to start", await js("document.getElementById('queue').textContent.length > 0"));
+    } else {
     await waitFor("document.querySelectorAll('.ex-row').length > 0");
     check("Experiments: Example experiments panel lists the five bundled examples", (await js("document.querySelectorAll('.ex-row').length")) === 5);
     check("Experiments: examples panel sits directly above the Queue panel", await js(`(() => { const e = document.getElementById('examples'); const q = [...document.querySelectorAll('section.panel h2')].find((x) => x.textContent.startsWith('Queue')).parentElement; return e.nextElementSibling === q; })()`));
@@ -55,6 +64,7 @@ try {
     await js("(() => { const b = [...document.querySelectorAll('#loaded button')].find((x) => x.textContent === 'Dismiss'); if (b) b.click(); })()");
     check("Experiments: Queue heading is visible without scrolling", await js(`(() => { const q = [...document.querySelectorAll('section.panel h2')].find((x) => x.textContent.startsWith('Queue')); return q.getBoundingClientRect().top < innerHeight; })()`));
     check("Experiments: Library link for bundled examples", await js("!!document.querySelector('a[href=\"/library.html\"]')"));
+    }
     await shot("lab_experiments.png");
     check("Experiments: nav order", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV));
 
@@ -71,6 +81,27 @@ try {
     check("Lab: a recording in progress is shown", recording.includes("Recording a replay of the final model"));
     await js("refreshState()");
 
+    if (!BUNDLED) {
+        // the empty states only show when the workspace really holds nothing of that kind (a fresh installation); otherwise they are skipped
+        const noModels = (await (await fetch(base + "/api/library")).json()).entries.length === 0;
+        const replayList = async (n) => { try { const r = await fetch(`${base}/replays/${n}`); return r.ok ? ((await r.json()).replays || []) : []; } catch { return []; } };
+        const noReplays = [...await replayList("index.json"), ...await replayList("index.local.json")].length === 0;
+        let pageErrors = [];
+        await open("/library.html", "document.getElementById('models-empty') || document.querySelector('.lib-item')");
+        if (noModels) check("Model Library: empty state with Train and Import actions", await js("(() => { const t = document.getElementById('models-empty').textContent; return t.includes('Train your first model') && t.includes('Import a model'); })()"));
+        else console.log("SKIP  Model Library empty state: the workspace has models");
+        check("Model Library: no Bundled examples tab", await js("![...document.querySelectorAll('#tabs button')].some((b) => b.textContent.startsWith('Bundled'))"));
+        pageErrors.push(...errors);
+        await open("/compare.html", "document.querySelector('#runs-table tbody tr')");
+        if (noModels) check("Compare: empty state links to Training and the Model Library", await js("!!document.querySelector('#runs-table a[href=\"/experiments.html\"]') && !!document.querySelector('#runs-table a[href=\"/library.html\"]')"));
+        else console.log("SKIP  Compare empty state: the workspace has models");
+        pageErrors.push(...errors);
+        await open("/replay.html", "document.body.dataset.replayList");
+        if (noReplays) check("Replay: an empty list says how to get a replay", (await js("document.body.dataset.replayList")) === "empty" && (await js("document.getElementById('replay-meta').textContent.includes('No replays yet')")));
+        else console.log("SKIP  Replay empty state: the workspace has replays");
+        pageErrors.push(...errors);
+        check("Empty states: errors", pageErrors.length === 0, pageErrors.join(" | "));
+    } else {
     // load settings from the first example (what the Library's "Fill the training form" link does through /?load=)
     await js("loadSettingsFromLibrary('bundled:score_1M_maskstationary_seed1', 'score_seed1_final_sto_fixed_ep25.json', 'original')");
     check("Experiments: the heading names a retraining, not a new or resumed run", await waitFor("document.getElementById('run-kind').textContent.startsWith('Retrain ')"));
@@ -92,7 +123,7 @@ try {
     // ---- Library -------------------------------------------------------------------------------------------------
     await open("/library.html", "document.querySelectorAll('.lib-item').length > 0");
     check("Library: bundled examples listed", (await js("document.querySelectorAll('.lib-item').length")) >= 5);
-    check("Library: nav order and active tab", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV) && await js("document.querySelector('header nav a.active').textContent === 'Library'"));
+    check("Library: nav order and active tab", JSON.stringify(await js("[...document.querySelectorAll('header nav a')].map((a) => a.textContent)")) === JSON.stringify(NAV) && await js("document.querySelector('header nav a.active').textContent === 'Model Library'"));
     await js("[...document.querySelectorAll('#tabs button')].find((b) => b.textContent.startsWith('Bundled')).click()");
     check("Library: bundled tab shows exactly five", (await js("document.querySelectorAll('.lib-item').length")) === 5);
     await js("(() => { const s = document.getElementById('f-objective'); s.value = 'speedrun'; s.dispatchEvent(new Event('input')); })()");
@@ -162,13 +193,16 @@ try {
         await open(`/compare.html?runs=${other[0].source === "local" ? other[0].name : other[0].id},bundled:score_1M_maskstationary_seed1`, "document.getElementById('warnings').textContent.length > 0");
         check("Compare: differing evaluation protocols are flagged and not combined", await js("document.getElementById('warnings').textContent.includes('Different evaluation settingsfer') && document.getElementById('protocol-wrap').style.display !== 'none'"));
     } else console.log("SKIP  no local or imported experiment with a different eval_hash to test the protocol warning");
+    }
 
     // ---- Runs (formerly Live; /live.html redirects there) and replay viewer --------------------------------------
     await open("/live.html", "document.getElementById('run')");
     check("Runs: the old /live.html address opens the Runs page", (await js("location.pathname")) === "/runs.html");
     check("Runs: loads with Library link and no errors", (await js("!!document.querySelector('header nav a[href=\"/library.html\"]')")) && errors.length === 0, errors.join(" | "));
-    await open("/?mode=replay&replay=speedrun_seed3_600000_det_noop30_ep2.json", "document.body.dataset.replayVerified");
-    check("Replay viewer: bundled replay opens and verifies in WASM", (await js("document.body.dataset.replayVerified")) === "ok", String(await js("document.body.dataset.replayVerified")));
+    if (BUNDLED) {
+        await open("/?mode=replay&replay=speedrun_seed3_600000_det_noop30_ep2.json", "document.body.dataset.replayVerified");
+        check("Replay viewer: bundled replay opens and verifies in WASM", (await js("document.body.dataset.replayVerified")) === "ok", String(await js("document.body.dataset.replayVerified")));
+    }
     const importedId = (await (await fetch(base + "/api/library")).json()).entries.find((e) => e.source === "imported");
     if (importedId) {
         await open(importedId.replays[0].url, "document.body.dataset.replayVerified");

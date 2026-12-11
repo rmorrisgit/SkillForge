@@ -1,0 +1,90 @@
+# Bounded PREDICTIVE capability discovery judged against trained PPO with the execution semantics of hybrid training
+# (predictive.protocol = "ppo_single_step", skillforge/predictive/evaluator.py). After the development behaviour stage, the PPO-relative
+# counterfactual of the reactive protocol v2 (survival, then pellets) runs with commits = [1]: at branch states of games a frozen PPO policy plays,
+# the capability's action is used for ONE step, exactly as when a hybrid policy selects it, and the policy plays on. Controller-relative
+# (original) and strategic predictive evaluations stay separate protocols (configs/discovery_predictive*.toml); nothing here changes them.
+#   python -m skillforge.discovery run --config configs/discovery_predictive_ppo.toml --objective-file <objective>.json
+#   python -m skillforge.discovery evaluate <capability>.py --config configs/discovery_predictive_ppo.toml --objective-file <objective>.json --out report.json
+# Objectives use the original one-step vocabulary (situation + metric; for example danger_near / danger_distance_gain).
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"
+temperature = 0.4
+num_ctx = 20480                # KP3 / KP3R need it
+max_tokens = 2048              # 1536 truncated 7 of 102 predictive replies in the guided campaign
+seed = 1
+timeout_s = 900.0
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"
+capability_kind = "predictive"
+knowledge = "KP3"
+search = "independent"
+sampling_budget = 6
+shortlist = 2
+format_retries = 2
+critic_mode = "none"
+optimize_parameters = true
+optimizer_max_evaluations = 4
+optimizer_total_evaluations = 8
+max_objectives = 1
+# Runtime repair stays OFF for predictive runs: in the guided campaign it recovered 0 of 15 crashing predictive samples (2 of 23 repair replies
+# changed the code) and spent the shared call budget (runs/diagnostics/guided_campaign/analysis.json). The option itself is unchanged.
+runtime_repair = false
+# deterministic None guard for generated code (skillforge/discovery/none_guard.py); the unmodified condition is --set discovery.none_guard=false
+none_guard = true
+library = "runs/predictive_ppo_library"
+
+[predictive]
+library = "runs/predictive_ppo_library"   # separate from the controller-relative and strategic libraries
+protocol = "ppo_single_step"
+
+[evaluation.ppo_relative]
+outcome = "reward"                  # protocol v2 outcomes: survival first, then pellets (what the speedrun PPO's reward values)
+dev_seed = 9071                     # development pools (numbers may be shown to the agents)
+confirm_seeds = [9461, 9462]        # confirmatory pools, never shown; each must be fresh; ALL must pass
+pool_states = 1500
+stride = 15
+noop_max = 30
+max_games = 200
+max_steps_per_game = 3000
+max_branches = 150
+horizon = 240
+checkpoints = [20, 60, 120, 240]
+commits = [1]                       # ONE step per selection, as in hybrid training (validated: the protocol refuses anything else)
+gate_commit = 1
+reference_seed = 31
+bootstrap = 2000
+ci_seed = 1
+confidence = 0.95
+direct_death_window = 2
+neutral_score_band = 50
+neutral_pellet_band = 3
+
+[[evaluation.ppo_relative.references]]      # the FIRST is primary (same pinned checkpoints as configs/discovery_ppo_speedrun.toml)
+name = "speedrun_ppo"
+run = "runs/speedrun_1M_maskstationary_seed2"
+sha256 = "9b4615ad6de84c14a1f81bc38861112414372dc92284918293fd4d6449378d42"
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ent001_ppo"
+run = "runs/speedrun_1M_maskstationary_ent001_seed1"
+sha256 = "dff7e98d98d3c570f9a1a35bfd96d0cf03c285f1cd444ab20e77ca0fea6c9b1d"
+
+[acceptance.ppo_relative]           # the numbers of the reactive PPO-relative protocol (configs/discovery_ppo_speedrun.toml), not tuned for this protocol
+min_branched = 60
+min_episodes = 12
+min_net_benefit = 0.10
+min_net_benefit_lb = 0.0
+min_score_advantage_lb = 0.0
+max_death_increase_ub = 0.10
+max_skill_only_death_rate = 0.20
+horizon_tolerance = 0.10
+min_net_benefit_vs_random = 0.0
+min_distinct_rate = 0.10
+min_pellet_advantage_lb = 0.0
+secondary_min_net_benefit = 0.0
+secondary_max_death_increase_ub = 0.10

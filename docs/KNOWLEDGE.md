@@ -27,18 +27,18 @@ Each step adds one kind of knowledge: K1 minus K0 is every correction that is no
 | game mechanics (facts) | `mechanics.md`, every statement tagged `[engine]`, `[measured]` or `[hypothesis]` | K2, K3, KP3 and the research bundles |
 | general strategic principles | `research.md`, every statement tagged by evidence type, every section with a `Sources:` line | K3R, KP3R only |
 | human-designed objectives | `configs/objectives/*.json`, `configs/objectives/catalogue/` (`--objective-file`, `objective_policy = "catalogue"`) | any bundle; recorded as `human_objective` |
-| explicit algorithms, reference implementations | `skillforge/predictive/reference.py`, `docs/ADVANCED_GAMEPLAY_RESEARCH.md` pseudocode | **none**: no bundle contains them, and `tests/test_knowledge_levels.py` checks that `research.md` holds no code or helper calls |
+| explicit algorithms, reference implementations | `skillforge/predictive/reference.py`, `docs/research/ADVANCED_GAMEPLAY_RESEARCH.md` pseudocode | **none**: no bundle contains them, and `tests/test_knowledge_levels.py` checks that `research.md` holds no code or helper calls |
 
 ## Research knowledge and origin classes
 
-`research.md` summarises published findings, expert-player practice, engine facts and this repository's measurements (docs/ADVANCED_GAMEPLAY_RESEARCH.md). Its sections: evidence tags, escape by time margin, escape routes and junctions, anticipating ghost targets, scheduled reversals and waiting, ghost grouping, power pellet luring, safe windows, eating ghosts in a speedrun, clearing order and endgame, tunnel speed, lookahead. Every statement starts with a tag: `[published]` (read in a paper or its abstract), `[practice]` (expert practice; the source was not inspected), `[engine]` (checked in `pacman.c`), `[repository]` (measured in recorded games), `[hypothesis]` (untested). It states principles, never code or a complete method.
+`research.md` summarises published findings, expert-player practice, engine facts and this repository's measurements (docs/research/ADVANCED_GAMEPLAY_RESEARCH.md). Its sections: evidence tags, escape by time margin, escape routes and junctions, anticipating ghost targets, scheduled reversals and waiting, ghost grouping, power pellet luring, safe windows, eating ghosts in a speedrun, clearing order and endgame, tunnel speed, lookahead. Every statement starts with a tag: `[published]` (read in a paper or its abstract), `[practice]` (expert practice; the source was not inspected), `[engine]` (checked in `pacman.c`), `[repository]` (measured in recorded games), `[hypothesis]` (untested). It states principles, never code or a complete method.
 
 The loader derives two facts from the sections a bundle actually includes; neither is declared in `bundles.toml`, so a bundle cannot be mislabelled:
 
 - `research`: true when any role receives a `research.md` section;
 - `knowledge_sources`: the sorted source ids of those sections.
 
-Every run records an `input_class` (docs/ADVANCED_GAMEPLAY_RESEARCH.md section 11) in `run.json` and in the provenance of every registered skill, together with `knowledge_sources`, `knowledge_bundle` and `knowledge_bundle_sha256`:
+Every run records an `input_class` (docs/research/ADVANCED_GAMEPLAY_RESEARCH.md section 11) in `run.json` and in the provenance of every registered skill, together with `knowledge_sources`, `knowledge_bundle` and `knowledge_bundle_sha256`:
 
 | input class | the agents received |
 |---|---|
@@ -46,6 +46,14 @@ Every run records an `input_class` (docs/ADVANCED_GAMEPLAY_RESEARCH.md section 1
 | `human_objective` | a fixed objective (`--objective-file`) or one from the objective catalogue |
 | `research_guided` | research sections (K3R, KP3R) or a research-findings file (`--research`) |
 | `human_objective_research_guided` | both |
+
+Who reads a research-findings file (`--research`), rule `findings-v1`, recorded in `run.json` under `research_delivery` (`findings_file_read_by`, the sha256 of the delivered block, and which roles received research sections of the bundle):
+
+- The curriculum agent, whenever it runs (knowledge-guided discovery). This is unchanged.
+- When a fixed objective or a catalogue skips the curriculum (combined discovery), the programmer and the critic receive it instead, as one block after the objective. The critic gets it only when it is called (`critic_mode = "llm"`). Keys starting with `_` are notes about the file and are left out.
+- Runs recorded before this rule have no `research_delivery` key. In those runs a skipped curriculum meant that no agent read the file, although the run is labelled research-guided.
+
+Runs without a findings file get exactly the prompts they got before, and the knowledge bundles and their hashes are unchanged.
 
 Trajectory evidence (`discovery.evidence`) is measured data about a policy, not human strategy, and does not change the class. `discovery.require_input_class` makes an experiment arm refuse to start (before anything is written) when the run's class differs, for example `--set discovery.require_input_class="autonomous"` with K3R is refused.
 
@@ -117,7 +125,7 @@ Section lists are in `bundles.toml`; `{protocol}` and `{goal}` are filled from t
 
 ## Context budget
 
-Sizes are estimated at 3.8 characters per token (measured on Qwen2.5-Coder prompts); `python -m diagnostics.knowledge_sizes` prints them for realistic worst-case inputs (the best previous version, the evaluator report, a version table, evidence examples) with the configured reply budget. In recorded runs the estimate was 3 to 5% above the provider's own count (K2 programmer: at most 8,892 estimated, 8,586 counted by Ollama, over 13 calls with Qwen2.5-Coder 7B and Llama 3.1 8B), and replies never used more than 450 of the 2,048 reply tokens.
+Sizes are estimated at 3.8 characters per token (measured on Qwen2.5-Coder prompts); they were measured with `diagnostics.knowledge_sizes` (a research script kept only in Git history, see [research/README.md](research/README.md)) for realistic worst-case inputs (the best previous version, the evaluator report, a version table, evidence examples) with the configured reply budget. In recorded runs the estimate was 3 to 5% above the provider's own count (K2 programmer: at most 8,892 estimated, 8,586 counted by Ollama, over 13 calls with Qwen2.5-Coder 7B and Llama 3.1 8B), and replies never used more than 450 of the 2,048 reply tokens.
 
 | bundle | curriculum | programmer | critic | programmer + reply, share of 12,288 | share of 20,480 |
 |---|---|---|---|---|---|
@@ -128,6 +136,8 @@ Sizes are estimated at 3.8 characters per token (measured on Qwen2.5-Coder promp
 | KP | 2,877 | 9,382 | 7,615 | 93% | 56% |
 | KP3 | 4,918 | 11,995 | 10,228 | 114% | 69% |
 | KP3R | 6,973 | 14,147 | 12,380 | 132% | 79% |
+
+The Lab's Discovery › Knowledge and evidence tab shows each bundle's token budget for the configuration you choose.
 
 (Estimated prompt tokens with the speedrun configuration; the reply budget is 2,048. Predictive runs use 1,536, which leaves a little more room.)
 
@@ -143,7 +153,6 @@ Qwen2.5-Coder 7B for all three agents, the frozen speedrun protocol and referenc
 
 ```powershell
 $env:PYTHONPATH='.'
-.\.venv\Scripts\python.exe -m diagnostics.knowledge_sizes
 .\.venv\Scripts\python.exe -m diagnostics.knowledge_pilot --dry-run
 .\.venv\Scripts\python.exe -m diagnostics.knowledge_pilot --modes flee --seeds 1     # a first, small look (3 runs)
 .\.venv\Scripts\python.exe -m diagnostics.knowledge_pilot                           # all 18
@@ -179,5 +188,5 @@ Create `knowledge/<game>/` with the same file names (`bundles.toml`, `roles.md`,
 - Token counts are estimates from one model family.
 - Without an evidence file in the PPO-relative modes the goal falls back to `general`.
 - Three seeds per arm are a screening design.
-- Remaining knowledge gaps: no measured fidelity for forecasting ghost positions from the visible state (docs/ADVANCED_GAMEPLAY_RESEARCH.md E0.1); no check of arcade "safe spots" in this maze; the speedrun value of eating ghosts, of waiting for reversals and of grouping is unmeasured, so the research text marks them `[hypothesis]`; the Pittman video and the Dossier text were not read for this work.
+- Remaining knowledge gaps: no measured fidelity for forecasting ghost positions from the visible state (docs/research/ADVANCED_GAMEPLAY_RESEARCH.md E0.1); no check of arcade "safe spots" in this maze; the speedrun value of eating ghosts, of waiting for reversals and of grouping is unmeasured, so the research text marks them `[hypothesis]`; the Pittman video and the Dossier text were not read for this work.
 - The objective menu has 4 one-step metrics and 4 situations (9 valid pairs). Several catalogue capabilities (margin escape, escape routes, tunnel use, timed holds, baiting) share one pair, `danger_near/danger_distance_gain`, so the duplicate rule lets only one of them run per library; their real difference has to show in the counterfactual stage. A metric for them would be an evaluator change and was not made.

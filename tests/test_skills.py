@@ -797,7 +797,7 @@ class Server(Base):
         st, _, b = self.get("/api/library")
         entries = json.loads(b)["entries"]
         self.assertTrue(any(e["id"] == "local:hyb_B" for e in entries))
-        for page in ("/", "/experiments.html", "/viewer.mjs", "/replay.html", "/library.html", "/compare.html", "/live.html", "/runs.html", "/discovery.html", "/skills.html", "/skills.js", "/skillview.js", "/common.js", "/style.css"):
+        for page in ("/", "/experiments.html", "/viewer.mjs", "/replay.html", "/library.html", "/compare.html", "/live.html", "/runs.html", "/discovery.html", "/skills.html", "/skills.js", "/capsets.js", "/skillview.js", "/common.js", "/style.css"):
             self.assertEqual(self.get(page)[0], 200, page)
         st, _, b = self.get("/api/library/" + "local:hyb_B")
         self.assertTrue(json.loads(b)["hybrid"]["enabled"])
@@ -808,24 +808,25 @@ class Pages(unittest.TestCase):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
 
     def test_untrusted_text_is_never_inserted_as_html_or_executed(self):
-        for name in ("skills.js", "skillview.js"):
+        for name in ("skills.js", "skillview.js", "capsets.js"):
             src = self.read(name)
             for banned in ("innerHTML", "insertAdjacentHTML", "outerHTML", "document.write", "eval(", "new Function", "setTimeout(\""):
                 self.assertNotIn(banned, src, f"{name}: {banned}")
             self.assertNotRegex(src, r"html:\s")                                # el()'s html attribute would be innerHTML
 
-    def test_pages_share_navigation_collection_switch_and_scripts(self):
-        sk, lib = self.read("skills.html"), self.read("library.html")
-        for html in (sk, lib):
-            self.assertIn('id="collection"', html)
-            self.assertIn('href="/library.html" class="active"', html)
-            self.assertIn("skillview.js", html)
-            for page in ("/compare.html", "/runs.html", "/replay.html"):
-                self.assertIn(page, html)
-        self.assertIn("skills.js", sk)
-        self.assertIn('collectionSwitch("skills")', self.read("skills.js"))
-        self.assertIn('collectionSwitch("experiments")', self.read("library.js"))
-        self.assertIn("function collectionSwitch", self.read("common.js"))
+    def test_every_page_has_the_same_sidebar_and_no_collection_switch(self):
+        import re
+        expected = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"]
+        for page in ("overview", "library", "skills", "discovery", "capabilities", "experiments", "runs", "compare", "replay"):
+            html = self.read(page + ".html")
+            self.assertEqual(re.findall(r"<a href=\"/[a-z]+\.html\"[^>]*>([^<]+)</a>", html.split("</nav>")[0]), expected, page)
+            self.assertNotIn('id="collection"', html, page)
+            self.assertEqual(len(re.findall(r'class="active"', html.split("</nav>")[0])), 1, page)
+        for page, label in (("library", "Model Library"), ("skills", "Skill Library"), ("experiments", "Training")):
+            self.assertRegex(self.read(page + ".html"), r'<a href="/\w+\.html" class="active"[^>]*>' + label + "</a>")
+        self.assertIn("skills.js", self.read("skills.html"))
+        self.assertIn("capsets.js", self.read("skills.html"))
+        self.assertNotIn("collectionSwitch", self.read("common.js") + self.read("skills.js") + self.read("library.js"))
 
     def test_every_dom_id_the_script_uses_exists_in_the_page(self):
         import re
@@ -838,7 +839,7 @@ class Pages(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not available")
-        for name in ("skills.js", "skillview.js", "library.js", "common.js"):
+        for name in ("skills.js", "capsets.js", "skillview.js", "library.js", "common.js", "workspace.js"):
             r = subprocess.run([node, "--check", os.path.join(STATIC, name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
 

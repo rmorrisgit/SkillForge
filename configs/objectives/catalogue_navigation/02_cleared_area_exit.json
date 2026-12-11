@@ -1,0 +1,18 @@
+{
+ "name": "cleared_area_exit",
+ "description": "Leave areas that no longer contain pellets.",
+ "weakness": "Policies linger in regions that are already cleared instead of moving to where pellets remain.",
+ "situation": "cleared_area",
+ "metric": "empty_area_steps_reduction",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Navigation foundation objective (nav-v1); the capability is executed as an option and judged on this outcome, then against trained PPO policies.",
+ "catalogue": {
+  "id": "NAV-2",
+  "title": "Cleared-area exit",
+  "sources": [
+   "configs/objectives/catalogue_navigation (nav-v1)"
+  ],
+  "statement": "objective only: what to achieve, not how"
+ }
+}

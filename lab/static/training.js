@@ -273,6 +273,48 @@ const Training = (function () {
         $("tr-note").textContent = objs ? `${other.run.name} has another objective (${other.run.objective}); game score and level progress still compare.` : "";
     }
 
+    // hybrid runs: what PPO did with its capabilities at each evaluation (hybrid_eval.jsonl): how often it started one, how much of the game
+    // the capabilities played, how long a multi-step execution lasted and why it ended; and the capability-removed evaluation when it exists
+    function renderCapabilities() {
+        const c = data.capabilities, box = $("tr-caps");
+        $("tr-caps-panel").hidden = !c;
+        if (!c) return;
+        const multi = c.max_option_steps > 1;
+        $("tr-caps-note").textContent = multi ? `multi-step: a capability keeps control for up to ${c.max_option_steps} steps` : "single-step: one step per selection";
+        const rows = c.evaluations.slice().reverse().map((e) => ({ e, s: e.suites[suite] })).filter((x) => x.s);
+        const capNames = [...new Set(rows.flatMap((x) => Object.keys(x.s.capabilities || {})))];
+        const head = ["Steps", "Decisions", "Selected (share of decisions)", "Steps played by capabilities"].concat(multi ? ["Starts", "Mean duration", "Durations", "Ended by"] : []);
+        const fmtMap = (m) => m ? Object.entries(m).map(([k, v]) => `${k}: ${v}`).join(", ") : "—";
+        const body = rows.map(({ e, s }) => {
+            const per = capNames.map((n) => s.capabilities?.[n]).filter(Boolean);
+            const starts = per.reduce((a, p) => a + (p.initiations || 0), 0);
+            const steps = per.reduce((a, p) => a + (p.mean_duration || 0) * (p.initiations || 0), 0);
+            const hist = {}, why = {};
+            for (const p of per) {
+                for (const [k, v] of Object.entries(p.durations || {})) hist[k] = (hist[k] || 0) + v;
+                for (const [k, v] of Object.entries(p.reasons || {})) why[k] = (why[k] || 0) + v;
+            }
+            return el("tr", {},
+                el("td", {}, e.label === "final" ? `${fmt.steps(e.timesteps)} (final)` : fmt.steps(e.timesteps)),
+                el("td", { class: "num" }, fmt.int(s.decisions)),
+                el("td", { class: "num" }, fmt.pct(s.selection_rate, 1)),
+                el("td", { class: "num" }, fmt.pct(s.capability_step_share, 1)),
+                ...(multi ? [el("td", { class: "num" }, fmt.int(starts)), el("td", { class: "num" }, starts ? fmt.num(steps / starts, 1) : "—"),
+                             el("td", { class: "hint" }, fmtMap(hist)), el("td", { class: "hint" }, fmtMap(why))] : []));
+        });
+        const parts = [el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
+            el("tbody", {}, body.length ? body : el("tr", {}, el("td", { colspan: head.length, class: "hint" }, "No evaluation yet."))))];
+        for (const r of c.removed || []) {
+            const a = r.available?.[suite], x = r.removed?.[suite];
+            if (!a || !x) continue;
+            parts.push(el("div", { class: "hint", style: "margin-top:8px" },
+                `Capability removed (${r.label}, ${suite}): score ${fmt.int(a.score_mean)} → ${fmt.int(x.score_mean)}, level 1 pellets ${fmt.pct(a.first_level_pellet_fraction, 0)} → ` +
+                `${fmt.pct(x.first_level_pellet_fraction, 0)}, cleared ${fmt.pct(a.completion_rate, 0)} → ${fmt.pct(x.completion_rate, 0)}, lives lost ${fmt.num(a.lives_lost_mean, 2)} → ${fmt.num(x.lives_lost_mean, 2)}, ` +
+                `training return ${fmt.num(a.return_mean, 0)} → ${fmt.num(x.return_mean, 0)} (the same trained policy with every capability masked out).`));
+        }
+        box.replaceChildren(...parts);
+    }
+
     function render() {
         if (!data || !open) return;
         fillSelects();
@@ -282,6 +324,7 @@ const Training = (function () {
         renderStuck();
         renderHealth();
         renderCheckpoints();
+        renderCapabilities();
     }
 
     // ---- loading ----------------------------------------------------------------------------------------------------

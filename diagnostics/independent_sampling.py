@@ -16,7 +16,6 @@ import ast
 import glob
 import json
 import os
-import statistics
 import sys
 import time
 

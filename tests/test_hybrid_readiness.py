@@ -163,11 +163,11 @@ class DiagnosticLibraryTests(unittest.TestCase):
                 build_diagnostic_library(os.path.join(d, "lib"), [("a", "diagnostic", FLEE)])
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(ROOT, "runs", "speedrun_1M_maskstationary_seed2", "config.json")), "reference speedrun run not in runs/")
 class MatchedArmsTests(unittest.TestCase):
     def test_four_arms_differ_only_in_hybrid_and_timer_settings_and_use_the_speedrun_reward(self):
         from diagnostics import hybrid_pilot as hp
-        base = hp.reference_overrides()
+        from tests.test_capability import reference_run
+        base = hp.reference_overrides(reference_run())
         cfgs = {arm: hp.resolve(arm, "m.json", "lib", 1000, 1, base)[0] for arm in hp.ARMS}
         differing = hp.verify_matched(cfgs)
         self.assertEqual(set(differing), {"features.timers", "hybrid.allow_non_production", "hybrid.library", "hybrid.manifest"})

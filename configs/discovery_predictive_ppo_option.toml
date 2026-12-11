@@ -1,0 +1,89 @@
+# Bounded PREDICTIVE capability discovery judged against trained PPO with OPTION execution (predictive.protocol = "ppo_option",
+# evaluation.ppo_relative.execution = "option", PPO-relative protocol version 4; skillforge/skills/options.py). At branch states of games a frozen PPO policy
+# plays, the capability takes control and keeps it while it returns a usable action, for at most each of `commits` steps; its first None, a masked action,
+# a lost life or a level clear ends it, then the policy plays on. The random reference acts for the same number of steps. commits = [1] would be the
+# single-step protocol (configs/discovery_predictive_ppo.toml), which is unchanged. The gate duration is gate_commit.
+#   python -m skillforge.discovery evaluate <capability>.py --config configs/discovery_predictive_ppo_option.toml --objective-file <objective>.json --out report.json
+#   python -m skillforge.discovery run --config configs/discovery_predictive_ppo_option.toml --objective-file <objective>.json
+# Objectives use the original one-step vocabulary (situation + metric) for the behaviour stage, as in the single-step protocol.
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"
+temperature = 0.4
+num_ctx = 20480
+max_tokens = 2048
+seed = 1
+timeout_s = 900.0
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"
+capability_kind = "predictive"
+knowledge = "KP3"
+search = "independent"
+sampling_budget = 6
+shortlist = 2
+format_retries = 2
+critic_mode = "none"
+optimize_parameters = true
+optimizer_max_evaluations = 4
+optimizer_total_evaluations = 8
+max_objectives = 1
+runtime_repair = false
+# deterministic None guard for generated code (skillforge/discovery/none_guard.py); the unmodified condition is --set discovery.none_guard=false
+none_guard = true
+library = "runs/predictive_ppo_option_library"
+
+[predictive]
+library = "runs/predictive_ppo_option_library"
+protocol = "ppo_option"
+
+[evaluation.ppo_relative]
+outcome = "reward"                  # protocol v2 outcomes (survival, then pellets), here with option execution (version 4)
+execution = "option"
+dev_seed = 9071
+confirm_seeds = [9471, 9472]        # confirmatory pools, never shown; each must be fresh; ALL must pass
+pool_states = 1500
+stride = 15
+noop_max = 30
+max_games = 200
+max_steps_per_game = 3000
+max_branches = 150
+horizon = 240
+checkpoints = [20, 60, 120, 240]
+commits = [1, 5, 20]                # maximum option durations evaluated
+gate_commit = 20                    # the duration acceptance is decided on
+reference_seed = 31
+bootstrap = 2000
+ci_seed = 1
+confidence = 0.95
+direct_death_window = 2
+neutral_score_band = 50
+neutral_pellet_band = 3
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ppo"
+run = "runs/speedrun_1M_maskstationary_seed2"
+sha256 = "9b4615ad6de84c14a1f81bc38861112414372dc92284918293fd4d6449378d42"
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ent001_ppo"
+run = "runs/speedrun_1M_maskstationary_ent001_seed1"
+sha256 = "dff7e98d98d3c570f9a1a35bfd96d0cf03c285f1cd444ab20e77ca0fea6c9b1d"
+
+[acceptance.ppo_relative]           # the numbers of the reactive PPO-relative protocol, not tuned for option execution
+min_branched = 60
+min_episodes = 12
+min_net_benefit = 0.10
+min_net_benefit_lb = 0.0
+min_score_advantage_lb = 0.0
+max_death_increase_ub = 0.10
+max_skill_only_death_rate = 0.20
+horizon_tolerance = 0.10
+min_net_benefit_vs_random = 0.0
+min_distinct_rate = 0.10
+min_pellet_advantage_lb = 0.0
+secondary_min_net_benefit = 0.0
+secondary_max_death_increase_ub = 0.10

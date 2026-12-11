@@ -1,0 +1,19 @@
+{
+ "name": "strategic_pellet_clearing",
+ "description": "Clear pellets in an order that leaves fewer stranded single pellets behind.",
+ "weakness": "Human-directed strategic target (strategic pellet clearing); measured by stranded_pellet_reduction in situation any (strategic protocol).",
+ "situation": "any",
+ "metric": "stranded_pellet_reduction",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-10",
+  "title": "strategic pellet clearing",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

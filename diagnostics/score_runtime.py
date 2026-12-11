@@ -3,7 +3,7 @@
 This is NOT part of the production skill API and does not change it. `CompiledSkill.run` insists that a skill returns an action id 0..4 or None, and reads state attributes
 only from `Rec` records; a scoring function returns a number. This module reuses the same validator, the same interpreter (`compile_program` / `run_program`), the same
 builtins and the same step and wall-time budgets, and only skips the action check, so everything that makes a skill safe to run (no imports, no I/O, no unbounded loops, a pure
-function of its input) holds for a scoring function too. It is a feasibility demonstration for docs/PREDICTIVE_HEADROOM.md section 6; adopting it in production
+function of its input) holds for a scoring function too. It is a feasibility demonstration for docs/research/PREDICTIVE_HEADROOM.md section 6; adopting it in production
 would be an explicit, separate API decision.
 
     f = compile_score("def skill(f):\\n    return -1000.0 * f.lives_lost + f.pellets_eaten\\n")

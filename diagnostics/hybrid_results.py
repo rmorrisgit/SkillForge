@@ -1,4 +1,4 @@
-"""Analyse the matched standard / hybrid PPO positive-control runs from their SAVED artifacts (docs/HYBRID_POSITIVE_CONTROL_RESULTS.md).
+"""Analyse the matched standard / hybrid PPO positive-control runs from their SAVED artifacts (docs/research/HYBRID_POSITIVE_CONTROL_RESULTS.md).
 
     python -m diagnostics.hybrid_results                       # recorded artifacts only (+ replay files when they exist)
     python -m diagnostics.hybrid_results --probe runs/diagnostics/hybrid_probe --probe-checkpoints runs/diagnostics/hybrid_probe_ckpt
@@ -422,7 +422,7 @@ def main(argv=None):
     ap.add_argument("--out", default="runs/diagnostics/hybrid_results")
     ap.add_argument("--run-a", default=RUNS["A"], help="the standard run (default: seed 1)")
     ap.add_argument("--run-b", default=RUNS["B"], help="the hybrid run (default: seed 1)")
-    ap.add_argument("--figures", default="docs/figures/hybrid_positive_control", help="where the SVG charts go (tracked, so the report can embed them)")
+    ap.add_argument("--figures", default="docs/research/figures/hybrid_positive_control", help="where the SVG charts go (tracked, so the report can embed them)")
     ap.add_argument("--probe", default="runs/diagnostics/hybrid_probe")
     ap.add_argument("--probe-rules", default="runs/diagnostics/hybrid_probe_rules")
     ap.add_argument("--probe-checkpoints", default="runs/diagnostics/hybrid_probe_ckpt")
@@ -461,7 +461,6 @@ def main(argv=None):
     S["first_completion"] = {n: {k: r["summary"][k] for k in ("first_eval_completion_timesteps", "first_eval_reliable_completion_timesteps")} for n, r in (("A", A), ("B", B))}
     S["parameters"] = {}
     try:
-        from stable_baselines3.common.utils import get_device  # noqa: F401
         from sb3_contrib import MaskablePPO
         for n, r in (("A", A), ("B", B)):
             m = MaskablePPO.load(os.path.join(ROOT, r["dir"], "model.zip"), device="cpu")

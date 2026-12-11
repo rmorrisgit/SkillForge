@@ -1,0 +1,90 @@
+# Option-navigation discovery: navigation objectives (vocabulary nav-v1, skillforge/predictive/navigation.py) measured with the capability EXECUTED AS AN
+# OPTION in the development stage, then the PPO-relative option tail (protocol version 4) against trained PPO policies. predictive.protocol = "option_nav".
+# The development stage never asks for a one-step proxy: the objective's own outcome is measured on option-executed futures against a matched-duration
+# random option (and the controller for safety). screen_only = true: the run stops after the development PPO-relative stage and never touches a
+# confirmatory seed; confirmation is a separate, explicitly approved step (--set evaluation.ppo_relative.screen_only=false).
+#   python -m skillforge.discovery evaluate <capability>.py --config configs/discovery_predictive_option_nav.toml --objective-file <objective>.json --out report.json
+#   python -m skillforge.discovery run --config configs/discovery_predictive_option_nav.toml --objective-file configs/objectives/catalogue_navigation/01_distant_pellet_navigation.json
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"
+temperature = 0.4
+num_ctx = 20480
+max_tokens = 2048
+seed = 1
+timeout_s = 900.0
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"
+capability_kind = "predictive"
+knowledge = "KP4"
+search = "independent"
+sampling_budget = 8                 # programmer CALLS per objective, repairs included
+shortlist = 3
+format_retries = 2                  # at most 2 targeted repairs per reply (format, static check, runtime), inside the candidate budget
+critic_mode = "none"
+optimize_parameters = true
+optimizer_max_evaluations = 4
+optimizer_total_evaluations = 8
+max_objectives = 1
+objective_catalogue = "configs/objectives/catalogue_navigation"
+static_check = "repair"             # static-check-v1: API errors get a targeted repair before any evaluation (skillforge/skills/static_check.py)
+runtime_repair = true               # a sample that raises on the first development states gets one targeted repair (same call budget)
+none_guard = true                   # none_guard-v1 (skillforge/discovery/none_guard.py); recorded per candidate as source_normalization
+library = "runs/predictive_option_nav_library"
+
+[predictive]
+library = "runs/predictive_option_nav_library"
+protocol = "option_nav"
+
+[evaluation.ppo_relative]
+outcome = "reward"                  # the references are speedrun PPOs: survival first, then pellets (protocol v2 outcomes, option execution = v4)
+execution = "option"
+screen_only = true                  # development evidence only; confirmatory pools need explicit approval
+dev_seed = 9071
+confirm_seeds = [9571, 9572]        # not used while screen_only = true; each must be fresh when confirmation is approved
+pool_states = 1500
+stride = 15
+noop_max = 30
+max_games = 200
+max_steps_per_game = 3000
+max_branches = 150
+horizon = 240
+checkpoints = [20, 60, 120, 240]
+commits = [1, 5, 20]                # option durations evaluated (development stage and PPO-relative stage)
+gate_commit = 20
+reference_seed = 31
+bootstrap = 2000
+ci_seed = 1
+confidence = 0.95
+direct_death_window = 2
+neutral_score_band = 50
+neutral_pellet_band = 3
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ppo"
+run = "runs/speedrun_1M_maskstationary_seed2"
+sha256 = "9b4615ad6de84c14a1f81bc38861112414372dc92284918293fd4d6449378d42"
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ent001_ppo"
+run = "runs/speedrun_1M_maskstationary_ent001_seed1"
+sha256 = "dff7e98d98d3c570f9a1a35bfd96d0cf03c285f1cd444ab20e77ca0fea6c9b1d"
+
+[acceptance.ppo_relative]           # the numbers of the reactive PPO-relative protocol, unchanged and not tuned on any result
+min_branched = 60
+min_episodes = 12
+min_net_benefit = 0.10
+min_net_benefit_lb = 0.0
+min_score_advantage_lb = 0.0
+max_death_increase_ub = 0.10
+max_skill_only_death_rate = 0.20
+horizon_tolerance = 0.10
+min_net_benefit_vs_random = 0.0
+min_distinct_rate = 0.10
+min_pellet_advantage_lb = 0.0
+secondary_min_net_benefit = 0.0
+secondary_max_death_increase_ub = 0.10

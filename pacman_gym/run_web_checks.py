@@ -84,6 +84,20 @@ def browser_problems(r):
     return p
 
 
+def activity_replays():
+    """Replays for activity_check.mjs. Bundled replays (web/replays/index.json) are checked as shipped, so no arguments are passed. A
+    repository without bundled replays (a fresh team checkout) checks generated test replays instead: the same fixtures the browser
+    check uses (skillforge.check.write_web_fixtures), two recorded games with telemetry (the check builds its no-telemetry and hybrid variants itself)."""
+    import json
+    if json.load(open(os.path.join(WEB, "replays", "index.json"), encoding="utf-8")).get("replays"):
+        return []
+    fixtures = tempfile.mkdtemp(prefix="pm_activity_fixtures_")
+    r = sh([PY, "-c", f"from skillforge.check import write_web_fixtures; write_web_fixtures(r'{fixtures}')"])
+    if r is None or r.returncode != 0:
+        raise RuntimeError("could not write replay fixtures for the activity check")
+    return [os.path.join(fixtures, f) for f in ("listed.json", "upload.json")]
+
+
 def activity_problems(r):
     p = need(r)
     if r is not None:
@@ -123,7 +137,7 @@ def replay_playback_problems(r):
     for f in bundled:
         played("replay", f, recorded)
     b = line("bundled replays:")
-    if b is None or (not bundled and ("list=empty" not in b or "No bundled replays" not in b)):
+    if b is None or (not bundled and ("list=empty" not in b or "No replays yet" not in b)):
         p.append(f"bundled list: {b}")
     lay = line("layout:") or ""
     widths = re.findall(r"(\d+)px: scrollWidth=(\d+) clientWidth=(\d+)", lay)
@@ -230,7 +244,7 @@ def web_checks():
         os.path.join(WEB, "pacman_core.wasm")])))
 
     # the Activity log (decisions, events, skills) on the WASM engine: bundled replays, a synthetic hybrid fixture, missing and corrupt telemetry
-    record("activity log (Node)", activity_problems(sh(["node", os.path.join(WEB, "activity_check.mjs")])))
+    record("activity log (Node)", activity_problems(sh(["node", os.path.join(WEB, "activity_check.mjs"), *activity_replays()])))
     # 2. which embedded arcade data arrays are in the builds
     record("arcade-data scan", rc_problems(sh([PY, "-m", "pacman_gym.scan_arcade_data"])))
 

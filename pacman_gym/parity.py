@@ -1,4 +1,4 @@
-"""Native vs WASM parity: python -m pacman_gym.parity  (run from c:/Users/ryanm/SkillForge).
+"""Native vs WASM parity: python -m pacman_gym.parity  (run from the repository root).
 Records a native trace through the Gymnasium env's ctypes core (random actions with varied frame_skip,
 plus full pathfinding-baseline games), then replays it in pacman_core.wasm under Node."""
 import hashlib, json, os, subprocess

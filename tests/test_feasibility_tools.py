@@ -1,4 +1,5 @@
 """The exploratory feasibility and sampling diagnostics (diagnostics/feasibility*.py, gate_sweep.py, independent_sampling.py): pure helpers only, no game and no model."""
+import os
 import unittest
 
 from diagnostics import feasibility as fz
@@ -27,7 +28,10 @@ class GateWrapperTests(unittest.TestCase):
         from skillforge.discovery import config as dcfg
         cfg = dcfg.load(fz.CONFIG)
         entries = fz.catalogue(cfg["acceptance"])
-        self.assertEqual({e["kind"] for e in entries}, {"control", "diagnostic", "llm"})
+        kinds = {e["kind"] for e in entries}
+        self.assertTrue({"control", "diagnostic"} <= kinds and kinds <= {"control", "diagnostic", "llm"}, kinds)
+        if os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs", "exp_knowledge")):
+            self.assertIn("llm", kinds)                                            # earlier LLM candidates exist only in the research workspace
         for e in entries:
             compile_skill(e["source"])
         self.assertEqual(len({e["name"] for e in entries}), len(entries))

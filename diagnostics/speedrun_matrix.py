@@ -1,4 +1,4 @@
-"""Screening matrix of the speedrun discovery experiments (docs/EXPERIMENTS_SPEEDRUN.md).
+"""Screening matrix of the speedrun discovery experiments (docs/research/EXPERIMENTS_SPEEDRUN.md).
 
     python -m diagnostics.speedrun_matrix --stage 1 --dry-run            # print the commands
     python -m diagnostics.speedrun_matrix --stage 1                      # Qwen2.5-Coder 7B arms, seeds 1-3

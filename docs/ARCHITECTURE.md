@@ -62,7 +62,7 @@ From an import and keyword scan of this checkout: the modules with no Pac-Man im
 The simulator is the seam a second environment would replace (snapshot, rollout, outcome record); the language skeleton, the tier library and the
 discovery integration (`discovery.capability_kind`) are generic.
 
-### Snapshot layers and the generic forward model (experimental; docs/PREDICTIVE_HEADROOM.md)
+### Snapshot layers and the generic forward model (experimental; docs/research/PREDICTIVE_HEADROOM.md)
 
 Built on the same native snapshots (`save_state`/`restore_state`); nothing here is part of the production skill API or of predictive discovery.
 

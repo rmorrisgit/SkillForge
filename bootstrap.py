@@ -6,6 +6,7 @@
 4. build the native core   (pacman_gym/build.py)
 5. build the WASM core     (pacman_gym/build.py --wasm)
 6. download Chart.js       (pinned and hash-checked, into pacman_gym/web/vendor; the Lab's charts use it)
+7. create the empty workspace folder runs/ (git-ignored; nothing is put into it)
 
 Safe to re-run: satisfied steps are skipped, and builds only run when a source file is newer than
 the build output (or with --rebuild). Stops at the first failing step.
@@ -190,13 +191,16 @@ def main():
             info(f"WARNING: {chart_problem}. The Lab still works, but its charts stay empty until this step succeeds "
                  "(re-run python bootstrap.py when online).")
 
+    # the workspace folder the Lab and every tool write into (git-ignored). Only the folder: no models, skills or runs are ever added.
+    os.makedirs(os.path.join(ROOT, "runs"), exist_ok=True)
+
     # PowerShell needs the leading ".\" to run a program by relative path
     py = r".\.venv\Scripts\python" if os.name == "nt" else ".venv/bin/python"
     print("\nSetup complete. Next steps (no venv activation needed):", flush=True)
-    print(f"  quick check:  {py} -m pacman_gym.check", flush=True)
-    print(f"  browser demo: {py} -m pacman_gym.serve --port 8001", flush=True)
-    print("                then open http://127.0.0.1:8001/", flush=True)
-    print('  core checks and full suite: see "Developer Validation" in README.md', flush=True)
+    print(f"  check the setup: {py} -m pacman_gym.check", flush=True)
+    print(f"  start the Lab:   {py} -m lab.server --port 8002", flush=True)
+    print("                   then open http://127.0.0.1:8002/overview.html", flush=True)
+    print('  full test suite: see "Developer validation" in README.md', flush=True)
 
 
 if __name__ == "__main__":

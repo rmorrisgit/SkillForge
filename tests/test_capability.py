@@ -2,7 +2,6 @@
 import copy
 import json
 import os
-import re
 import tempfile
 import unittest
 
@@ -290,12 +289,19 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(len({plain, flagged, info}), 3)
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(ROOT, "runs", "speedrun_1M_maskstationary_seed2", "config.json")), "reference speedrun run not in runs/")
+def reference_run():
+    """The research speedrun reference when it is in runs/, otherwise a tiny trained speedrun run (tests/reference_fixtures.py) with the same reward and mask."""
+    if os.path.exists(os.path.join(ROOT, "runs", "speedrun_1M_maskstationary_seed2", "config.json")):
+        return "runs/speedrun_1M_maskstationary_seed2"
+    from tests import reference_fixtures as RF
+    return next(r["run"] for r in RF.references() if r["name"] == "speedrun_ppo")
+
+
 class ArmTests(unittest.TestCase):
     def test_arms_differ_only_in_hybrid_keys_and_a_reproduces_the_existing_runs(self):
         from diagnostics import capability_arms as ca
         from diagnostics import hybrid_pilot as hp
-        base = hp.reference_overrides()
+        base = hp.reference_overrides(reference_run())
         cfgs = {"A": ca.standard_config(1000, 1, base)}
         for arm in ca.ARMS:
             cfgs[arm] = ca.resolve(arm, "m.json", 1000, 1, base)[0]

@@ -62,8 +62,9 @@ hashes/versions, evaluator versions, references, unverified imports and identica
 ## Manifests and hybrid PPO
 
 `manifests`/`manifest`: skills with versions, hashes and action indices, the primitive/skill action map, production flag and the reason, a check of each skill against its library record (a changed hash shows `MISMATCH`),
-and the experiments that trained with it. A manifest is frozen elsewhere (`python -m skillforge.discovery library snapshot`); **this page cannot build or edit one**. A future builder would have to call that same
-snapshot code, which already enforces registration and the production flag; it must not add another approval path.
+and the experiments that trained with it. **This page cannot build or edit one.** Manifests are frozen by `python -m skillforge.discovery library snapshot`
+or by the Lab's **Capabilities** page (`/capabilities.html`, `lab/capabilities.py`), which calls that same snapshot code (registration and the production
+flag are enforced there; there is no other approval path). See [capability-workflow.md](capability-workflow.md).
 
 `experiment` (and the Experiments detail page in the Library): skills, manifest, per-skill selection share, availability, chosen-when-available, run lengths, re-selection (from `hybrid_telemetry.json`), usage at each evaluation
 (`hybrid_eval.jsonl`) and, only when an analysis file under `runs/diagnostics/*/summary.json` records the same run (equal decisions, skill runs and skill steps), circumstance tables labelled as a replay analysis.
@@ -77,9 +78,16 @@ backslashes, symlinks or encrypted members, size limits enforced while reading, 
 `runs/_library/skills/<name>/` through a temporary folder renamed into place (never overwriting; a clash gets `-2`), and writes `import.json`. The entry is always **Imported, unverified**: not executed, not accepted,
 not registered, not in any manifest, whatever the package says. Text from packages is displayed as text only.
 
-## Not implemented
+Whole capability libraries (every version, record and manifest, with the library's identity) travel as library packages
+(`skillforge-library-package/1`; `library export` / `library import`, or the Capabilities page). Imported library versions stay unusable until
+`library validate` re-evaluates them under their recorded protocol; see [capability-workflow.md](capability-workflow.md#sharing-libraries).
 
-A manifest builder; editing, registering, accepting or deleting skills; running or re-evaluating anything; a skill selector for the training launcher; comparing across environments; promotion of an imported skill.
+## Not implemented here
+
+This page stays read-only: editing, registering, accepting or deleting skills, running or re-evaluating anything and comparing across environments are
+not done here. Manifest building, hybrid training from a manifest, evaluating a capability against a PPO policy, refinement as new versions, library
+packages, validation of imports and recovery are on the Capabilities page ([capability-workflow.md](capability-workflow.md)). A single-skill package
+imported on this page stays inert; to use a teammate's capability, import their library package and validate it.
 Recommendations are in [lab-architecture.md](lab-architecture.md).
 
 ## Tests and checks

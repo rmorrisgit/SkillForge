@@ -179,6 +179,9 @@ reported, exit code 2). Comparing autonomous discovery: omit it.
 
 ## Skill library
 
+Versions and lineage, capability identities (`<library_id>/<skill_id>@v<N>`), manifests from chosen versions, refinement, library packages
+(export, import, validation, adoption), recovery and the Lab's Capabilities page are described in [capability-workflow.md](capability-workflow.md).
+
 ```
 <library>/library.json                    index in acceptance order
 <library>/skills/skill_001/v1/skill.py    normalized source (sha256 recorded)

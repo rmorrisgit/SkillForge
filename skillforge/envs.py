@@ -99,12 +99,15 @@ def make_env(cfg, noop_max=None, monitor_path=None):
         from skillforge.skills.hybrid_env import TimerFeatures
         env = TimerFeatures(env)
     env = TimeLimit(env, max_episode_steps=e["max_episode_steps"])
-    if cfg.get("hybrid", {}).get("manifest") and cfg["hybrid"].get("availability_only"):
+    hy = cfg.get("hybrid", {})
+    obs_opts = {"skill_obs": bool(hy.get("skill_obs")), "skill_obs_outcomes": bool(hy.get("skill_obs_outcomes"))}   # both off unless configured
+    if hy.get("manifest") and hy.get("availability_only"):
         from skillforge.skills.hybrid_env import SkillAvailabilityFeatures, build_space
-        env = SkillAvailabilityFeatures(env, build_space(cfg))        # information control: skills are observed, never selectable (5 actions)
-    elif cfg.get("hybrid", {}).get("manifest"):
+        env = SkillAvailabilityFeatures(env, build_space(cfg), **obs_opts)        # information control: skills are observed, never selectable (5 actions)
+    elif hy.get("manifest"):
         from skillforge.skills.hybrid_env import HybridActions, build_space
-        env = HybridActions(env, build_space(cfg))
+        # max_option_steps > 1: multi-step hybrid PPO (capabilities run as options); the default 1 is the single-step semantics
+        env = HybridActions(env, build_space(cfg), **obs_opts, max_option_steps=int(hy.get("max_option_steps", 1)), gamma=cfg["ppo"].get("gamma", 0.99))
     env = Monitor(env, filename=monitor_path, info_keywords=MONITOR_KEYS)
     mode = mask_mode(cfg)
     if mode != "none":

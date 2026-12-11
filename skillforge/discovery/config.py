@@ -15,12 +15,31 @@ import copy
 import hashlib
 import json
 import os
+import re
 import tomllib
 
 ROLES = ("curriculum", "programmer", "critic")
-ADDITIVE_PPO_DEFAULTS = {"start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None}
+# execution: "commit" (the original window: the skill acts while applicable for `commit` steps, the policy fills the gaps) or "option" (the skill runs as an
+# option of at most `commit` steps and its first unusable result ends it; skillforge/skills/options.py; protocol version 4)
+ADDITIVE_PPO_DEFAULTS = {"start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None, "execution": "commit"}
 # discovery keys added after runs were recorded: left out of config_hash while at their default, so an unchanged configuration keeps its hash
-ADDITIVE_DISCOVERY_DEFAULTS = {"objective_catalogue": "configs/objectives/catalogue", "require_input_class": ""}
+# runtime_repair (independent search): a sample is run on the first development states right after it is read; a runtime error is shown to the programmer
+# once as a targeted repair request within the same call budget (like an unreadable reply). Acceptance is unchanged: the repaired code is evaluated in full.
+# refine_from ("<skill_id>" or "<skill_id>@v<N>" of the run's library): an accepted capability of this run is registered as that capability's next
+# version (lineage: parent version, derivation "refined") instead of a new capability; without --objective-file the parent's objective is pursued.
+# none_guard: generated code that orders the result of danger_distance / maze_distance (None when nothing is reachable) gets that comparison's own
+# answer for an unreachable target instead of a runtime error (skillforge/discovery/none_guard.py); decisions where the code ran are unchanged.
+# static_check (skillforge/skills/static_check.py, static-check-v1): "off" (default, as before) | "report" (every candidate's static report is recorded)
+# | "repair" (also: a reply with a static ERROR, such as a field that does not exist, gets a targeted repair request within the same call budget as an
+# unreadable reply; risks are recorded and shown in repair messages, never a rejection). Acceptance is unchanged: repaired code is evaluated in full.
+ADDITIVE_DISCOVERY_DEFAULTS = {"objective_catalogue": "configs/objectives/catalogue", "require_input_class": "", "runtime_repair": False, "refine_from": "",
+                               "none_guard": False, "static_check": "off",
+                               # degeneracy_repair (independent search): a readable, reliable sample whose development screen fails ONLY because it returns one
+                               # action almost everywhere (non_degenerate) gets one targeted repair carrying the evaluator's own degeneracy message, inside the
+                               # same call budget. Acceptance is unchanged: the repaired code is evaluated in full. Off by default (earlier runs unchanged).
+                               "degeneracy_repair": False}
+# predictive keys added after runs were recorded (same rule). protocol: "original" (one-step behaviour metrics) | "strategic" (skillforge.predictive.strategic)
+ADDITIVE_PREDICTIVE_DEFAULTS = {"protocol": "original"}
 # what the agents were given (docs/KNOWLEDGE.md, "Research knowledge and origin classes"): human objective? human research text? (provenance input_class)
 INPUT_CLASSES = ("autonomous", "human_objective", "research_guided", "human_objective_research_guided")
 LLM_KEYS = ("endpoint", "model", "temperature", "num_ctx", "max_tokens", "seed", "timeout_s", "max_retries",
@@ -87,6 +106,7 @@ DEFAULTS = {
         "max_sim_steps": 1200, "max_horizon": 60, "states_per_set": 300, "advice_horizon": 60, "advice_max_states": 120,
         "gameplay": {"episodes": 8, "max_steps": 3000, "seed": 303, "noop_max": 30},
         "min_distinct_actions": 2, "max_action_share": 0.9, "library": "runs/predictive_library",
+        **ADDITIVE_PREDICTIVE_DEFAULTS,
     },
     "evaluation": {
         "mask_mode": "stationary", "step_budget": 20000, "states_per_set": 400, "stride": 3, "dev_seed": 101,
@@ -138,6 +158,8 @@ DEFAULTS = {
             #   outside_min_net_benefit_lb  when not None (and outside_branches > 0) the requirement no_harm_outside_situation: lower bound of the net benefit outside
             #                       the situation at least this (hybrid PPO can select a skill wherever it returns an action).
             "start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None,
+            # execution: "commit" (default, protocols 1-3) or "option" (protocol 4): see ADDITIVE_PPO_DEFAULTS
+            "execution": "commit",
         },
     },
     "acceptance": {
@@ -208,10 +230,16 @@ def resolve(raw):
         raise DiscoveryConfigError("acceptance.mode is global|specialist|ppo_relative")
     if d["critic_mode"] not in ("llm", "none") or d["objective_policy"] not in ("free", "evidence", "catalogue"):
         raise DiscoveryConfigError("discovery.critic_mode is llm|none and discovery.objective_policy is free|evidence|catalogue")
+    if not isinstance(d.get("none_guard", False), bool):
+        raise DiscoveryConfigError("discovery.none_guard must be true or false")
+    if d.get("static_check", "off") not in ("off", "report", "repair"):
+        raise DiscoveryConfigError("discovery.static_check is off|report|repair")
     if d["objective_policy"] == "catalogue":
         cat = d["objective_catalogue"] if os.path.isabs(d["objective_catalogue"]) else os.path.join(ROOT, d["objective_catalogue"])
         if not os.path.isdir(cat) or not any(n.endswith(".json") for n in os.listdir(cat)):
             raise DiscoveryConfigError(f"discovery.objective_policy = catalogue needs objective files in discovery.objective_catalogue ({d['objective_catalogue']})")
+    if d["refine_from"] and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}(@v\d{1,6})?", str(d["refine_from"])):
+        raise DiscoveryConfigError("discovery.refine_from is a skill id or <skill_id>@v<N> of the run's library")
     if d["require_input_class"] not in ("",) + INPUT_CLASSES:
         raise DiscoveryConfigError(f"discovery.require_input_class is one of {INPUT_CLASSES} or empty")
     if d["objective_policy"] == "evidence" and not d["evidence"]:
@@ -239,6 +267,27 @@ def resolve(raw):
         pr = cfg["predictive"]
         if min(pr["states_per_set"], pr["advice_horizon"], pr["max_sim_steps"], pr["gameplay"]["episodes"], pr["gameplay"]["max_steps"]) < 1:
             raise DiscoveryConfigError("predictive sizes must be >= 1")
+        if pr["protocol"] not in ("original", "strategic", "ppo_single_step", "ppo_option", "option_nav"):
+            raise DiscoveryConfigError("predictive.protocol is original|strategic|ppo_single_step|ppo_option|option_nav")
+        if pr["protocol"] == "option_nav" and cfg["evaluation"]["ppo_relative"]["execution"] != "option":
+            raise DiscoveryConfigError("predictive.protocol = option_nav measures navigation objectives with option execution (skillforge/predictive/navigation.py): "
+                                       "set evaluation.ppo_relative.execution = \"option\"; commits are the evaluated maximum durations")
+        if pr["protocol"] == "option_nav" and not cfg["evaluation"]["ppo_relative"]["screen_only"]:
+            raise DiscoveryConfigError("predictive.protocol = option_nav is a development-screening protocol: set evaluation.ppo_relative.screen_only = true. A screened "
+                                       "capability is confirmed under a separate objective-aligned PPO-relative protocol (it is never registered by this one)")
+        if pr["protocol"] == "ppo_single_step":
+            p = cfg["evaluation"]["ppo_relative"]
+            if list(p["commits"]) != [1] or p["gate_commit"] != 1 or p["execution"] != "commit":
+                raise DiscoveryConfigError("predictive.protocol = ppo_single_step judges a capability as a hybrid policy uses it (one step per selection): "
+                                           "set evaluation.ppo_relative.commits = [1] and gate_commit = 1 (execution = commit)")
+        if pr["protocol"] == "ppo_option" and cfg["evaluation"]["ppo_relative"]["execution"] != "option":
+            raise DiscoveryConfigError("predictive.protocol = ppo_option executes the capability as an option (skillforge/skills/options.py): "
+                                       "set evaluation.ppo_relative.execution = \"option\"; commits are the maximum durations")
+        if pr["protocol"] == "strategic" and d["objective_policy"] == "evidence":
+            raise DiscoveryConfigError("predictive.protocol = strategic: objective_policy = evidence ranks only the original one-step metrics; "
+                                       "use free (with discovery.evidence for failure-driven runs) or catalogue")
+    elif cfg["predictive"]["protocol"] != "original":
+        raise DiscoveryConfigError(f"predictive.protocol = {cfg['predictive']['protocol']} needs discovery.capability_kind = predictive")
     if min(d["sampling_budget"], d["shortlist"], d["optimizer_max_evaluations"], d["optimizer_total_evaluations"], d["optimizer_grid"]) < 1:
         raise DiscoveryConfigError("discovery.sampling_budget, shortlist, optimizer_max_evaluations, optimizer_total_evaluations and optimizer_grid must be >= 1")
     if d["explore_top_k"] < 1 or d["evidence_examples"] < 0:
@@ -296,7 +345,11 @@ def _check_ppo_relative(cfg):
         problems.append("outside_min_net_benefit_lb needs outside_branches >= 1")
     if p["outcome"] not in ("objective", "reward"):
         problems.append("outcome must be objective (protocol v1) or reward (protocol v2)")
-    if cfg["acceptance"]["mode"] == "ppo_relative":
+    if p["execution"] not in ("commit", "option"):
+        problems.append("execution must be commit (the original window) or option (skillforge/skills/options.py)")
+    predictive_ppo = (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and \
+        (cfg.get("predictive") or {}).get("protocol") in ("ppo_single_step", "ppo_option", "option_nav")
+    if cfg["acceptance"]["mode"] == "ppo_relative" or predictive_ppo:
         refs = p["references"]
         if not refs or not all(isinstance(r, dict) and r.get("name") and r.get("run") for r in refs):
             problems.append("references must be a non-empty list of {name, run[, checkpoint, sha256]}")
@@ -352,6 +405,9 @@ def config_hash(cfg):
     for k, default in ADDITIVE_DISCOVERY_DEFAULTS.items():             # additive keys keep earlier hashes while at their default
         if (body.get("discovery") or {}).get(k, default) == default:
             (body.get("discovery") or {}).pop(k, None)
+    for k, default in ADDITIVE_PREDICTIVE_DEFAULTS.items():
+        if (body.get("predictive") or {}).get(k, default) == default:
+            (body.get("predictive") or {}).pop(k, None)
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 

@@ -14,7 +14,10 @@ run starts. Standard library only.
 Discovery runs and their tools (python -m skillforge.discovery ...) have their own queue (lab/discovery.py); training,
 discovery and evaluation are "heavy" jobs, one of which runs at a time unless the server is started with --parallel.
 
-Pages (lab/static/): experiments.html (Experiments: configure, validate, queue, watch, record replays, example experiments),
+Every page shares a left sidebar, Standard/Expert mode and a status bar (static/shell.js; the bar reads /api/state and the
+cheap, cached /api/health). Pages (lab/static/): overview.html (Overview: workspace facts, jobs, recent experiments and
+discovery runs, common workflows), capabilities.html (Capabilities: versions, capability sets, evaluation, library management),
+experiments.html (Experiments: configure, validate, queue, watch, record replays, example experiments),
 discovery.html (Discovery: configure and queue discovery runs, follow candidates, knowledge bundles), compare.html (Compare:
 evaluation curves, final results, settings diff for local runs and Library experiments), runs.html (Runs: every queued and
 running Lab job, a Games tab that plays 8 replays of the model at a chosen point in training, with that model's heatmap
@@ -24,7 +27,7 @@ viewer inside the Lab, one module shared with the standalone page). /live.html a
 (earlier pages) redirect to Runs. The standalone page (pacman_gym/web: pathfinding baseline and replays) is the site root /.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
-import argparse, atexit, collections, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
+import argparse, atexit, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
 import urllib.parse
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +42,11 @@ from skillforge import experiment_meta              # noqa: E402
 from lab import library as library_mod              # noqa: E402
 from lab import skills as skills_mod                # noqa: E402
 from lab import discovery as discovery_mod          # noqa: E402
+from lab import capabilities as capabilities_mod    # noqa: E402
+from lab import workspace as workspace_mod          # noqa: E402
+from lab import capsets as capsets_mod              # noqa: E402
+from lab import console as console_mod              # noqa: E402
+from lab import model_class                          # noqa: E402
 from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
@@ -170,6 +178,9 @@ def run_dir_taken(name):
 # `command` is the exact `python -m skillforge.train` invocation, and loading it rebuilds the form from those flags.
 SAVED_DIR = os.path.join(ROOT, "configs", "experiments")
 SAVED_FORMAT = "skillforge-run-config/1"
+# hybrid.* options that the form's manifest picker (manifest + allow_non_production; hybrid_sets adds library, mask and allow_experimental) does not
+# represent: they are kept as --set lines when a configuration is loaded into the form
+PICKER_EXTRA_HYBRID_KEYS = ("availability_only", "skill_obs", "skill_obs_outcomes")
 
 
 def saved_configs():
@@ -183,9 +194,23 @@ def saved_configs():
                 continue
             rows.append({"name": n[:-5], "description": d.get("description") or "", "objective": d.get("objective"),
                          "timesteps": d.get("timesteps"), "seed": d.get("seed"), "experiment_type": d.get("experiment_type"),
+                         "policy_variant": d.get("policy_variant") or saved_variant(d),
                          "author": d.get("author"), "created": d.get("created"), "command": d.get("command"),
                          "file": os.path.relpath(os.path.join(SAVED_DIR, n), ROOT).replace(os.sep, "/")})
     return rows
+
+
+def saved_variant(doc):
+    """The policy variant of a saved configuration written before it recorded one: read from its --set lines (never from its name)."""
+    if doc.get("experiment_type") == "standard_ppo":
+        return "standard"
+    if doc.get("experiment_type") != "hybrid_ppo":
+        return None
+    sets = [str(s) for s in doc.get("sets") or []]
+    if _set_value(sets, "hybrid.availability_only") is True:
+        return "skill_aware"
+    steps = _set_value(sets, "hybrid.max_option_steps")
+    return "hybrid_multi_step" if isinstance(steps, int) and not isinstance(steps, bool) and steps > 1 else "hybrid_single_step"
 
 
 def save_config(body):
@@ -206,7 +231,7 @@ def save_config(body):
     args = args[:i] + args[i + 2:]
     doc = {"format": SAVED_FORMAT, "name": name, "description": str(body.get("description", ""))[:500],
            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "author": experiment_meta.author(),
-           "experiment_type": plan["experiment_type"], "objective": plan["objective"], "timesteps": plan["timesteps"], "seed": plan["seed"],
+           "experiment_type": plan["experiment_type"], "policy_variant": plan.get("variant"), "objective": plan["objective"], "timesteps": plan["timesteps"], "seed": plan["seed"],
            "sets": plan["sets"], "manifest_hash": hybrid["manifest"]["manifest_hash"] if hybrid else None,
            "training_hash": plan.get("training_hash"), "command": display_command(args)}
     os.makedirs(SAVED_DIR, exist_ok=True)
@@ -245,6 +270,11 @@ def spec_from_sets(objective, timesteps, seed, sets):
             extra += [f"hybrid.{k}={toml_text(v)}" for k, v in hybrid.items()]
         else:
             hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(hybrid.get("allow_non_production"))}
+            # options the manifest picker does not carry (skill observations, availability-only) stay as --set lines, so a saved
+            # skill-aware or primitive-only configuration loads as itself and not as a plain hybrid run
+            extra += [f"hybrid.{k}={toml_text(v)}" for k, v in hybrid.items() if k in PICKER_EXTRA_HYBRID_KEYS and v]
+            if isinstance(hybrid.get("max_option_steps"), int) and hybrid["max_option_steps"] > 1:      # multi-step: the option duration field
+                extra.append(f"hybrid.max_option_steps={hybrid['max_option_steps']}")
             if advanced.get("mask.mode") == toml_text(get_path(raw, "mask.mode")):
                 advanced["mask.mode"] = '"stationary"'
     return {"objective": objective, "timesteps": str(timesteps), "seed": str(seed), "weights": weights, "advanced": advanced,
@@ -267,9 +297,10 @@ def load_saved(name):
 def manifest_choices():
     """Skill manifests a hybrid run can load, from the Skills catalogue (the same listing as Library > Skills > Manifests)."""
     rows = skills_mod.Catalogue(runs_dir=RUNS_DIR).manifests()["manifests"]
+    names = capsets_mod.display_names(RUNS_DIR)
     base = os.path.relpath(RUNS_DIR, ROOT).replace(os.sep, "/")
     return [{"id": m["id"], "file": f"{base}/{m['file']}", "library": f"{base}/{m['library']}", "production": m["production"] is True,
-             "tier": m.get("tier"), "manifest_hash": m["manifest_hash"], "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
+             "tier": m.get("tier"), "manifest_hash": m["manifest_hash"], "name": names.get(m["manifest_hash"]), "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
 
 
 def hybrid_sets(h, sets, errors):
@@ -294,6 +325,57 @@ def hybrid_sets(h, sets, errors):
     if m["tier"] == "experimental" and allow:
         out.append("hybrid.allow_experimental=true")
     return {"manifest": m, "sets": out}
+
+
+def _set_value(sets, key):
+    """The last value a --set list gives `key` (parsed), or None."""
+    val = None
+    for s in sets:
+        k, _, v = s.partition("=")
+        if k.strip() == key:
+            ok, parsed = parse_value(v)
+            val = parsed if ok else None
+    return val
+
+
+def apply_variant(variant, hybrid, sets, errors):
+    """The explicit PPO policy variant of the form (lab/model_class.py VARIANTS) -> checks on the --set lines. Nothing here trains
+    differently: the variants are combinations of the existing hybrid.* settings. Skill-aware PPO is hybrid.availability_only: the
+    capabilities are observed (the existing observation system), the action space stays the five primitives, and no option duration applies.
+    Returns the variant id, or None when the form did not name one (older callers)."""
+    if variant in (None, ""):
+        return None
+    if variant not in model_class.VARIANT_IDS:
+        errors.append(f"policy variant must be one of {', '.join(model_class.VARIANT_IDS)}")
+        return None
+    label = model_class.variant_label(variant)
+    if variant == "standard":
+        if hybrid:
+            errors.append(f"{label} uses no capability set; remove the capability set or choose a hybrid or skill-aware variant")
+        return variant
+    if not hybrid:
+        if not any("no skill manifest" in e for e in errors):
+            errors.append(f"{label} needs a capability set (a frozen manifest): choose one under Policy and capabilities")
+        return variant
+    if not hybrid["manifest"].get("skills"):
+        errors.append(f"{label} needs a capability set with at least one capability; {hybrid['manifest'].get('id')} has none")
+    steps, avail = _set_value(sets, "hybrid.max_option_steps"), _set_value(sets, "hybrid.availability_only")
+    avail_values = [parse_value(s.partition("=")[2])[1] for s in sets if s.partition("=")[0].strip() == "hybrid.availability_only"]
+    if variant == "skill_aware":
+        if steps not in (None, 1):
+            errors.append("Skill-aware PPO never executes capabilities, so an option duration (hybrid.max_option_steps) does not apply; remove it")
+        if False in avail_values:                      # a typed "=false" line contradicts the variant, even if a later line turns it back on
+            errors.append("Skill-aware PPO is hybrid.availability_only = true; the --set lines turn it off")
+        elif avail is not True:
+            sets.append("hybrid.availability_only=true")
+    else:
+        if avail:
+            errors.append(f"{label} selects capabilities; hybrid.availability_only = true would make it Skill-aware PPO")
+        if variant == "hybrid_single_step" and steps not in (None, 1):
+            errors.append("Single-step Hybrid PPO runs one primitive step per selection; hybrid.max_option_steps must be 1 (use Multi-step Hybrid PPO for more)")
+        if variant == "hybrid_multi_step" and not (isinstance(steps, int) and not isinstance(steps, bool) and steps >= 2):
+            errors.append("Multi-step Hybrid PPO needs an option duration: hybrid.max_option_steps of 2 or more (up to 200)")
+    return variant
 
 
 def build_run(spec):
@@ -355,6 +437,7 @@ def build_run(spec):
 
     hybrid = hybrid_sets(spec.get("hybrid") or {}, sets, errors)
     sets += hybrid["sets"] if hybrid else []
+    variant = apply_variant(spec.get("variant"), hybrid, sets, errors)
 
     input_errors = list(errors)                    # problems with the settings themselves (block validation)
     name = str(spec.get("name", "")).strip()
@@ -392,12 +475,20 @@ def build_run(spec):
             if s.startswith("reward.presets.") and not s.startswith(f"reward.presets.{objective}."):
                 warnings.append(f"{s.split('=')[0]} changes a preset other than {objective!r}; it has no effect on this run")
 
+    classification = model_class.classify(resolved, None) if resolved else None
+    if classification and variant and classification["variant"] != variant:       # the settings do not make the variant that was asked for
+        errors.append(f"these settings make a {classification['label']} run, not the selected {model_class.variant_label(variant)}")
     hashes = library_mod.config_hashes(resolved) if resolved else (None, None)
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "sets": sets, "args": args,
+    # what each form setting resolves to (after the hybrid additions such as mask.mode = "stationary"), so the form can show what will run
+    effective = {k: toml_text(get_path(resolved, k)) for k, _ in ADVANCED if resolved and get_path(resolved, k) is not None}
+    if resolved:
+        effective.update({f"hybrid.{k}": toml_text(bool(resolved["hybrid"].get(k))) for k in ("allow_non_production",) + PICKER_EXTRA_HYBRID_KEYS})
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "sets": sets, "args": args, "effective": effective,
             "command": display_command(args), "name": name, "suggested_name": suggested,
             "timesteps": timesteps, "objective": objective, "seed": seed,
             "auto_replay": spec.get("auto_replay", True) is not False,
             "experiment_type": "hybrid_ppo" if hybrid else "standard_ppo", "hybrid": hybrid,
+            "variant": classification["variant"] if classification else variant, "classification": classification,
             "training_hash": hashes[0], "eval_hash": hashes[1], "_config": resolved,
             "resolved": {"reward": resolved["reward"], "train": resolved["train"], "env": resolved["env"]} if resolved else None}
 
@@ -414,7 +505,7 @@ class Job:
         self.exit_code = None
         self.error = None
         self.created, self.started, self.finished = time.time(), None, None
-        self.log = collections.deque(maxlen=LOG_LINES)
+        self.log = console_mod.LineLog(LOG_LINES)       # a deque that also counts lines (the console reads the lines after a position)
         self.log_path = None
         self.proc = None
         self.stop_requested = False
@@ -496,9 +587,13 @@ class Worker:
             self.jobs[a], self.jobs[b] = self.jobs[b], self.jobs[a]
             return True
 
-    def clear_finished(self):
+    def clear_finished(self, statuses=None):
+        """Forget finished jobs (all of done, failed and stopped, or only `statuses`). Their logs and results on disk stay. Returns how many."""
+        drop = set(statuses or ("done", "failed", "stopped")) - {"queued", "running"}
         with self.cond:
-            self.jobs = [j for j in self.jobs if j.status in ("queued", "running")]
+            before = len(self.jobs)
+            self.jobs = [j for j in self.jobs if j.status not in drop]
+            return before - len(self.jobs)
 
     def stop(self, job_id):
         j = self.find(job_id)
@@ -539,6 +634,7 @@ class Worker:
                 self._run(job)
             except Exception as e:                       # never let the worker thread die
                 job.status, job.error, job.finished = "failed", f"{type(e).__name__}: {e}", time.time()
+                console_mod.server_log("error", f"{self.kind} job {job.id} ({job.name}) could not run: {job.error}")
             if self.after_finish:
                 try:
                     self.after_finish(job)               # follow-up work; it can never change this job's own result
@@ -702,9 +798,14 @@ def checkpoints(run):
 
 
 def run_names():
+    """Training runs under runs/: folders with a config.json (skillforge.train writes it first), plus the run being trained now.
+    Capability libraries, discovery runs and the Lab's own folders (_archive, _lab, ...) are not training runs."""
     if not os.path.isdir(RUNS_DIR):
         return []
-    return sorted(n for n in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, n)))
+    r = TRAIN.running()
+    live = r.name if r is not None else None
+    return sorted(n for n in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, n))
+                  and (n == live or os.path.isfile(os.path.join(RUNS_DIR, n, "config.json"))))
 
 
 def run_status(name):
@@ -740,6 +841,7 @@ def run_info(name):
         "has_model": os.path.exists(os.path.join(d, "model.zip")), "checkpoints": checkpoints(name),
         "evaluations": len(hist["rows"]) if hist else 0, "has_config": bool(cfg),
         "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),          # trained with --live (the Runs page polls only these)
+        "classification": model_class.classify(cfg, meta),
     }
 
 
@@ -784,7 +886,7 @@ def library_source(entry_id):
             "training_hash": e["hashes"]["training"] or e["hashes"]["stored_training"], "suites": e.get("suites") or
             [s["name"] for s in (cfg.get("eval") or {}).get("suites", []) if isinstance(s, dict) and "name" in s],
             "has_model": e["artifacts"]["model"], "checkpoints": e["artifacts"]["checkpoints"], "evaluations": len(hist["rows"]),
-            "has_config": e["has_config"], "replay_only": not hist["rows"] and not summary,
+            "has_config": e["has_config"], "classification": e["classification"], "replay_only": not hist["rows"] and not summary,
             "config_status": {k: e["config_status"][k] for k in ("kind", "verification", "level", "label")}}
     meta = {"eval_hash": info["eval_hash"], "training_hash": info["training_hash"], "git_commit": e["provenance"].get("git_commit")}
     folder = os.path.join(ROOT, *e["folder"].split("/")) if e.get("folder") else None     # bundled examples have no run folder
@@ -892,7 +994,44 @@ def training_detail(name):
             "n_envs": get_path(cfg, "train.n_envs"), "ent_coef": get_path(cfg, "ppo.ent_coef"),
             "eval_freq": get_path(cfg, "eval.freq"),
             "suite_episodes": {s["name"]: s.get("episodes") for s in get_path(cfg, "eval.suites") or []},
-            "has_live": os.path.exists(os.path.join(d, LIVE_FILE))}
+            "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),
+            "capabilities": capability_telemetry(d, cfg)}
+
+
+def capability_telemetry(d, cfg):
+    """Hybrid runs: per evaluation (hybrid_eval.jsonl, written during training), what PPO did with its capabilities: selection rate, the share of
+    environment steps capabilities controlled, and for multi-step runs initiations, durations and termination reasons. None for a standard run.
+    `removed` is the capability-removed evaluation (diagnostics/stage1_eval.py), when it has been run."""
+    if not config_mod.is_hybrid(cfg):
+        return None
+    rows = []
+    path = os.path.join(d, "hybrid_eval.jsonl")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            suites = {}
+            for name, t in (rec.get("suites") or {}).items():
+                if not t:
+                    continue
+                o = t.get("options") or {}
+                per = {k: {"initiations": v.get("initiations"), "mean_duration": v.get("mean_duration"), "share": v.get("share_of_primitive_steps"),
+                           "durations": v.get("duration_histogram"), "reasons": v.get("termination_reasons")} for k, v in (o.get("per_capability") or {}).items()}
+                skill_steps = o.get("capability_steps")
+                total = o.get("primitive_steps") or t.get("primitive_steps_spent") or t.get("steps") or 0
+                if skill_steps is None:                       # single-step: one primitive step per selection
+                    skill_steps = int(round(t.get("skill_selection_rate", 0) * (t.get("steps") or 0)))
+                suites[name] = {"decisions": t.get("steps"), "selection_rate": t.get("skill_selection_rate"),
+                                "capability_step_share": (skill_steps / total) if total else None, "capabilities": per}
+            rows.append({"label": rec.get("label"), "timesteps": rec.get("timesteps"), "suites": suites})
+    removed = None
+    s1 = cached(os.path.join(d, "stage1_eval.json"), read_json)
+    if s1:
+        removed = [{"label": p["label"], "timesteps": p["timesteps"], "available": p.get("available"), "removed": p.get("removed")}
+                   for p in s1.get("points", []) if p.get("removed")]
+    return {"max_option_steps": config_mod.option_steps(cfg), "evaluations": rows, "removed": removed}
 
 
 def live_progress(job):
@@ -1053,13 +1192,11 @@ def game_points(info):
 
 
 def games_unsupported(run):
-    """Why replays cannot be recorded for this run, or None. Hybrid runs (PPO choosing among moves and skills) need
-    the skill-discovery work's action wrapper, which skillforge.evaluate and skillforge.replay do not have."""
+    """Why replays cannot be recorded for this run, or None. Hybrid runs (single- and multi-step) are played with their own capability action
+    space, so they need their frozen manifest and library on this machine (skillforge.run_replays.hybrid_unsupported)."""
     cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
-    if config_mod.is_hybrid(cfg):                    # a standard run's config carries an empty hybrid section
-        return ("this is a hybrid run (PPO picks moves and skills), and replay recording only plays runs whose "
-                "actions are the 5 moves")
-    return None
+    from skillforge.run_replays import hybrid_unsupported   # hybrid runs (single- and multi-step) are recorded when their manifest is here
+    return hybrid_unsupported(cfg)
 
 
 def point_heatmap(run, policy):
@@ -1214,7 +1351,7 @@ def form_settings(entry_id, replay_file=None, budget="original"):
         m = next((x for x in manifest_choices() if x["file"] == stored.get("manifest") or (man_hash and x["manifest_hash"] == man_hash)), None)
         if m is not None:                               # the manifest is on this machine: the form's manifest picker carries it
             hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(stored.get("allow_non_production"))}
-            covered |= {f"hybrid.{k}" for k in stored}
+            covered |= {f"hybrid.{k}" for k in stored if k not in PICKER_EXTRA_HYBRID_KEYS + ("max_option_steps",)}   # skill-observation options and the option duration stay as --set lines
         else:
             notes.append(f"The skill manifest {stored.get('manifest')} is not on this machine; its settings are kept as --set lines and the "
                          "run cannot start until the manifest and its library are present.")
@@ -1310,7 +1447,7 @@ def bootstrap_info():
         "advanced": [{"key": k, "help": h, "default": toml_text(get_path(raw, k)),
                       "start": toml_text(LAB_STARTING_VALUES.get(k, get_path(raw, k)))} for k, h in ADVANCED],
         "suites": [s["name"] for s in get_path(raw, "eval.suites")],
-        "manifests": manifest_choices(), "saved_configs": saved_configs(),
+        "manifests": manifest_choices(), "saved_configs": saved_configs(), "variants": list(model_class.VARIANTS),
         "display_python": DISPLAY_PYTHON, "root": ROOT,
     }
 
@@ -1347,6 +1484,30 @@ def state():
             "games_jobs": [j.to_dict(tail=8) for j in list(GAMES.jobs)],
             "heavy": heavy_status(),
             "running": running.name if running else None}
+
+
+HEALTH_TTL = 30.0                     # seconds an Ollama check is reused: the status bar asks often, Ollama is asked rarely
+_HEALTH = {"time": 0.0, "llm": None}
+_HEALTH_LOCK = threading.Lock()
+
+
+def health():
+    """The Lab status bar's cheap facts that /api/state does not carry: Ollama reachability (cached, read only: /api/tags with a
+    5 s timeout, nothing is pulled or loaded) and the workspace focus."""
+    with _HEALTH_LOCK:
+        if _HEALTH["llm"] is None or time.time() - _HEALTH["time"] > HEALTH_TTL:
+            try:
+                _HEALTH["llm"] = discovery_mod.llm_status()
+            except Exception as e:                      # a broken discovery config must not break the status bar
+                _HEALTH["llm"] = {"available": False, "endpoint": None, "model": None, "model_installed": False, "error": f"{type(e).__name__}: {e}"}
+            _HEALTH["time"] = time.time()
+        llm, checked = _HEALTH["llm"], _HEALTH["time"]
+    try:
+        v = workspace_mod.Workspace(RUNS_DIR).view()
+        view = {"focus": v.get("focus"), "focus_path": v.get("focus_path")}
+    except Exception:
+        view = {"focus": None, "focus_path": None}
+    return {"ok": True, "llm": llm, "llm_checked": checked, "workspace_view": view}
 
 
 def heavy_status():
@@ -1410,15 +1571,42 @@ def _discovery_route(method, parts, query, body):
         return {**plan, "command": display_command(plan.pop("args"))}
     if method == "POST" and head == "tool":
         return add_tool(body())
+    if head == "refconfigs":                                       # PPO-relative configurations from your own reference models (lab/reference_configs.py)
+        from lab import reference_configs as refcfg_mod
+        action = parts[1] if len(parts) > 1 else ""
+        if method == "GET" and not action:
+            return refcfg_mod.overview()
+        if method == "POST" and action == "plan":
+            return refcfg_mod.plan(body())
+        if method == "POST" and action == "save":
+            return refcfg_mod.save(body())
+        if method == "POST" and action == "freeze":
+            return refcfg_mod.freeze(body())
     if method == "GET" and head == "libraries":
         return {"libraries": discovery_mod.libraries(RUNS_DIR)}
     if method == "POST" and head == "pause":
         DISCOVERY.set_paused(body().get("paused", True))
         return {"paused": DISCOVERY.paused}
     if method == "GET" and head == "runs":
-        return {"runs": discovery_mod.discovery_runs(RUNS_DIR)}
+        limit = q("limit", "60")
+        rows = discovery_mod.discovery_runs(RUNS_DIR, limit=100000 if limit == "all" else max(1, min(100000, int(limit) if limit.isdigit() else 60)))
+        W = workspace_mod.Workspace
+        view = W(RUNS_DIR).view()
+        for r in rows:                                             # additive: the workspace id, library and hidden flag of each run
+            rel = os.path.relpath(os.path.join(ROOT, *r["dir"].split("/")), RUNS_DIR).replace(os.sep, "/")
+            r.update(id=f"run:{rel}", library=W.library_of_run(rel), hidden=W.is_hidden(view, f"run:{rel}"))
+        return {"runs": rows, "workspace_view": {"focus": view.get("focus"), "focus_path": view.get("focus_path")}}
     if method == "GET" and head == "run":
-        return discovery_mod.run_progress(discovery_mod.resolve_run_dir(q("dir"), RUNS_DIR))
+        return discovery_mod.run_progress(discovery_mod.resolve_run_dir(q("dir"), RUNS_DIR), runs_dir=RUNS_DIR, candidates=True)
+    # read-only views of the research inputs the agents receive
+    if method == "GET" and head == "knowledge":
+        return discovery_mod.knowledge_detail(q("bundle"))
+    if method == "GET" and head == "evidence":
+        return discovery_mod.evidence_summary(q("file"))
+    if method == "GET" and head == "research":
+        return discovery_mod.research_view(q("file"))
+    if method == "GET" and head == "strategies":
+        return discovery_mod.strategies()
     raise ApiError(404, f"no API route {method} /api/discovery/{'/'.join(parts)}")
 
 
@@ -1485,6 +1673,10 @@ class Handler(SimpleHTTPRequestHandler):
             code = code.value
         if str(code).isdigit() and int(code) >= 400:
             super().log_request(code, size)
+            path = str(getattr(self, "path", "")).split("?", 1)[0]
+            console_mod.server_log("error" if int(code) >= 500 else "warn", f"HTTP {code} {getattr(self, 'command', '')} {path}"
+                                   + (f": {self._last_error}" if getattr(self, "_last_error", None) else ""))
+            self._last_error = None
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -1532,6 +1724,15 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/runs.html" + (f"?{query}" if query else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return None
+        if page in ("/replays/index.json", "/replays/index.local.json") and not os.path.isfile(os.path.join(WEB_DIR, "replays", page.rsplit("/", 1)[1])):
+            # a workspace with no bundled replays or no recordings yet: an empty list, not a missing file
+            body = json.dumps({"format": "skillforge-replay-index/1", "replays": []}).encode()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return None
         return super().do_GET()
 
@@ -1589,6 +1790,7 @@ class Handler(SimpleHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         parts = [urllib.parse.unquote(p) for p in url.path.split("/")[2:] if p]
         query = urllib.parse.parse_qs(url.query)
+        self._last_error = None
         try:
             result = self._route(method, parts, query)
             if isinstance(result, RawResponse):
@@ -1596,10 +1798,17 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self._json(200, result)
         except ApiError as e:
+            self._last_error = str(e)[:300]
             self._json(e.status, {"error": str(e)})
         except library_mod.LibraryError as e:
+            self._last_error = str(e)[:300]
             self._json(e.status, {"error": str(e)})
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # the browser left the page before the answer was sent: nothing failed on the server, and no answer can be sent now
+            console_mod.server_log("info", f"{method} {url.path}: the browser closed the connection before the answer was sent")
         except Exception as e:
+            self._last_error = f"{type(e).__name__}: {e}"[:300]
+            console_mod.server_log("error", f"{method} {url.path} raised {type(e).__name__}: {e}", {"traceback": __import__("traceback").format_exc()[-3000:]})
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
     def _route(self, method, parts, query):
@@ -1608,6 +1817,8 @@ class Handler(SimpleHTTPRequestHandler):
             return bootstrap_info()
         if route == ("GET", "state"):
             return state()
+        if route == ("GET", "health"):
+            return health()
         if route == ("POST", "validate"):
             plan = build_run(self._body())
             plan.pop("args", None)
@@ -1631,9 +1842,7 @@ class Handler(SimpleHTTPRequestHandler):
             TRAIN.set_paused(self._body().get("paused", True))
             return {"paused": TRAIN.paused}
         if route == ("POST", "clear"):
-            for w in JOB_WORKERS:
-                w.clear_finished()
-            return {"ok": True}
+            return clear_queues(self._body())
         if parts and parts[0] == "discovery":
             return _discovery_route(method, parts[1:], query, self._body)
         if parts and parts[0] == "jobs" and len(parts) >= 2:
@@ -1658,6 +1867,17 @@ class Handler(SimpleHTTPRequestHandler):
             return self._library_route(method, parts[1:], query)
         if parts and parts[0] == "skills":
             return self._skills_route(method, parts[1:], query)
+        if parts and parts[0] == "capabilities":
+            return self._capabilities_route(method, parts[1:], query)
+        if parts and parts[0] == "workspace":
+            return _workspace_route(method, parts[1:], query, self._body)
+        if parts and parts[0] == "capsets":
+            return _capsets_route(method, parts[1:], query, self._body)
+        if parts and parts[0] == "console":
+            refused = console_mod.check_request(method, self.headers)
+            if refused:
+                raise ApiError(403, f"console request refused: {refused}")
+            return _console_route(method, parts[1:], query, self._body)
         if route == ("POST", "evaluate"):
             plan = evaluate_plan(self._body())
             job = Job("evaluate", plan["run"], plan["args"], plan["command"], info={"checkpoint": plan["checkpoint"]})
@@ -1763,10 +1983,257 @@ def _skills_route(self, method, parts, query):
     out = skills_mod.route(method, parts, query, body=body, runs_dir=RUNS_DIR)
     if isinstance(out, skills_mod.Raw):
         return RawResponse(out.body, out.content_type, out.filename)
+    if method == "GET" and not parts and isinstance(out, dict):
+        out["workspace_view"] = annotate_entries(out.get("entries") or [])
     return out
 
 
 Handler._skills_route = _skills_route
+
+
+def annotate_entries(entries):
+    """Mark catalogue entries the active workspace hides (additive keys hidden, workspace_library); returns the view's focus and counts."""
+    W = workspace_mod.Workspace
+    view = W(RUNS_DIR).view()
+    for e in entries:
+        e["hidden"] = W.is_hidden(view, e["id"], e.get("run") if e.get("kind") != "library" else None)     # a registered version is never hidden with its run
+        e["workspace_library"] = e.get("library") if e.get("kind") == "library" else W.library_of_run(e.get("run"))
+    return {"focus": view.get("focus"), "focus_path": view.get("focus_path"), "hidden": sum(e["hidden"] for e in entries)}
+
+
+def capability_launch(body, queue=True):
+    """A hybrid PPO training run with a frozen manifest (the training form's own validation and queue: build_run / add_train). PPO decides when to
+    select each capability; nothing here adds a reward, a forced activation or a selection rule."""
+    objective = str(body.get("objective") or "")
+    if objective not in config_mod.OBJECTIVES:
+        raise ApiError(400, f"objective must be one of {', '.join(config_mod.OBJECTIVES)}")
+    timesteps, seed = body.get("timesteps") or 400000, body.get("seed") if body.get("seed") not in (None, "") else 1
+    spec = spec_from_sets(objective, timesteps, seed, [])
+    spec["hybrid"] = {"manifest": str(body.get("manifest") or ""), "allow_non_production": bool(body.get("allow_non_production"))}
+    extra = [f"hybrid.{k}=true" for k in PICKER_EXTRA_HYBRID_KEYS if body.get(k)]
+    spec["extra_sets"] = "\n".join(extra)
+    spec["name"] = str(body.get("name") or "").strip() or unique_run_name(default_name(objective, int(timesteps), int(seed), 0) + "_hybrid")
+    if not queue:
+        plan = build_run(spec)
+        plan.pop("args", None)
+        plan.pop("_config", None)
+        return {**plan, "spec": spec}
+    return add_train(spec)
+
+
+def _capabilities_route(self, method, parts, query):
+    """Capability workspace (lab/capabilities.py): writes only through the library code (manifests, imports, recovery) or as Lab jobs."""
+    q = lambda k, default="": (query.get(k) or [default])[0]
+    head = parts[0] if parts else ""
+    try:
+        if method == "GET" and head == "overview":
+            ov = capabilities_mod.overview(RUNS_DIR)
+            v = workspace_mod.Workspace(RUNS_DIR).view()
+            ov["workspace_view"] = {"focus": v.get("focus"), "focus_path": v.get("focus_path")}
+            return ov
+        if method == "POST" and head == "combine":
+            return capabilities_mod.combine(self._body(), RUNS_DIR)
+        if method == "GET" and head == "evaluations":
+            return capabilities_mod.evaluations(RUNS_DIR, sha256=q("sha256") or None)
+        if method == "GET" and head == "options":
+            return {"policy_runs": capabilities_mod.policy_runs(RUNS_DIR), "hybrid_runs": capabilities_mod.hybrid_runs(RUNS_DIR), "configs": capabilities_mod.discovery_configs(),
+                    "objectives": list(config_mod.OBJECTIVES), "manifests": manifest_choices(), "hybrid_options": list(PICKER_EXTRA_HYBRID_KEYS)}
+        if method == "POST" and head == "manifest":
+            return capabilities_mod.build_manifest(self._body(), RUNS_DIR)
+        if method == "POST" and head in ("launch", "launch-plan"):
+            return capability_launch(self._body(), queue=head == "launch")
+        if method == "POST" and head == "evaluate":
+            body = self._body()
+            # {kind: "hybrid", run}: a trained Hybrid PPO run's own capabilities and selection; otherwise one version against a Standard PPO policy
+            plan = (capabilities_mod.hybrid_analysis_plan if body.get("kind") == "hybrid" else capabilities_mod.evaluation_plan)(body, RUNS_DIR)
+            capabilities_mod.write_request(plan)
+            job = Job("capability_eval", plan["name"], plan["args"], display_command(plan["args"]), info={"out": plan["out"], "ref": plan["request"]["ref"]})
+            return EVALUATE.add(job).to_dict()
+        if method == "POST" and head in ("validate", "refine"):
+            plan = capabilities_mod.library_job_plan(head, self._body(), RUNS_DIR)
+            job = Job(f"library_{head}", plan["name"], plan["args"], display_command(plan["args"]), info={"action": head})
+            return DISCOVERY.add(job).to_dict()
+        if method == "GET" and head == "export":
+            data, pkg = capabilities_mod.export_package(RUNS_DIR, q("library"), [x for x in q("ids").split(",") if x], include_discovery=q("discovery") == "1")
+            return RawResponse(data, "application/zip", f"{pkg['library_id']}.skillforge-library.zip")
+        if method == "POST" and head == "import":
+            from skillforge.skills.portable import MAX_PACKAGE_BYTES
+            return capabilities_mod.import_package(self._raw_body(MAX_PACKAGE_BYTES), RUNS_DIR, name=q("name") or None)
+        if method == "POST" and head == "recover":
+            return capabilities_mod.recover(self._body(), RUNS_DIR)
+    except capabilities_mod.CapabilityError:
+        raise
+    except (KeyError, ValueError) as e:                    # RegistrationError and PackageError are ValueErrors
+        if isinstance(e, ApiError):
+            raise
+        raise ApiError(400, str(e))
+    raise ApiError(404, f"no API route {method} /api/capabilities/{'/'.join(parts)}")
+
+
+Handler._capabilities_route = _capabilities_route
+
+
+# ---- workspace management (lab/workspace.py): archive, restore, delete, fresh libraries, queue clearing ------------------------------------------
+
+QUEUE_WORKERS = {"train": TRAIN, "replay": REPLAY, "evaluate": EVALUATE, "discovery": DISCOVERY, "heatmap": HEATMAP, "games": GAMES}
+
+
+def clear_queues(body):
+    """Forget finished queue entries. Body {queues: [...], statuses: [...]} (both optional). Without queues every jobs-API queue is cleared, as
+    before; "games" is cleared only when named. Saved results, run folders and log files are never touched."""
+    names = [str(x) for x in (body or {}).get("queues") or []]
+    bad = [n for n in names if n not in QUEUE_WORKERS]
+    if bad:
+        raise ApiError(400, f"unknown queue(s) {bad}; choose from {list(QUEUE_WORKERS)}")
+    statuses = [str(x) for x in (body or {}).get("statuses") or []]
+    if [s for s in statuses if s not in workspace_mod.FINISHED]:
+        raise ApiError(400, f"statuses must be among {list(workspace_mod.FINISHED)}")
+    workers = [QUEUE_WORKERS[n] for n in names] if names else list(JOB_WORKERS)
+    removed = {w.kind: w.clear_finished(statuses or None) for w in workers}
+    return {"ok": True, "removed": sum(removed.values()), "by_queue": removed, "queues": [w.kind for w in workers]}
+
+
+def active_jobs():
+    """Queued and running jobs of every queue, with their arguments: what they name is protected from archiving and deletion."""
+    out = []
+    for w in WORKERS:
+        for j in list(w.jobs):
+            if j.status in ("queued", "running"):
+                d = j.to_dict()
+                d["args"] = list(j.args)
+                if j.kind == "discovery" and j.status == "running" and not j.info.get("run_dir") and j.started:
+                    found = discovery_mod.newest_run_dir(j.info.get("library") or "", j.started)
+                    if found:
+                        d["info"] = dict(d["info"], run_dir=discovery_mod.rel(found))
+                out.append(d)
+    return out
+
+
+def workspace():
+    return workspace_mod.Workspace(RUNS_DIR, jobs=active_jobs(), replay_dirs=[os.path.join(WEB_DIR, "replays")])
+
+
+def capsets():
+    return capsets_mod.CapabilitySets(RUNS_DIR, jobs=active_jobs(), config_dirs=[SAVED_DIR, os.path.join(ROOT, "configs")])
+
+
+def _capsets_route(method, parts, query, body):
+    """Capability sets (frozen manifests) of the Skill Library: lab/capsets.py. Manifest files are never written; only names, archives and deletions."""
+    q = lambda k, d="": (query.get(k) or [d])[0]
+    head = parts[0] if parts else ""
+    if method == "GET" and not parts:
+        return capsets().listing()
+    if method == "GET" and head == "detail":
+        return capsets().detail(q("id"))
+    if method == "GET" and head == "archived":
+        return capsets().archived()
+    if method == "POST" and head == "meta":
+        b = body()
+        return capsets().set_meta(b.get("manifest_hash"), b.get("name"), b.get("description"))
+    if method == "POST" and head == "preview":
+        b = body()
+        return capsets().preview(str(b.get("action") or ""), b.get("selection") or {})
+    if method == "POST" and head == "archive":
+        b = body()
+        return capsets().archive(b.get("selection") or {}, b.get("plan_id"), b.get("note") or "")
+    if method == "POST" and head == "restore":
+        b = body()
+        return capsets().restore(b.get("selection") or {}, b.get("plan_id"))
+    if method == "POST" and head == "delete":
+        b = body()
+        return capsets().delete(b.get("selection") or {}, b.get("plan_id"), b.get("confirm"))
+    raise ApiError(404, f"no API route {method} /api/capsets/{'/'.join(parts)}")
+
+
+def _workspace_route(method, parts, query, body):
+    head = parts[0] if parts else ""
+    if method == "GET" and head == "inventory":
+        return workspace().listing()
+    if method == "GET" and head == "archives":
+        return workspace().archives()
+    if method == "POST" and head == "preview":
+        b = body()
+        return workspace().preview(str(b.get("action") or ""), b.get("selection") or {})
+    if method == "POST" and head == "archive":
+        b = body()
+        return workspace().archive(b.get("selection") or {}, b.get("plan_id"), b.get("note") or "")
+    if method == "POST" and head == "restore":
+        b = body()
+        return workspace().restore(b.get("selection") or {}, b.get("plan_id"))
+    if method == "POST" and head == "delete":
+        b = body()
+        return workspace().delete(b.get("selection") or {}, b.get("plan_id"), b.get("confirm"))
+    if method == "POST" and head == "fresh-library":
+        b = body()
+        return workspace().fresh_library(b.get("name"), focus=bool(b.get("focus")))
+    if method == "GET" and head == "view":
+        return workspace_mod.Workspace(RUNS_DIR).view()
+    if method == "POST" and head == "view":
+        b = body()
+        ws = workspace()
+        ids = lambda k: ws.select(b[k]) if isinstance(b.get(k), dict) else [str(x) for x in b.get(k) or []]
+        return ws.set_view(hide=ids("hide"), unhide=ids("unhide"), note=b.get("note") or "", focus=b.get("focus"), set_focus="focus" in b)
+    if method == "POST" and head == "clear-queues":
+        return clear_queues(body())
+    raise ApiError(404, f"no API route {method} /api/workspace/{'/'.join(parts)}")
+
+
+def _console_job_dir(j):
+    """The discovery run directory a Lab discovery job writes (as discovery_job finds it), or None."""
+    if j.kind != "discovery":
+        return None
+    d = j.info.get("run_dir")
+    if d is None and j.started and j.info.get("library"):
+        found = discovery_mod.newest_run_dir(j.info["library"], j.started)
+        d = discovery_mod.rel(found) if found else None
+    return d
+
+
+def console_context():
+    """What lab/console.py may read and call: the job queues, the run readers and the listings other pages use. Nothing here writes."""
+    return {"workers": WORKERS, "root": ROOT, "runs_dir": RUNS_DIR, "log_dir": LOG_DIR, "read_json": read_json, "cached": cached,
+            "read_progress": read_progress, "read_history": read_history, "read_progress_history": read_progress_history,
+            "capability_telemetry": capability_telemetry, "checkpoints": checkpoints, "discovery": discovery_mod, "lab_job_dir": _console_job_dir,
+            "state": state, "health": health, "run_names": run_names, "run_info": run_info, "saved_configs": saved_configs,
+            "is_hybrid_run": lambda n: config_mod.is_hybrid(cached(os.path.join(RUNS_DIR, n, "config.json"), read_json) or {}),
+            "catalogue": lambda: skills_mod.Catalogue(runs_dir=RUNS_DIR), "capsets": capsets,
+            "rel": lambda p: os.path.relpath(p, ROOT).replace(os.sep, "/")}
+
+
+def _console_route(method, parts, query, body):
+    """The Lab terminal (lab/console.py, static/console.js). GET reads; POST cli answers one restricted command. No route starts a process."""
+    q = lambda k, d="": (query.get(k) or [d])[0]
+    head = parts[0] if parts else ""
+    ctx = console_context()
+    feed = console_mod.Feed(ctx)
+    try:
+        if method == "GET" and head == "poll":
+            try:
+                cursor = json.loads(q("c") or "{}")
+            except ValueError:
+                raise ApiError(400, "c must be a JSON cursor")
+            return feed.poll(cursor)
+        if method == "GET" and head == "llm-call":
+            return console_mod.call_detail(feed, q("dir"), int(q("i", "-1")) if q("i", "").lstrip("-").isdigit() else -1)
+        if method == "GET" and head == "run":
+            p = feed.run_dir(q("dir"))
+            if p is None:
+                raise ApiError(404, f"{q('dir')!r} is not a discovery run directory under runs/")
+            return feed.run_records(p, "watched", int(q("e", "0") or 0), int(q("c", "0") or 0))
+        if method == "GET" and head == "candidate":
+            return console_mod.candidate_detail(feed, q("dir"), q("id"))
+        if method == "GET" and head == "logfiles":
+            return {"files": console_mod.log_files(LOG_DIR), "dir": "lab/logs"}
+        if method == "GET" and head == "logfile":
+            n = int(q("lines", "2000")) if q("lines", "2000").isdigit() else 2000
+            return {"name": q("name"), "lines": console_mod.log_tail(LOG_DIR, q("name"), max(1, min(20000, n)))}
+        if method == "POST" and head == "cli":
+            return console_mod.run_command(body().get("line"), ctx)
+    except console_mod.CliError as e:
+        raise ApiError(400, str(e))
+    except LookupError as e:
+        raise ApiError(404, str(e))
+    raise ApiError(404, f"no API route {method} /api/console/{'/'.join(parts)}")
 
 
 def main(argv=None):
@@ -1776,6 +2243,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     global EXCLUSIVE_HEAVY
     EXCLUSIVE_HEAVY = not a.parallel
+    console_mod.install_warning_hook()
     threading.Thread(target=config_mod.ppo_arguments, daemon=True).start()   # warm the slow SB3 import
     server = ThreadingHTTPServer((HOST, a.port), Handler)
     server.daemon_threads = True

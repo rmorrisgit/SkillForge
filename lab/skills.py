@@ -751,9 +751,12 @@ def _twin_candidate(self, e):
         names = sorted(os.listdir(cdir))
     except OSError:
         return None
+    # a record registered later by a recovery tool names its candidate explicitly; that candidate keeps its historical outcome
+    # (for example registration_refused) and is still the record's source
+    recovered = ((self._record(e).get("provenance") or {}).get("recovered_registration") or {}).get("candidate")
     for n in names:
         c, _ = rj(os.path.join(cdir, n, "candidate.json"))
-        if isinstance(c, dict) and c.get("sha256") == e["sha256"] and c.get("outcome") == "accepted":
+        if isinstance(c, dict) and c.get("sha256") == e["sha256"] and (c.get("outcome") == "accepted" or n == recovered):
             return n, os.path.join(cdir, n), e["_run_dir"]
     return None
 
@@ -1124,7 +1127,7 @@ def experiments_for(self, entry_id):
                               "skill with status: " + STATUS[e["status"]]["label"].lower()), "allow_non_production": h.get("allow_non_production"),
                      "usage_training": use, "telemetry_available": isinstance(tele, dict)})
     return {"entry": {"id": e["id"], "name": e["name"], "status": e["status"]}, "experiments": rows,
-            "caveat": "Use is not benefit: how often a policy selects a skill says nothing about whether the skill helps. Compare matched runs (docs/HYBRID_POSITIVE_CONTROL_RESULTS.md)."}
+            "caveat": "Use is not benefit: how often a policy selects a skill says nothing about whether the skill helps. Compare matched runs (docs/research/HYBRID_POSITIVE_CONTROL_RESULTS.md)."}
 
 
 def experiment_skills(self, exp_id):
@@ -1430,7 +1433,51 @@ def import_run(self, data):
     return {"run": f"runs/{rel}", "run_id": (run or {}).get("run_id"), "files": len(blobs) - 1, "status": "imported_unverified"}
 
 
-for _f in (manifests, manifest, _hybrid_experiments, _exp_dir, circumstances_for, experiments_for, experiment_skills, export_skill, import_skill,
+# ---- source for the cards' Code mode -----------------------------------------------------------------------------------------------------------------
+
+RESPONSE_RE = re.compile(r"^programmer_response(\d+)\.txt$")
+CODE_VIEWS = (("saved", "Saved source"), ("normalized", "Normalized"), ("original", "Original reply"), ("repaired", "Repaired reply"))
+
+
+def code(self, entry_id, view="saved"):
+    """The stored source of one entry for the card's Code mode, read-only and on demand. Views: saved (skill.py as stored), normalized (the canonical text the
+    source hash covers), original / repaired (the first and the last raw programmer reply saved with a candidate, when more than one exists)."""
+    e = self.find(entry_id)
+    d = e.get("_dir") or ""
+    saved, trunc = read_text(os.path.join(d, "skill.py"))
+    replies = []
+    if e["kind"] == "candidate" and os.path.isdir(d):
+        replies = sorted((int(m.group(1)), n) for n in os.listdir(d) for m in [RESPONSE_RE.match(n)] if m)
+    rec = self._record(e) if e["kind"] != "imported" else {}
+    cls = e.get("skill_class")
+    if cls == "llm_parameter_optimized":
+        variant, note = "parameter-optimized", "the LLM's source with parameter values chosen by the optimizer (the base candidate is named in its history)"
+    elif cls in ("human_reference", "diagnostic"):
+        variant, note = "hand-written", "written by hand; not an LLM reply"
+    elif e["kind"] == "library":
+        variant, note = "registered version", "the version stored in the capability library"
+    elif len(replies) > 1 or (rec.get("format_retries_used") or 0) > 0 or ((rec.get("declaration") or {}).get("attempts") or 0) > 1:
+        variant, note = "repaired", "the saved source came from a repaired reply (a retry or repair call after the first reply)"
+    else:
+        variant, note = "original", "extracted from the LLM's first reply without repair"
+    avail = {"saved": saved is not None, "normalized": saved is not None, "original": bool(replies), "repaired": len(replies) > 1}
+    if view not in dict(CODE_VIEWS):
+        raise SkillError(f"view must be one of {', '.join(v for v, _ in CODE_VIEWS)}", 400)
+    text, label = None, dict(CODE_VIEWS)[view]
+    if view == "saved":
+        text = saved
+    elif view == "normalized":
+        text = normalize_source(saved) if saved is not None else None
+    elif replies and (view == "original" or len(replies) > 1):
+        text, trunc = read_text(os.path.join(d, replies[0 if view == "original" else -1][1]))
+    return {"id": e["id"], "name": e["name"], "view": view, "label": label, "text": text, "truncated": bool(trunc), "variant": variant, "variant_note": note,
+            "views": [{"key": k, "label": l, "available": avail[k]} for k, l in CODE_VIEWS], "sha256": e.get("sha256"),
+            "hash_covers": "the normalized source (LF line ends, no trailing blanks, one final newline)",
+            "saved_is_normalized": saved is not None and saved == normalize_source(saved), "filename": f"{re.sub(r'[^A-Za-z0-9._-]+', '_', e['name'] or 'skill')}_{(e.get('sha256') or 'nohash')[:8]}.py",
+            "helpers": (environment_info(e["environment"]).get("skill_api") or {}).get("helpers")}
+
+
+for _f in (code, manifests, manifest, _hybrid_experiments, _exp_dir, circumstances_for, experiments_for, experiment_skills, export_skill, import_skill,
            export_run, import_run):
     setattr(Catalogue, _f.__name__, _f)
 
@@ -1460,6 +1507,8 @@ def route(method, parts, query, body=None, runs_dir=None):
                 raise SkillError("no source for this entry", 404)
             e = cat.find(q("id"))
             return Raw(text.encode("utf-8"), "text/x-python; charset=utf-8", f"{re.sub(r'[^A-Za-z0-9._-]+', '_', e['name'] or 'skill')}_{(e.get('sha256') or 'nohash')[:8]}.py")
+        if head == "code":
+            return cat.code(q("id"), q("view", "saved"))
         if head == "evaluation":
             return cat.evaluation(q("id"))
         if head == "history":

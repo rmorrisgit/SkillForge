@@ -1,6 +1,6 @@
-// Example experiments panel on the Experiments page. The rows come from /api/library/examples, the same catalogue the Library
+// Example models panel on the Training page. The rows come from /api/library/examples, the same catalogue the Library
 // page reads (bundled replays + their stored configurations), so the two never disagree. Load settings uses lab.js's
-// loadSettingsFromLibrary (the Library's settings API, the loaded-settings banner); it fills the form and never queues anything.
+// loadSettingsFromLibrary (the Library's settings API, the loaded-settings banner); it fills the form and never starts or queues anything.
 
 const EX_KEY = "skillforge.examples.collapsed";
 
@@ -45,7 +45,7 @@ function exRow(ex) {
         el("div", { class: "actions ex-actions" },
             loadBtn,
             el("a", { class: "btn", href: ex.watch_url, target: "_blank", rel: "noopener", title: "Open this replay on the Replay page" }, "Watch replay"),
-            el("a", { class: "btn", href: ex.details_url, title: "Open this experiment in the Library" }, "View details")));
+            el("a", { class: "btn", href: ex.details_url, title: "Open this model in the Model Library" }, "View details")));
 }
 
 async function loadExamples() {
@@ -54,11 +54,11 @@ async function loadExamples() {
     try { data = await api("library/examples"); }
     catch (e) { body.replaceChildren(el("div", { class: "msg bad" }, `Could not load the example experiments: ${e.message}`)); return; }
     $("examples-count").textContent = data.examples.length ? `${data.examples.length} bundled` : "";
-    if (!data.examples.length) {
-        body.replaceChildren(el("div", { class: "empty" }, "No bundled examples found (pacman_gym/web/replays/index.json lists no replays). ",
-            el("a", { href: "/library.html" }, "Open the Library")));
+    if (!data.examples.length) {                    // a workspace without bundled examples: the panel is not shown at all
+        $("examples").hidden = true;
         return;
     }
+    $("examples").hidden = false;
     body.replaceChildren(
         el("div", { class: "hint ex-note" }, "Bundled replays and their training settings. Loading settings fills the form; it never starts or queues training, and it trains a new model from scratch."),
         ...data.examples.map(exRow));

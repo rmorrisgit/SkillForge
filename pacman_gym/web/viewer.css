@@ -111,3 +111,4 @@
   .sfv.in-lab #main { display: block; }
   .sfv.in-lab #activity { width: auto; max-width: 600px; margin: 12px auto 0; }
 }
+.sfv #replay-meta .policy {color: #c4a5ff;}

@@ -116,16 +116,21 @@ class Simulator:
             out.append(o)
         return root, tuple(out)
 
-    def branch(self, snapshot, first, horizon, continuation=DEFAULT_CONTINUATION):
-        """The outcome of ONE first action from `snapshot` (any horizon up to 10 x max_horizon; used by evaluations, not by capabilities)."""
+    def branch(self, snapshot, first, horizon, continuation=DEFAULT_CONTINUATION, lead=None, lead_steps=0, trace=False):
+        """The outcome of ONE first action from `snapshot` (any horizon up to 10 x max_horizon; used by evaluations, not by capabilities).
+        `lead` (optional, evaluations only): a callable(env) -> primitive action or None, asked at each of the first `lead_steps` steps; while it returns
+        an action that action is played (a capability acting for several consecutive steps), and from its first None on the continuation plays.
+        `first` is played at step 0 when `lead` returns None there. Without `lead` the rollout and its outcome are exactly the original ones."""
         if continuation not in CONTINUATIONS or not 1 <= horizon <= 10 * self.max_horizon:
             raise ValueError("bad continuation or horizon")
         raw, info = self.env.restore_state(snapshot)
         root = _Root(raw, info, self.mask_mode)
         self.env.restore_state(snapshot)
-        return self._rollout(root, int(first), int(horizon), continuation)
+        return self._rollout(root, int(first), int(horizon), continuation, lead, int(lead_steps), bool(trace))
 
-    def _rollout(self, root, first, horizon, continuation):
+    def _rollout(self, root, first, horizon, continuation, lead=None, lead_steps=0, trace=False):
+        """One rollout. `trace` (evaluations only, skillforge.predictive.navigation): the outcome also carries "trace", one (tile, heading, distance to the
+        nearest dot or power pellet) per simulated step; without it the outcome is exactly the original one (predict() never asks for a trace)."""
         env = self.env
         lib, o, p, fs = env._lib, env._obs, env._pobs, env.frame_skip
         table = root.table
@@ -140,8 +145,19 @@ class Simulator:
         min_ghost = FAR
         steps = 0
         first_tile = None
+        leading, lead_used = lead is not None, 0
+        path = [] if trace else None
         for t in range(horizon):
-            if t == 0:
+            led = None
+            if leading and t < lead_steps:
+                led = lead(env)
+                if led is None:
+                    leading = False
+                else:
+                    lead_used += 1
+            if led is not None:
+                a = led
+            elif t == 0:
                 a = first
             elif continuation == "controller":
                 a = lib.pm_bfs_action()
@@ -164,6 +180,12 @@ class Simulator:
             ptx, pty = _tile_of(o.pacman[0], o.pacman[1])
             if t == 0:
                 first_tile = (ptx, pty)
+            if path is not None:
+                tiles_now = np.ctypeslib.as_array(o.tiles)
+                pel = np.flatnonzero((tiles_now == 2) | (tiles_now == 3))
+                dp = table[pty * COLS + ptx][pel] if pel.size else np.zeros(0, np.int16)
+                dp = dp[dp >= 0]
+                path.append(((ptx, pty), int(o.pacman[2]), int(dp.min()) if dp.size else -1))
             if first_dot_step < 0 and o.dots_eaten != dots0:
                 first_dot_step = t
             near = 0
@@ -191,6 +213,10 @@ class Simulator:
         self.stats["sim_steps"] += steps
         pellets = (o.dots_eaten - dots0) + PELLETS_PER_LEVEL * (o.level - level0)       # the reward wrapper's rule (envs.RewardObjective)
         end = self._end_facts(root, table) if not (life_lost or game_over or level_cleared) else _NO_END
+        if lead is not None:
+            end = dict(end, lead_steps_used=lead_used)          # only lead rollouts carry the key: every original outcome dict is unchanged
+        if path is not None:
+            end = dict(end, trace=path)                         # only traced (evaluation) rollouts carry it
         return {
             "action": int(first), "horizon": int(horizon), "continuation": continuation, "steps": steps,
             "life_lost": life_lost, "death_step": death_step, "game_over": game_over, "level_cleared": level_cleared,

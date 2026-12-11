@@ -1,0 +1,19 @@
+{
+ "name": "power_pellet_baiting",
+ "description": "With a power pellet close and ghosts near, time the power pellet so that more frightened ghosts can be eaten afterwards.",
+ "weakness": "Human-directed strategic target (power pellet baiting); measured by ghost_eat_gain in situation power_pellet_close_danger (strategic protocol).",
+ "situation": "power_pellet_close_danger",
+ "metric": "ghost_eat_gain",
+ "min_effect": 0.1,
+ "min_coverage": 0.3,
+ "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+ "catalogue": {
+  "id": "STRAT-3",
+  "title": "power pellet baiting",
+  "sources": [
+   "research.md",
+   "docs/ADVANCED_GAMEPLAY_RESEARCH.md"
+  ],
+  "statement": "objective only: what to improve, not how"
+ }
+}

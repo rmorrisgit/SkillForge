@@ -32,7 +32,7 @@ async function loadRuns() {
         RUNS = d.entries.map((e) => ({
             name: e.source === "local" ? e.name : e.id, label: e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
             timesteps: e.training_budget, timesteps_done: e.timesteps_done, seed: e.seed, started: e.provenance.started,
-            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
+            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, classification: e.classification || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
         }));
         $("server-status").textContent = "";
     } catch (e) { $("server-status").textContent = "server not reachable"; return; }
@@ -43,10 +43,10 @@ async function loadRuns() {
 function renderRuns() {
     const src = $("source-filter").value;
     const rows = RUNS.filter((r) => !src || r.source === src);
-    $("run-count").textContent = `${rows.length} experiment${rows.length === 1 ? "" : "s"}`;
+    $("run-count").textContent = `${rows.length} model${rows.length === 1 ? "" : "s"}`;
     const tb = $("runs-table").querySelector("tbody");
     tb.innerHTML = "";
-    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: 10, class: "empty" }, src === "local" || !RUNS.length ? "No runs in runs/ yet." : "Nothing here yet.")));
+    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: 10, class: "empty" }, !RUNS.length ? el("span", {}, "No models to compare yet. ", el("a", { href: "/experiments.html" }, "Train a model"), " or ", el("a", { href: "/library.html" }, "import one"), "; trained models appear here with their evaluation curves.") : src === "local" ? "No runs in runs/ yet." : "Nothing here yet.")));
     for (const r of rows) {
         const on = selected.includes(r.name);
         const tr = el("tr", { class: on ? "sel" : "", title: r.name },
@@ -60,7 +60,7 @@ function renderRuns() {
             el("td", { class: "num" }, r.seed ?? "—"),
             el("td", {}, r.started ? r.started.replace("T", " ") : "—"),
             el("td", { title: r.hybrid ? `skills: ${r.hybrid.skills.map((s) => s.skill_id).join(", ") || "not recorded"} · evaluation ${r.eval_hash || "not recorded"}` : `evaluation ${r.eval_hash || "not recorded"}` },
-               r.hybrid ? "hybrid" : "standard"));
+               modelClassBadge(r.classification)));
         tr.addEventListener("click", () => toggle(r.name));
         tb.append(tr);
     }
@@ -164,8 +164,10 @@ function renderWarnings() {
     } else if (data.eval_hash_unknown?.length && data.runs.length > 1) {
         box.append(el("div", { class: "hint", style: "margin-bottom:8px" }, `Evaluation settings are not recorded for ${data.eval_hash_unknown.join(", ")}, so whether they match cannot be checked.`));
     }
-    const types = new Set(visibleRuns().map((r) => (RUNS.find((x) => x.name === r.name)?.hybrid ? "hybrid" : "standard")));
-    if (types.size > 1) box.append(el("div", { class: "msg info" }, "Standard and hybrid PPO runs: hybrid policies can also pick skills, so compare them on game metrics, which both record."));
+    const types = new Set(visibleRuns().map((r) => RUNS.find((x) => x.name === r.name)?.classification?.policy || "standard"));
+    if (types.size > 1 && types.has("hybrid")) box.append(el("div", { class: "msg info" }, "Runs with and without selectable capabilities: hybrid policies can also pick skills, so compare them on game metrics, which both record."));
+    if (types.has("skill_aware") && types.size > 1) box.append(el("div", { class: "msg info" }, "Skill-aware PPO is the information-only control: it sees the capabilities but cannot select them. " +
+        "Compare it with Standard PPO to see the effect of the extra observations alone, and with Hybrid PPO to see the effect of executing capabilities."));
     const objectives = new Set(visibleRuns().map((r) => r.objective));
     if (objectives.size > 1) {
         box.append(el("div", { class: "msg info" },
@@ -190,7 +192,7 @@ function renderCharts() {
         });
     }
     if (!metrics.length) box.append(el("div", { class: "empty" }, "Choose at least one chart."));
-    if (!runs.length) box.prepend(el("div", { class: "empty" }, "None of the selected experiments has evaluation history."));
+    if (!runs.length) box.prepend(el("div", { class: "empty" }, "None of the selected models has evaluation history."));
 }
 
 function finalRow(r) {
@@ -266,12 +268,12 @@ function renderCost() {
             "Skill selection (training)", `Skill selection (${suite})`, "Interpreter steps per step"].map((h, i) => el("th", { class: i >= 2 ? "num" : "" }, h)))),
         el("tbody", {}, runs.map((r) => {
             const m = r.metrics || {}, tr = m.training || {}, cap = m.capabilities;
-            const hybrid = m.experiment_type === "hybrid_ppo";
+            const hybrid = r.classification ? r.classification.policy === "hybrid" : m.experiment_type === "hybrid_ppo";      // skill-aware runs select no capabilities: no usage columns
             const ev = cap?.evaluation?.[suite];
             const skillCell = (u, src) => !hybrid ? "—" : !u ? NR : rec(u.selection_rate, (v) => fmt.pct(v, 2));
             return el("tr", {},
                 el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
-                el("td", {}, hybrid ? "hybrid PPO" : m.experiment_type ? "standard PPO" : NR),
+                el("td", {}, r.classification ? modelClassLabel(r.classification) : hybrid ? "hybrid PPO" : m.experiment_type ? "standard PPO" : NR),
                 el("td", { class: "num" }, rec(tr.wall_seconds, fmt.dur)),
                 el("td", { class: "num" }, rec(tr.steps_per_second, fmt.int)),
                 el("td", { class: "num" }, rec(tr.steps_per_second_excluding_eval, fmt.int)),
@@ -291,7 +293,8 @@ function renderCost() {
     const s = $("skill-table");
     if (!rows.length) {
         s.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "empty" },
-            runs.some((r) => r.metrics?.experiment_type === "hybrid_ppo") ? "The hybrid runs selected here recorded no per-skill usage." : "No hybrid PPO run selected: standard PPO uses no capabilities."))));
+            runs.some((r) => r.classification ? r.classification.policy === "hybrid" : r.metrics?.experiment_type === "hybrid_ppo") ? "The hybrid runs selected here recorded no per-skill usage."
+                : "No hybrid PPO run selected: standard and skill-aware PPO select no capabilities."))));
         return;
     }
     const pct = (v) => rec(v, (x) => fmt.pct(x, 2));
@@ -330,7 +333,7 @@ function renderReplays() {
 function renderDiff() {
     const t = $("diff-table");
     t.innerHTML = "";
-    if (data.runs.length < 2) { t.append(el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Select two or more experiments to see which settings differ.")))); return; }
+    if (data.runs.length < 2) { t.append(el("tbody", {}, el("tr", {}, el("td", { class: "empty" }, "Select two or more models to see which settings differ.")))); return; }
     t.append(el("thead", {}, el("tr", {}, el("th", {}, "Setting"),
         data.runs.map((r) => el("th", {}, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r))))));
     if (!data.diff.length) {

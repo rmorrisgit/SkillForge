@@ -22,17 +22,28 @@ from skillforge.skills.hybrid import STEPS_PER_SELECTION
 from skillforge.skills.library import Library, RegistrationError
 from skillforge.skills.runtime import compile_skill, source_hash
 from tests.helpers import fast_config, needs_native
-from tests.test_discovery import FLOORS, prog, run_workflow, script
+from tests.test_discovery import FLOORS, run_workflow, script
 from tests.test_infrastructure import fake_report
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PPO_TOML = os.path.join(ROOT, "configs", "discovery_ppo_relative.toml")
 SPEEDRUN_TOML = os.path.join(ROOT, "configs", "discovery_ppo_speedrun.toml")
-REFS = [{"name": "score_ppo", "run": "runs/score_1M_maskstationary_seed1"}, {"name": "speedrun_ppo", "run": "runs/speedrun_1M_maskstationary_ent001_seed1"}]
-HAVE_REFS = all(os.path.exists(os.path.join(ROOT, r["run"], "model.zip")) for r in REFS)
-needs_refs = unittest.skipUnless(HAVE_REFS, "trained reference checkpoints are not in runs/")
+REFS = []                                # two tiny trained policies (tests/reference_fixtures.py), filled by setUpModule
+
+
+def setUpModule():
+    from tests import reference_fixtures as RF
+    REFS[:] = RF.references()
+
+
+def needs_refs(cls):                     # the references are always available: they are trained for the test run
+    return cls
+FLEE = {"name": "avoid_ghost_flee", "description": "d", "weakness": "w", "situation": "danger_near", "metric": "danger_distance_gain",
+        "min_effect": 0.5, "min_coverage": 0.1}
 CHASE = {"name": "chase_edible", "description": "d", "weakness": "w", "situation": "frightened_present", "metric": "frightened_distance_gain",
          "min_effect": 0.5, "min_coverage": 0.1}
+from diagnostics.feasibility import FLEE_WITHIN   # noqa: E402  (flee from a dangerous ghost within RADIUS tiles)
+FLEE_NEAR = FLEE_WITHIN.replace("RADIUS", "3")
 CHASE_NEAR = '''\
 def skill(state):
     frightened = [g for g in state.ghosts if g.mode == 3]
@@ -55,6 +66,8 @@ def ppo_cfg(ledger, small=True, permissive=False, **over):
     if permissive:
         sets += [f"acceptance.ppo_relative.{k}={v}" for k, v in PERMISSIVE.items()]
     sets += [f"{k}={json.dumps(v)}" for k, v in over.items()]
+    from tests import reference_fixtures as RF
+    sets += [RF.toml_references(REFS or None)]           # the protocol's pinned research references are not part of a checkout
     return dcfg.load(PPO_TOML, sets)
 
 
@@ -565,7 +578,10 @@ class _ScreeningEvaluator:
 @needs_native
 class ScreeningWorkflowTests(unittest.TestCase):
     def test_a_screened_candidate_stops_the_run_and_is_never_registered(self):
-        from tests.test_discovery import make_evaluator
+        import tests.test_discovery as td
+        if td.SHARED is None:                     # the shared evaluator is built by test_discovery's setUpModule; build it when that module did not run first
+            td.setUpModule()
+        make_evaluator = td.make_evaluator
         with tempfile.TemporaryDirectory() as tmp:
             wf, summary, lib, _ = run_workflow(tmp, script(), fast_config(), evaluator=_ScreeningEvaluator(make_evaluator()))
             self.assertEqual(summary["status"], "screened")
@@ -673,7 +689,8 @@ class RunnerTests(unittest.TestCase):
 @needs_refs
 @needs_native
 class PpoRelativeEvaluatorTests(unittest.TestCase):
-    """The whole protocol on tiny pools. Thresholds are made permissive ONLY here, to exercise every stage; the verdict logic itself is covered above."""
+    """The whole protocol on tiny pools. Thresholds are made permissive ONLY here, to exercise every stage; the verdict logic itself is covered above.
+    The references are barely trained (tests/reference_fixtures.py), so the objective is one their games always reach: a dangerous ghost nearby."""
 
     @classmethod
     def setUpClass(cls):
@@ -681,8 +698,8 @@ class PpoRelativeEvaluatorTests(unittest.TestCase):
         cls.ledger = os.path.join(cls.tmp.name, "ledger.json")
         cls.cfg = ppo_cfg(cls.ledger, permissive=True)
         cls.ev = SkillEvaluator(cls.cfg)
-        cls.obj = parse_objective(json.dumps(CHASE), cls.cfg["acceptance"])
-        cls.report = cls.ev.evaluate(CHASE_NEAR, cls.obj, 1, "pilot")
+        cls.obj = parse_objective(json.dumps(FLEE), cls.cfg["acceptance"])
+        cls.report = cls.ev.evaluate(FLEE_NEAR, cls.obj, 1, "pilot")
 
     @classmethod
     def tearDownClass(cls):
@@ -721,7 +738,7 @@ class PpoRelativeEvaluatorTests(unittest.TestCase):
         self.assertFalse(keys[0] & keys[1] or keys[0] & keys[2] or keys[1] & keys[2])
 
     def test_a_second_candidate_on_the_same_seeds_is_exploratory_and_cannot_be_registered(self):
-        other = CHASE_NEAR.replace("<= 8", "<= 9")
+        other = FLEE_WITHIN.replace("RADIUS", "4")
         rep = self.ev.evaluate(other, self.obj, 2, "second")
         self.assertIn("already used by 1 other", rep["protocol"]["evidence_level"])
         with tempfile.TemporaryDirectory() as tmp:
@@ -731,7 +748,7 @@ class PpoRelativeEvaluatorTests(unittest.TestCase):
     def test_the_first_candidate_registers_with_reference_hashes(self):
         r = dict(self.report, accepted=True, status="accepted", failed_requirements=[])
         with tempfile.TemporaryDirectory() as tmp:
-            rec = Library(tmp).register(CHASE_NEAR, "n", "d", {"situation": "frightened_present", "metric": "frightened_distance_gain"}, "a", r,
+            rec = Library(tmp).register(FLEE_NEAR, "n", "d", {"situation": "danger_near", "metric": "danger_distance_gain"}, "a", r,
                                         {"provider": "ollama"}, "llm")
         self.assertEqual(rec["acceptance"]["mode"], "ppo_relative")
         self.assertEqual([x["name"] for x in rec["acceptance"]["references"]], ["score_ppo", "speedrun_ppo"])
@@ -742,7 +759,7 @@ class PpoRelativeEvaluatorTests(unittest.TestCase):
             cfg = ppo_cfg(ledger, permissive=True, **{"evaluation.ppo_relative.screen_only": True})
             ev = SkillEvaluator(cfg)
             try:
-                r = ev.evaluate(CHASE_NEAR, parse_objective(json.dumps(CHASE), cfg["acceptance"]), 1, "screen")
+                r = ev.evaluate(FLEE_NEAR, parse_objective(json.dumps(FLEE), cfg["acceptance"]), 1, "screen")
             finally:
                 ev.close()
             self.assertEqual((r["status"], r["last_stage"], r["accepted"], r["screened"]), ("screened", "heldout", False, True))
@@ -752,14 +769,16 @@ class PpoRelativeEvaluatorTests(unittest.TestCase):
             self.assertEqual(dcfg.protocol_hash(cfg, "4"), dcfg.protocol_hash(ppo_cfg(ledger, permissive=True), "4"))
 
     def test_a_changed_pin_stops_the_evaluation(self):
-        cfg = dcfg.load(PPO_TOML, ["evaluation.seed_ledger=\"\""])
+        from tests import reference_fixtures as RF
+        cfg = dcfg.load(PPO_TOML, ["evaluation.seed_ledger=\"\"", RF.toml_references(REFS)])
         cfg["evaluation"]["ppo_relative"]["references"][0]["sha256"] = "f" * 64
         ev = SkillEvaluator(cfg)
         with self.assertRaises(reference.ReferenceError):
-            ev.evaluate(CHASE_NEAR, self.obj, 1, "x")
+            ev.evaluate(FLEE_NEAR, self.obj, 1, "x")
 
     def test_evidence_builds_from_matched_games(self):
-        cfg = dcfg.load(PPO_TOML, ["evaluation.ppo_relative.pool_states=60", "evaluation.ppo_relative.max_branches=10", "evaluation.seed_ledger=\"\""])
+        from tests import reference_fixtures as RF
+        cfg = dcfg.load(PPO_TOML, ["evaluation.ppo_relative.pool_states=60", "evaluation.ppo_relative.max_branches=10", "evaluation.seed_ledger=\"\"", RF.toml_references(REFS)])
         ev = weakness.build_evidence(cfg, games=3, seed=9500, takeover_points=12, log=lambda *_: None)
         self.assertEqual(set(ev["policies"]), {"score_ppo", "speedrun_ppo", "controller"})
         self.assertGreater(ev["policies"]["score_ppo"]["deaths_per_1000_steps"], 0)

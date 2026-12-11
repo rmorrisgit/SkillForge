@@ -22,6 +22,7 @@ legacy = true
 [K1]
 roles = "roles.md"
 compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_v2.md"   # recorded condition: the API text as recorded (docs/SKILL_API.md was corrected later)
 
 [K1.curriculum]
 budget_tokens = 900
@@ -39,6 +40,7 @@ include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#pr
 [K1R]
 roles = "roles.md"
 compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_v2.md"
 
 [K1R.curriculum]
 budget_tokens = 900
@@ -57,6 +59,7 @@ include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#pr
 [K1P]
 roles = "roles.md"
 compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_v2.md"
 
 [K1P.curriculum]
 budget_tokens = 900
@@ -73,6 +76,7 @@ include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#pr
 [K2]
 roles = "roles.md"
 compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_v2.md"
 
 [K2.curriculum]
 budget_tokens = 2200
@@ -97,6 +101,7 @@ include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#pr
 [KP]
 roles = "roles.md"
 compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_v2.md"
 
 [KP.curriculum]
 budget_tokens = 900
@@ -244,3 +249,97 @@ include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#pr
            "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
            "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead",
            "api:reference"]
+
+# KP4 / KP4R / KP4C (rel-v1, additive): the reliability facts of reliability.md (fields vs metrics, None and empty collections, cost limits, ties and degeneracy)
+# for the programmer and critic. KP4 = KP3 + reliability (autonomous: plain outcome table); KP4R = KP3R + reliability (research-guided); KP4C = the CONCISE
+# comparison arm: goal, evaluation guide, parameters, the plain predictive format, reliability and the API, without mechanics or research. Every earlier bundle
+# is a recorded condition and is unchanged.
+[KP4]
+roles = "roles.md"
+compact_feedback = true
+
+[KP4.curriculum]
+budget_tokens = 3400
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game"]
+
+[KP4.programmer]
+budget_tokens = 11800
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters",
+           "predictive.md#Predictive capabilities, plain outcomes", "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers",
+           "reliability.md#Reliability: cost limits", "reliability.md#Reliability: ties and degenerate behaviour", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP4.critic]
+budget_tokens = 10000
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities, plain outcomes",
+           "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
+           "reliability.md#Reliability: ties and degenerate behaviour", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house", "mechanics.md#Maze",
+           "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "api:reference"]
+
+[KP4R]
+roles = "roles.md"
+compact_feedback = true
+
+[KP4R.curriculum]
+budget_tokens = 6200
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house",
+           "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "research.md#Research: evidence tags", "research.md#Research: escape by time margin", "research.md#Research: escape routes and junctions",
+           "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting", "research.md#Research: ghost grouping",
+           "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
+           "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead"]
+
+[KP4R.programmer]
+budget_tokens = 14800
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters",
+           "predictive.md#Predictive capabilities", "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers",
+           "reliability.md#Reliability: cost limits", "reliability.md#Reliability: ties and degenerate behaviour", "mechanics.md#Tags", "mechanics.md#Level and scoring",
+           "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing",
+           "mechanics.md#Ghost house", "mechanics.md#Maze", "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show",
+           "mechanics.md#Differences from the arcade game", "research.md#Research: evidence tags", "research.md#Research: escape by time margin",
+           "research.md#Research: escape routes and junctions", "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting",
+           "research.md#Research: ghost grouping", "research.md#Research: power pellet luring", "research.md#Research: safe windows",
+           "research.md#Research: eating ghosts in a speedrun", "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed",
+           "research.md#Research: lookahead", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP4R.critic]
+budget_tokens = 13000
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities",
+           "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
+           "reliability.md#Reliability: ties and degenerate behaviour", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Ghost targeting", "mechanics.md#Mode changes and timing", "mechanics.md#Ghost house", "mechanics.md#Maze",
+           "mechanics.md#Maze map", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "mechanics.md#Differences from the arcade game",
+           "research.md#Research: evidence tags", "research.md#Research: escape by time margin", "research.md#Research: escape routes and junctions",
+           "research.md#Research: anticipating ghost targets", "research.md#Research: scheduled reversals and waiting", "research.md#Research: ghost grouping",
+           "research.md#Research: power pellet luring", "research.md#Research: safe windows", "research.md#Research: eating ghosts in a speedrun",
+           "research.md#Research: clearing order and endgame", "research.md#Research: tunnel speed", "research.md#Research: lookahead", "api:reference"]
+
+[KP4C]
+roles = "roles.md"
+compact_feedback = true
+
+[KP4C.curriculum]
+budget_tokens = 900
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}"]
+
+[KP4C.programmer]
+budget_tokens = 7600
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "parameters.md#Tunable parameters",
+           "predictive.md#Predictive capabilities, plain outcomes", "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers",
+           "reliability.md#Reliability: cost limits", "reliability.md#Reliability: ties and degenerate behaviour", "api:full"]
+tail = ["predictive.md#Predictive reply"]
+
+[KP4C.critic]
+budget_tokens = 6400
+include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities, plain outcomes",
+           "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
+           "reliability.md#Reliability: ties and degenerate behaviour", "api:reference"]

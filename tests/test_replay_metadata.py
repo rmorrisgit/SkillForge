@@ -6,7 +6,6 @@ the Library uses it.
 No training, no model loading and no evaluation: runs are synthetic folders in a temporary directory, episodes are short
 fixed action lists re-simulated on the real engine."""
 import copy, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
-from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -31,6 +30,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sf_meta_test_")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        from tests import example_fixtures as FX
+        FX.install(self)                                     # legacy-format bundled replays (synthetic) for the compatibility tests
         self.runs = os.path.join(self.tmp, "runs")
         os.makedirs(self.runs)
         self.cfg = C.load_config(None, ['reward.objective="speedrun"', 'mask.mode="stationary"', "train.seed=3"])
