@@ -145,12 +145,13 @@
                 file.append(g);
             }
             const best = pick(files, run, checkpoint);
-            // nothing of this run: a trained model of another run (the most games), so the fallback is a learned policy
-            const fallback = files.filter((f) => f.kind !== "reference").sort((a, b) => (b.episodes || 0) - (a.episodes || 0))[0] || files[0];
+            // nothing of this run (or a game that does not name its run): show no heatmap rather than another run's, which would
+            // look like this game's. The list still offers every heatmap, so another run can be picked on purpose to compare.
+            if (!best) file.prepend(new Option(run ? "none: no heatmap of this run" : "none", ""));
             const has = (v) => [...file.options].some((o) => o.value === v);
             // keep the user's choice while it still exists and still belongs to the same run as the board, else the best fit
             if (chosen && has(keep) && (!best || keep.startsWith(run + "/"))) file.value = keep;
-            else { const f = best || fallback; file.value = `${f.run}/${f.file}`; chosen = false; }
+            else { file.value = best ? `${best.run}/${best.file}` : ""; chosen = false; }
         }
 
         function showLegend() {
@@ -162,12 +163,19 @@
                                              + "(or: python -m skillforge.heatmap runs/<run>).";
                 return;
             }
-            if (!overlay) return;
+            if (!overlay) {
+                if (note && !file.value) note.textContent = run
+                    ? `${run} has no heatmap here yet. Pick another run's in the list to compare.`
+                    : "This game does not say which run it is from. Pick a heatmap in the list to compare.";
+                return;
+            }
             const L = overlay.layer, ramp = document.createElement("span");
             ramp.className = "overlay-ramp";
             ramp.style.background = `linear-gradient(90deg,${Array.from({ length: 11 }, (_, i) => heatColor(i / 10, 0.75, 0.25)).join(",")})`;
             legend.append(L.pct ? "0%" : "0", ramp, overlay.max ? valueText(overlay.max, L) : "nothing recorded");
-            if (note && run && overlay.h.run !== run) note.textContent = `This heatmap is from another run (${overlay.h.run}); ${run} has none yet.`;
+            if (note && overlay.h.run !== run) note.textContent = run
+                ? `This heatmap is from another run (${overlay.h.run}), not ${run}.`
+                : `This heatmap is from ${overlay.h.run}; this game does not say which run it is from.`;
         }
 
         async function update() {
