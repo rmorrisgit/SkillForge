@@ -10,7 +10,7 @@ its own hash. This module never writes, renames or edits such a file. It adds th
   management archive (reversible), restore and permanent deletion of sets nothing references, with the same preview, plan id and typed
              confirmation as lab/workspace.py. Archived sets live in runs/_archive/workspace/capability_sets/<archive id>/.
 
-Changing the skills or the action order of a set is not an operation here: it is a new manifest with a new hash (Capabilities page).
+Changing the skills or the action order of a set is not an operation here: it is a new manifest with a new hash (Skill Library: Create capability set).
 Standard library only apart from the library code it reads (skillforge.skills.library.verify_manifest)."""
 import hashlib, json, os, re, time, urllib.parse, uuid
 
@@ -249,7 +249,7 @@ class CapabilitySets:
         d["file_sha256"] = file_sha
         d["models"] = row["used"]["models"]
         d["training_url"] = f"/experiments.html?manifest={urllib.parse.quote(d['id'], safe='')}" + ("" if d.get("production") else "&allow_non_production=1")
-        d["immutable"] = "This set is frozen: its file is named after its own hash and is never edited. A different skill version or action order is a new set (Capabilities page)."
+        d["immutable"] = "This set is frozen: its file is named after its own hash and is never edited. A different skill version or action order is a new set (Skill Library: Create capability set)."
         d["note"] = d["immutable"]
         return d
 

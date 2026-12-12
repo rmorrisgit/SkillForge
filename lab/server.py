@@ -16,7 +16,7 @@ discovery and evaluation are "heavy" jobs, one of which runs at a time unless th
 
 Every page shares a left sidebar, Standard/Expert mode and a status bar (static/shell.js; the bar reads /api/state and the
 cheap, cached /api/health). Pages (lab/static/): overview.html (Overview: workspace facts, jobs, recent experiments and
-discovery runs, common workflows), capabilities.html (Capabilities: versions, capability sets, evaluation, library management),
+discovery runs, common workflows), evaluation.html (Evaluation: capability evaluation and Hybrid PPO selection analysis; library management and capability set creation are in skills.html),
 experiments.html (Experiments: configure, validate, queue, watch, record replays, example experiments),
 discovery.html (Discovery: configure and queue discovery runs, follow candidates, knowledge bundles), compare.html (Compare:
 evaluation curves, final results, settings diff for local runs and Library experiments), runs.html (Runs: every queued and
@@ -244,14 +244,14 @@ def save_config(body):
 def spec_from_sets(objective, timesteps, seed, sets):
     """The training form for an objective, budget, seed and --set lines (the inverse of build_run)."""
     raw = raw_defaults()
-    weights = {t: "" for t in config_mod.REWARD_TERMS}
+    weights = {t: "" for t in config_mod.ALL_REWARD_TERMS}
     advanced = {k: toml_text(get_path(raw, k)) for k, _ in ADVANCED}
     keys = {k for k, _ in ADVANCED}
     hybrid, extra = {}, []
     for s in sets:
         key, _, value = s.partition("=")
         prefix = f"reward.presets.{objective}."
-        if key.startswith(prefix) and key[len(prefix):] in config_mod.REWARD_TERMS:
+        if key.startswith(prefix) and key[len(prefix):] in config_mod.ALL_REWARD_TERMS:
             weights[key[len(prefix):]] = value
         elif key in keys:
             advanced[key] = value
@@ -260,7 +260,7 @@ def spec_from_sets(objective, timesteps, seed, sets):
         else:
             extra.append(s)
     preset = get_path(raw, f"reward.presets.{objective}") or {}
-    for t in config_mod.REWARD_TERMS:
+    for t in config_mod.ALL_REWARD_TERMS:
         if weights[t] == "":
             weights[t] = toml_text(float(preset.get(t, 0.0)))
     hybrid_spec = None
@@ -401,7 +401,7 @@ def build_run(spec):
     sets = []
     preset = get_path(raw, f"reward.presets.{objective}") or {}
     weights = spec.get("weights") or {}
-    for term in config_mod.REWARD_TERMS:
+    for term in config_mod.ALL_REWARD_TERMS:                 # core terms and the optional ones of the Advanced reward configuration
         text = weights.get(term, "")
         if str(text).strip() == "":
             continue                                          # blank = keep the preset value
@@ -1360,7 +1360,9 @@ def form_settings(entry_id, replay_file=None, budget="original"):
             v = get_path(raw, key)
             notes.append(f"{key} is not recorded in this configuration; the current default {toml_text(v)} is shown")
         advanced[key] = toml_text(v)
-    weights = {t: toml_text(float((cfg["reward"].get("weights") or {}).get(t, 0.0))) for t in config_mod.REWARD_TERMS}
+    stored_w = cfg["reward"].get("weights") or {}
+    # the core terms always; an optional term only when this run recorded it (the form fills the rest from the preset, 0)
+    weights = {t: toml_text(float(stored_w.get(t, 0.0))) for t in config_mod.ALL_REWARD_TERMS if t in config_mod.REWARD_TERMS or t in stored_w}
     covered = {k for k, _ in ADVANCED} | {"train.total_timesteps", "train.seed"}
     cfg = config_mod.with_optional_sections(cfg)          # a config saved before mask/hybrid/features existed means their defaults
     current = library_mod.leaves(config_mod.load_config(None, []))
@@ -1458,10 +1460,14 @@ class ApiError(Exception):
 
 def bootstrap_info():
     raw = raw_defaults()
-    presets = {o: {t: float((get_path(raw, f"reward.presets.{o}") or {}).get(t, 0.0)) for t in config_mod.REWARD_TERMS}
+    presets = {o: {t: float((get_path(raw, f"reward.presets.{o}") or {}).get(t, 0.0)) for t in config_mod.ALL_REWARD_TERMS}
                for o in config_mod.OBJECTIVES}
+    from skillforge import rewards as rewards_mod
     return {
         "objectives": list(config_mod.OBJECTIVES), "reward_terms": list(config_mod.REWARD_TERMS),
+        # the Advanced reward configuration (skillforge/rewards.py): optional terms, 0 in every preset, recorded only when set
+        "optional_reward_terms": list(config_mod.OPTIONAL_REWARD_TERMS), "reward_term_help": dict(rewards_mod.DESCRIPTIONS),
+        "reward_overlaps": {"ghost": "score", "fruit": "score", "power_pellet": "pellet"},
         "presets": presets, "default_objective": get_path(raw, "reward.objective"),
         "default_timesteps": get_path(raw, "train.total_timesteps"), "default_seed": get_path(raw, "train.seed"),
         "advanced": [{"key": k, "help": h, "default": toml_text(get_path(raw, k)),
@@ -1570,7 +1576,7 @@ def add_tool(spec):
     if any(j.kind == plan["tool"] and j.info.get("out") == plan["out"] and j.status in ("queued", "running") for j in DISCOVERY.jobs):
         raise ApiError(400, f"{plan['out']} is already being written")
     job = Job(plan["tool"], plan["name"], plan["args"], display_command(plan["args"]),
-              info={k: plan[k] for k in ("out", "run", "library") if k in plan})
+              info={k: plan[k] for k in ("out", "run", "library", "checkpoint", "games") if k in plan})
     return DISCOVERY.add(job).to_dict()
 
 
@@ -1731,6 +1737,23 @@ class Handler(SimpleHTTPRequestHandler):
             # the Experiments page used to be at /: its old links (?load=, ?config=, ?record=) open /experiments.html
             self.send_response(HTTPStatus.FOUND)
             self.send_header("Location", "/experiments.html?" + query)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        if page == "/capabilities.html":
+            # the Capabilities page was split: library management and capability set creation moved into the Skill Library, evaluation to its own page.
+            # Old links keep working: ?tab=eval (with run=, job=) -> Evaluation, ?tab=sets -> the Skill Library's Create capability set view, anything else -> its Libraries.
+            params = urllib.parse.parse_qsl(query, keep_blank_values=True)
+            old_tab = next((v for k, v in params if k == "tab"), "")
+            rest = [(k, v) for k, v in params if k != "tab"]
+            if old_tab == "eval":
+                target = "/evaluation.html"
+            elif old_tab == "sets":
+                target, rest = "/skills.html", [("view", "create")] + rest
+            else:
+                target, rest = "/skills.html", [("tab", "libraries")] + rest
+            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+            self.send_header("Location", target + (f"?{urllib.parse.urlencode(rest)}" if rest else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return None

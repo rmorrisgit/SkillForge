@@ -1,0 +1,24 @@
+{
+  "_note": "PGD-3 contrastive evidence, MEASURED ONLY (condition C1). Delivered with --research to the programmer (and critic when called). Measurements of play from 40 close encounters of the speedrun PPO policy (runs/pgd2/trace_9921); no strategy is stated.",
+  "contrastive_evidence": {
+    "setup": "40 states where a chasing or scattering ghost was within 6 maze steps of Pac-Man, taken from games of the trained PPO policy. Every behaviour below started from the same exact game state and kept control for up to 20 steps, then the PPO policy played on. 'died within 40 steps' and 'pellets eaten in the first 20 steps' are measured over what actually happened.",
+    "behaviours": {
+      "ppo_alone": {"died_within_40_steps": 0.35, "pellets_first_20_steps": 5.4},
+      "reference_lookahead_controller": {"died_within_40_steps": 0.07, "pellets_first_20_steps": 4.6, "note": "a handcrafted controller that simulates the next ~60 steps of several candidate routes; a capability cannot call it"},
+      "pathfinding_controller_only": {"died_within_40_steps": 0.28, "pellets_first_20_steps": 4.5},
+      "keep_the_reference_controller_first_direction_for_20_steps": {"died_within_40_steps": 0.35, "pellets_first_20_steps": 4.6},
+      "greedy_move_that_increases_distance_to_nearest_dangerous_ghost_each_step": {"died_within_40_steps": 0.25, "pellets_first_20_steps": 3.3},
+      "predictive_capability_maximising_the_change_in_ghost_distance_over_20_simulated_steps": {"died_within_40_steps": 0.12, "pellets_first_20_steps": 2.7}
+    },
+    "split_by_what_the_reference_controller_did": {
+      "kept_collecting_pellets_on_its_route (18 of 40 states)": {"ppo_died_40": 0.22, "reference_died_40": 0.11, "ppo_pellets_20": 5.1, "distance_maximising_capability_pellets_20": "1.4 to 2.4", "note": "leaving the pellet route in these states cost about 3 pellets per 20 steps and did not lower deaths"},
+      "committed_to_a_two_segment_route (18 of 40 states)": {"ppo_died_40": 0.44, "reference_died_40": 0.06, "holding_its_first_direction_died_40": 0.39, "greedy_distance_maximiser_died_40": 0.28, "predictive_distance_capabilities_died_40": 0.17, "pellets_20": "4.4 to 5.7 for most behaviours"},
+      "single_held_direction (4 of 40 states)": {"reference_died_40": 0.0, "ppo_died_40": 0.5}
+    },
+    "two_matched_examples": [
+      "Example A: ghost 4 maze steps away. The reference route moved so that the distance to the nearest ghost FELL from 4 to 2 and stayed at 2 for about 8 steps, then rose to 7; Pac-Man survived and ate 44 pellets in 120 steps. A behaviour that always moved away kept the distance at 4 and lost its life at step 63 after eating 16 pellets.",
+      "Example B: ghost 5 maze steps away, not closing in. The reference behaviour kept eating pellets (distance stayed 5 to 6; 50 pellets in 120 steps). A behaviour that fled to distance 17 ate 38 pellets in the same time."
+    ],
+    "execution_facts": "Capabilities run as options: control is kept while the capability returns an action, for at most 20 steps; returning None hands control back at once. The capabilities measured above were active for a mean of 17 to 18 steps and ended at the 20-step limit in about 75% of states."
+  }
+}

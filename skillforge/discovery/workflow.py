@@ -65,6 +65,11 @@ class BackendError(RuntimeError):
 FINDINGS_DELIVERY = "findings-v1: curriculum when it runs; otherwise programmer and critic (critic only when called)"
 
 
+def _tie_version():
+    from skillforge.predictive import ties
+    return ties.VERSION
+
+
 def _pipeline_record(d):
     """What happened to generated code between the model's reply and the evaluator, with versions (run.json generation_pipeline; additive)."""
     from skillforge.discovery import none_guard
@@ -73,6 +78,7 @@ def _pipeline_record(d):
             "none_guard": {"enabled": bool(d.get("none_guard")), "version": none_guard.VERSION},
             "runtime_repair": bool(d.get("runtime_repair")), "parameter_declarations": d.get("parameter_declarations"),
             **({"degeneracy_repair": "degeneracy-repair-v1"} if d.get("degeneracy_repair") else {}),
+            **({"tie_policy": {"policy": d["tie_policy"], "version": _tie_version()}} if d.get("tie_policy", "lowest_id") != "lowest_id" else {}),
             "repair_budget": {"format_retries_per_reply": d["format_retries"],
                               "counted_in": "sampling_budget (independent search)" if d.get("search") == "independent" else "max_programmer_calls / the refine bound"},
             "option_semantics": options.VERSION,
@@ -211,10 +217,13 @@ class DiscoveryWorkflow:
         proposal = parse_proposal(text)
         if self.predictive:
             from skillforge.predictive.language import ComposeError, compose
+            from skillforge.predictive import ties
             try:
                 proposal = dataclasses.replace(proposal, source=compose(proposal.source))
             except ComposeError as e:
                 raise SchemaError(["predictive capability: " + p for p in e.problems])
+            # discovery.tie_policy: the skeleton's tie rule (the model writes only applies/score; the skeleton is the system's, so is its tie rule)
+            proposal = dataclasses.replace(proposal, source=ties.apply_policy(proposal.source, self.d.get("tie_policy", ties.DEFAULT_POLICY)))
         report = self._static_check(proposal.source)          # on the model's code (after composition, before any normalization)
         guarded = self._none_guard(proposal)
         if report is not None:
@@ -253,13 +262,15 @@ class DiscoveryWorkflow:
         return dataclasses.replace(proposal, source=guarded)
 
     def normalization_of(self, source):
-        """{"source_normalization": ...} for a source the guard produced, else {} (nothing recorded for unchanged code)."""
+        """{"source_normalization": ...} for a source the guard produced, else {} (nothing recorded for unchanged code); plus {"tie_policy": ...} for a
+        predictive source with the tie-abstain skeleton (discovery.tie_policy = abstain). Both go to candidate.json and the registered provenance."""
         rec = self.normalized.get(source_hash(source)) if source else None
         if rec is None and self.normalized:                 # e.g. a parameter-optimised variant of guarded code: same guard, other PARAM_* values
             from skillforge.discovery import none_guard
             if none_guard.contains_guard(source):
                 rec = {"version": none_guard.VERSION, "derived_from_guarded_source": True}
-        return {"source_normalization": rec} if rec else {}
+        from skillforge.predictive import ties
+        return {**({"source_normalization": rec} if rec else {}), **(ties.record_of(source) if self.predictive else {})}
 
     def _shown_source(self, source):
         """The code a programmer sees as its previous version (predictive runs: without the marker and the standard skeleton)."""
@@ -835,6 +846,7 @@ class DiscoveryWorkflow:
                       "discovery_run_dir": self.run_dir,
                       "input_class": getattr(self, "input_class", None), "knowledge_sources": getattr(self, "knowledge_sources", []),
                       "knowledge_bundle": self.kb.name, "knowledge_bundle_sha256": self.kb.record()["bundle_sha256"],
+                      **({"knowledge_variants": dict(self.kb.variants)} if self.kb.variants else {}),
                       "objective_catalogue_id": getattr(self, "catalogue_id", None) if self.objective_source == "catalogue" else None}
         provenance.update(extra or {})                       # e.g. skill_class (pure_llm | llm_parameter_optimized), search strategy, base candidate
         provenance.update(self.normalization_of(proposal.source))      # only when discovery.none_guard rewrote this code

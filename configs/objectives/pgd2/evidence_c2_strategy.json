@@ -1,0 +1,17 @@
+{
+  "_note": "PGD-3 contrastive evidence + STRATEGY-LEVEL description (condition C2): condition C1's measurements plus an abstract, human-written account of what separated successful from failed escapes. It names ideas, not moves or tiles. Research-guided: a diagnostic of whether LLM knowledge is the bottleneck, not an autonomous-discovery result.",
+  "contrastive_evidence": {
+    "see": "same measurements as condition C1 (configs/objectives/pgd2/evidence_c1_measured.json), repeated here",
+    "behaviours_died_within_40_steps": {"ppo_alone": 0.35, "reference_lookahead_controller": 0.07, "hold_first_direction_20_steps": 0.35, "greedy_distance_maximiser": 0.25, "predictive_distance_change_capability": 0.12},
+    "pellets_first_20_steps": {"ppo_alone": 5.4, "reference_lookahead_controller": 4.6, "greedy_distance_maximiser": 3.3, "predictive_distance_change_capability": 2.7}
+  },
+  "strategy_level_observations": [
+    "Do not judge a move by the distance to the nearest ghost after it. Judge it by what remains possible: how many nearby tiles Pac-Man can still reach strictly before every dangerous ghost can (escape room), and whether a life is lost within the next 30 to 60 steps.",
+    "The best escapes sometimes let the distance to the ghost shrink for several steps (to slip past or reach a junction with exits) and then widen it. Moves that only increase distance run into dead ends.",
+    "A direction chosen for one step is not an escape; a route is. Choosing a direction and keeping it through the next junction for several steps, then re-deciding, separated surviving routes from failing ones; a single held direction was not enough in about half of the dangerous states.",
+    "In roughly half of the close encounters nothing needed to change: the ghost was not closing in and continuing along the pellet route was as safe as any escape. A capability that leaves the pellet route in those states costs pellets and gains no survival. Return None (hand control back) when the situation does not need you.",
+    "Keep pellet progress inside the escape: among the moves that keep Pac-Man safe, prefer the ones toward pellets that Pac-Man can reach before the ghosts.",
+    "Write a rule over the structure of the situation (distances, reachable tiles, headings, outcomes of simulated futures), not a memorised list of moves or coordinates; the same code must work on every maze position and level."
+  ],
+  "outcome_field_note_for_predictive_capabilities": "Simulated outcomes also carry `end_safe_tiles` (tiles within 10 steps of the end tile that Pac-Man reaches strictly before every dangerous ghost), alongside life_lost, death_step, pellets_eaten, end_pellet_distance and end_danger_distance. Unlike the plain table, predict() with a longer horizon (up to 60 steps) can also show whether a life is lost."
+}

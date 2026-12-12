@@ -49,7 +49,8 @@ def _monitor_set(w, s):
 # class name -> (capture, apply). Stateless wrappers are listed with None: their output is recomputed from the observation.
 _STATE = {
     "NoopStart": (lambda w: w.noops, lambda w, s: setattr(w, "noops", s)),
-    "RewardObjective": (lambda w: w.last, lambda w, s: setattr(w, "last", s)),
+    "CurriculumStart": None,                 # training-only reset starts (skillforge/curriculum.py): steps pass through; its RNG only affects the next reset
+    "RewardObjective": (lambda w: w.snapshot_state(), lambda w, s: w.restore_state(s)),    # w.last alone unless an optional reward term is active
     "TimeLimit": (lambda w: w._elapsed_steps, lambda w, s: setattr(w, "_elapsed_steps", s)),
     "Monitor": (_monitor_get, _monitor_set),
     "FeaturesV2": None, "TimerFeatures": None, "ActionMasker": None, "HybridActions": None, "SkillAvailabilityFeatures": None,

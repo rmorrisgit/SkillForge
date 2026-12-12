@@ -457,10 +457,11 @@ def reconstruct_config(source, budget=None, defaults_path=None):
     else:
         missing.append("reward.objective")
     weights = t.get("reward_weights")
-    if objective in config_mod.OBJECTIVES and isinstance(weights, dict) and set(weights) == set(config_mod.REWARD_TERMS) \
+    # the five core terms, plus any optional term the run recorded (skillforge/rewards.py: recorded only when non-zero)
+    if objective in config_mod.OBJECTIVES and isinstance(weights, dict) and set(config_mod.REWARD_TERMS) <= set(weights) <= set(config_mod.ALL_REWARD_TERMS) \
             and all(_number(v) for v in weights.values()):
-        raw["reward"]["presets"][objective] = {k: float(weights[k]) for k in config_mod.REWARD_TERMS}
-        known.update(f"reward.weights.{k}" for k in config_mod.REWARD_TERMS)
+        raw["reward"]["presets"][objective] = {k: float(weights[k]) for k in weights}
+        known.update(f"reward.weights.{k}" for k in weights)
     else:
         missing.append("reward weights")
     for key, name in (("ent_coef", "ppo.ent_coef"), ("gamma", "ppo.gamma"), ("learning_rate", "ppo.learning_rate")):

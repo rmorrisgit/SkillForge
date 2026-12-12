@@ -137,7 +137,7 @@ Sizes are estimated at 3.8 characters per token (measured on Qwen2.5-Coder promp
 | KP3 | 4,918 | 11,995 | 10,228 | 114% | 69% |
 | KP3R | 6,973 | 14,147 | 12,380 | 132% | 79% |
 
-The Lab's Discovery › Knowledge and evidence tab shows each bundle's token budget for the configuration you choose.
+The Lab's Discovery › Knowledge bundle card shows each bundle's token budget for the configuration you choose.
 
 (Estimated prompt tokens with the speedrun configuration; the reply budget is 2,048. Predictive runs use 1,536, which leaves a little more room.)
 

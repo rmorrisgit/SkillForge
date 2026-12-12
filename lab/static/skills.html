@@ -14,13 +14,13 @@
         <div class="nav-group">Workspace</div>
         <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
         <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
-        <a href="/skills.html" class="active" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <a href="/skills.html" class="active" title="Capability libraries, capability sets, skills, discovery candidates and failed attempts">Skill Library</a>
         <div class="nav-group">Development</div>
         <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
-        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
         <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
         <div class="nav-group">Analysis</div>
         <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/evaluation.html" title="Evaluate capabilities against trained policies and analyse Hybrid PPO capability selection">Evaluation</a>
         <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
         <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
@@ -37,9 +37,18 @@
     <div class="sk-ms" id="sk-ms" data-view="list">
     <section class="panel sk-listpanel" id="list-panel" aria-label="Skill Library catalogue">
         <div class="sk-head">
-        <h2 class="band-head">Catalogue
+        <h2 class="band-head">Catalogue <span id="catalogue-help"></span>
             <span class="right">
-                <a class="btn small primary-link" id="create-set" href="/capabilities.html?tab=sets" title="Opens Capabilities, where versions are ticked and frozen into a capability set. Nothing is created here.">Create capability set</a>
+                <a class="btn small primary-link" id="create-set" href="/skills.html?view=create" title="Choose a library and its capability versions, then freeze them into a capability set">Create capability set</a>
+                <details class="sk-menu" id="lib-menu">
+                    <summary class="btn small" title="Create, import and combine capability libraries">Library actions</summary>
+                    <div class="sk-menu-pop" role="menu">
+                        <button type="button" role="menuitem" data-view="fresh">Create empty library…</button>
+                        <button type="button" role="menuitem" data-view="import">Import library package…</button>
+                        <button type="button" role="menuitem" data-view="combine">Combine libraries…</button>
+                        <button type="button" role="menuitem" data-view="references">Generate human-reference capabilities…</button>
+                    </div>
+                </details>
                 <button class="small" id="import-btn" type="button">Import skill package…</button>
                 <input type="file" id="import-file" accept=".zip,application/zip" hidden>
             </span></h2>
@@ -100,6 +109,7 @@
         </div>
         <div class="sk-meta"><span class="hint" id="count"></span></div>
         <div class="sk-results" id="list" hidden></div>
+        <div id="libs-list" hidden></div>
         <div id="sets-list" hidden></div>
         <div id="archive-list" hidden><div id="arch-skills"></div><div id="arch-sets" class="cs-arch"></div></div>
         <div class="sk-bulk" id="bulk-bar" hidden role="region" aria-label="selected entries">
@@ -116,7 +126,7 @@
     <section class="panel sk-detailpanel" id="detail-panel" aria-label="Details of the selected entry">
         <button class="small sk-back" id="sk-back" type="button">← Back to list</button>
         <div class="empty-state" id="sk-empty"><b id="sk-empty-title">Select an entry</b>
-            <div class="hint" id="sk-empty-text">Choose a capability set, skill, candidate or failed attempt in the list to see its details here.</div></div>
+            <div class="hint" id="sk-empty-text">Choose a library, capability set, skill, candidate or failed attempt in the list to see its details here.</div></div>
         <div class="sk-doc" id="sk-detail" role="region" aria-label="Details" hidden>
             <div class="sk-doc-head band-head">
                 <div class="sk-m-titles"><h2 class="detail-title" id="sk-m-title"></h2><div class="sk-m-sub hint" id="sk-m-sub"></div></div>
@@ -134,7 +144,9 @@
 <script src="charts.js"></script>
 <script src="skillview.js"></script>
 <script src="workspace.js"></script>
+<script src="capshared.js"></script>
 <script src="capsets.js"></script>
+<script src="libraries.js"></script>
 <script src="skills.js"></script>
 <script src="shell.js"></script>
 </body>

@@ -1,0 +1,10 @@
+{
+ "name": "pgd2_later_level_collection",
+ "description": "Collect pellets efficiently without losing lives, in the mid and late stages of a level and on later levels: keep moving toward remaining pellets along routes that stay clear of dangerous ghosts, for several consecutive steps (up to 20), and return None, handing control back, when continuing is no longer appropriate (a ghost closes in, or no pellet is reachable).",
+ "weakness": "On later levels and after the first level is nearly cleared, trained PPO policies eat fewer pellets and lose lives more often within 240 steps than the same policy after a 20-step persistent collection behaviour takes over (held-out matched counterfactual branches, runs/planner_contrast/replicate_9811 and replicate_9812_later). Observable state only is available to the capability.",
+ "situation": "any",
+ "metric": "pellet_distance_gain",
+ "min_effect": 0.3,
+ "min_coverage": 0.3,
+ "rationale": "Objective states what to achieve (efficient, safe collection that persists and terminates by itself); it does not say how. Derived from counterfactual evidence of PPO play (human-designed instrument), so the input class is human-objective."
+}

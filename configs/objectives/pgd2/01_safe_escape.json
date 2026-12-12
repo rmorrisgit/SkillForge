@@ -1,0 +1,10 @@
+{
+ "name": "pgd2_safe_escape",
+ "description": "When a chasing or scattering ghost is close, choose moves that increase the maze distance to the nearest dangerous ghost, and keep doing so for as long as the threat lasts. The capability keeps control for several consecutive steps (up to 20) and returns None, handing control back, as soon as continuing is no longer appropriate (for example the ghost is far away, or the only legal moves lead toward it).",
+ "weakness": "Trained PPO policies lose a life within 240 steps of states with a ghost within 6 maze steps far more often when left alone than when a persistent 20-step escape behaviour takes over; a one-step correction does not help because the policy overrides it on the next step (held-out matched counterfactual branches, runs/planner_contrast/replicate_9811). Observable state only is available to the capability.",
+ "situation": "danger_near",
+ "metric": "danger_distance_gain",
+ "min_effect": 0.5,
+ "min_coverage": 0.3,
+ "rationale": "Objective states what to achieve (survive close ghost encounters) and that it must persist and terminate on its own; it does not say how. Derived from counterfactual evidence of PPO play (human-designed instrument), so the input class is human-objective."
+}

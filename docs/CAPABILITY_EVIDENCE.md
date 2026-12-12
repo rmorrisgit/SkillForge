@@ -39,3 +39,14 @@ The standard predictive skeleton plays the best-scoring legal action and breaks 
 wins every tie. Keeping the heading is not wrong in itself. The variant abstains (returns None, so PPO keeps control) only when two or more actions
 share the best score, that is, when no action has a measurable advantage. A unique best action, NOOP included, is still played. The variant is a new
 implementation (new hash), applied by SkillForge, and it is labelled as such. It is not a default.
+
+## reward-aligned-v2 (same module, `reward_aligned.V2`; protocol hash `f89a6d195fc4a642`, frozen in the research workspace as `runs/protocol_reward_aligned_v2.json`)
+
+v2 changes only the safety measure. The safety requirement becomes the extra probability of losing the FIRST life within the horizon, the measure
+the frozen PPO-relative protocols use; the threshold stays 0.10. Total lives lost is still reported as a diagnostic (`total_lives_lost_diagnostic`).
+v2 also asks for a 3,000-state pool and up to 300 branches. v1 is unchanged and keeps its hashes (`ada34d2f60c3a510` spec, `6faa892411b6a48f`
+protocol); records made under v1 stay v1.
+
+Limitation found when v2 was first run: the development pool of `configs/discovery_predictive_ppo_option.toml` has no random start actions, so
+the deterministic reference policy plays only 31 distinct games (no-op starts 0 to 30). The pool therefore saturates at 1,869 states. More
+independent games need random starts, which would change the pool definition and so needs a new version.

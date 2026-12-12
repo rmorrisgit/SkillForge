@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge Lab — Evaluation</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+<header class="top">
+    <a class="brand" href="/" title="SkillForge home page (the standalone game and replay viewer)">SkillForge <span>Lab</span></a>
+    <nav>
+        <div class="nav-group">Workspace</div>
+        <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
+        <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
+        <a href="/skills.html" title="Capability libraries, capability sets, skills, discovery candidates and failed attempts">Skill Library</a>
+        <div class="nav-group">Development</div>
+        <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
+        <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
+        <div class="nav-group">Analysis</div>
+        <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/evaluation.html" class="active" title="Evaluate capabilities against trained policies and analyse Hybrid PPO capability selection">Evaluation</a>
+        <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
+        <a href="/replay.html" title="Watch recorded games">Replay</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status" id="server-status"></div>
+</header>
+
+<main class="cap-main">
+    <div class="page-head">
+        <h1>Evaluation</h1>
+        <span class="hint">Two analyses, run as Lab jobs and never retraining anything.
+            <b>Capability evaluation</b> measures an individual capability's usefulness relative to a reference policy.
+            <b>Hybrid PPO selection analysis</b> examines how a trained Hybrid PPO policy selects its existing capabilities.
+            Capabilities themselves are inspected and managed in the <a href="/skills.html?tab=libraries">Skill Library</a>.</span>
+        <span class="right"><button class="small" id="refresh" type="button" title="Reload the libraries, capability versions and policies from disk">Refresh</button></span>
+    </div>
+
+    <div class="cap-pane">
+        <section class="panel cap-form" id="eval-settings">
+            <h2>Evaluation settings
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About the evaluation settings" aria-describedby="tip-evset" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-evset">Shared by both analyses below. Games are played by the policy to collect the states that are sampled; up to the chosen number of genuinely
+                        different decisions are then simulated against the policy's own action. The seed fixes the sampling. These values do not change what the diagnostic measures.</span></span></h2>
+            <div class="cap-cols">
+                <label>Games<input type="number" id="e-games" value="12" min="1"></label>
+                <label>Different decisions simulated<input type="number" id="e-states" value="60" min="1"></label>
+                <label>Seed<input type="number" id="e-seed" value="7811" min="0"></label>
+            </div>
+        </section>
+
+        <div class="cap-row two">
+        <section class="panel cap-form" id="eval-cap">
+            <h2>Capability evaluation
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About capability evaluation" aria-describedby="tip-eval" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-eval"><p>Screens one capability version against a trained Standard PPO policy, with no retraining (diagnostics.selection_quality).</p>
+                        <p>The policy <b>generates the evaluation states</b> (it plays games; its states are sampled) and is the <b>comparison policy</b>: where the capability is available
+                        and its action differs from the policy's own, both actions are taken for one step from the same snapshot and the same frozen policy plays on. One step matches how
+                        Hybrid PPO executes a selection.</p>
+                        <p>It reports availability, the measured advantage and its heterogeneity. That is evidence about usefulness, not that a policy will learn to select it.</p></span></span></h2>
+            <div class="hint">Measures one capability's usefulness relative to a Standard PPO reference policy.</div>
+            <div class="cap-cols">
+                <label>Library<select id="e-lib"></select></label>
+                <label>Capability version<select id="e-ver"></select></label>
+            </div>
+            <div class="e-cap empty" id="e-cap" aria-live="polite">No capability chosen.</div>
+            <input type="hidden" id="e-ref">
+            <div class="cap-cols">
+                <label>Standard PPO policy<select id="e-run"></select></label>
+                <label>Model checkpoint<select id="e-ck"></select></label>
+            </div>
+            <div class="hint" id="e-policy"></div>
+            <div class="cap-actions"><button id="e-queue" type="button" disabled>Queue evaluation</button><span class="cap-why" id="e-why"></span></div>
+            <div id="e-msg"></div>
+        </section>
+
+        <section class="panel cap-form" id="eval-hybrid">
+            <h2>Hybrid PPO selection analysis
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About Hybrid PPO selection analysis" aria-describedby="tip-hyb" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-hyb"><p>Analyses a trained Hybrid PPO policy's own capability set; no capability is chosen here. Each capability is tried where it is available and differs
+                        from the policy's own primitive choice, one step against that choice.</p>
+                        <p>It also reports the policy's selection probability where a capability helps and where it hurts (rank AUC). The policy generates the states, is the comparison
+                        and is the selector under study. Selection frequency alone is not evidence that a capability helps.</p></span></span></h2>
+            <div class="hint">Examines how a trained Hybrid PPO policy selects its existing capabilities.</div>
+            <div class="cap-cols">
+                <label>Hybrid PPO policy<select id="h-run"></select></label>
+                <label>Model checkpoint<select id="h-ck"></select></label>
+            </div>
+            <div class="h-set" id="h-set" aria-live="polite"></div>
+            <div class="hint" id="h-policy"></div>
+            <div class="cap-actions"><button id="h-queue" type="button" disabled>Queue analysis</button>
+                <a class="hint" href="/compare.html">Compare Standard and Hybrid runs</a></div>
+            <div id="h-msg"></div>
+        </section>
+        </div>
+
+        <section class="panel" id="eq-panel">
+            <h2>Evaluation queue <span class="hint" id="eq-count"></span>
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About the evaluation queue" aria-describedby="tip-eq" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-eq">Evaluations run as Lab jobs, one at a time, in the order queued; the same jobs appear on Runs and Overview. A finished job stays listed until it is removed; its results are kept either way.</span></span>
+                <span class="right"><button class="small" id="eq-clear" type="button" title="Forget finished evaluation jobs; their results and logs stay" hidden>Clear finished</button></span></h2>
+            <div id="eq" class="table-wrap"></div>
+        </section>
+
+        <section class="panel" id="ev-panel">
+            <h2>Evaluation results <span class="hint" id="ev-count"></span>
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About the evaluation results" aria-describedby="tip-ev" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-ev"><span id="ev-caveat"></span></span></span>
+                <span class="right"><button class="small" id="ev-all" type="button">Show all</button></span></h2>
+            <div id="evals"></div>
+        </section>
+    </div>
+</main>
+
+<script src="common.js"></script>
+<script src="capshared.js"></script>
+<script src="evaluation.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

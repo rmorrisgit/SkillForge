@@ -14,13 +14,13 @@
         <div class="nav-group">Workspace</div>
         <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
         <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
-        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <a href="/skills.html" title="Capability libraries, capability sets, skills, discovery candidates and failed attempts">Skill Library</a>
         <div class="nav-group">Development</div>
         <a href="/discovery.html" class="active">Discovery</a>
-        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
         <a href="/experiments.html" title="Training: configure, validate and queue training runs">Training</a>
         <div class="nav-group">Analysis</div>
         <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/evaluation.html" title="Evaluate capabilities against trained policies and analyse Hybrid PPO capability selection">Evaluation</a>
         <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
         <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
@@ -33,10 +33,10 @@
     <div class="exp-top">
     <div class="page-head">
         <h1>Discovery</h1>
-        <span class="hint">Discover gameplay capabilities with the local LLM. Accepted versions appear on <a href="/capabilities.html">Capabilities</a>.
+        <span class="hint">Discover gameplay capabilities with the local LLM. Accepted versions appear in the <a href="/skills.html?tab=libraries">Skill Library</a>.
             <span class="help-tip"><button type="button" class="help-btn" aria-label="About discovery" aria-describedby="help-disc-about" aria-expanded="false">?</button><span class="help-pop" role="tooltip" id="help-disc-about">Choose how the agents are guided (six methodologies), what kind of capability and which
-            acceptance protocol judges it, the strategic objective, the knowledge and evidence the agents receive, the search budget and the target library.
-            The LLM designs the strategy and writes the capability; accepted versions appear on Capabilities.</span></span></span>
+            acceptance protocol judges it, the strategic objective, the knowledge and failure evidence the agents receive, the search budget and the target library.
+            The LLM designs the strategy and writes the capability; accepted versions appear in the Skill Library.</span></span></span>
     </div>
         <section class="panel">
             <h2>Discovery queue
@@ -57,7 +57,7 @@
             <div class="exp-summary hint" id="disc-summary"></div>
 
             <!-- the six sections on one page (no tabs), in two independent columns: Methodology, Capability and protocol, Strategic objective on the
-                 left; Knowledge and evidence, Search and agents, Target library on the right. One column below the other when narrow. The shared
+                 left; Knowledge bundle, Failure evidence (failure-driven only), Search and agents, Target library on the right. One column below the other when narrow. The shared
                  submission area (budget, validation, command, queue) spans the card below them. -->
             <div class="disc-cfg">
             <div class="disc-col">
@@ -111,6 +111,8 @@
                 <details class="advanced" id="protocol-details">
                     <summary>Protocol details</summary>
                     <table class="data compact kv-table" id="protocol-info"></table>
+                    <!-- the capability type and configuration row (showMode fills it); a static element, so it exists before any protocol is chosen -->
+                    <table class="data compact kv-table kv-cont"><tbody><tr><th scope="row">Capability type and configuration</th><td id="cap-help"></td></tr></tbody></table>
                     <div class="hint" style="margin-top:6px">Acceptance thresholds, evaluation seeds and reference policies come from the configuration file and are part of its protocol hash; the Lab does not change them.</div>
                 </details>
               </div>
@@ -161,57 +163,44 @@
 
             <div class="disc-col">
 
-            <!-- ===== Knowledge and evidence ===== -->
-            <section class="exp-sec" data-section="Knowledge and evidence" id="sec-inputs">
-              <h3 class="exp-sec-title"><span>Knowledge and evidence</span>
-                <span class="help-tip"><button type="button" class="help-btn" aria-label="About prompt contents" aria-describedby="help-disc-prompts" aria-expanded="false">?</button>
-                    <span class="help-pop" role="tooltip" id="help-disc-prompts">Human-written strategy implementations are never put into discovery prompts: bundles carry mechanics, the API, evaluation
-                    guides and (research bundles only) human gameplay research; objectives say what to achieve.</span></span>
+            <!-- ===== Knowledge bundle (every methodology); the research-findings file is part of the knowledge the agents receive (knowledge-guided and combined) ===== -->
+            <section class="exp-sec" data-section="Knowledge bundle" id="sec-inputs">
+              <h3 class="exp-sec-title"><span>Knowledge bundle</span>
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About the knowledge bundle" aria-describedby="tip-knowledge" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-knowledge"><p>Versioned prompt sections given to the curriculum, programmer and critic agents: game mechanics, the capability API and
+                    evaluation guides, plus human gameplay research in research bundles. Never strategy implementations.</p><p id="knowledge-help"></p></span></span>
                 <span class="tab-count"></span></h3>
               <div class="disc-body">
                 <div class="field narrow">
-                    <div class="lbl-row"><label class="lbl" for="knowledge">Knowledge bundle</label>
-                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About the knowledge bundle" aria-describedby="tip-knowledge" aria-expanded="false">?</button>
-                            <span class="help-pop" role="tooltip" id="tip-knowledge"><p>Versioned prompt sections per agent role.</p><p id="knowledge-help"></p></span></span></div>
-                    <select id="knowledge"></select>
+                    <select id="knowledge" aria-label="Knowledge bundle"></select>
                 </div>
                 <details class="advanced" id="knowledge-box">
                     <summary>Bundle contents</summary>
                     <div id="knowledge-detail"></div>
                 </details>
-
-                <div class="mode-block" data-mode="failure" hidden>
-                    <h3 class="sub-head">Failure evidence of a trained PPO policy</h3>
-                    <label class="field"><span class="lbl">Evidence file <small>measured weaknesses of a policy; the curriculum and programmer agents receive it</small></span>
-                        <select id="evidence"></select></label>
-                    <div id="evidence-view"></div>
-                </div>
-                <details class="advanced" id="evidence-build">
-                    <summary>Policy weakness analysis
-                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About policy weakness analysis" aria-describedby="tip-evidence-build" aria-expanded="false">?</button>
-                            <span class="help-pop" role="tooltip" id="tip-evidence-build"><p>Measures a trained PPO policy's weaknesses and writes them to a failure evidence file for failure-driven
-                            discovery. Role of the policy here: <b>failure-evidence source</b>.</p>
-                            <p>The policy plays matched games beside the pathfinding controller; its deaths, death circumstances, situation table and a ranked list of objectives
-                            are written to an evidence file. No LLM, no acceptance decision. This is not the comparison policy of a PPO-relative protocol (that one is pinned in
-                            the protocol's configuration).</p></span></span></summary>
-                    <div class="row" style="margin-top:10px">
-                        <label class="field wide"><span class="lbl">Trained PPO policy <small>Standard PPO runs</small></span><select id="ev-run"></select></label>
-                        <label class="field"><span class="lbl">Model</span><select id="ev-ck"></select></label>
-                        <label class="field"><span class="lbl">Games</span><input type="number" id="ev-games" min="1" max="1000" value="40"></label>
-                    </div>
-                    <div class="hint" id="ev-policy"></div>
-                    <div class="cmd" id="ev-command"><button type="button" id="ev-copy">Copy</button><span></span></div>
-                    <div id="ev-msg"></div>
-                    <div class="actions"><button type="button" id="ev-queue" disabled>Add evidence build to queue</button>
-                        <span class="hint">Plays games with the model (a few minutes); no LLM is used.</span></div>
-                </details>
-
                 <div class="mode-block" data-mode="knowledge combined" hidden>
-                    <h3 class="sub-head">Research findings</h3>
                     <label class="field"><span class="lbl">Research-findings file <small id="research-note">JSON given to the curriculum agent (run --research)</small></span>
                         <select id="research"></select></label>
                     <div id="research-view"></div>
                 </div>
+              </div>
+            </section>
+
+            <!-- ===== Failure evidence (failure-driven only; shown by the methodology like any .mode-block): the measured weaknesses that guide objective
+                 selection. Evidence is generated in the Model Library (Analyze weaknesses), never here. ===== -->
+            <section class="exp-sec mode-block" data-mode="failure" data-section="Failure evidence" id="sec-evidence" hidden>
+              <h3 class="exp-sec-title"><span>Failure evidence</span>
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About failure evidence" aria-describedby="tip-evidence-source" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-evidence-source"><p>Measured weaknesses of a trained Standard PPO model (the <b>evidence source policy</b>), from matched games beside the
+                    pathfinding controller. They guide which objectives the curriculum agent chooses; the programmer sees a few contrastive examples.</p>
+                    <p>They are not the <b>capability evaluation baseline</b>, which the evaluation protocol sets, and they do not decide which PPO model is trained later with the discovered capabilities.</p></span></span>
+                <a class="ctx-link" href="/library.html" title="Select a trained Standard PPO model, then Analyze weaknesses; its Open in Discovery selects the file here">Analyze weaknesses in the Model Library</a>
+                <span class="tab-count"></span></h3>
+              <div class="disc-body">
+                <label class="field"><span class="lbl">Evidence file</span>
+                    <select id="evidence"></select></label>
+                <div id="evidence-missing" hidden></div>
+                <div id="evidence-view"></div>
               </div>
             </section>
 
@@ -292,6 +281,9 @@
                         <label class="field" id="explore-wrap"><span class="lbl">Ranked weaknesses offered <small>failure-driven (explore_top_k)</small></span><input type="number" id="explore_top_k" min="1" step="1"></label>
                         <label class="field" title="static-check-v1: documented fields, helper signatures and supported operations are checked before evaluation; report records the findings, repair also asks the programmer for a targeted fix inside the candidate budget"><span class="lbl">Static check</span>
                             <select id="static_check"><option value="off">off</option><option value="report">report</option><option value="repair">repair</option></select></label>
+                        <!-- the field rows are grids now (the former flex widths are not used) -->
+                        <label class="field" id="tie-policy-wrap" title="predictive capabilities only (tie-abstain-v1): when several actions share the best predicted score, lowest_id plays the lower action id (NOOP first, the original behaviour); abstain returns None so the policy keeps control. Recorded on every candidate; the agents' knowledge describes the chosen rule"><span class="lbl">Tie policy <small>predictive</small></span>
+                            <select id="tie_policy"><option value="lowest_id">lowest_id (default)</option><option value="abstain">abstain</option></select></label>
                         <label class="field"><span class="lbl">Critic reviews</span>
                             <select id="critic_mode"><option value="llm">llm (critic agent)</option><option value="none">none (evaluator only)</option></select></label>
                         <label class="field"><span class="lbl">Reply token limit <small>Ollama num_predict; -1 = no limit</small></span><input type="number" id="max_tokens" min="-2" step="1"></label>

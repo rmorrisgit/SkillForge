@@ -114,8 +114,8 @@ const CapSets = (() => {
         document.getElementById("cs-count").textContent = `${rows.length} of ${SETS.length}`;
         const keepY = grid.scrollTop;
         if (!SETS.length) grid.replaceChildren(el("div", { class: "empty-state sk-full", id: "sets-empty" }, el("b", {}, "No capability sets yet"),
-            el("div", { class: "hint" }, "A capability set freezes exact versions of registered skills, in action order, for Hybrid PPO. Register skills through Discovery first, then tick the versions on the Capabilities page; the set is frozen under its own hash."),
-            el("div", { class: "actions" }, el("a", { class: "btn primary-link", href: "/capabilities.html?tab=sets" }, "Create capability set"), el("a", { class: "btn small", href: "/discovery.html" }, "Discover skills"))));
+            el("div", { class: "hint" }, "A capability set freezes exact versions of registered skills, in action order, for Hybrid PPO. Register skills through Discovery first, then choose the versions in Create capability set; the set is frozen under its own hash."),
+            el("div", { class: "actions" }, el("a", { class: "btn primary-link", href: "/skills.html?view=create", onclick: (ev) => { ev.preventDefault(); Libs.openView("create"); } }, "Create capability set"), el("a", { class: "btn small", href: "/discovery.html" }, "Discover skills"))));
         else if (!rows.length) grid.replaceChildren(el("div", { class: "empty sk-full" }, "No capability sets match these filters."));
         else grid.replaceChildren(...rows.slice(0, shown).map(setCard), ...(rows.length > shown ? [el("button", { class: "small sk-full", type: "button", onclick: () => { shown += 200; renderCards(); } }, `Show ${Math.min(200, rows.length - shown)} more`)] : []));
         grid.scrollTop = keepY;

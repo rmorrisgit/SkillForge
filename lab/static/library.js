@@ -287,6 +287,7 @@ function renderDetail(e) {
             acc("config", "Configuration", e.config ? `${e.config.reward?.objective ?? "?"} · ${fmt.steps(e.config.train?.total_timesteps)} steps · seed ${e.config.train?.seed ?? "?"}` : "not available", configBody(e)),
             acc("verify", "Verification", el("span", { class: `badge ${levelBadge(e.config_status.level)}` }, e.config_status.label), verificationBody(e)),
             recorded ? acc("results", "Recorded training and evaluation", recorded.meta, recorded.body) : null,
+            e.source === "local" ? acc("weakness", "Policy weakness analysis", el("span", { id: "wk-meta" }, "failure evidence"), weaknessBody(e)) : null,
             acc("artifacts", "Artifacts and references", `${(e.artifacts.files || []).length} files · ${e.replays.length} replay${e.replays.length === 1 ? "" : "s"}`, artifactsBody(e)),
             acc("provenance", "Provenance", e.provenance.git_commit ? `commit ${String(e.provenance.git_commit).slice(0, 10)}` : null, provenanceBody(e)),
         ].filter(Boolean))].filter(Boolean));
@@ -322,7 +323,11 @@ function toolbar(e) {
         replay ? tbLink("Watch replay", replay.url, { blank: true, title: `Open in the replay viewer: ${replay.title}` })
                : tbOff("Watch replay", "No replay is recorded for this model. Record a new replay from a model with weights."),
         rec.ok ? tbLink("Record a new replay", `/replay.html?tab=record&run=${encodeURIComponent(e.name)}`, { title: "Opens Replay › Record replay for this run's model (skillforge.replay record)" })
-               : tbOff("Record a new replay", rec.why));
+               : tbOff("Record a new replay", rec.why),
+        (() => { const w = weaknessEligibility(e);
+                 return w.ok ? el("a", { class: "btn", href: "#weakness", id: "analyze-weaknesses", onclick: (ev) => { ev.preventDefault(); openWeakness(); },
+                                         title: "Measure this policy's weaknesses (failure evidence for failure-driven discovery): Policy weakness analysis, below" }, "Analyze weaknesses")
+                             : tbOff("Analyze weaknesses", w.why, "analyze-weaknesses"); })());
 
     const opts = replay?.budget_options || e.budget_options || [];
     let retrain;
@@ -375,6 +380,147 @@ function toolbar(e) {
         exportBox);
     return el("div", { class: "lib-toolbar", id: "lib-toolbar" }, analyse, reuse, tbGroup("Evaluate", evaluate), files, el("div", { class: "hint tb-status", id: "eval-status" }));
 }
+
+// -- policy weakness analysis (failure evidence for failure-driven discovery)
+// The trained policy plays matched games beside the pathfinding controller; its deaths, death circumstances, situation table and a ranked list of
+// objective pairs are written to an evidence file (`python -m skillforge.discovery evidence`). It reuses the Discovery endpoints and queue:
+// /api/discovery/tool-plan (command preview), /api/discovery/tool (a job of kind "evidence" on the discovery queue), /api/discovery/options
+// (the evidence files, each with its source run and checkpoint) and /api/state. Discovery selects a file with ?evidence=<file>.
+
+function weaknessEligibility(e) {
+    if (e.source !== "local") return { ok: false, why: "Needs a local run with model weights: failure evidence is measured by playing the trained model." };
+    if ((e.classification?.policy ?? "standard") !== "standard")
+        return { ok: false, why: `${modelClassLabel(e.classification)}: failure evidence is measured from a Standard PPO policy (five primitive actions), so this model cannot be analysed.` };
+    if (!(e.artifacts.model || e.artifacts.checkpoints.length)) return { ok: false, why: `runs/${e.name} has no model.zip or checkpoints yet.` };
+    return { ok: true };
+}
+
+function openWeakness() {
+    OPEN.add("weakness");
+    const d = document.querySelector('#detail details.acc[data-acc="weakness"]');
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+let EVIDENCE = null;                       // /api/discovery/options evidence rows (null until loaded)
+async function loadEvidence(force) {
+    if (EVIDENCE && !force) return EVIDENCE;
+    try { EVIDENCE = (await api("discovery/options?models=0")).evidence || []; } catch { EVIDENCE = EVIDENCE || []; }
+    return EVIDENCE;
+}
+const evCk = (c) => (c === null || c === undefined || c === "" || c === "final" ? "final" : String(c));
+const evCkLabel = (c, e) => (evCk(c) === "final" ? `final model${e?.timesteps_done ? ` (${fmt.steps(e.timesteps_done)})` : ""}` : `checkpoint ${fmt.steps(Number(c))}`);
+const discoveryWith = (file) => `/discovery.html?evidence=${encodeURIComponent(file)}`;
+
+function weaknessBody(e) {
+    const w = weaknessEligibility(e);
+    const intro = el("div", { class: "hint" }, "Measures where this policy fails and writes it to a failure evidence file for failure-driven discovery. This model is the ",
+        el("b", {}, "evidence source policy"), ": its weaknesses inform which objectives Discovery's curriculum agent chooses. It is not the capability evaluation baseline (set by the "
+        + "discovery evaluation protocol) and does not decide which PPO model is trained later with the discovered capabilities. Plays games with the model; no LLM is used.");
+    const list = el("div", { id: "wk-evidence" }, el("div", { class: "hint" }, "Loading evidence files…"));
+    const jobs = el("div", { id: "wk-jobs" });
+    if (!w.ok) {
+        const box = el("div", {}, el("div", { class: "msg info" }, w.why), intro, sub("Evidence of this model", list));
+        renderEvidence(e, list, null);
+        return box;
+    }
+    const ck = el("select", { id: "wk-ck", "aria-label": "model to analyse" }, e.artifacts.model ? el("option", { value: "final" }, evCkLabel("final", e)) : null,
+        [...e.artifacts.checkpoints].sort((a, b) => b - a).map((c) => el("option", { value: String(c) }, evCkLabel(c))));
+    const games = el("input", { type: "number", id: "wk-games", min: 1, max: 1000, value: 40 });
+    const cmd = el("div", { class: "cmd", id: "wk-command" }, el("button", { type: "button", onclick: () => copyText(cmd.querySelector("span").textContent) }, "Copy"), el("span"));
+    const msg = el("div", { id: "wk-msg" });
+    const go = el("button", { class: "primary", type: "button", id: "wk-queue", disabled: true }, "Add evidence build to queue");
+    const body = () => ({ tool: "evidence", run: e.name, checkpoint: ck.value === "final" ? "" : ck.value, games: games.value });
+    let timer = null;
+    const plan = () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+            msg.replaceChildren();
+            try { const p = await api("discovery/tool-plan", body()); cmd.querySelector("span").textContent = p.command; go.disabled = false; }
+            catch (err) {
+                cmd.querySelector("span").textContent = ""; go.disabled = true;
+                const have = (EVIDENCE || []).find((x) => x.source?.run === e.name && evCk(x.source?.checkpoint) === ck.value);
+                msg.append(el("div", { class: "msg bad" }, err.message, have ? [" ", el("a", { href: discoveryWith(have.file) }, "Open the existing evidence in Discovery")] : null));
+            }
+            renderEvidence(e, list, ck.value);
+        }, 200);
+    };
+    ck.addEventListener("input", plan);
+    games.addEventListener("input", plan);
+    go.addEventListener("click", async () => {
+        go.disabled = true;
+        try { const j = await api("discovery/tool", body()); toast(`Queued evidence build for ${j.name}`); }
+        catch (err) { msg.replaceChildren(el("div", { class: "msg bad" }, err.message)); }
+        refreshWeaknessJobs(e, true);
+        plan();
+    });
+    loadEvidence().then(() => plan());
+    setTimeout(() => refreshWeaknessJobs(e, true));               // once the section is on the page
+    return el("div", { class: "wk" }, intro,
+        sub("Measure weaknesses",
+            el("div", { class: "row wk-row" },
+                el("label", { class: "field" }, el("span", { class: "lbl" }, "Model"), ck),
+                el("label", { class: "field", style: "flex:0 0 120px" }, el("span", { class: "lbl" }, "Games ", el("small", {}, "1 to 1000")), games)),
+            el("div", { class: "hint" }, "Evidence from a checkpoint measures that point of training. An existing evidence file is never overwritten."),
+            msg, el("div", { class: "hint" }, "Command (runs from the repo root):"), cmd,
+            el("div", { class: "actions" }, go, el("span", { class: "hint" }, "Runs on the discovery queue (a few minutes)."))),
+        sub("Evidence builds", jobs),
+        sub("Evidence of this model", list));
+}
+
+// the evidence files whose source policy is this run, newest checkpoint first; the row of the chosen model is highlighted
+async function renderEvidence(e, host, current) {
+    const rows = (await loadEvidence()).filter((x) => x.source?.run === e.name);
+    if (!host.isConnected) return;                                 // another model was opened meanwhile
+    const meta = document.getElementById("wk-meta");
+    if (meta) meta.textContent = rows.length ? `${rows.length} evidence file${rows.length === 1 ? "" : "s"}` : "no evidence yet";
+    if (!rows.length) { host.replaceChildren(el("div", { class: "empty" }, "No failure evidence of this model yet.")); return; }
+    const order = (x) => (evCk(x.source.checkpoint) === "final" ? Infinity : Number(x.source.checkpoint));
+    rows.sort((a, b) => order(b) - order(a));
+    host.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "data compact" },
+        el("thead", {}, el("tr", {}, ["model", "games", "seed", "objectives ranked", "file", ""].map((h) => el("th", {}, h)))),
+        el("tbody", {}, rows.map((x) => el("tr", { class: current && evCk(x.source.checkpoint) === current ? "sel" : "" },
+            el("td", {}, evCkLabel(x.source.checkpoint, e)), el("td", { class: "num" }, x.games ?? "—"), el("td", { class: "num" }, x.seed ?? "—"),
+            el("td", {}, x.ranked ? "yes" : "no"), el("td", { class: "mono" }, x.file),
+            el("td", {}, el("a", { class: "btn small", href: discoveryWith(x.file), title: "Open Discovery with the failure-driven methodology and this evidence file selected; nothing is queued" }, "Open in Discovery"))))))));
+}
+
+// this run's evidence jobs on the discovery queue; a finished one reloads the evidence list
+const wkSeen = new Map();
+let wkSig = null, wkHost = null;
+async function refreshWeaknessJobs(e, force) {
+    const host = document.getElementById("wk-jobs");
+    if (!host || shown !== e) return;
+    let st;
+    try { st = await api("state"); window.SFShell?.state(st); } catch { return; }
+    const jobs = (st.discovery_jobs || []).filter((j) => j.kind === "evidence" && j.info?.run === e.name).sort((a, b) => b.id - a.id);
+    let finished = false;
+    for (const j of jobs) { if (wkSeen.has(j.id) && wkSeen.get(j.id) !== j.status && j.status === "done") finished = true; wkSeen.set(j.id, j.status); }
+    const sig = JSON.stringify(jobs.map((j) => [j.id, j.status, (j.log_tail || []).slice(-1)[0]])) + (jobs.some((j) => j.status === "running") ? Math.floor(Date.now() / 3000) : "");
+    if (finished) { await loadEvidence(true); const ck = document.getElementById("wk-ck"); renderEvidence(e, document.getElementById("wk-evidence"), ck ? ck.value : null); ck?.dispatchEvent(new Event("input")); }
+    if (sig === wkSig && host === wkHost && !force) return;
+    wkSig = sig; wkHost = host;
+    const act = async (j, a) => { try { await api(`jobs/${j.id}/${a}`, {}); } catch (err) { toast(err.message); } refreshWeaknessJobs(e, true); };
+    host.replaceChildren(...(jobs.length ? jobs.map((j) => {
+        const i = j.info || {}, file = i.out || i.written;
+        const actions = [terminalButton({ job: j.id })];
+        if (j.status === "running") { const b = el("button", { class: "small danger", type: "button" }, "Cancel"); armedClick(b, () => act(j, "stop")); actions.push(b); }
+        else {
+            if (j.status === "done" && file) actions.unshift(el("a", { class: "btn small primary-link", href: discoveryWith(file) }, "Open in Discovery"));
+            actions.push(el("button", { class: "small", type: "button", onclick: () => act(j, "remove") }, j.status === "queued" ? "Remove" : "Dismiss"));
+        }
+        const last = (j.log_tail || []).filter((l) => l.trim()).slice(-1)[0];
+        const elapsed = j.started ? fmt.dur((j.finished || Date.now() / 1000) - j.started) : null;
+        return el("div", { class: `job ${j.status}` },
+            el("div", { class: "head" }, el("span", { class: `badge ${j.status}` }, j.status === "stopped" ? "cancelled" : j.status),
+               el("span", { class: "name" }, evCkLabel(i.checkpoint, e)), el("span", { class: "meta" }, `${i.games ? i.games + " games · " : ""}${file || ""}${elapsed ? " · " + elapsed : ""}`),
+               el("div", { class: "actions" }, actions)),
+            j.status === "running" && last ? el("div", { class: "hint" }, last.trim().slice(0, 160)) : null,
+            j.status === "failed" ? el("div", { class: "err" }, j.error || last || `exit code ${j.exit_code}`) : null);
+    }) : [el("div", { class: "empty" }, "No evidence builds queued for this model.")]));
+}
+setInterval(() => { if (!document.hidden && shown && document.getElementById("wk-jobs")) refreshWeaknessJobs(shown); }, 2500);
 
 // -- policy and capabilities
 
@@ -429,8 +575,11 @@ function policyBody(e) { return [classBody(e), hybridBody(e)]; }
 // -- configuration and verification
 
 function weightsTable(e) {
-    const terms = e.environment_info?.reward_terms || Object.keys(e.weights || {});
     if (!e.weights) return na();
+    // the environment's core terms, then any optional term this run recorded (skillforge/rewards.py: recorded only when non-zero);
+    // in a table-wrap so a long row of terms scrolls inside the panel instead of widening it
+    const core = e.environment_info?.reward_terms || [];
+    const terms = [...core, ...Object.keys(e.weights).filter((t) => !core.includes(t))];
     return el("div", { class: "table-wrap" }, el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, terms.map((t) => el("th", { class: "num" }, t)))),
         el("tbody", {}, el("tr", {}, terms.map((t) => el("td", { class: "num" }, fmt.value(e.weights[t])))))));
 }
@@ -697,7 +846,8 @@ $("import-file").addEventListener("change", (ev) => { const f = ev.target.files[
 renderFilters();            // the policy variants and execution modes are listed before (and without) any model
 load().then(() => {
     const id = params.get("id");
-    if (id && ENTRIES.some((e) => e.id === id)) select(id, params.get("replay"));
+    // ?analyze=1 (Training, Overview, Discovery's old ?policy= links): open the model's Policy weakness analysis
+    if (id && ENTRIES.some((e) => e.id === id)) select(id, params.get("replay")).then(() => { if (params.get("analyze") === "1") openWeakness(); });
     else if (id) $("detail").replaceChildren(el("div", { class: "msg bad" }, `No model ${id}.`));
 });
 setInterval(async () => {

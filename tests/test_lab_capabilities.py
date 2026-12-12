@@ -142,16 +142,48 @@ class Lab(unittest.TestCase):
 
     def test_page_wiring(self):
         static = os.path.join(S.ROOT, "lab", "static")
-        page = open(os.path.join(static, "capabilities.html"), encoding="utf-8").read()
-        self.assertIn('src="capabilities.js"', page)
-        for n in ("experiments.html", "discovery.html", "library.html", "skills.html", "compare.html", "runs.html", "replay.html"):
-            self.assertIn('href="/capabilities.html"', open(os.path.join(static, n), encoding="utf-8").read(), n)
-        js = open(os.path.join(static, "capabilities.js"), encoding="utf-8").read()
-        for route in ("capabilities/overview", "capabilities/manifest", "capabilities/evaluate", "capabilities/evaluations", "capabilities/import"):
-            self.assertIn(route, js)
-        self.assertNotIn("innerHTML", js)
-        self.assertNotIn("capabilities/launch", js)               # training is configured and queued on the Training page only
-        self.assertNotIn("t-quick", page)
+        read = lambda n: open(os.path.join(static, n), encoding="utf-8").read()
+        # the Capabilities page is gone: libraries and capability set creation are in the Skill Library, evaluation has its own page
+        self.assertFalse(os.path.exists(os.path.join(static, "capabilities.html")))
+        self.assertFalse(os.path.exists(os.path.join(static, "capabilities.js")))
+        for n in ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "evaluation.html", "compare.html", "runs.html", "replay.html"):
+            self.assertNotIn("/capabilities.html", read(n), n)
+        skills_page, evaluation_page = read("skills.html"), read("evaluation.html")
+        for src in ("capshared.js", "libraries.js", "capsets.js", "skills.js"):
+            self.assertIn(f'<script src="{src}"></script>', skills_page, src)
+        for src in ("capshared.js", "evaluation.js"):
+            self.assertIn(f'<script src="{src}"></script>', evaluation_page, src)
+        libs, evaluation, skills_js = read("libraries.js"), read("evaluation.js"), read("skills.js")
+        for route in ("capabilities/overview", "capabilities/manifest", "capabilities/combine", "capabilities/import", "capabilities/validate", "capabilities/recover",
+                      "capabilities/refine", "capabilities/export", "discovery/tool-plan", "discovery/tool"):
+            self.assertIn(route, libs, route)
+        for route in ("capabilities/overview", "capabilities/evaluate", "capabilities/evaluations"):
+            self.assertIn(route, evaluation, route)
+        for js in (libs, evaluation, read("capshared.js")):
+            self.assertNotIn("innerHTML", js)
+            self.assertNotIn("capabilities/launch", js)           # training is configured and queued on the Training page only
+        self.assertNotIn("t-quick", skills_page + evaluation_page)
+        self.assertIn('["libraries", "Libraries"]', skills_js)    # Libraries is a catalogue category, not a page tab
+        for id_ in ("lib-menu", "libs-list", "create-set"):
+            self.assertIn(f'id="{id_}"', skills_page)
+        for id_ in ("e-lib", "e-ver", "e-run", "e-ck", "h-run", "h-ck", "h-set", "eq", "evals"):
+            self.assertIn(f'id="{id_}"', evaluation_page)
+
+    def test_legacy_capabilities_links_are_forwarded(self):
+        import http.client
+        host, port = self.base.split("//")[1].split(":")
+        for path, want in (("/capabilities.html", "/skills.html?tab=libraries"),
+                           ("/capabilities.html?tab=sets", "/skills.html?view=create"),
+                           ("/capabilities.html?tab=sets&library=mylib", "/skills.html?view=create&library=mylib"),
+                           ("/capabilities.html?tab=manage", "/skills.html?tab=libraries"),
+                           ("/capabilities.html?tab=eval&run=r1", "/evaluation.html?run=r1"),
+                           ("/capabilities.html?tab=eval&job=7", "/evaluation.html?job=7")):
+            c = http.client.HTTPConnection(host, int(port), timeout=10)
+            c.request("GET", path)
+            r = c.getresponse()
+            r.read()
+            self.assertEqual((r.status, r.getheader("Location")), (301, want), path)
+            c.close()
 
 
 if __name__ == "__main__":

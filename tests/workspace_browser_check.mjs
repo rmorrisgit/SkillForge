@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const [browserPath, base, shotDir, hybridReplay] = process.argv.slice(2);
-const NAV = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"];   // the grouped sidebar (Workspace, Development, Analysis)
+const NAV = ["Overview", "Model Library", "Skill Library", "Discovery", "Training", "Runs", "Evaluation", "Compare", "Replay"];   // the grouped sidebar (Workspace, Development, Analysis)
 const port = 9345;
 const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-run", `--remote-debugging-port=${port}`,
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "ws_cdp_"))}`, "--window-size=1440,1000", "about:blank"], { stdio: "ignore" });
@@ -116,7 +116,7 @@ try {
         await js("document.getElementById('validation').textContent"));
     check("Discovery: predictive library is the preset's own", await js("document.getElementById('library').value === 'runs/predictive_llm_library'"));
     await shot("ws_discovery_predictive.png");
-    check("Discovery: the library tools are not on this page (Capabilities › Library management)", await js("!document.getElementById('mf-command') && !document.getElementById('rf-command')"));
+    check("Discovery: the library tools are not on this page (Skill Library › a library's Management)", await js("!document.getElementById('mf-command') && !document.getElementById('rf-command')"));
     check("Discovery: recorded runs listed", await waitFor("document.querySelectorAll('#runs tbody tr td.mono').length > 0"));
     await js("document.querySelector('#runs tbody tr').click()");
     check("Discovery: run detail shows stage, rejections and export", await waitFor("!document.getElementById('run-detail').hidden && document.getElementById('run-detail').textContent.includes('Export run')"));
@@ -135,11 +135,15 @@ try {
     check("Sharing: the imported run is listed and marked imported", imp.run && await waitFor(`(async () => { const d = await api('discovery/run?dir=${encodeURIComponent(imp.run)}'); return d.imported === true; })()`));
     clean("Discovery");
 
-    // ---- Capabilities › Library management: the discovery CLI's library tools ---------------------------------------
-    await open("/capabilities.html?tab=manage", "document.getElementById('mf-library') && document.getElementById('mf-library').options.length > 0");
-    check("Capabilities: manifest snapshot plan is the discovery CLI", await waitFor("document.getElementById('mf-command').textContent.includes('skillforge.discovery library snapshot')"));
-    check("Capabilities: human-reference library plan", await waitFor("document.getElementById('rf-command').textContent.includes('predictive-references')"));
-    clean("Capabilities (library tools)");
+    // ---- Skill Library › a library's Management and the human-reference view: the discovery CLI's library tools -------
+    await open("/skills.html?tab=libraries", "document.querySelectorAll('#lib-grid .lib-item').length > 0");
+    await js("document.querySelector('#lib-grid .lib-item').click()");
+    await waitFor("document.querySelectorAll('#sk-m-tabs button').length === 4");
+    await js("document.querySelector('#sk-m-tabs [data-tab=management]').click(); document.querySelector('[data-mgmt=manifest]').click()");
+    check("Skill Library: manifest snapshot plan is the discovery CLI", await waitFor("document.getElementById('mg-manifest-cmd') && document.getElementById('mg-manifest-cmd').textContent.includes('skillforge.discovery library snapshot')"));
+    await open("/skills.html?view=references", "!!document.getElementById('rf-command')");
+    check("Skill Library: human-reference library plan", await waitFor("document.getElementById('rf-command').textContent.includes('predictive-references')"));
+    clean("Skill Library (library tools)");
 
     // ---- Library ----------------------------------------------------------------------------------------------------
     await open("/library.html", "document.querySelectorAll('.lib-item').length > 0");
