@@ -156,14 +156,60 @@ const Training = (function () {
             el("div", {}, el("div", { class: "tr-head" }, v.head), el("div", { class: "hint" }, v.sub)));
     }
 
+    // ---- the standard-PPO reference line ----------------------------------------------------------------------------
+    // The average final result of every finished Standard PPO run evaluated on the same test games (same eval hash), this run
+    // excepted: a dashed line on the score and level-1 charts, so a run's curve can be read against plain PPO at a glance.
+    const REF = new Map();                // eval hash -> Promise of {n, names, bySuite: {suite: {score, pellets, clears}}}
+    function standardReference(hash) {
+        if (!hash) return Promise.resolve(null);
+        if (!REF.has(hash)) REF.set(hash, (async () => {
+            const runs = (await api("runs")).runs.filter((r) => r.status === "finished" && r.eval_hash === hash && r.classification?.policy === "standard");
+            if (!runs.length) return null;
+            const d = await api(`compare?runs=${encodeURIComponent(runs.map((r) => r.name).join(","))}`);
+            const bySuite = {};
+            for (const r of d.runs) for (const [sname, fe] of Object.entries(r.summary?.final_eval || {})) {
+                (bySuite[sname] ||= []).push({ name: r.name, score: fe.score?.mean, pellets: fe.first_level_fraction?.mean, clears: fe.completion_rate });
+            }
+            return bySuite;
+        })().catch(() => null));
+        return REF.get(hash);
+    }
+    function refLine(key, scale = 1) {
+        const all = (data._ref && data._ref[suite]) || [], list = all.filter((r) => r.name !== run && typeof r[key] === "number");
+        if (!list.length) return [];
+        const y = scale * list.reduce((a, r) => a + r[key], 0) / list.length;
+        return [{ name: `Standard PPO (average of ${list.length} runs)`, y, color: "#8a94a8" }];
+    }
+
     function renderLearning() {
-        const rows = data.history.rows;
+        const rows = data.history.rows, lastRow = rows[rows.length - 1], firstRow = rows[0];
+        const val = (r, k) => (r && typeof r[`${suite}_${k}`] === "number" ? r[`${suite}_${k}`] : null);
+        const change = (k, f) => rows.length > 1 && val(firstRow, k) !== null ? `from ${f(val(firstRow, k))} at ${fmt.steps(firstRow.timesteps)}` : "";
         chart("tr-score", { title: "Game score", help: `Mean points per evaluation game (${suite})`, min: 0,
-                            format: (v) => fmt.int(v), series: series("score") });
+                            headline: { value: val(lastRow, "score") === null ? null : fmt.int(val(lastRow, "score")), text: `points per game ${change("score", fmt.int)}` },
+                            refs: refLine("score"), format: (v) => fmt.int(v), series: series("score") });
         const lvl = [{ name: "pellets eaten (level 1)", color: RUN_COLORS[0], points: points(rows, "first_level_fraction").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) },
                      { name: "cleared level 1", color: RUN_COLORS[1], points: points(rows, "completion_rate").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) }];
+        const pct = (v) => `${Math.round(100 * v)}%`;
         chart("tr-level", { title: "Level 1 progress", help: "Share of level 1's 244 pellets eaten, and share of games that cleared it",
+                            headline: { value: val(lastRow, "completion_rate") === null ? null : pct(val(lastRow, "completion_rate")),
+                                        text: `of games cleared level 1 ${change("completion_rate", pct)}` },
+                            refs: refLine("clears", 100).map((r) => ({ ...r, name: r.name.replace("Standard PPO", "Standard PPO clears") })),
                             min: 0, max: 100, format: (v) => `${Math.round(v)}%`, series: lvl });
+        // lives lost and levels cleared as numbers under the charts (their chart is under More details)
+        const last = rows[rows.length - 1], first = rows[0], box = $("tr-level-facts");
+        if (!last) { box.replaceChildren(); return; }
+        const num = (r, k) => (r && typeof r[`${suite}_${k}`] === "number" ? r[`${suite}_${k}`] : null);
+        const since = (k) => rows.length > 1 && num(first, k) !== null ? ` (${fmt.num(num(first, k), 2)} at ${fmt.steps(first.timesteps)})` : "";
+        box.replaceChildren(
+            el("span", {}, "Lives lost ", el("b", {}, num(last, "deaths") === null ? "—" : `${fmt.num(num(last, "deaths"), 2)} of 3`), ` per game${since("deaths")}`),
+            el("span", {}, "levels cleared ", el("b", {}, num(last, "levels_cleared") === null ? "—" : fmt.num(num(last, "levels_cleared"), 2)), ` per game${since("levels_cleared")}`));
+    }
+
+    // the charts under "More details": drawn only while it is open
+    function renderMore() {
+        if (!$("tr-more").open) return;
+        const rows = data.history.rows;
         chart("tr-lives", { title: "Lives lost and levels cleared", help: `Per evaluation game (${suite}); 3 lives per game`, min: 0,
                             format: (v) => fmt.num(v, 2), series: [
                                 { name: "lives lost", color: RUN_COLORS[3], points: points(rows, "deaths") },
@@ -172,6 +218,17 @@ const Training = (function () {
         const reward = data.progress.filter((r) => typeof r.ep_rew_mean === "number").map((r) => ({ x: r.timesteps, y: r.ep_rew_mean }));
         chart("tr-reward", { title: "Training reward", help: "Mean episode reward in training, shaped by the objective: not the game score, not comparable across objectives",
                              format: (v) => fmt.num(v, 0), series: [{ name: "ep_rew_mean", color: RUN_COLORS[0], points: reward }] });
+        chart("tr-still", { title: "Standing still", help: "Share of steps stopped against a wall", min: 0,
+                            format: (v) => `${fmt.num(v, 1)}%`, series: series("stationary_pct") });
+        chart("tr-stalls", { title: "Lives lost after a stall", help: "Per game: caught while standing still", min: 0,
+                             format: (v) => fmt.num(v, 2), series: series("stall_deaths") });
+        const prog = data.progress.filter((r) => typeof r.approx_kl === "number"), hc = $("tr-health-charts");
+        hc.replaceChildren(...HEALTH.map((H) => {
+            const c = el("div", {});
+            requestAnimationFrame(() => drawChart(c, { title: H.label, help: H.help, height: 150, legend: false, xMax: data.run.timesteps || undefined,
+                format: H.num, series: [{ name: H.label, color: RUN_COLORS[0], points: prog.map((r) => ({ x: r.timesteps, y: H.series(r) })).filter((p) => typeof p.y === "number") }] }));
+            return c;
+        }));
     }
 
     function renderStuck() {
@@ -189,10 +246,6 @@ const Training = (function () {
                    typeof longest === "number" ? ` (${fmt.num(longest / STEPS_PER_S, 1)} s)` : ""),
                 el("span", {}, "lives lost after a stall ", el("b", {}, typeof deaths === "number" ? fmt.num(deaths, 2) : "—"), " per game"));
         }
-        chart("tr-still", { title: "Standing still", help: "Share of steps stopped against a wall", min: 0,
-                            format: (v) => `${fmt.num(v, 1)}%`, series: series("stationary_pct") });
-        chart("tr-stalls", { title: "Lives lost after a stall", help: "Per game: caught while standing still", min: 0,
-                             format: (v) => fmt.num(v, 2), series: series("stall_deaths") });
     }
 
     function renderHealth() {
@@ -210,10 +263,6 @@ const Training = (function () {
                    el("b", {}, H.label), el("span", { class: "tr-hval" }, v === null ? "—" : H.num(v)),
                    el("span", { class: "hint" }, WORD[state] || "")),
                 el("div", { class: "tr-htext" }, text));
-            const c = el("div", {});
-            card.append(c);
-            requestAnimationFrame(() => drawChart(c, { small: true, height: 110, legend: false, xMax: total || undefined,
-                format: H.num, series: [{ name: H.label, color: RUN_COLORS[0], points: vals }] }));
             return card;
         }));
     }
@@ -397,6 +446,7 @@ const Training = (function () {
         renderLearning();
         renderStuck();
         renderHealth();
+        renderMore();
         renderCheckpoints();
         renderCapabilities();
     }
@@ -410,7 +460,9 @@ const Training = (function () {
         try {
             const d = await api(`training/${encodeURIComponent(want)}`);
             if (want !== run) return;
+            d._ref = data && data.run?.eval_hash === d.run.eval_hash ? data._ref : null;
             data = d;
+            if (!data._ref) standardReference(data.run.eval_hash).then((ref) => { if (data === d && ref) { d._ref = ref; render(); } });
         } catch (e) {
             $("tr-verdict").replaceChildren(el("span", { class: "hint" }, `Cannot load the training data: ${e.message}`));
             return;
@@ -419,6 +471,7 @@ const Training = (function () {
         if (data.run.status === "running") timer = setTimeout(load, REFRESH_MS);
     }
 
+    $("tr-more").addEventListener("toggle", () => { if (data && open) renderMore(); });
     $("tr-suite").addEventListener("change", () => { suite = $("tr-suite").value; localStorage.setItem(STORE + "suite", suite); render(); });
 
     return {

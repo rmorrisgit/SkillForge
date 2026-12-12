@@ -512,7 +512,6 @@ function recordedEvaluation(e) {
         ["Throughput", s.steps_per_second ? `${fmt.int(s.steps_per_second)} steps/s (${fmt.int(s.steps_per_second_excluding_eval)} excluding evaluation)` : null],
         ["Training episodes", s.training_episodes ? `${fmt.int(s.training_episodes.episodes)}, of which ${fmt.int(s.training_episodes.episodes_clearing_a_level)} cleared a level` : null],
         ["First training level clear", s.training_episodes ? (s.training_episodes.first_level_clear_timesteps ? `${fmt.int(s.training_episodes.first_level_clear_timesteps)} steps` : "never") : null]]));
-    parts.push(el("div", { id: "train-chart", style: "margin-top:10px" }));
     if (h && h.rows.length) {
         const suites = [...new Set(h.columns.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
         if (!suites.includes(evalSuite)) evalSuite = suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
@@ -540,11 +539,6 @@ function recordedEvaluation(e) {
 }
 
 function drawCharts(e) {
-    const tc = $("train-chart");
-    if (tc && e.progress_curve?.length) {
-        requestAnimationFrame(() => drawChart(tc, { title: "Training reward (mean episode reward, shaped by the objective)", sub: "Not comparable across objectives; it is not the game score.",
-            height: 180, xMax: e.training_budget, format: (v) => fmt.num(v, 0), series: [{ name: "ep_rew_mean", color: RUN_COLORS[0], points: e.progress_curve.map((p) => ({ x: p.timesteps, y: p.ep_rew_mean })) }] }));
-    } else if (tc) tc.replaceChildren();
     const box = $("eval-charts");
     if (!box || !e.history) return;
     box.replaceChildren();

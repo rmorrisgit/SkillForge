@@ -277,6 +277,10 @@ td.diffval { font-family: var(--mono); font-size: 12.5px; }
 .chart .sub { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
 .chart .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-bottom: 4px; }
 .chart .legend span { display: inline-flex; align-items: center; }
+.chart .legend .swatch.dashed { width: 14px; height: 0; border-radius: 0; background: none; border-top: 2px dashed; }
+.chart-headline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+.chart-headline b { font-size: 26px; line-height: 1.1; font-weight: 700; letter-spacing: -0.5px; }
+.chart-headline span { color: var(--muted); font-size: 12px; }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
 .chart svg .grid line { stroke: var(--line); }
