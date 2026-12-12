@@ -208,6 +208,15 @@ def hybrid_analysis_plan(body, runs_dir=None):
     return {"args": args, "out": out, "request": request, "name": f"hybrid_selection_{run}"}
 
 
+def job_info(plan):
+    """What the queue shows about an evaluation job (display only; nothing here changes the command): where it writes, what it analyses and with which settings."""
+    args, req = plan["args"], plan["request"]
+    opt = lambda flag: int(args[args.index(flag) + 1]) if flag in args else None
+    return {"out": plan["out"], "ref": req["ref"], "analysis": "hybrid" if req.get("kind") == "hybrid_selection" else "standard",
+            "policy_run": req.get("policy_run"), "checkpoint": req.get("checkpoint"), "capability": req.get("skill_id") and f"{req['skill_id']}@v{req['version']}",
+            "capability_name": req.get("name"), "games": opt("--games"), "different_states": opt("--different-states"), "seed": opt("--seed")}
+
+
 def write_request(plan):
     d = os.path.join(ROOT, *plan["out"].split("/"))
     os.makedirs(d, exist_ok=True)
@@ -236,6 +245,7 @@ def evaluations(runs_dir=None, sha256=None):
             sel = tg.get("selection") or {}
             rows.append({"file": _rel(p, runs_dir), "capability": name, "sha256": sha, "request": req, "policy_run": d.get("run"), "checkpoint": d.get("checkpoint"),
                          "policy_selects": (d.get("policy_actions") or 5) > 5, "seed": args.get("seed"), "games": args.get("games"),
+                         "different_states": args.get("different_states"),
                          "available_share": pop.get("available_share"), "different_share": pop.get("different_share_of_candidates"),
                          "simulated": tg.get("simulated_different_decisions"), "advantage_mean": adv.get("mean"), "advantage_ci": [adv.get("lo"), adv.get("hi")],
                          "confident_better": (tg.get("advantage") or {}).get("confident_positive"), "confident_worse": (tg.get("advantage") or {}).get("confident_negative"),

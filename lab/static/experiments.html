@@ -29,13 +29,27 @@
 </header>
 
 <main class="exp-main">
+    <!-- top: the page title on the left, the training queue in the upper right (stacked under the title when narrow) -->
+    <div class="exp-top">
     <div class="page-head">
         <h1>Training</h1>
         <span class="hint">Configure, validate and queue PPO training runs. Every setting maps to one <code>skillforge.train</code> option; the command below is exactly what runs.</span>
     </div>
-    <div class="exp-grid">
-    <!-- left: configure a run -->
-    <div class="stack">
+        <section class="panel">
+            <h2>Queue
+                <span class="right">
+                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
+                        <input type="checkbox" class="switch" role="switch" id="pause"> Pause queue</label>
+                    <button class="small" id="clear-finished" type="button">Clear finished</button>
+                </span>
+            </h2>
+            <div class="hint" style="margin-bottom:10px">Runs execute one at a time, in order. The queue lives in server memory; finished runs stay in <code>runs/</code>. Trained, bundled and imported models are in the <a href="/library.html">Model Library</a>.</div>
+            <div id="queue"></div>
+        </section>
+    </div>
+
+        <!-- the training run: full width; its settings in two columns (Setup and Evaluation | Training settings), then the shared submission area -->
+
         <section class="panel" id="new-run">
             <h2><span id="run-kind">New training run</span>
                 <span class="right hint" title="Resuming a trained model from a checkpoint is not supported by skillforge.train; loading settings always trains a new model">new model from scratch</span></h2>
@@ -46,25 +60,26 @@
             </div>
             <div id="loaded" class="msg info loaded" hidden></div>
 
-            <div class="tabbar" data-tabs="exp" data-default="general">
-                <button data-tab="general">General</button>
-                <button data-tab="policy">Policy and capabilities</button>
-                <button data-tab="reward">Reward</button>
-                <button data-tab="ppo">PPO</button>
-                <button data-tab="obs">Observations and features</button>
-                <button data-tab="eval">Evaluation and recording</button>
-            </div>
+            <!-- every group is on the page (no tabs); every section is expanded, only the advanced "more" settings are collapsible. In source order
+                 Setup, Training settings, Evaluation: two columns on wide screens, one below the other when narrow. Manual replays are recorded on the Replay page. -->
+            <div id="exp-sections" class="exp-cfg">
+
+            <!-- ===== Setup ===== -->
+            <div class="exp-group" data-group="Setup">
+            <h3 class="exp-group-title">Setup</h3>
 
             <!-- General -->
-            <div data-tabgroup="exp" data-tabpane="general">
-                <label class="field">
+            <section class="exp-sec" data-section="General">
+              <h3 class="exp-sec-title"><span>General</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <label class="field col">
                     <span class="lbl">Run name <small>folder under runs/</small></span>
                     <div class="row" style="gap:8px">
                         <input type="text" id="name" spellcheck="false" autocomplete="off">
                         <button type="button" id="suggest-name" style="flex:0 0 auto">Suggest</button>
                     </div>
                 </label>
-                <div class="row">
+                <div class="row col">
                     <label class="field">
                         <span class="lbl">Timesteps</span>
                         <input type="number" id="timesteps" min="1" step="100000">
@@ -80,80 +95,106 @@
                     </label>
                 </div>
                 <div class="exp-summary hint" id="exp-summary"></div>
-                <details class="advanced">
-                    <summary>Starting point of the model: a new policy from scratch</summary>
-                    <div class="hint" style="margin-top:6px">
-                        <code>skillforge.train</code> always trains a new policy with fresh weights. It has no option to resume a checkpoint, continue training an
-                        existing model, initialise Hybrid PPO from a Standard PPO model, or add capabilities to a trained Hybrid PPO policy (a new capability changes the
-                        action space, and the skill-aware options change the observation space, so earlier weights do not fit unchanged). Loading a saved configuration or a
-                        Model Library entry reproduces its settings, not its weights. Existing models are reused elsewhere: as reference and comparison policies on
-                        <a href="/discovery.html">Discovery</a> and <a href="/capabilities.html?tab=eval">Capabilities › Evaluation</a>, in replays and in Compare.</div>
-                </details>
-                <label class="field">
-                    <span class="lbl">Extra <code>--set</code> lines <small>one <code>section.key=value</code> per line; any key of configs/default.toml</small></span>
-                    <textarea id="extra-sets" spellcheck="false" placeholder="ppo.vf_coef=0.4"></textarea>
-                    <span class="help">Lines that set <code>hybrid.skill_obs</code>, <code>hybrid.skill_obs_outcomes</code> or <code>hybrid.availability_only</code> to true for a Hybrid PPO run move into
-                        their switches (Policy and capabilities, Observations and features); the command is the same.</span>
-                </label>
+                <div class="info-row">
+                    <span class="lbl">Model initialization</span>
+                    <span class="info-val">Train from scratch</span>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About model initialization" aria-describedby="tip-init" aria-expanded="false">i</button>
+                        <span class="help-pop" role="tooltip" id="tip-init"><p>Every training run starts with fresh model weights.</p>
+                            <p>Loading a configuration restores settings only.</p>
+                            <p>Resuming or fine-tuning existing models is not currently supported.</p></span></span>
+                </div>
             </div>
+            </section>
 
             <!-- Policy and capabilities -->
-            <div data-tabgroup="exp" data-tabpane="policy" hidden>
+            <section class="exp-sec" data-section="Policy and capabilities">
+              <h3 class="exp-sec-title"><span>Policy and capabilities</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <!-- policy type: four equal radio cards (name + help icon); the descriptions are in the tooltips, which also describe the radios -->
                 <div class="field">
-                    <span class="lbl">Policy</span>
-                    <div class="choice-list" id="ppo-type">
-                        <label class="choice"><input type="radio" name="ppo-type" value="standard" checked>
-                            <span><b>Standard PPO</b><span class="help">The policy picks one of the five primitive actions (stay, up, down, left, right) every step. No capabilities.</span></span></label>
-                        <label class="choice"><input type="radio" name="ppo-type" value="skill_aware">
-                            <span><b>Skill-aware PPO</b> <small>information-only control</small><span class="help">Primitive actions only, plus capability observations from a frozen capability set
-                                (<code>hybrid.availability_only</code>). PPO sees which capabilities are available but cannot select or execute them. Separates the benefit of the extra
-                                information from the benefit of executing capabilities. Needs a capability set; no option duration applies.</span></span></label>
-                        <label class="choice"><input type="radio" name="ppo-type" value="hybrid_single_step">
-                            <span><b>Single-step Hybrid PPO</b><span class="help">The capabilities of a frozen capability set (manifest) are extra actions next to the primitives. PPO learns when to
-                                select an available capability; unavailable ones are masked. A selected capability plays one primitive step. Needs <code>mask.mode = "stationary"</code>.</span></span></label>
-                        <label class="choice"><input type="radio" name="ppo-type" value="hybrid_multi_step">
-                            <span><b>Multi-step Hybrid PPO</b><span class="help">As Single-step Hybrid PPO, but a selected capability keeps control as an option for up to K primitive steps
-                                (<code>hybrid.max_option_steps</code>, set below) before PPO decides again.</span></span></label>
+                    <div class="lbl-row"><span class="lbl" id="ppo-type-lbl">Policy</span>
+                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About the policy types" aria-describedby="tip-policy" aria-expanded="false">?</button>
+                            <span class="help-pop" role="tooltip" id="tip-policy"><p>The four policy types are combinations of the same settings: Standard PPO (no capability set); Skill-aware PPO
+                                (a set, <code>hybrid.availability_only</code>: observed, never selected); Single-step Hybrid PPO (a set whose capabilities are actions); Multi-step Hybrid PPO
+                                (also <code>hybrid.max_option_steps</code> of 2 or more).</p>
+                                <p>PPO alone learns when to select an available capability. Availability is an execution constraint (a capability that returns no legal action is masked);
+                                the strategic decision of when to use it is PPO's. The Lab adds no forced capability selection, no distance-based execution triggers, no preference for
+                                capability actions and no reward for using capabilities.</p></span></span></div>
+                    <div class="choice-list policy-grid" id="ppo-type" role="radiogroup" aria-labelledby="ppo-type-lbl">
+                        <div class="choice"><label><input type="radio" name="ppo-type" value="standard" checked aria-describedby="tip-p-standard"> <b>Standard PPO</b></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About Standard PPO" aria-describedby="tip-p-standard" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-p-standard">The policy picks one of the five primitive actions (stay, up, down, left, right) every step. No capabilities.</span></span></div>
+                        <div class="choice"><label><input type="radio" name="ppo-type" value="skill_aware" aria-describedby="tip-p-skill"> <b>Skill-aware PPO</b></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About Skill-aware PPO" aria-describedby="tip-p-skill" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-p-skill">Information-only control. Primitive actions only, plus capability observations from a frozen capability set
+                                    (<code>hybrid.availability_only</code>). PPO sees which capabilities are available but cannot select or execute them. Separates the benefit of the extra
+                                    information from the benefit of executing capabilities. Needs a capability set; no option duration applies.</span></span></div>
+                        <div class="choice"><label><input type="radio" name="ppo-type" value="hybrid_single_step" aria-describedby="tip-p-single"> <b>Single-step Hybrid PPO</b></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About Single-step Hybrid PPO" aria-describedby="tip-p-single" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-p-single">The capabilities of a frozen capability set (manifest) are extra actions next to the primitives. PPO learns when to
+                                    select an available capability; unavailable ones are masked. A selected capability plays one primitive step. Needs action masking
+                                    (<code>mask.mode = "stationary"</code>), which the Lab sets for you.</span></span></div>
+                        <div class="choice"><label><input type="radio" name="ppo-type" value="hybrid_multi_step" aria-describedby="tip-p-multi"> <b>Multi-step Hybrid PPO</b></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About Multi-step Hybrid PPO" aria-describedby="tip-p-multi" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-p-multi">As Single-step Hybrid PPO, but a selected capability keeps control as an option for up to K primitive steps
+                                    (<code>hybrid.max_option_steps</code>, Capability execution below) before PPO decides again.</span></span></div>
                     </div>
                 </div>
                 <div id="hybrid-fields" hidden>
-                    <label class="field"><span class="lbl">Capability set <small>a frozen manifest under runs/&lt;library&gt;/manifests/ · <a href="/capabilities.html?tab=sets">build or freeze one on Capabilities</a></small></span>
-                        <select id="manifest"></select></label>
+                    <div class="field">
+                        <div class="lbl-row"><label class="lbl" for="manifest">Capability set</label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About the capability set" aria-describedby="tip-manifest" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-manifest">A frozen manifest under <code>runs/&lt;library&gt;/manifests/</code>: exact capability versions in action order.
+                                    Its hash becomes part of the training hash.</span></span>
+                            <a class="lbl-link" href="/capabilities.html?tab=sets">Build or freeze one on Capabilities</a></div>
+                        <select id="manifest"></select></div>
                     <div class="hint" id="manifest-info" style="overflow-wrap:anywhere;margin:-6px 0 10px"></div>
                     <!-- owned by the Policy choice above: ticked for Skill-aware PPO (hybrid.availability_only), never for a hybrid variant -->
                     <input type="checkbox" id="hy-availability-only" hidden tabindex="-1" aria-hidden="true">
-                    <div class="msg info" id="skill-aware-note" hidden>Skill-aware PPO: the capabilities are observed (one availability bit each, plus the optional observations on the Observations tab).
-                        The action space stays the five primitive actions, so PPO cannot select or execute a capability, and no option duration applies.</div>
-                    <label class="field" id="hy-steps-field" title="How a selected capability executes. 1 = single-step hybrid PPO (one primitive step per selection, the default). K > 1 = multi-step hybrid PPO: the capability keeps control as an option until it returns None, its action is not allowed, a life is lost, a level clears, the episode ends, or K steps.">
-                        <span class="lbl">Capability execution <small>maximum primitive steps per selection (<code>hybrid.max_option_steps</code>)</small></span>
-                        <input type="number" id="hy-option-steps" min="1" max="200" step="1" value="1">
-                        <span class="help" id="hy-steps-help">Single-step Hybrid PPO: 1. Multi-step Hybrid PPO: 2 or more (5, 10 or 20 are typical): PPO decides when to start a capability; the budget and evaluation count environment steps. Skill-aware PPO: not applicable. Changes the training hash.</span></label>
+                    <div class="msg info" id="skill-aware-note" hidden>Skill-aware PPO: the capabilities are observed, never selected or executed; no option duration applies.</div>
+                    <div class="field" id="hy-steps-field">
+                        <div class="lbl-row"><label class="lbl" for="hy-option-steps">Capability execution</label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About capability execution" aria-describedby="tip-steps" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-steps"><p>Maximum primitive steps per selection (<code>hybrid.max_option_steps</code>).
+                                    1 = Single-step Hybrid PPO: one primitive step per selection (the default). 2 or more = Multi-step Hybrid PPO (5, 10 or 20 are typical): the capability keeps
+                                    control as an option until it returns None, its action is not allowed, a life is lost, a level clears, the episode ends, or K steps.</p>
+                                    <p>PPO decides when to start a capability; the budget and evaluation count environment steps. Not applicable to Skill-aware PPO. Changes the training hash.</p></span></span></div>
+                        <input type="number" id="hy-option-steps" min="1" max="200" step="1" value="1" aria-describedby="tip-steps"></div>
                     <div class="msg warn" id="auth-note" hidden></div>
-                    <label class="check field">
-                        <input type="checkbox" id="allow-nonprod"> <span><b>Allow non-production skills</b> (<code>hybrid.allow_non_production</code>, and
-                        <code>hybrid.allow_experimental</code> for an experimental-tier set)
-                        <span class="help">Explicit authorization for diagnostic, fixture, predictive or experimental capability sets. Never ticked for you; recorded in the run's metadata and training hash.</span></span></label>
+                    <div class="check-row field">
+                        <label class="check"><input type="checkbox" class="switch" role="switch" id="allow-nonprod" aria-describedby="tip-nonprod"> <span><b>Allow non-production skills</b></span></label>
+                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About allowing non-production skills" aria-describedby="tip-nonprod" aria-expanded="false">?</button>
+                            <span class="help-pop" role="tooltip" id="tip-nonprod">Explicit authorization for diagnostic, fixture, predictive or experimental capability sets
+                                (<code>hybrid.allow_non_production</code>, and <code>hybrid.allow_experimental</code> for an experimental-tier set). Never ticked for you; recorded in
+                                the run's metadata and training hash.</span></span></div>
                 </div>
                 <div class="adv-grid" id="adv-policy"></div>
                 <div class="field">
-                    <span class="lbl">What this run gives PPO <small>from the settings on this and the Observations tab</small></span>
+                    <div class="lbl-row"><span class="lbl">What this run gives PPO</span>
+                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About this summary" aria-describedby="tip-variant" aria-expanded="false">?</button>
+                            <span class="help-pop" role="tooltip" id="tip-variant">From the settings in this section and in Observations and features (Training settings). Observations and features adds
+                                capability observations to either kind (<code>hybrid.skill_obs</code>, <code>hybrid.skill_obs_outcomes</code>); a hybrid policy with those observations
+                                stays Hybrid PPO.</span></span></div>
                     <div class="variant" id="variant"></div>
-                    <div class="help">The four policy variants are combinations of the same settings: Standard PPO (no set); Skill-aware PPO (a set, <code>hybrid.availability_only</code>: observed, never selected);
-                        Single-step Hybrid PPO (a set whose capabilities are actions); Multi-step Hybrid PPO (also <code>hybrid.max_option_steps</code> of 2 or more). The Observations tab adds capability observations
-                        to either (<code>hybrid.skill_obs</code>, <code>hybrid.skill_obs_outcomes</code>); a hybrid policy with those observations stays Hybrid PPO.</div>
                 </div>
-                <div class="msg info ppo-note">PPO alone learns when to select an available capability. Availability is an execution constraint (a capability that returns
-                    no legal action is masked); the strategic decision of when to use it is PPO's. The Lab adds no forced capability selection, no distance-based execution
-                    triggers, no preference for capability actions and no reward for using capabilities.</div>
             </div>
+            </section>
+
+            </div><!-- /Setup -->
+
+            <!-- ===== Training settings ===== -->
+            <div class="exp-group" data-group="Training settings">
+            <h3 class="exp-group-title">Training settings</h3>
 
             <!-- Reward -->
-            <div data-tabgroup="exp" data-tabpane="reward" hidden>
-                <label class="field">
+            <section class="exp-sec" data-section="Reward objective and weights">
+              <h3 class="exp-sec-title"><span>Reward objective and weights</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <label class="field col">
                     <span class="lbl">Objective <small>reward preset from configs/default.toml</small></span>
                     <select id="objective"></select>
                 </label>
-                <div class="field">
+                <div class="field col">
                     <span class="lbl" style="display:flex;justify-content:space-between;font-weight:600;font-size:13px;margin-bottom:6px">
                         Reward weights
                         <button class="link small" id="reset-weights" type="button">Reset to preset</button>
@@ -162,44 +203,114 @@
                     <div class="hint">Reward per step = Σ weight × term. Only weights that differ from the preset are passed as <code>--set</code>.</div>
                 </div>
             </div>
+            </section>
 
             <!-- PPO -->
-            <div data-tabgroup="exp" data-tabpane="ppo" hidden>
+            <section class="exp-sec" data-section="PPO hyperparameters">
+              <h3 class="exp-sec-title"><span>PPO hyperparameters</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
                 <div class="hint" style="margin-bottom:10px">PPO hyperparameters (stable-baselines3). Values are pre-filled from configs/default.toml and passed as <code>--set</code> only when they differ.
                     Sliders move the exact value in the box next to them; the box is what is used.</div>
                 <div class="adv-grid" id="adv-ppo"></div>
             </div>
+            </section>
 
             <!-- Observations and features -->
-            <div data-tabgroup="exp" data-tabpane="obs" hidden>
+            <section class="exp-sec" data-section="Observations and features">
+              <h3 class="exp-sec-title"><span>Observations and features</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
                 <div class="field">
-                    <span class="lbl">What the policy observes</span>
-                    <div class="help" style="margin-bottom:8px">Primitive-only observation (the default): the game state features alone, identical for Standard and Hybrid PPO.
-                        Skill-aware PPO always observes one availability bit per capability. The options below add richer capability features to a Skill-aware or a Hybrid PPO run (a Hybrid run with them stays Hybrid PPO); they change the observation space and so the training hash.</div>
+                    <div class="lbl-row"><span class="lbl">What the policy observes</span>
+                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About observations" aria-describedby="tip-obs" aria-expanded="false">?</button>
+                            <span class="help-pop" role="tooltip" id="tip-obs">Primitive-only observation (the default): the game state features alone, identical for Standard and Hybrid PPO.
+                                Skill-aware PPO always observes one availability bit per capability. The options below add richer capability features to a Skill-aware or a Hybrid PPO
+                                run (a Hybrid run with them stays Hybrid PPO); they change the observation space and so the training hash.</span></span></div>
                     <div id="hy-obs" hidden>
-                        <label class="check field"><input type="checkbox" id="hy-skill-obs"> <span><b>Capability observation</b> (<code>hybrid.skill_obs</code>)
-                            <span class="help">Per capability: whether it is available and which primitive action it would play now.</span></span></label>
-                        <label class="check field"><input type="checkbox" id="hy-skill-obs-outcomes"> <span><b>Outcome-aware observation</b> (<code>hybrid.skill_obs_outcomes</code>)
-                            <span class="help">Adds four simulated-outcome numbers per capability (life lost, pellets, escape room, …) from the capability's own predictive cache. Needs the capability observation.</span></span></label>
+                        <div class="check-row field"><label class="check"><input type="checkbox" class="switch" role="switch" id="hy-skill-obs" aria-describedby="tip-skill-obs"> <span><b>Capability observation</b></span></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About capability observation" aria-describedby="tip-skill-obs" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-skill-obs">Per capability: whether it is available and which primitive action it would play now (<code>hybrid.skill_obs</code>).</span></span></div>
+                        <div class="check-row field"><label class="check"><input type="checkbox" class="switch" role="switch" id="hy-skill-obs-outcomes" aria-describedby="tip-skill-out"> <span><b>Outcome-aware observation</b></span></label>
+                            <span class="help-tip"><button type="button" class="help-btn" aria-label="About outcome-aware observation" aria-describedby="tip-skill-out" aria-expanded="false">?</button>
+                                <span class="help-pop" role="tooltip" id="tip-skill-out">Adds four simulated-outcome numbers per capability (life lost, pellets, escape room, …) from the capability's own
+                                    predictive cache (<code>hybrid.skill_obs_outcomes</code>). Needs the capability observation.</span></span></div>
                     </div>
                     <div class="hint" id="hy-obs-note">Capability features need Skill-aware or Hybrid PPO with a capability set (Policy and capabilities).</div>
                 </div>
+            </div>
+            </section>
+
+            <!-- Environment settings -->
+            <section class="exp-sec" data-section="Environment settings">
+              <h3 class="exp-sec-title"><span>Environment settings</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
                 <div class="adv-grid" id="adv-obs"></div>
-            </div>
+              </div>
+            </section>
 
-            <!-- Evaluation and recording -->
-            <div data-tabgroup="exp" data-tabpane="eval" hidden>
+            <!-- Extra --set overrides -->
+            <section class="exp-sec" data-section="Extra --set overrides">
+              <h3 class="exp-sec-title"><span>Extra <code>--set</code> overrides</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <label class="field">
+                    <span class="lbl">Extra <code>--set</code> lines <small>one <code>section.key=value</code> per line; any key of configs/default.toml</small></span>
+                    <textarea id="extra-sets" spellcheck="false" placeholder="ppo.vf_coef=0.4"></textarea>
+                    <span class="help">Lines that set <code>hybrid.skill_obs</code>, <code>hybrid.skill_obs_outcomes</code> or <code>hybrid.availability_only</code> to true for a Hybrid PPO run move into
+                        their switches (Policy and capabilities, Observations and features); the command is the same.</span>
+                </label>
+              </div>
+            </section>
+
+            </div><!-- /Training settings -->
+
+            <!-- ===== Evaluation ===== -->
+            <div class="exp-group" data-group="Evaluation">
+            <h3 class="exp-group-title">Evaluation</h3>
+
+            <section class="exp-sec" data-section="Evaluation frequency and protocols">
+              <h3 class="exp-sec-title"><span>Evaluation frequency and protocols</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
                 <div class="adv-grid" id="adv-eval"></div>
-                <label class="check field">
-                    <input type="checkbox" id="live" checked> <span>Live view <span class="help">Live timesteps, speed and skill picks on the <a href="/runs.html">Runs</a> page while it trains
-                    (<code>--live</code>; does not change training). 8 replays of the final model and each checkpoint are recorded when it finishes.</span></span></label>
-                <label class="check field"
-                       title="After the run finishes successfully, record one replay of the final model on the replay queue: a level-completing episode if there is one, otherwise the episode with the most pellets. A recording failure never marks the training as failed.">
-                    <input type="checkbox" id="auto-replay" checked> Automatically save replay after training (one replay of the final model)</label>
-            </div>
-            <!-- settings of later configs/default.toml keys that no tab places yet (lab.js ADV_PLACE) -->
-            <div class="adv-grid" id="adv-grid"></div>
+              </div>
+            </section>
 
+            <section class="exp-sec" data-section="Checkpoint frequency">
+              <h3 class="exp-sec-title"><span>Checkpoint frequency</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <div class="adv-grid" id="adv-ckpt"></div>
+              </div>
+            </section>
+
+            <section class="exp-sec" data-section="Replay recording">
+              <h3 class="exp-sec-title"><span>Replay recording</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <div class="check-row field col">
+                    <label class="check"><input type="checkbox" class="switch" role="switch" id="live" checked aria-describedby="tip-live"> <span>Live view</span></label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About the live view" aria-describedby="tip-live" aria-expanded="false">?</button>
+                        <span class="help-pop" role="tooltip" id="tip-live">Live timesteps, speed and skill picks on the Runs page while it trains (<code>--live</code>; does not change training).
+                            8 replays of the final model and each checkpoint are recorded when it finishes.</span></span></div>
+                <div class="check-row field col">
+                    <label class="check"><input type="checkbox" class="switch" role="switch" id="auto-replay" aria-describedby="tip-auto-replay" checked> Automatically save replay after training (one replay of the final model)</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About saving a replay automatically" aria-describedby="tip-auto-replay" aria-expanded="false">?</button>
+                        <span class="help-pop" role="tooltip" id="tip-auto-replay">After the run finishes successfully, one replay of the final model is recorded on the replay queue: a level-completing
+                            episode if there is one, otherwise the episode with the most pellets. A recording failure never marks the training as failed.</span></span></div>
+              </div>
+            </section>
+
+            <!-- settings of later configs/default.toml keys that no group places yet (lab.js ADV_PLACE) -->
+            <section class="exp-sec" data-section="Other settings" id="adv-grid-sec">
+              <h3 class="exp-sec-title"><span>Other settings</span><span class="tab-count"></span></h3>
+              <div class="acc-body">
+                <div class="adv-grid" id="adv-grid"></div>
+              </div>
+            </section>
+
+            </div><!-- /Evaluation -->
+
+            </div><!-- /#exp-sections -->
+
+            <!-- the training run's submission, shared by Setup, Training settings and Evaluation: save, validation, command and Add to queue -->
+            <div class="exp-actions" id="exp-actions">
+            <h3 class="exp-group-title">Save, validate and queue the training run</h3>
             <details class="advanced" id="save-box">
                 <summary>Save as a reusable configuration</summary>
                 <div class="row" style="margin-top:10px">
@@ -220,11 +331,10 @@
                 <button type="button" id="validate">Validate</button>
                 <span class="hint" id="action-status"></span>
             </div>
+            </div>
         </section>
-    </div>
 
-    <!-- right: example experiments, queue and replays -->
-    <div class="stack">
+        <!-- example models (shown when the workspace has bundled examples), full width below the training run -->
         <section class="panel examples" id="examples" hidden>
             <h2>Example models
                 <span class="hint" id="examples-count"></span>
@@ -235,50 +345,6 @@
             </h2>
             <div id="examples-body"></div>
         </section>
-
-        <section class="panel">
-            <h2>Queue
-                <span class="right">
-                    <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer">
-                        <input type="checkbox" id="pause"> Pause queue</label>
-                    <button class="small" id="clear-finished" type="button">Clear finished</button>
-                </span>
-            </h2>
-            <div class="hint" style="margin-bottom:10px">Runs execute one at a time, in order. The queue lives in server memory; finished runs stay in <code>runs/</code>. Trained, bundled and imported models are in the <a href="/library.html">Model Library</a>.</div>
-            <div id="queue"></div>
-        </section>
-
-        <section class="panel" id="replay-panel">
-            <h2>Record a replay</h2>
-            <div class="row">
-                <label class="field"><span class="lbl">Run</span><select id="rp-run"></select></label>
-                <label class="field"><span class="lbl">Model</span><select id="rp-checkpoint"></select></label>
-            </div>
-            <div class="row">
-                <label class="field"><span class="lbl">Suite</span><select id="rp-suite"></select></label>
-                <label class="field"><span class="lbl">Episode</span>
-                    <select id="rp-select">
-                        <option value="max_pellets">max_pellets (most pellets)</option>
-                        <option value="cleared">cleared (first that cleared a level)</option>
-                        <option value="max_score">max_score</option>
-                        <option value="index">index:&lt;i&gt;</option>
-                    </select>
-                </label>
-                <label class="field" id="rp-index-wrap" style="display:none;flex:0 0 80px"><span class="lbl">i</span>
-                    <input type="number" id="rp-index" min="0" value="0"></label>
-            </div>
-            <label class="field"><span class="lbl">Title <small>shown in the viewer's replay list</small></span>
-                <input type="text" id="rp-title"></label>
-            <div id="rp-msg"></div>
-            <div class="cmd" id="rp-command"><button type="button" id="rp-copy">Copy</button><span></span></div>
-            <div class="actions">
-                <button class="primary" id="rp-record" type="button" disabled>Record replay</button>
-                <a href="/replay.html" target="_blank">Open replay viewer</a>
-            </div>
-            <div id="replay-jobs" style="margin-top:12px"></div>
-        </section>
-    </div>
-    </div>
 </main>
 
 <script src="common.js"></script>

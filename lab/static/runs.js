@@ -22,6 +22,7 @@ let RUNS = [];                // /api/runs
 let SNAP = null;              // what the boards show: {actions, envs: [...], replays: true}, built from the replays
 let LIVE = null;              // latest live.json snapshot of the run (runs trained with --live), for the Training tab
 let lastWritten = null;
+let SKELETON = false;         // the Training room shows placeholder cards (a model still training, or its replays being recorded)
 let boards = [];              // per game: {card, canvas, info, probs}
 let zoomIndex = null;
 let lastCurve = 0;
@@ -41,7 +42,7 @@ function readShown() {
     return new Set(raw.split(",").map((s) => parseInt(s, 10) - 1).filter((i) => Number.isInteger(i) && i >= 0));
 }
 
-function isShown(i) { return SHOWN === null || SHOWN.has(i); }
+function isShown(i) { return SKELETON || SHOWN === null || SHOWN.has(i); }       // placeholders ignore the games picked: all eight show
 
 function setShown(next) {
     SHOWN = next;
@@ -51,38 +52,47 @@ function setShown(next) {
     applyShown();
 }
 
-// which sub-tab is open: "games" (the games and the heatmap) or "training" (progress, stats, skills and the learning
-// curve). Kept in the URL (?tab=training) and in localStorage. A hidden tab is not drawn; opening it draws it at once.
+// which tab is open: "training" (Training stats: progress, evaluations, health, checkpoints; the default), "heatmaps" (the heatmap of
+// the chosen model) or "room" (Training room: the recorded games, their player and the deaths). Kept in the URL (?tab=heatmaps);
+// a run opens on Training stats unless the address names a tab. ?tab=games (links from before the Training room) opens the room.
+// Switching tabs keeps the run, the model, the games picked and the player's position; a hidden tab is not drawn.
+const TABS = ["training", "heatmaps", "room"];
 let TAB = readTab();
 
 function readTab() {
-    const t = new URLSearchParams(location.search).get("tab") ?? localStorage.getItem(STORE + "tab");
-    return t === "training" ? "training" : "games";
+    const t = new URLSearchParams(location.search).get("tab");
+    if (t === "games") return "room";
+    return TABS.includes(t) ? t : "training";
 }
 
 function setTab(t) {
-    TAB = t;
-    localStorage.setItem(STORE + "tab", t);
+    TAB = TABS.includes(t) ? t : "training";
     updateUrl();
     applyTab();
+    if (TAB === "training" && $("follow").checked) loadRuns();   // back on Training stats: follow active training now, not at the next poll
 }
 
+// which panes show: data-pane lists the tabs an element belongs to ("heatmaps room" for the shared model picker). A class, so the
+// controls' own hidden flags (a run with one model, no replays loaded yet) are left alone
 function applyTab() {
-    for (const e of document.querySelectorAll("[data-pane]")) e.hidden = e.dataset.pane !== TAB;
+    for (const e of document.querySelectorAll("[data-pane]")) e.classList.toggle("pane-off", !e.dataset.pane.split(" ").includes(TAB));
     for (const b of document.querySelectorAll(".subtab")) {
         const on = b.dataset.tab === TAB;
         b.classList.toggle("on", on);
         b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
     }
     Training.setOpen(TAB === "training");
-    if (TAB === "games") { Games.refresh(); layout(); if (SNAP) renderBoards(SNAP); }
-    else { closeZoom(); Games.pause(); renderLivePanels(); }
+    if (TAB !== "room") { closeZoom(); Games.pause(); }
+    if (TAB === "room") { Games.refresh(); layout(); if (SNAP) renderBoards(SNAP); }
+    else if (TAB === "heatmaps") Games.refresh();             // the model list and its heatmap; the games stay loaded for the room
+    else renderLivePanels();
 }
 
 function updateUrl() {
     const q = new URLSearchParams();
     if (RUN) q.set("run", RUN);
-    if (TAB !== "games") q.set("tab", TAB);
+    if (TAB !== "training") q.set("tab", TAB);
     if (GAME_POINT !== "final") q.set("model", GAME_POINT);
     if (SHOWN !== null) q.set("games", [...SHOWN].sort((a, b) => a - b).map((i) => i + 1).join(","));
     history.replaceState(null, "", q.toString() ? `?${q}` : location.pathname);
@@ -248,6 +258,46 @@ function miniLine(env, actions) {
                 [el("span", { class: "skill-share", title: "share of this game's moves so far that a skill made" }, `⚙ ${fmt.pct(env.skill_share, 0)}`)])];
 }
 
+// ---- placeholder cards: the Training room while the model trains or its replays are recorded ------------------------------------------
+// Eight cards built from the real card's own classes (board, board-head, env-info, probs-box, mini), so they sit in the same responsive
+// grid, get the same fitted width and keep the maze's aspect ratio; the muted bars stand for the title, the game and its statistics.
+// UI only: nothing is streamed or generated here. loadReplays replaces them as soon as the recorded games are read.
+const SKELETON_CARDS = 8;
+
+function skeletonCard() {
+    const bar = (w, cls = "") => el("i", { class: `sk-bar ${cls}`.trim(), style: `width:${w}%` });
+    const cell = () => el("div", {}, bar(60, "thin"), bar(40));
+    return el("div", { class: "board skeleton", "aria-hidden": "true" },
+        el("div", { class: "board-head" }, bar(34), bar(16, "end")),
+        el("div", { class: "sk-maze" }),
+        el("div", { class: "mini" }, bar(18), bar(12), bar(14), bar(22, "end")),
+        el("div", { class: "env-info" }, cell(), cell(), cell(), cell()),
+        el("div", { class: "probs-box" }, ...[78, 52, 40, 30, 22].map((w) => el("div", { class: "sk-prob" }, bar(14, "thin"), bar(w)))));
+}
+
+function showSkeleton() {
+    const root = $("boards");
+    root.innerHTML = "";
+    boards = [];
+    SKELETON = true;
+    for (let i = 0; i < SKELETON_CARDS; i++) {
+        const card = skeletonCard();
+        root.append(card);
+        boards.push({ card, canvas: card.querySelector(".sk-maze") });
+    }
+    root.setAttribute("aria-busy", "true");
+    $("boards-empty").hidden = true;
+    layout();
+}
+
+function dropSkeleton() {
+    if (!SKELETON) return;
+    $("boards").innerHTML = "";
+    $("boards").removeAttribute("aria-busy");
+    boards = [];
+    SKELETON = false;
+}
+
 function buildBoards(n) {
     const root = $("boards");
     root.innerHTML = "";
@@ -317,7 +367,7 @@ function renderBoard(i) {
     b.probs.replaceChildren(probBars(env, SNAP.actions));
 }
 
-// ---- deaths: the Games tab's death investigation ---------------------------------------------------------------------
+// ---- deaths: the Training room's death investigation ---------------------------------------------------------------------
 // Every life lost in the loaded games (deaths.mjs reads each game's frames: who caught Pac-Man, from where, what it did
 // in the seconds before), listed with the 10 seconds before it replayed in its own copy of the game engine.
 
@@ -455,7 +505,7 @@ const Deaths = (function () {
         const dt = Math.min(now - lastTick, 250);
         lastTick = now;
         const d = current();
-        if (playing && d && TAB === "games" && !$("deaths-panel").hidden) {
+        if (playing && d && TAB === "room" && !$("deaths-panel").hidden) {
             budget += dt / 1000 * (Number($("death-speed").value) || 1) * STEPS_PER_S;
             const n = Math.floor(budget);
             if (n > 0) {
@@ -496,7 +546,7 @@ const Deaths = (function () {
     };
 })();
 
-// ---- replays: the Games tab ------------------------------------------------------------------------------------------
+// ---- replays: the Training room ------------------------------------------------------------------------------------------
 // The finished run's game replays (GET /api/games/<run>) are loaded, each into its own instance of the game engine
 // (pacman_core.wasm, the same module the replay viewer uses), and played back together, move by move, at the chosen
 // speed. All games share one timeline: step k of every game (a game that has ended stays on its last frame).
@@ -515,7 +565,7 @@ const Games = (function () {
     let games = [];                   // per game: {replay, player, file}
     let loadedFor = null;             // run whose replays are loaded
     let playing = false, pos = 0, maxSteps = 0, budget = 0, lastTick = performance.now();
-    let pollTimer = null, loading = false, shownHeatmap = null;
+    let pollTimer = null, loading = false;
 
     async function engine() {
         if (wasm) return wasm;
@@ -534,13 +584,13 @@ const Games = (function () {
 
     function showControls(on) {
         $("player-controls").hidden = !on;
-        for (const e of document.querySelectorAll('.game-controls[data-pane="games"]:not(.player-controls):not(.point-row)')) e.hidden = !on;
+        for (const e of document.querySelectorAll('.game-controls[data-pane="room"]:not(.player-controls):not(.point-row)')) e.hidden = !on;
     }
 
     function clearBoards() {
         games = []; loadedFor = null; SNAP = null; playing = false; pos = 0; maxSteps = 0;
         closeZoom();
-        $("boards").innerHTML = ""; boards = [];
+        $("boards").innerHTML = ""; boards = []; SKELETON = false; $("boards").removeAttribute("aria-busy");
         Deaths.clear();
         $("boards-empty").hidden = true;
         showControls(false);
@@ -548,6 +598,19 @@ const Games = (function () {
 
     const active = (job) => !!job && (job.status === "queued" || job.status === "running");
     const busy = (p) => active(p.job) || active(p.heatmap_job);     // its replays or its heatmap are being made
+
+    // Which placeholder state a training point without replays gets, if any: "generating" while its replays are recorded, "training" while the run
+    // itself trains. Failed, cancelled and finished runs (and runs that cannot be recorded) get the empty state instead, never a skeleton.
+    function skeletonKind(p) {
+        if (!state || state.unsupported) return null;
+        if (p && active(p.job)) return "generating";
+        return state.status === "running" ? "training" : null;
+    }
+
+    function skeletonBadge(kind) {
+        return el("div", { class: "sk-kind", role: "status" }, el("span", { class: `badge ${kind === "generating" ? "queued" : "running"}` },
+            kind === "generating" ? "Generating replays" : "Training in progress"));
+    }
 
     // "500k steps" or "1M steps · final model"
     function pointLabel(p) { return `${fmt.steps(p.steps)} steps${p.policy === "final" ? " · final model" : ""}`; }
@@ -598,7 +661,7 @@ const Games = (function () {
         const failed = job && job.status === "failed";
         const flag = p.checkpoint === null ? "" : ` --checkpoint ${p.checkpoint}`;
         return [el("h2", {}, failed ? `Recording the replays of ${which} failed` : `No replays of ${which} yet`),
-                el("div", { class: "hint" }, `The Games tab shows ${s.games} of the ${s.suite} evaluation games, spread from the best to the worst by `
+                el("div", { class: "hint" }, `The Training room shows ${s.games} of the ${s.suite} evaluation games, spread from the best to the worst by `
                     + `score, played by ${which}. Recording plays that evaluation once (about a minute) and writes the files to `
                     + `runs/${run}/replays/.`),
                 failed ? el("pre", { class: "log-tail" }, (job.log_tail || []).join("\n")) : null,
@@ -632,6 +695,7 @@ const Games = (function () {
                 out.push({ file: f.file, replay, player: w.createPlayer(game, replay).reset(), skillPrefix: skillPrefix(replay) });
             }
             if (key !== keyOf(RUN, GAME_POINT)) return;      // the run or training point changed while loading
+            dropSkeleton();                                  // the placeholders give way to the real cards
             games = out; loadedFor = key; pos = 0;
             maxSteps = Math.max(...games.map((g) => g.player.n));
             $("timeline").max = String(maxSteps);
@@ -644,10 +708,11 @@ const Games = (function () {
             setPlaying(true);
             Deaths.load(games, w);                           // after the boards: it plays each game through once
         } catch (e) {
+            dropSkeleton();
             if (key === keyOf(RUN, GAME_POINT)) status([el("h2", {}, "Cannot play the replays"), el("div", { class: "hint" }, e.message)]);
         } finally {
             loading = false;
-            if (key !== keyOf(RUN, GAME_POINT) && TAB === "games") refresh();   // another point was picked meanwhile
+            if (key !== keyOf(RUN, GAME_POINT) && TAB !== "training") refresh();   // another point was picked meanwhile
         }
     }
 
@@ -714,7 +779,7 @@ const Games = (function () {
     function tick(now) {
         const dt = Math.min(now - lastTick, 250);           // a background tab pauses animation: do not jump ahead
         lastTick = now;
-        if (playing && TAB === "games" && games.length) {
+        if (playing && TAB === "room" && games.length) {
             budget += dt / 1000 * speed() * STEPS_PER_S;
             const n = Math.floor(budget);
             if (n > 0) {
@@ -732,9 +797,9 @@ const Games = (function () {
     async function refresh() {
         clearTimeout(pollTimer);
         const run = RUN;
-        if (!run || TAB !== "games") return;
+        if (!run || TAB === "training") return;
         try { state = await api(`games/${encodeURIComponent(run)}`); }
-        catch (e) { if (run === RUN) { clearBoards(); status([el("h2", {}, "Cannot load the replays"), el("div", { class: "hint" }, e.message)]); } return; }
+        catch (e) { if (run === RUN) { clearBoards(); Heat.sync(run, null); status([el("h2", {}, "Cannot load the replays"), el("div", { class: "hint" }, e.message)]); } return; }
         if (run !== RUN) return;
         const pts = state.points || [];
         // the chosen point, or the final model (or the latest checkpoint of a run that did not finish)
@@ -746,26 +811,30 @@ const Games = (function () {
         const point = pts.find((p) => p.policy === GAME_POINT), key = keyOf(run, GAME_POINT);
         // keep polling while any replays are being recorded (the picker shows their progress) or the run trains
         if (pts.some(busy) || state.status === "running") pollTimer = setTimeout(refresh, GAMES_POLL_MS);
-        // the heatmap under the games: this model's (heat.refresh picks up a heatmap that was just made)
-        heat.setRun(run, point ? (point.checkpoint ?? "final") : null);
-        // a heatmap's file name (final__sto_fixed__30ep.json) is the same in every run, so the key includes the run
-        const heatKey = point?.heatmap ? `${run}/${point.heatmap}` : null;
-        if (heatKey && heatKey !== shownHeatmap) { shownHeatmap = heatKey; heat.refresh(); }
+        // the Heatmaps tab: this run's heatmap at this model (one that was just made appears on the next poll)
+        Heat.sync(run, point);
+        if (TAB !== "room") return;                         // the games load when the Training room opens (already loaded ones stay)
         const files = point ? pointFiles(point.policy) : [];
         if (files.length) {
-            if (loadedFor !== key && !loading) { clearBoards(); load(run, files, key); }
+            if (loadedFor !== key && !loading) { if (!SKELETON) clearBoards(); load(run, files, key); }       // placeholders stay until the games are read
             else if (loadedFor === key) status(null);
             return;
         }
-        clearBoards();
-        status(explain(point));
+        const kind = skeletonKind(point);
+        if (!kind || !SKELETON) clearBoards();               // an unchanged placeholder grid is kept between polls: no flicker, no restarted animation
+        if (kind && !SKELETON) showSkeleton();
+        status(kind ? [skeletonBadge(kind), ...explain(point)] : explain(point));
     }
 
     // switch to another training point (from the picker, or from the Training tab's checkpoint table)
-    function show(policy) {
+    // switch to another training point: from the model picker (shared by Heatmaps and the Training room, so both always show the same
+    // model), or from the Training stats checkpoint table, which names the tab to open ("room" or "heatmaps")
+    function show(policy, tab) {
+        if (policy !== GAME_POINT) Heat.clear();            // the old model's heatmap is not drawn while the new one's is looked up
         GAME_POINT = policy;
         updateUrl();
-        if (TAB !== "games") setTab("games");               // applyTab refreshes
+        const want = tab || (TAB === "training" ? "room" : TAB);
+        if (want !== TAB) setTab(want);                     // applyTab refreshes
         else refresh();
     }
 
@@ -776,7 +845,7 @@ const Games = (function () {
     $("restart").addEventListener("click", () => { seek(0); setPlaying(true); });
     $("timeline").addEventListener("input", () => { seek(Number($("timeline").value)); });
     document.addEventListener("keydown", (e) => {
-        if (e.key !== " " || TAB !== "games" || !games.length || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;
+        if (e.key !== " " || TAB !== "room" || !games.length || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;
         e.preventDefault();
         if (pos >= maxSteps) seek(0);
         setPlaying(!playing);
@@ -813,6 +882,7 @@ function bestFit(n, width, height, c) {
 }
 
 function measureChrome(mode) {
+    if (SKELETON) return false;                          // placeholder cards are no measure of the real ones
     const b = boards.find((x) => !x.card.hidden);
     if (!b || !b.canvas.offsetWidth) return false;
     const m = { w: b.card.offsetWidth - b.canvas.offsetWidth, h: b.card.offsetHeight - b.canvas.offsetHeight };
@@ -893,8 +963,8 @@ function renderZoom() {
     const ghosts = el("table", { class: "data compact" }, el("tbody", {}, env.ghosts.map((g, i) => el("tr", {},
         el("td", {}, el("i", { class: "swatch", style: `background:${GHOST_COLORS[i]}` }), GHOST_NAMES[i]),
         el("td", {}, ["none", "chase", "scatter", "frightened", "eyes", "in house", "leaving house", "entering house"][g[3]] ?? g[3])))));
-    $("zoom-side").replaceChildren(envInfo(env, true), el("h3", {}, "Action probabilities"), probBars(env, SNAP.actions),
-                                   el("h3", {}, "Ghosts"), ghosts);
+    $("zoom-side").replaceChildren(envInfo(env, true), el("h3", { class: "sub-head" }, "Action probabilities"), probBars(env, SNAP.actions),
+                                   el("h3", { class: "sub-head" }, "Ghosts"), ghosts);
 }
 
 document.addEventListener("keydown", (e) => {
@@ -910,28 +980,49 @@ function stat(k, v) { return el("div", { class: "stat" }, el("div", { class: "k"
 
 function mean(xs) { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; }
 
+// The run's status badge and the live line under the progress tiles, while this Lab trains the run. Freshness comes from progress.csv
+// (written after every PPO update) through the server's live_progress, the same source as the Training page's queue. live.json, the
+// game view, is written only while rollouts are collected: it pauses during every PPO update and evaluation, so its age alone made
+// the page say "no update" while training was moving. The stale warning stays for a real stall: no progress for PROGRESS_STALE_S.
+const PROGRESS_STALE_S = 120;          // longer than an evaluation takes; progress.csv is not written while one runs
+
+function liveState(p, snapAge) {
+    if (!p) return null;
+    if (p.timesteps === null || p.timesteps === undefined) return { cls: "running", text: "starting", line: "Training is starting: no PPO update yet." };
+    const age = p.progress_age;
+    const game = snapAge === null || snapAge === undefined ? "" : snapAge < STALE_S ? " · game view live"
+        : ` · game view ${fmt.dur(snapAge)} old (it pauses while PPO updates and evaluates)`;
+    if (age !== null && age !== undefined && age > PROGRESS_STALE_S)
+        return { cls: "stopped", text: `no progress for ${fmt.dur(age)}`, line: `No training progress for ${fmt.dur(age)}: an evaluation may be running, or training has stalled (View in Terminal shows its output)${game}.` };
+    return { cls: "running", text: "training", line: `Live training progress, updated ${fmt.dur(age ?? 0)} ago${game}. Evaluation results below are from the latest completed checkpoint evaluation, not live.` };
+}
+
 function renderSummary(data) {
-    const s = data.snapshot, eps = s.recent_episodes || [];
-    const total = s.total_timesteps, frac = total ? Math.min(1, s.timesteps / total) : 0;
-    $("bar").style.width = `${(100 * frac).toFixed(1)}%`;
+    const s = data.snapshot, p = data.progress, eps = s.recent_episodes || [];
+    // the progress numbers: the server's (same as the queue) while it trains the run, else the snapshot's (a finished or stopped run)
+    const has = (v) => v !== null && v !== undefined;
+    const steps = p && has(p.timesteps) ? p.timesteps : s.timesteps, total = (p && p.total) || s.total_timesteps;
+    const fps = p ? p.fps : s.fps, elapsed = p ? p.elapsed : s.elapsed;
+    const eta = p ? p.eta_seconds : (s.fps && total && !s.finished ? (total - s.timesteps) / s.fps : null);
+    $("bar").style.width = `${(100 * (total ? Math.min(1, steps / total) : 0)).toFixed(1)}%`;
     const last20 = eps.slice(-20);
     const sum = (k) => s.envs.reduce((a, e) => a + (e[k] || 0), 0);
-    const eta = s.fps && total && !s.finished ? (total - s.timesteps) / s.fps : null;
     $("stats").replaceChildren(
-        stat("Timesteps", `${fmt.int(s.timesteps)}${total ? " / " + fmt.steps(total) : ""}`),
-        stat("Steps / s", fmt.int(s.fps)),
-        stat("Elapsed", fmt.dur(s.elapsed)),
-        stat("ETA", eta === null ? "—" : fmt.dur(eta)),
+        stat("Timesteps", `${fmt.int(steps)}${total ? " / " + fmt.steps(total) : ""}`),
+        stat("Steps / s", fmt.int(fps)),
+        stat("Elapsed", fmt.dur(elapsed)),
+        stat("ETA", has(eta) ? fmt.dur(eta) : "—"),
         stat("Episodes finished", fmt.int(sum("episodes_done"))),
         stat("Mean score, last 20", fmt.int(mean(last20.map((e) => e[1])))),
         stat("Levels cleared", fmt.int(sum("levels_cleared"))),
         stat("Deaths", fmt.int(sum("deaths"))));
+    const live = data.status === "running" ? liveState(p, data.age) : null;
     let badge;
-    if (s.finished) badge = el("span", { class: "badge finished" }, "finished");
-    else if (data.status === "running" && data.age !== null && data.age < STALE_S) badge = el("span", { class: "badge running" }, "live");
-    else if (data.status === "running") badge = el("span", { class: "badge stopped" }, `no update for ${fmt.dur(data.age)}`);
-    else badge = el("span", { class: "badge stopped" }, "stopped");
+    if (s.finished || data.status === "finished") badge = el("span", { class: "badge finished" }, "finished");
+    else if (live) badge = el("span", { class: `badge ${live.cls}` }, live.text);
+    else badge = el("span", { class: "badge stopped" }, data.status === "running" ? "training" : "stopped");
     $("run-badge").replaceChildren(badge);
+    $("tr-live").textContent = live ? live.line : s.finished || data.status === "finished" ? "Training finished: these are the run's final numbers." : "";
 }
 
 // hybrid runs: how often PPO picks each move and skill, recently (last few thousand steps of all games) and in total
@@ -996,32 +1087,116 @@ async function loadRuns() {
     // newest first: the run that is training, then by start time
     runs.sort((a, b) => (b.status === "running") - (a.status === "running") || String(b.started || "").localeCompare(String(a.started || "")));
     RUNS = runs;
-    const sel = $("run"), keep = sel.value;
-    sel.replaceChildren(...runs.map((r) => el("option", { value: r.name }, `${r.name} · ${modelClassLabel(r.classification)} · ${r.status}`)));
     const want = new URLSearchParams(location.search).get("run");
     const running = runs.find((r) => r.status === "running");
     const has = (n) => runs.some((r) => r.name === n);
-    const pick = ($("follow").checked && running) ? running.name : has(keep) ? keep : has(want) ? want : runs[0]?.name;
-    if (pick) sel.value = pick;
+    setFollowAvailable(!!running);
+    // a link that names a run (View run in the Model Library, a checkpoint link) is the user's choice, like a click on its row: the page opens
+    // on it instead of jumping to the training run. A link to the training run itself (Watch training) keeps following.
+    if (!urlRunTaken && runs.length) {
+        urlRunTaken = true;
+        if (want && has(want) && want !== running?.name && !$("follow").disabled) $("follow").checked = false;
+    }
+    // Follow active training switches runs only while Training stats is open: Heatmaps and the Training room keep the run (and model) chosen there
+    const following = $("follow").checked && TAB === "training";
+    const pick = (following && running) ? running.name : has(RUN) ? RUN : has(want) ? want : runs[0]?.name;
     $("empty").style.display = runs.length ? "none" : "";
     $("summary").style.display = runs.length ? "" : "none";
     $("empty").innerHTML = "No runs yet. Start one from the <a href='/'>Lab</a> or with <code>python -m skillforge.train</code>.";
     const status = runs.find((r) => r.name === pick)?.status;
-    if (pick !== RUN) selectRun(pick || null);
-    else if (status !== runStatus) { runStatus = status; Games.refresh(); }   // e.g. training just finished
+    if ((pick || null) !== RUN) selectRun(pick || null);                       // also redraws the run list
+    else {
+        renderRunList();
+        if (status !== runStatus) { runStatus = status; Games.refresh(); Training.reload(); }     // e.g. training just finished
+    }
     if (!LIVE || LIVE.finished || status !== "running") $("run-badge").replaceChildren(runBadge(status));
     return runs;
 }
 let runStatus = null;
+let urlRunTaken = false;           // the address's ?run= has been honoured once (it then stops Follow active training, see loadRuns)
+
+// ---- the run picker: a policy-type filter and compact, clickable rows ------------------------------------------------
+// The rows are drawn from RUNS (/api/runs: name, status, timesteps, classification), so no run data is copied anywhere else.
+
+let runFilter = "all";               // "all", a policy variant id (MODEL_VARIANTS in common.js), or "none" (runs with no classification)
+let runListSig = "", runRevealed = null;
+
+function runVariant(r) { return r.classification?.variant || "none"; }
+
+// "500k" for a run that is done, "120k / 1M" while it is still training or stopped early
+function runSteps(r) {
+    const total = r.timesteps, done = r.timesteps_done;
+    return done !== null && done !== undefined && total && done < total ? `${fmt.steps(done)} / ${fmt.steps(total)}` : fmt.steps(total ?? done);
+}
+
+function fillRunFilter() {
+    const present = new Map(RUNS.map((r) => [runVariant(r), r.classification?.label]));
+    const known = new Set(MODEL_VARIANTS.map((v) => v.id));
+    const options = [["all", "All policies"], ...MODEL_VARIANTS.map((v) => [v.id, v.label]),
+                     ...[...present].filter(([id]) => id !== "none" && !known.has(id)).map(([id, label]) => [id, label || id]),
+                     ...(present.has("none") ? [["none", "Unclassified"]] : [])];
+    const sel = $("run-filter"), sig = JSON.stringify(options);
+    if (sel.dataset.sig !== sig) { sel.replaceChildren(...options.map(([v, t]) => el("option", { value: v }, t))); sel.dataset.sig = sig; }
+    if (!options.some(([v]) => v === runFilter)) runFilter = "all";
+    sel.value = runFilter;
+}
+
+function renderRunList() {
+    fillRunFilter();
+    const list = $("run-list"), shown = RUNS.filter((r) => runFilter === "all" || runVariant(r) === runFilter);
+    const hidden = RUN && RUNS.some((r) => r.name === RUN) && !shown.some((r) => r.name === RUN);
+    $("run-count").textContent = !RUNS.length ? "" : (shown.length === RUNS.length ? `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}` : `${shown.length} of ${RUNS.length} runs`)
+        + (hidden ? " · the selected run is not of this type" : "");
+    const sig = JSON.stringify([runFilter, RUN, shown.map((r) => [r.name, r.status, r.timesteps, r.timesteps_done, runVariant(r)])]);
+    if (sig === runListSig) return;                              // nothing visible changed: keep scroll position and focus
+    runListSig = sig;
+    const scroll = list.scrollTop, focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : null;
+    list.replaceChildren(...(shown.length ? shown.map((r) => el("button", { type: "button", class: "run-row" + (r.name === RUN ? " on" : ""), "data-run": r.name,
+            title: r.name, "aria-current": r.name === RUN ? "true" : null, onclick: () => chooseRun(r.name) },
+        el("span", { class: "rn" }, r.name),
+        el("span", { class: "rp" }, modelClassBadge(r.classification)),
+        el("span", { class: "rs", title: "training timesteps" }, runSteps(r)),
+        runBadge(r.status))) : [el("div", { class: "run-list-empty" }, RUNS.length ? "No runs of this policy type." : "No runs yet.")]));
+    list.scrollTop = scroll;
+    if (focused) [...list.querySelectorAll(".run-row")].find((b) => b.dataset.run === focused)?.focus();
+    const on = list.querySelector(".run-row.on");
+    if (on && runRevealed !== RUN) {                             // a run chosen elsewhere (following, the address): bring its row into view
+        const lr = list.getBoundingClientRect(), rr = on.getBoundingClientRect();
+        if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top; else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+    }
+    if (on) runRevealed = RUN;
+}
+
+// a click on a row is the user's own choice, so the page stops following active training (as picking in the old list did)
+function chooseRun(name) {
+    if (name === RUN) return;
+    if (!$("follow").disabled) $("follow").checked = false;     // with no training job there is nothing to stop following: the choice is kept
+    selectRun(name);
+}
+
+// Follow active training is usable only while the Lab trains a run (the run list's "running" status, which only training jobs set;
+// discovery, replay, evaluation and heatmap jobs do not). Disabled, it keeps its on/off value, so the user's choice returns with the
+// next training job. It decides only which run is selected: the selected run's data refreshes either way.
+function setFollowAvailable(on) {
+    const box = $("follow"), label = box.closest("label");
+    if (box.disabled === !on) return;
+    box.disabled = !on;
+    label.classList.toggle("disabled", !on);
+    label.title = on ? label.dataset.title : "No active training job.";
+}
 
 function selectRun(name) {
-    RUN = name; heat.setRun(name); Training.setRun(name);
+    RUN = name; Heat.clear(); Training.setRun(name);
+    if (!name) Heat.sync(null, null);                           // no run at all: nothing to show a heatmap of
+    renderRunList();
     runStatus = RUNS.find((r) => r.name === name)?.status ?? null;
     const cls = RUNS.find((r) => r.name === name)?.classification, slot = $("run-class");      // the run's policy variant, next to the selector
     if (slot) slot.replaceChildren(...(cls ? [modelClassBadge(cls), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(cls))] : []));
     LIVE = null; lastWritten = null; lastCurve = 0;
     $("skills-panel").hidden = true;
     $("curve-panel").hidden = true;
+    $("tr-live").textContent = "";
+    renderTerminal();
     Games.reset();
     updateUrl();
     Games.refresh();
@@ -1029,6 +1204,20 @@ function selectRun(name) {
 }
 
 function schedule(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
+
+// View in Terminal: the Lab terminal filtered to this run's training job (its raw output). The job comes from the /api/state answer the
+// Jobs panel already polls (livejobs.js, "sf:state"), so this adds no request. A run this Lab server did not train since it started has no job
+// whose output the terminal can show.
+let STATE_JOBS = [], terminalSig = null;
+function trainJobOf(name) { return STATE_JOBS.filter((j) => j.name === name).sort((a, b) => b.id - a.id)[0] || null; }
+function renderTerminal() {
+    const job = RUN ? trainJobOf(RUN) : null, sig = `${RUN}|${job?.id ?? ""}`;
+    if (sig === terminalSig) return;
+    terminalSig = sig;
+    $("tr-terminal").replaceChildren(job ? terminalButton({ job: job.id }) : el("button", { class: "small", type: "button", disabled: true,
+        title: "The Lab terminal shows the output of the jobs this Lab server ran since it started; this run's training was not one of them" }, "View in Terminal"));
+}
+document.addEventListener("sf:state", (ev) => { STATE_JOBS = ev.detail?.train_jobs || []; renderTerminal(); });
 
 // the Training tab's live panels (skills table, training-episode chart), for runs trained with --live
 function renderLivePanels() {
@@ -1054,7 +1243,7 @@ async function poll() {
         return schedule(IDLE_MS * 5);
     }
     if (run !== RUN) return;
-    $("server-status").textContent = data.age === null || data.status !== "running" ? "" : `snapshot ${fmt.num(data.age, 1)} s old`;
+    $("server-status").textContent = "";
     const s = data.snapshot;
     renderSummary(data);
     if (s.written !== lastWritten) {
@@ -1066,7 +1255,14 @@ async function poll() {
     schedule(data.status === "running" && !s.finished ? POLL_MS : IDLE_MS * 5);
 }
 
-$("run").addEventListener("change", () => { $("follow").checked = false; selectRun($("run").value); });
+$("run-filter").addEventListener("change", () => { runFilter = $("run-filter").value; renderRunList(); });
+$("run-list").addEventListener("keydown", (e) => {              // Up/Down/Home/End move between rows (Tab, Enter and Space work as on any button)
+    const rows = [...$("run-list").querySelectorAll(".run-row")], i = rows.indexOf(document.activeElement);
+    const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (j === undefined || i < 0) return;
+    e.preventDefault();
+    rows[Math.max(0, Math.min(rows.length - 1, j))]?.focus();
+});
 $("follow").addEventListener("change", loadRuns);
 for (const b of document.querySelectorAll(".subtab")) b.addEventListener("click", () => setTab(b.dataset.tab));
 $("games-all").addEventListener("click", () => setShown(null));
@@ -1086,20 +1282,72 @@ for (const id of ["fit", "details"]) {
     });
 }
 // ---- heatmap: one static maze under the games, with the run's heatmap on its floor ----------------------------------
+// The heatmap is always the one of the selected run at the model the games show (final model or checkpoint), taken from the
+// replay list's own entry for that point (point.heatmap). There is no heatmap picker and no fallback: a run or checkpoint with
+// no heatmap shows "No heatmap available." and never another run's.
 
 const HEAT_SCALE = 3;                             // canvas pixels per game pixel (672 x 744 for the 224 x 248 maze)
+const HEAT_STORE = "skillforge.liveheat.";        // the chosen heatmap type (kept from before the picker was removed)
 
-function drawStaticHeat() {
-    const overlay = heat.current(), h = overlay?.h, canvas = $("heat-canvas");
-    $("heat-body").hidden = !$("heat-on").checked;
+const Heat = (function () {
+    const layerSel = $("heat-layer");
+    let state = "loading";                        // "loading" (nothing shown yet), "ready" or "none" (No heatmap available.)
+    let wanted;                                   // "run/file" being shown or loaded; undefined = nothing requested yet
+    let data = null;                              // the loaded heatmap (heatmaps/*.json)
+    let token = 0;                                // a newer request supersedes a load still in flight
+
+    layerSel.replaceChildren(...HeatOverlay.LAYERS.map((L) => new Option(L.label, L.key)));
+    layerSel.value = HeatOverlay.layerOf(localStorage.getItem(HEAT_STORE + "layer") || "deaths").key;
+
+    function render() {
+        $("heat-empty").hidden = state !== "none";
+        $("heat-body").hidden = state !== "ready";
+        layerSel.hidden = state !== "ready";
+        if (state === "ready") drawStaticHeat(data, HeatOverlay.image(data, layerSel.value));
+        else clearCanvas();
+    }
+
+    // the Heatmaps tab and the Training room show this run's model at this training point (null = none to show): show its heatmap
+    function sync(run, point) {
+        const file = run && point?.heatmap ? point.heatmap : null, key = file ? `${run}/${file}` : null;
+        if (key === wanted) return;                // already shown or loading
+        wanted = key;
+        const mine = ++token;
+        data = null;
+        if (!key) { state = "none"; render(); return; }
+        state = "loading"; render();
+        HeatOverlay.load(run, file).then((h) => {
+            if (mine !== token) return;
+            // belt and braces: only a heatmap that says it is of this run and this model is ever drawn
+            const ok = h && h.run === run && h.policy === point.policy && Array.isArray(h.maze) && h.layers;
+            data = ok ? h : null; state = ok ? "ready" : "none";
+            render();
+        }).catch(() => { if (mine === token) { data = null; state = "none"; render(); } });
+    }
+
+    // the selected run changed: drop what is shown until the new run's replay list says which heatmap it has
+    function clear() { wanted = undefined; token++; data = null; state = "loading"; render(); }
+
+    layerSel.addEventListener("change", () => { localStorage.setItem(HEAT_STORE + "layer", layerSel.value); if (state === "ready") render(); });
+    return { sync, clear };
+})();
+
+function clearCanvas() {
+    const canvas = $("heat-canvas");
+    canvas._heat = null;
+    $("heat-tip").hidden = true;
     $("heat-source").replaceChildren();
     $("heat-help").textContent = "";
-    canvas._heat = null;
+    $("heat-legend").replaceChildren();
+}
+
+function drawStaticHeat(h, overlay) {
+    const canvas = $("heat-canvas");
+    clearCanvas();
     const ctx = canvas.getContext("2d");
     ctx.setTransform(HEAT_SCALE, 0, 0, HEAT_SCALE, 0, 0);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, MAZE_W, MAZE_H);
-    if (!h) return;
     HeatOverlay.draw(ctx, overlay);                // heat on the floor, then the walls and the starting pellets on top
     const wall = (r, c) => r >= 0 && r < 31 && c >= 0 && c < 28 && h.maze[r][c] === "1";
     ctx.fillStyle = "#0a1450";
@@ -1131,15 +1379,9 @@ function drawStaticHeat() {
             el("span", {}, "deaths ", el("b", {}, fmt.num(mean("deaths"), 2)), " / game"),
             el("span", {}, "cleared level 1 in ", el("b", {}, fmt.pct(s.completion_rate, 0)))));
     $("heat-help").textContent = overlay.layer.help;
-    // say so when the heatmap is not of the model playing the games above
-    const point = h.run === RUN ? (GAME_POINT === "final" ? "final" : GAME_POINT) : null;
-    if (point && h.policy !== point && h.kind !== "reference") {
-        const p = (Games.points() || []).find((x) => x.policy === GAME_POINT);
-        const making = p && p.heatmap_job && (p.heatmap_job.status === "queued" || p.heatmap_job.status === "running");
-        $("heat-source").append(el("div", { class: "hint warn-text" }, p?.heatmap
-            ? `Not the model playing above: pick ${HeatOverlay.policyName(GAME_POINT)} in the list to see its heatmap.`
-            : `Not the model playing above: its heatmap ${making ? "is being made" : "has not been made yet"}.`));
-    }
+    const L = overlay.layer, ramp = el("span", { class: "overlay-ramp" });
+    ramp.style.background = `linear-gradient(90deg,${Array.from({ length: 11 }, (_, i) => HeatOverlay.heatColor(i / 10, 0.75, 0.25)).join(",")})`;
+    $("heat-legend").replaceChildren(L.pct ? "0%" : "0", ramp, overlay.max ? HeatOverlay.valueText(overlay.max, L) : "nothing recorded");
 }
 
 function heatHover(e) {
@@ -1159,9 +1401,6 @@ function heatHover(e) {
 
 $("heat-canvas").addEventListener("mousemove", heatHover);
 $("heat-canvas").addEventListener("mouseleave", () => { $("heat-tip").hidden = true; });
-const heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"),
-                                    note: $("heat-note"), onChange: drawStaticHeat, store: "skillforge.liveheat.", defaultOn: true });
-heat.refresh();
 applyTab();
 loadRuns();
-setInterval(loadRuns, 3000);                   // pick up new runs, follow the running job, notice when training finishes
+setInterval(loadRuns, 3000);                   // pick up new runs, follow active training (Training stats only), notice when training finishes

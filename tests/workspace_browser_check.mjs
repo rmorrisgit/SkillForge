@@ -116,9 +116,7 @@ try {
         await js("document.getElementById('validation').textContent"));
     check("Discovery: predictive library is the preset's own", await js("document.getElementById('library').value === 'runs/predictive_llm_library'"));
     await shot("ws_discovery_predictive.png");
-    await js("document.getElementById('tools').open = true");
-    check("Discovery: manifest snapshot plan is the discovery CLI", await waitFor("document.getElementById('mf-command').textContent.includes('skillforge.discovery library snapshot')"));
-    check("Discovery: human-reference library plan", await waitFor("document.getElementById('rf-command').textContent.includes('predictive-references')"));
+    check("Discovery: the library tools are not on this page (Capabilities › Library management)", await js("!document.getElementById('mf-command') && !document.getElementById('rf-command')"));
     check("Discovery: recorded runs listed", await waitFor("document.querySelectorAll('#runs tbody tr td.mono').length > 0"));
     await js("document.querySelector('#runs tbody tr').click()");
     check("Discovery: run detail shows stage, rejections and export", await waitFor("!document.getElementById('run-detail').hidden && document.getElementById('run-detail').textContent.includes('Export run')"));
@@ -136,6 +134,12 @@ try {
     await open("/discovery.html", "document.querySelectorAll('#runs tbody tr td.mono').length > 0");
     check("Sharing: the imported run is listed and marked imported", imp.run && await waitFor(`(async () => { const d = await api('discovery/run?dir=${encodeURIComponent(imp.run)}'); return d.imported === true; })()`));
     clean("Discovery");
+
+    // ---- Capabilities › Library management: the discovery CLI's library tools ---------------------------------------
+    await open("/capabilities.html?tab=manage", "document.getElementById('mf-library') && document.getElementById('mf-library').options.length > 0");
+    check("Capabilities: manifest snapshot plan is the discovery CLI", await waitFor("document.getElementById('mf-command').textContent.includes('skillforge.discovery library snapshot')"));
+    check("Capabilities: human-reference library plan", await waitFor("document.getElementById('rf-command').textContent.includes('predictive-references')"));
+    clean("Capabilities (library tools)");
 
     // ---- Library ----------------------------------------------------------------------------------------------------
     await open("/library.html", "document.querySelectorAll('.lib-item').length > 0");

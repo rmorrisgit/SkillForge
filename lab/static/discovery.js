@@ -3,7 +3,6 @@
 // takes them from skillforge.discovery and the configs/discovery*.toml files; nothing here decides what is discovered or accepted.
 (function () {
     let OPT = null;             // /api/discovery/options
-    let LIBS = [];              // /api/discovery/libraries
     let lastPlan = null;
     let validateSeq = 0;
     let detailDir = null;       // run directory shown in the detail panel
@@ -25,7 +24,9 @@
         const kind = capType(), m = modeInfo();
         const ok = OPT.knowledge.filter((k) => { const i = OPT.knowledge_info[k] || {}; return (!i.capability_kind || i.capability_kind === kind) && (!i.research || m?.research); });
         const keep = prefer || val("knowledge");
-        options($("knowledge"), ok.map((k) => [k, `${k}${OPT.knowledge_info[k]?.research ? " · research" : ""}`]), keep);
+        // the identifier with a short description (the first clause of the bundle's help); the full help is in the tooltip
+        const descOf = (k) => { const h = (OPT.knowledge_info[k]?.help || "").split(/[:;(]|\.\s|\.$/)[0].trim(); return h.length > 52 ? h.slice(0, 50).trimEnd() + "…" : h; };
+        options($("knowledge"), ok.map((k) => [k, `${k}${descOf(k) ? " · " + descOf(k) : ""}${OPT.knowledge_info[k]?.research ? " · research" : ""}`]), keep);
         if (!ok.includes($("knowledge").value) && ok.length) $("knowledge").value = ok.includes(preset()?.defaults.knowledge) ? preset().defaults.knowledge : ok[0];
         const hidden = OPT.knowledge.filter((k) => !ok.includes(k));
         $("knowledge-help").textContent = `${val("knowledge")}: ${OPT.knowledge_info[val("knowledge")]?.help || ""}` +
@@ -46,10 +47,18 @@
         fillMetrics();
     }
 
-    function radios(host, name, items, selected) {
-        host.replaceChildren(...items.map((it) => el("label", { class: "hint", title: it.unavailable_reason || it.help || "" },
-            el("input", { type: "radio", name, value: it.key, checked: it.key === selected, disabled: it.available === false }),
-            " ", it.label, it.available === false ? " (not available)" : "")));
+    // radio cards like the Training page's policy cards (methodology, capability type): the name selects, the help icon holds the description
+    function choiceCards(host, name, items, selected) {
+        host.replaceChildren(...items.map((it) => {
+            const tip = `tip-${name}-${it.key}`;
+            return el("div", { class: `choice${it.available === false ? " disabled" : ""}` },
+                el("label", { title: it.available === false ? it.unavailable_reason || "" : "" },
+                    el("input", { type: "radio", name, value: it.key, checked: it.key === selected, disabled: it.available === false, "aria-describedby": tip }),
+                    " ", el("b", {}, it.label), it.available === false ? el("span", { class: "hint" }, " (not available)") : null),
+                el("span", { class: "help-tip" },
+                    el("button", { type: "button", class: "help-btn", "aria-label": `About ${it.label}`, "aria-describedby": tip, "aria-expanded": "false" }, "?"),
+                    el("span", { class: "help-pop", role: "tooltip", id: tip }, it.help || "", it.available === false && it.unavailable_reason ? ` Not available: ${it.unavailable_reason}.` : "")));
+        }));
     }
 
     function options(sel, items, keep) {
@@ -90,8 +99,16 @@
         const rows = OPT.presets.filter((p) => !p.error && p.capability_kind === kind);
         const tagOf = (p) => (p.file.startsWith("configs/discovery_user_") ? " · [your configuration]" : "")
             + (({ legacy: " · [research protocol: reference models missing]", needs_reference: " · [needs trained PPO references]" })[p.prerequisites?.status] || "");
-        options($("preset"), rows.map((p) => [p.file, `${p.file.replace(/^configs\//, "")}${tagOf(p)}${p.label ? " · " + p.label.slice(0, 70) : ""}`]),
+        // human-readable names (the protocol's own label); the file name is added only where two files share a label, and is always in the
+        // option's title and the Evaluation protocol help. The option values (the files) are unchanged.
+        const short = (p) => p.file.replace(/^configs\//, "");
+        const nameOf = (p) => p.protocol?.label || short(p);
+        const dup = (p) => rows.filter((q) => nameOf(q) === nameOf(p)).length > 1;
+        // two files with one label: the words of the file name that the label does not already say (discovery_ppo_speedrun -> "speedrun")
+        const extra = (p) => short(p).replace(/^discovery_?|\.toml$/g, "").split("_").filter((w) => w && !nameOf(p).toLowerCase().includes(w.toLowerCase())).join(" ") || "standard";
+        options($("preset"), rows.map((p) => [p.file, `${nameOf(p)}${dup(p) ? ` (${extra(p)})` : ""}${tagOf(p)}`]),
             keepFile || OPT.default_preset[kind]);
+        for (const o of $("preset").options) { const p = rows.find((x) => x.file === o.value); o.title = `${o.value}${p?.label ? " · " + p.label : ""}`; }
         applyPreset();
     }
 
@@ -166,6 +183,7 @@
             return;
         }
         const t = b.total, o = b.per_objective, n = b.objectives;
+        const keepOpen = !!document.getElementById("budget-details")?.open;          // the breakdown stays open while the form is edited
         const row = (label, key, unit) => el("tr", {}, el("td", {}, label), el("td", { class: "num" }, String(o[key])),
             el("td", { class: "num" }, el("b", {}, String(t[key]))), el("td", { class: "hint" }, unit || ""));
         const rep = b.repairs;
@@ -177,8 +195,15 @@
             ? `independent sampling · shortlist ${b.shortlist}`
             : `critic refinement · ${b.revision_rounds} rounds (1 + ${b.revision_rounds - 1} revisions) × ${b.proposals_per_round} ${b.proposals_per_round === 1 ? "proposal" : "proposals"} per round`;
         box.hidden = false;
+        // three run maxima as tiles; the full breakdown (per objective and per run, repairs, replies) is in the expandable section below them
+        const tile = (label, key) => el("div", { class: "budget-tile", "data-key": key }, el("div", { class: "v" }, String(t[key])), el("div", { class: "k" }, label));
         box.replaceChildren(
-            el("div", { class: "budget-title" }, `Budget estimate · ${shape} · ${n} ${n === 1 ? "objective" : "objectives"} (${b.objectives_note})`),
+            el("div", { class: "budget-tiles" },
+                el("div", { class: "budget-head" }, el("b", {}, "Budget estimate"), el("span", { class: "hint" }, "maximum per run · upper bounds, not expected use")),
+                tile("LLM calls", "llm_calls"), tile("Candidates", "candidates"), tile("Full evaluations", "full_evaluations"),
+                el("div", { class: "budget-shape hint" }, `${shape} · ${n} ${n === 1 ? "objective" : "objectives"}`)),
+            el("details", { class: "advanced", id: "budget-details" }, el("summary", {}, "Budget details"),
+            el("div", { class: "budget-title", style: "margin-top:6px" }, `Budget estimate · ${shape} · ${n} ${n === 1 ? "objective" : "objectives"} (${b.objectives_note})`),
             el("table", { class: "data compact" },
                 el("thead", {}, el("tr", {}, ["", "per objective", "run maximum", ""].map((h) => el("th", {}, h)))),
                 el("tbody", {},
@@ -187,57 +212,80 @@
                     row("Full evaluations", "full_evaluations", "by the configured protocol"),
                     b.search === "independent" ? row("Optimiser evaluations", "optimizer_evaluations", "development evidence only") : null)),
             el("div", { class: "hint" }, `Repairs: ${repairs}. Replies up to ${b.max_tokens < 0 ? "no token limit" : b.max_tokens + " tokens"} in a ${b.num_ctx}-token context. ` +
-                "All figures are upper bounds computed by the backend from the configuration the run loads; a run stops at its first accepted candidate."));
+                "All figures are upper bounds computed by the backend from the configuration the run loads; a run stops at its first accepted candidate.")));
+        if (keepOpen) $("budget-details").open = true;
     }
 
     // ---- what the choices mean: methodology inputs, protocol, objective, knowledge, evidence -----------------------------
 
-    const card = (title, body) => el("div", { class: "info-card" }, el("b", {}, title), body);
+    // a compact label/value table (Methodology details, Protocol details); rows without a value are left out
+    const kvRows = (table, rows) => table.replaceChildren(el("tbody", {}, rows.filter(([, v]) => v !== null && v !== undefined && v !== "")
+        .map(([k, v, id]) => el("tr", {}, el("th", { scope: "row" }, k), el("td", id ? { id } : {}, v)))));
     // replaceChildren without the absent parts (replaceChildren itself would print null as text)
     const fill = (host, ...kids) => host.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false && k !== ""));
 
     function showAgents() {
-        const a = modeInfo()?.agents || {};
-        $("mode-agents").replaceChildren(card("Objective", a.objective || ""), card("Curriculum agent receives", a.curriculum || ""),
-            card("Programmer agent receives", a.programmer || ""), card("Critic agent receives", a.critic || ""), card("Not given", a.withheld || ""));
-        const who = { autonomous: "The curriculum agent chooses the objective in this methodology; nothing to set here (the catalogue below shows the objectives the strategic protocol can measure).",
-                      failure: "The curriculum agent chooses the objective from the policy's measured weaknesses (Knowledge and evidence tab).",
-                      knowledge: "The curriculum agent chooses the objective, informed by the research findings (Knowledge and evidence tab).",
-                      catalogue: "The run pursues the objective statements of a catalogue folder, in file order.",
-                      human: "You state the objective: choose one or describe your own. The LLM still designs the strategy and writes the capability.",
-                      combined: "You state the objective; research from a research bundle reaches the programmer and critic." }[mode()] || "";
+        const m = modeInfo(), a = m?.agents || {};
+        kvRows($("mode-agents"), [["Methodology", m ? m.help : ""], ["Objective", a.objective], ["Curriculum agent receives", a.curriculum],
+            ["Programmer agent receives", a.programmer], ["Critic agent receives", a.critic], ["Not given", a.withheld], ["Next step", NEXT[mode()]]]);
+        // concise helper text: who sets the objective in this methodology
+        const who = { autonomous: "Chosen by the curriculum agent; nothing to set here.",
+                      failure: "Chosen by the curriculum agent from the policy's measured weaknesses (Knowledge and evidence).",
+                      knowledge: "Chosen by the curriculum agent, informed by the research findings (Knowledge and evidence).",
+                      catalogue: "The catalogue's objective statements, pursued in file order.",
+                      human: "Choose an objective or describe your own; the LLM still designs the strategy and writes the capability.",
+                      combined: "Choose an objective or describe your own; research from a research bundle reaches the programmer and critic." }[mode()] || "";
         $("objective-who").textContent = who;
     }
 
+    // a small help icon with its tooltip, for help built here (the same markup as common.js helpTip, with a stable id)
+    const tipOf = (id, about, ...content) => el("span", { class: "help-tip" },
+        el("button", { type: "button", class: "help-btn", "aria-label": `About ${about}`, "aria-describedby": id, "aria-expanded": "false" }, "?"),
+        el("span", { class: "help-pop", role: "tooltip", id }, ...content));
+
     function showProtocol() {
         const p = preset()?.protocol;
-        if (!p) { $("protocol-card").replaceChildren(); return; }
+        // Protocol details: a label/value table; the capability type and configuration row (#cap-help, filled by showMode) is always there
+        const capRow = ["Capability type and configuration", " ", "cap-help"];
+        $("preset-file").textContent = preset()?.file || "";
+        if (!p) { $("protocol-card").replaceChildren(); kvRows($("protocol-info"), [capRow]); $("protocol-unavailable").textContent = ""; return; }
         const refs = p.references?.length ? el("div", {}, el("ul", { style: "margin:2px 0;padding-left:18px" }, p.references.map((r) =>
             el("li", { class: "mono" }, `${r.name}: ${r.run}${r.checkpoint ? " @" + r.checkpoint : ""}${r.sha256 ? " · sha " + r.sha256.slice(0, 12) : " · not pinned"}`))),
             el("div", { class: "hint" }, p.references_note)) : null;
         const pre = preset()?.prerequisites;
         const need = pre?.mode_inputs?.[mode()];
-        const prereqCard = pre ? el("div", { class: `msg ${pre.ready ? "ok" : "warn"}`, id: "prereq-card", "data-status": pre.status },
-            el("b", {}, "Prerequisites: "), pre.label,
-            pre.items?.length ? el("ul", { style: "margin:4px 0;padding-left:18px" }, pre.items.map((i) =>
-                el("li", {}, el("span", { class: `badge ${i.ok ? "done" : "failed"}` }, i.ok ? "present" : i.status), " ", el("span", { class: "mono" }, `${i.name}: ${i.path}`), ` — ${i.text}`))) : null,
-            pre.how ? el("div", { class: "hint", style: "margin-top:4px" }, pre.how) : null,
-            need ? el("div", { style: "margin-top:4px" }, `${modeInfo()?.label || mode()} discovery also needs ${need.needs}. `, el("a", { href: need.link[1] }, need.link[0])) : null,
-            pre.links?.length ? el("div", { class: "actions", style: "margin-top:6px" }, pre.links.map(([t, h]) => el("a", { class: "btn small", href: h }, t))) : null) : null;
-        fill($("protocol-card"), prereqCard, el("div", { class: "info-grid" },
-            card(`${p.label} · ${p.family}`, p.measures), card("Compared against", p.baseline), card("How the candidate acts during evaluation", p.execution),
-            card(p.single_step ? "Single-step evaluation" : "Multi-step evaluation", el("span", { class: p.single_step ? "" : "warn-text" }, p.hybrid_note)),
-            refs ? card("Comparison policies (role: the PPO the capability must improve on; they also generate the branch states)", refs) : null,
-            card("Objective vocabulary", vocab() === "strategic" ? "Strategic: delayed outcomes on simulated futures (survival, escape room, ghosts eaten, safe pellets, stranded pellets)."
+        const items = pre?.items?.length ? el("ul", { style: "margin:4px 0;padding-left:18px" }, pre.items.map((i) =>
+            el("li", {}, el("span", { class: `badge ${i.ok ? "done" : "failed"}` }, i.ok ? "present" : i.status), " ", el("span", { class: "mono" }, `${i.name}: ${i.path}`), ` — ${i.text}`))) : null;
+        const needLine = need ? el("div", { class: "hint", style: "margin-top:4px" }, `${modeInfo()?.label || mode()} discovery also needs ${need.needs}. `, el("a", { href: need.link[1] }, need.link[0])) : null;
+        const links = pre?.links?.length ? el("div", { class: "actions", style: "margin-top:6px" }, pre.links.map(([t, h]) => el("a", { class: "btn small", href: h }, t))) : null;
+        // all prerequisites present: a compact status (the details in its help); anything missing: the full box with what is missing and how to get it
+        const prereq = !pre ? null : pre.ready
+            ? el("div", { class: "prereq-ok", id: "prereq-card", "data-status": pre.status },
+                el("span", { class: "badge done" }, "Ready to run"),
+                tipOf("tip-prereq", "the prerequisites", el("p", {}, pre.label), items, pre.how ? el("p", {}, pre.how) : null),
+                needLine, links)
+            : el("div", { class: "msg warn", id: "prereq-card", "data-status": pre.status }, el("b", {}, "Prerequisites: "), pre.label, items,
+                pre.how ? el("div", { class: "hint", style: "margin-top:4px" }, pre.how) : null, needLine, links);
+        // visible: prerequisites and the evaluation limitations (multi-step evaluation, development screening only); the protocol is named by the select
+        fill($("protocol-card"), prereq,
+            p.single_step ? null : el("div", { class: "msg warn proto-warn" }, el("b", {}, "Multi-step evaluation: "),
+                "the measured benefit comes from a longer activation than a single-step hybrid policy uses. ", tipOf("tip-multistep", "multi-step evaluation", p.hybrid_note)),
+            p.screen_only ? el("div", { class: "msg warn proto-warn" }, "Development screening only: no confirmatory seed is used.") : null);
+        kvRows($("protocol-info"), [
+            ["Protocol", `${p.label} · ${p.family}`], ["Measures", p.measures], ["Compared against", p.baseline], ["Candidate during evaluation", p.execution],
+            [p.single_step ? "Single-step evaluation" : "Multi-step evaluation", el("span", { class: p.single_step ? "" : "warn-text" }, p.hybrid_note)],
+            ["Comparison policies", refs ? el("div", {}, el("div", { class: "hint" }, "The PPO the capability must improve on; they also generate the branch states."), refs) : null],
+            ["Objective vocabulary", vocab() === "strategic" ? "Strategic: delayed outcomes on simulated futures (survival, escape room, ghosts eaten, safe pellets, stranded pellets)."
                 : vocab() === "navigation" ? `Navigation (nav-v1): outcomes of the capability executed as an option for ${(p.measured_durations || []).join(", ") || "1, 5, 20"} steps `
                     + "(steps to food, time in cleared areas, corridor progress, oscillation, pellets), against a random option of the same length; no one-step proxy."
                     + (p.screen_only ? " Development screening only: no confirmatory seed is used." : "")
-                : "Original: one-step distance metrics (danger, pellet, frightened-ghost, power-pellet distance).")),
-            (() => {
-                const other = OPT.presets.filter((x) => !x.error && x.capability_kind !== capType());
-                return other.length ? el("div", { class: "hint" }, `Not offered for ${capType()} capabilities: ${other.map((x) => `${x.protocol?.label || x.file} (${x.file.replace(/^configs\//, "")})`).join(", ")}. `
-                    + `They judge ${capType() === "reactive" ? "predictive scoring functions" : "reactive skills"}; choose that capability type to use them.`) : null;
-            })());
+                : "Original: one-step distance metrics (danger, pellet, frightened-ghost, power-pellet distance)."],
+            ["Configuration file", el("span", { class: "mono" }, preset().file)],
+            capRow]);
+        // the protocols of the other capability type: explained in the Evaluation protocol's help
+        const other = OPT.presets.filter((x) => !x.error && x.capability_kind !== capType());
+        $("protocol-unavailable").textContent = other.length ? `Not offered for ${capType()} capabilities: ${other.map((x) => `${x.protocol?.label || x.file} (${x.file.replace(/^configs\//, "")})`).join(", ")}. `
+            + `They judge ${capType() === "reactive" ? "predictive scoring functions" : "reactive skills"}; choose that capability type to use them.` : "";
     }
 
     const cache = {};
@@ -318,7 +366,9 @@
         const f = val("objective-file");
         const o = OPT.objectives.find((x) => x.file === f);
         const hidden = OPT.objectives.filter((x) => x.vocabulary !== vocab()).length;
-        fill($("objective-view"), o ? objectiveStatement(o) : el("div", { class: "hint" }, "Describe your own objective below."),
+        const wasOpen = !!$("objective-preview")?.open;            // stays open while the form is edited
+        fill($("objective-view"), o ? el("details", { class: "advanced", id: "objective-preview", open: wasOpen || undefined },
+                el("summary", {}, `Objective statement: ${o.name || o.file}`), objectiveStatement(o)) : el("div", { class: "hint" }, "Describe your own objective below."),
             hidden ? el("div", { class: "hint" }, `${hidden} objective statement(s) are not listed: they use the ${vocab() === "strategic" ? "original" : "strategic"} vocabulary, which this protocol cannot measure`
                 + `${vocab() === "strategic" ? "" : " (use Advanced gameplay strategies below to switch to the strategic protocol)"}.`) : null);
     }
@@ -327,9 +377,9 @@
         const dir = val("objective-catalogue");
         const rows = OPT.objectives.filter((o) => dir && o.file.startsWith(dir + "/"));
         const other = OPT.catalogues.filter((c) => c.vocabulary !== vocab());
-        fill($("catalogue-view"), rows.length ? el("details", { class: "advanced", open: true }, el("summary", {}, `${rows.length} objective statements, pursued in this order`),
-            el("table", { class: "data compact obj-table" }, el("tbody", {}, rows.map((o) => el("tr", {}, el("td", { class: "mono" }, o.name), el("td", {}, o.description || ""),
-                el("td", { class: "hint" }, `${o.situation} / ${o.metric}`)))))) : null,
+        fill($("catalogue-view"), rows.length ? el("details", { class: "advanced", id: "catalogue-preview" }, el("summary", {}, `Objective statements (${rows.length}), pursued in this order`),
+            el("div", { class: "table-wrap" }, el("table", { class: "data compact obj-table" }, el("tbody", {}, rows.map((o) => el("tr", {}, el("td", { class: "mono" }, o.name), el("td", {}, o.description || ""),
+                el("td", { class: "hint" }, `${o.situation} / ${o.metric}`))))))) : null,
             other.length ? el("div", { class: "hint" }, `Not offered with this protocol: ${other.map((c) => c.dir.replace(/^configs\/objectives\//, "")).join(", ")}. Their objectives use the `
                 + `${vocab() === "strategic" ? "original one-step" : "strategic"} vocabulary${vocab() === "strategic" ? "" : ", which needs the predictive capability type with the strategic protocol"}.`) : null);
     }
@@ -340,13 +390,17 @@
         if (!S) return;
         $("strategy-note").textContent = S.requires + " Grades: \"outcome measured\" = the metric is the intended outcome; \"outcome proxy\" = it measures a consequence, so a "
             + "capability can pass without showing the named behaviour; \"not measurable yet\" = no objective or metric exists.";
-        $("strategy-table").replaceChildren(el("thead", {}, el("tr", {}, ["strategy", "measured by", "horizon · commit", "grade", "what it establishes", ""].map((h) => el("th", {}, h)))),
+        // four columns so the table reads in the Strategic objective card: the strategy with what measures it (situation / metric) and its
+        // horizon · commit under the name, the grade, what the metric establishes, and Use
+        $("strategy-table").replaceChildren(el("thead", {}, el("tr", {}, ["strategy · measured by · horizon/commit", "grade", "what it establishes", ""].map((h) => el("th", {}, h)))),
             el("tbody", {}, S.strategies.map((s) => {
                 const p = s.pairs[0], st = s.settings[0];
                 const use = s.files[0] ? el("button", { class: "small", type: "button", title: "Human-directed discovery of this objective with the strategic protocol",
                     onclick: () => useObjective(s.files[0]) }, "Use") : el("span", { class: "hint" }, "—");
-                return el("tr", { class: s.files.includes(val("objective-file")) ? "picked" : "" }, el("td", {}, s.name),
-                    el("td", { class: "mono" }, p ? `${p.situation} / ${p.metric}` : "—"), el("td", { class: "num" }, st ? `${st.horizon} · ${st.commit}` : "—"),
+                return el("tr", { class: s.files.includes(val("objective-file")) ? "picked" : "" },
+                    el("td", { class: "st-name" }, el("b", {}, s.name),
+                        el("div", { class: "mono st-pair", title: "measured by (situation / metric)" }, p ? `${p.situation} / ${p.metric}` : "—"),
+                        el("div", { class: "hint st-hc", title: "horizon · commit (steps)" }, st ? `horizon ${st.horizon} · commit ${st.commit}` : "horizon · commit —")),
                     el("td", {}, el("span", { class: `grade ${s.grade}` }, gradeLabel(s.grade))), el("td", { class: "hint" }, s.reading), el("td", {}, use));
             })));
     }
@@ -380,13 +434,20 @@
             mode() === "failure" && val("evidence") ? `evidence ${val("evidence").split("/").pop()}` : null, `library ${val("library")}`].filter(Boolean).join(" · ");
     }
 
-    const NEXT = { failure: "Next: choose the failure evidence on the Knowledge and evidence tab.", knowledge: "Next: choose the research findings on the Knowledge and evidence tab.",
-                   human: "Next: choose or describe the objective on the Strategic objective tab.", combined: "Next: the objective (Strategic objective tab) and the research (Knowledge and evidence tab).",
-                   catalogue: "Next: choose the catalogue on the Strategic objective tab." };
+    const NEXT = { failure: "Next: choose the failure evidence (Knowledge and evidence).", knowledge: "Next: choose the research findings (Knowledge and evidence).",
+                   human: "Next: choose or describe the objective (Strategic objective).", combined: "Next: the objective (Strategic objective) and the research (Knowledge and evidence).",
+                   catalogue: "Next: choose the catalogue (Strategic objective)." };
+    // the short summary under the cards: who sets the objective and what the agents get beyond the knowledge bundle (the full lists are in Methodology details)
+    const MODE_SHORT = { autonomous: "The curriculum agent chooses the objective; the agents get the knowledge bundle only.",
+                         failure: "The curriculum agent chooses from a trained PPO policy's measured failures (evidence file).",
+                         knowledge: "The curriculum agent chooses the objective, guided by a research-findings file.",
+                         human: "You fix the objective; the curriculum agent is skipped.",
+                         catalogue: "The run pursues a catalogue's human objective statements in file order.",
+                         combined: "You fix the objective; human gameplay research reaches the agents." };
 
     function showMode() {
         const m = modeInfo();
-        $("mode-help").textContent = m ? `${m.help} ${NEXT[mode()] || ""}` : "";
+        $("mode-help").textContent = m ? MODE_SHORT[mode()] || m.help : "";      // one sentence; the full description and the next step are in Methodology details
         showAgents();
         showProtocol();
         showCatalogue();
@@ -461,8 +522,8 @@
 
     function buildForm() {
         $("config-file").textContent = "";
-        radios($("cap-type"), "cap-type", OPT.capability_types, "reactive");
-        radios($("mode"), "mode", OPT.modes, "autonomous");
+        choiceCards($("cap-type"), "cap-type", OPT.capability_types, "reactive");
+        choiceCards($("mode"), "mode", OPT.modes, "autonomous");
         options($("o-situation"), Object.keys(OPT.situations).map((s) => [s, s]), "danger_near");
         fillInputs();
         fillModels();
@@ -470,7 +531,7 @@
         showMode();
         $("disc-form").addEventListener("input", (ev) => {
             const id = ev.target.id || "";
-            if (id.startsWith("ev-") || id.startsWith("mf-") || id.startsWith("rf-")) return;
+            if (id.startsWith("ev-")) return;
             if (ev.target.name === "cap-type") fillPresets();
             if (id === "preset") applyPreset();
             if (ev.target.name === "mode") { const keep = val("research"); fillInputs(); if ([...$("research").options].some((o) => o.value === keep)) $("research").value = keep; }
@@ -487,10 +548,8 @@
         $("ev-run").addEventListener("input", () => { fillCheckpoints(); planTool("ev"); });
         $("ev-ck").addEventListener("input", () => planTool("ev"));
         $("ev-games").addEventListener("input", () => planTool("ev"));
-        $("mf-library").addEventListener("input", () => { fillOrigins(); planTool("mf"); });
-        $("mf-origin").addEventListener("input", () => planTool("mf"));
-        $("rf-library").addEventListener("input", () => planTool("rf"));
-        for (const p of ["ev", "mf", "rf"]) {
+        // the manifest snapshot and human-reference tools are on Capabilities › Library management (libtools.js)
+        for (const p of ["ev"]) {
             $(`${p}-copy`).addEventListener("click", () => copyText($(`${p}-command`).querySelector("span").textContent));
             $(`${p}-queue`).addEventListener("click", () => queueTool(p));
         }
@@ -542,8 +601,7 @@
         if (!f) return el("li", {}, msg);
         f.classList.add("has-error");
         f.closest(".field, label")?.classList.add("has-error");
-        const tab = f.closest("[data-tabpane]");
-        const label = tab ? document.querySelector(`.tabbar[data-tabs="disc"] button[data-tab="${tab.dataset.tabpane}"]`)?.firstChild?.textContent : "";
+        const label = f.closest(".exp-sec[data-section]")?.dataset.section || "";        // the section that holds the setting
         return el("li", {}, msg, el("button", { class: "link goto", type: "button", onclick: () => window.SFShell?.reveal(f) }, `Go to the setting${label ? ` (${label})` : ""}`));
     }
 
@@ -558,9 +616,7 @@
     // ---- discovery tools: evidence, reference library, manifest snapshot ------------------------------------------------
 
     function toolSpec(p) {
-        if (p === "ev") return { tool: "evidence", run: val("ev-run"), checkpoint: val("ev-ck"), games: val("ev-games") };
-        if (p === "mf") return { tool: "manifest", library: val("mf-library"), origin: val("mf-origin") };
-        return { tool: "references", library: val("rf-library") };
+        return { tool: "evidence", run: val("ev-run"), checkpoint: val("ev-ck"), games: val("ev-games") };
     }
 
     const toolTimers = {};
@@ -568,8 +624,7 @@
         clearTimeout(toolTimers[p]);
         toolTimers[p] = setTimeout(async () => {
             $(`${p}-msg`).replaceChildren();
-            const need = { ev: ["ev-run", "Train a PPO model first (Training): failure evidence is measured from a trained policy."],
-                           mf: ["mf-library", "No capability library yet: discovery registers accepted skills into one, then a manifest can be frozen from it."] }[p];
+            const need = { ev: ["ev-run", "Train a PPO model first (Training): failure evidence is measured from a trained policy."] }[p];
             if (need && !val(need[0])) {                     // nothing to plan yet (a fresh workspace): say what is missing, do not ask the server
                 $(`${p}-command`).querySelector("span").textContent = "";
                 $(`${p}-msg`).append(el("div", { class: "hint" }, need[1]));
@@ -604,7 +659,6 @@
         fillCheckpoints();
         if (want && PPO.some((r) => r.name === want)) {          // "Find weaknesses" from Training, Overview or Runs: measure this policy
             $("evidence-build").open = true;
-            window.SFShell?.showTab("disc", "inputs");
             $("evidence-build").scrollIntoView({ block: "nearest" });
         }
         planTool("ev");
@@ -615,22 +669,6 @@
         options($("ev-ck"), r ? [...(r.has_model ? [["", `final model (${fmt.steps(r.timesteps_done)})`]] : []), ...r.checkpoints.map((c) => [String(c), `checkpoint ${fmt.steps(c)}`])] : []);
         $("ev-policy").textContent = r ? `${r.name}: ${r.objective || "?"} reward, seed ${r.seed ?? "?"}, ${fmt.steps(r.timesteps_done)} of ${fmt.steps(r.timesteps)} steps, ` +
             `${r.evaluations} evaluation point(s)${r.training_hash ? ", training hash " + r.training_hash : ""}. Evidence from a checkpoint measures that point of training.` : "";
-    }
-
-    async function loadLibraries() {
-        try { LIBS = (await api("discovery/libraries")).libraries; } catch { LIBS = []; }
-        options($("mf-library"), LIBS.length ? LIBS.map((l) => [l.library, `${l.library} · ${l.capability_kind} · ${l.origins.join(", ") || "empty"}`])
-            : [["", "no capability libraries under runs/"]]);
-        fillOrigins();
-        planTool("mf");
-        planTool("rf");
-    }
-
-    function fillOrigins() {
-        const l = LIBS.find((x) => x.library === val("mf-library"));
-        const pred = l?.capability_kind === "predictive";
-        $("mf-origin-wrap").hidden = !pred;
-        options($("mf-origin"), pred ? l.origins.map((o) => [o, o]) : []);
     }
 
     // ---- queue and progress ---------------------------------------------------------------------------------------------
@@ -706,7 +744,7 @@
         }
         const finished = jobs.filter((j) => j.finished).length;
         if (finished !== finishedSeen) {
-            if (finishedSeen !== null) { reloadOptions(); loadLibraries(); }
+            if (finishedSeen !== null) reloadOptions();
             finishedSeen = finished;
             loadRuns();
         }
@@ -764,7 +802,6 @@
         RUN_INV = null;
         await loadRuns();
         if (manageRuns) await loadRunInventory();
-        loadLibraries();
     }
 
     function renderRuns() {
@@ -782,12 +819,12 @@
             return el("tr", { class: r.dir === detailDir ? "sel" : "", onclick: () => showRun(r.dir), title: r.dir, "data-run": r.run_id },
                 manageRuns ? el("td", {}, cb) : null,
                 el("td", { class: "mono" }, r.run_id, r.hidden ? el("span", { class: "badge stopped", title: "hidden from the active workspace; files untouched" }, " hidden") : null),
-                el("td", { title: r.input_class ? `input class ${r.input_class}` : "" }, r.methodology_label || r.objective_source || "—"),
-                el("td", {}, `${r.capability_kind} · ${r.protocol_label || "—"}`, r.reference_policies?.length ? el("div", { class: "hint" }, `vs ${r.reference_policies.map((x) => x.split(" ")[0]).join(", ")}`) : null),
-                el("td", {}, (r.objectives || []).join(", ") || "—"),
-                el("td", {}, r.status, r.candidates !== null && r.candidates !== undefined
+                el("td", { class: "cut", title: [r.methodology_label || r.objective_source, r.input_class ? `input class ${r.input_class}` : ""].filter(Boolean).join(" · ") }, r.methodology_label || r.objective_source || "—"),
+                el("td", { class: "cut", title: `${r.capability_kind} · ${r.protocol_label || "—"}` }, `${r.capability_kind} · ${r.protocol_label || "—"}`, r.reference_policies?.length ? el("div", { class: "hint" }, `vs ${r.reference_policies.map((x) => x.split(" ")[0]).join(", ")}`) : null),
+                el("td", { class: "cut", title: (r.objectives || []).join(", ") }, (r.objectives || []).join(", ") || "—"),
+                el("td", { class: "cut", title: r.status }, r.status, r.candidates !== null && r.candidates !== undefined
                     ? el("div", { class: "hint" }, `${fmt.int(r.candidates)} candidates · ${fmt.int(r.invalid)} unreadable · ${fmt.int(r.accepted)} accepted`) : null),
-                el("td", {}, r.model || "—"), el("td", {}, r.knowledge || "—", el("div", { class: "hint" }, r.search || "")),
+                el("td", { class: "cut", title: r.model || "" }, r.model || "—"), el("td", { class: "cut", title: `${r.knowledge || ""} · ${r.search || ""}` }, r.knowledge || "—", el("div", { class: "hint" }, r.search || "")),
                 manageRuns ? el("td", { class: "num" }, w ? WS.size(w.bytes) : "—") : null,
                 manageRuns ? el("td", {}, w ? (w.protected ? el("span", { class: "badge protected", title: w.reasons.slice(0, 6).map(WS.reasonText).join("\n") }, w.reasons[0].label) : el("span", { class: "hint" }, "not protected")) : "…") : null);
         }) : [el("tr", {}, el("td", { colspan: 10, class: "empty" }, "No discovery runs recorded under runs/ yet."))]));
@@ -918,7 +955,7 @@
             p.imported ? el("div", { class: "msg info" }, "Imported discovery run: the exporter's records, shown for inspection. No candidate was executed, accepted or registered here.") : null,
             p.finished ? el("div", { class: `msg ${p.accepted.length ? "ok" : "warn"}` }, `Status: ${p.status}.`,
                 p.accepted.length ? el("ul", {}, p.accepted.map((a) => el("li", {}, `${a.objective}: accepted as `, el("a", { href: "/skills.html", "data-skill": a.skill_id }, a.skill_id),
-                    " · ", el("a", { href: "/capabilities.html?tab=caps" }, "on Capabilities")))) : null,
+                    " · ", el("a", { href: "/capabilities.html?tab=sets" }, "on Capabilities")))) : null,
                 p.note ? el("div", { class: "hint" }, p.note) : null)
                 : el("div", { class: "msg info" }, `In progress or interrupted (no result.json yet): ${p.stage_label}.`),
             progressBlock(p),
@@ -986,8 +1023,7 @@
         fillInputs();
         $("protocol-file").value = ev.detail.protocol_file && p.capability_kind === "reactive" ? ev.detail.protocol_file : "";
         showMode();                                               // redraws the protocol and prerequisites cards for the selected file
-        window.SFShell?.showTab("disc", "protocol");
-        $("disc-form").scrollIntoView({ behavior: "smooth", block: "start" });
+        $("sec-protocol").scrollIntoView({ behavior: "smooth", block: "start" });
         validate();
     });
 
@@ -998,7 +1034,6 @@
         buildForm();
         setupRunManagement();
         loadPpoRuns();
-        loadLibraries();
         loadRuns();
         validate();
         refreshState();

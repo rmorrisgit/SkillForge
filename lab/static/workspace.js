@@ -171,22 +171,23 @@ const WS = (() => {
             state.showAll ? `showing all ${opts.what || "items"} (focus kept).` : `only its ${opts.what || "items"} are shown.`, " ", toggle, " ", clear));
     }
 
-    // A form that creates a new, empty capability library under runs/. opts.onCreated(result); opts.focus: default for "focus the workspace on it".
+    // A form that creates a new, empty capability library under runs/. opts.onCreated(result); opts.focus: default for "focus the workspace on it"; opts.noFocus: no such choice.
     function freshLibraryForm(host, opts = {}) {
         const name = el("input", { type: "text", class: "ws-libname", placeholder: "new library name, e.g. disc_2027_a", spellcheck: "false", autocomplete: "off" });
-        const foc = el("input", { type: "checkbox", class: "ws-fresh-focus", checked: opts.focus !== false });
+        // opts.noFocus: the page does not use the workspace focus (Capabilities), so there is no choice and the new library is not focused
+        const foc = opts.noFocus ? null : el("input", { type: "checkbox", class: "ws-fresh-focus switch", role: "switch", checked: opts.focus !== false });
         const go = el("button", { type: "button", class: "small ws-fresh" }, "Create empty library");
         const msg = el("div");
         go.addEventListener("click", async () => {
             msg.replaceChildren();
             try {
-                const r = await api("workspace/fresh-library", { name: name.value.trim(), focus: foc.checked });
+                const r = await api("workspace/fresh-library", { name: name.value.trim(), focus: !!foc?.checked });
                 msg.replaceChildren(el("div", { class: "msg ok" }, `Created ${r.library} (${r.library_id})${r.focused ? "; the workspace now shows this library only (Clear focus to see everything)" : ""}. Next: ${r.next}`));
                 if (opts.onCreated) opts.onCreated(r);
             } catch (e) { msg.replaceChildren(el("div", { class: "msg bad" }, e.message)); }
         });
         host.replaceChildren(el("div", { class: "hint" }, opts.hint || "A fresh library starts with no capabilities and no discovery history; existing libraries and their evidence stay as they are."),
-            el("div", { class: "actions" }, name, el("label", { class: "inline hint" }, foc, " focus the workspace on it"), go), msg);
+            el("div", { class: "actions" }, name, foc ? el("label", { class: "inline hint" }, foc, " focus the workspace on it") : null, go), msg);
     }
 
     return { preview, archivesPanel, freshLibraryForm, finishedQueues, size, age, reasonText, hide, unhide, focus, focusBanner };

@@ -676,8 +676,15 @@ class Pages(unittest.TestCase):
 
     def test_bundled_examples_are_in_the_library_and_on_the_experiments_page(self):
         html = self.read("experiments.html")
-        self.assertIn('id="examples"', html)                     # the Example experiments panel, above the queue
-        self.assertLess(html.index('id="examples"'), html.index("<h2>Queue"))
+        self.assertIn('id="examples"', html)                     # the Example experiments panel, after the queue
+        self.assertLess(html.index("<h2>Queue"), html.index('id="examples"'))
+        self.assertNotIn('id="replay-panel"', html)              # manual replays are recorded on the Replay page (Record replay tab)
+        replay = self.read("replay.html")
+        self.assertIn('data-tabs="rp"', replay)
+        self.assertLess(replay.index('data-tabpane="viewer"'), replay.index('data-tabpane="record"'))
+        for i in ("rp-run", "rp-checkpoint", "rp-suite", "rp-select", "rp-title", "rp-command", "rp-copy", "rp-record", "replay-jobs"):
+            self.assertIn(f'id="{i}"', replay, i)
+        self.assertIn('<script src="recorder.js"></script>', replay)
         self.assertIn('<script src="examples.js"></script>', html)
         ex = self.read("examples.js")
         self.assertIn('api("library/examples")', ex)             # one catalogue for the panel and the Library

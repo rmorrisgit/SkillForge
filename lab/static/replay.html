@@ -31,16 +31,78 @@
 </header>
 
 <main class="live-main">
-    <section class="panel" id="replay-viewer-panel">
-        <h2>Replay</h2>
-        <div class="hint" style="margin-bottom:10px">Recorded games re-played and verified on the game engine in your browser, with the policy's action probabilities, the Activity log and
-            (for runs that have one) a heatmap overlay. Replays from the Model Library and the Training page open here. The same viewer is also the SkillForge home page, <a href="/?mode=replay">/</a>.</div>
+    <div class="page-head">
+        <h1>Replay</h1>
+    </div>
+    <!-- two connected tabs (shell.js): ?tab=record opens Record replay; any other link (?replay=, ?replay_url=) opens the viewer. Not remembered,
+         so a replay link always lands on the viewer. -->
+    <div class="tabbar" data-tabs="rp" data-default="viewer" data-persist="no">
+        <button data-tab="viewer">Replay viewer</button>
+        <button data-tab="record">Record replay</button>
+    </div>
+    <div class="tab-panel rp-tab-panel">
+
+    <!-- ---- Replay viewer: unchanged. The pane is kept laid out (not display:none) while Record replay is open, so the viewer's canvas
+         keeps its size; see .rp-viewer-pane in style.css ---- -->
+    <section class="panel rp-viewer-pane" id="replay-viewer-panel" data-tabgroup="rp" data-tabpane="viewer">
+        <h2>Replay viewer
+            <span class="help-tip"><button type="button" class="help-btn" aria-label="About the replay viewer" aria-describedby="tip-viewer" aria-expanded="false">i</button>
+                <span class="help-pop" role="tooltip" id="tip-viewer">Recorded games re-played and verified on the game engine in your browser, with the policy's action probabilities, the Activity log and
+                    (for runs that have one) a heatmap overlay. Replays from the Model Library, Training and Record replay open here. The same viewer is also the SkillForge home page, <a href="/?mode=replay">/</a>.</span></span></h2>
         <!-- the viewer module (pacman_gym/web/viewer.mjs) is the one implementation shared with the standalone page; it mounts into this element -->
         <div id="viewer-root" class="sfv in-lab" data-default-mode="replay"></div>
     </section>
+
+    <!-- ---- Record replay: the Python recorder (skillforge.replay record) as a job on the Lab's replay queue (recorder.js) ---- -->
+    <div class="rp-record-pane" data-tabgroup="rp" data-tabpane="record" hidden>
+        <section class="panel" id="rp-form">
+            <h2>Record a replay of a trained run
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About recording a replay" aria-describedby="tip-record" aria-expanded="false">i</button>
+                    <span class="help-pop" role="tooltip" id="tip-record">The Lab runs <code>python -m skillforge.replay record</code> on its replay queue: it plays the chosen evaluation suite with the
+                        trained model, picks one episode, re-simulates it and writes a verified replay file to <code>pacman_gym/web/replays/</code>. Recording never changes the run.
+                        Runs that are still training are recorded from a checkpoint.</span></span></h2>
+            <div class="row">
+                <label class="field"><span class="lbl">Run</span><select id="rp-run"></select></label>
+                <label class="field"><span class="lbl">Model</span><select id="rp-checkpoint"></select></label>
+            </div>
+            <div class="row">
+                <label class="field"><span class="lbl">Suite</span><select id="rp-suite"></select></label>
+                <label class="field"><span class="lbl">Episode</span>
+                    <select id="rp-select">
+                        <option value="max_pellets">max_pellets (most pellets)</option>
+                        <option value="cleared">cleared (first that cleared a level)</option>
+                        <option value="max_score">max_score</option>
+                        <option value="index">index:&lt;i&gt;</option>
+                    </select>
+                </label>
+                <label class="field" id="rp-index-wrap" style="display:none;flex:0 0 80px"><span class="lbl">i</span>
+                    <input type="number" id="rp-index" min="0" value="0"></label>
+            </div>
+            <label class="field"><span class="lbl">Title <small>shown in the viewer's replay list</small></span>
+                <input type="text" id="rp-title"></label>
+            <div id="rp-msg"></div>
+            <div class="hint">Command (runs from the repo root):</div>
+            <div class="cmd" id="rp-command"><button type="button" id="rp-copy">Copy</button><span></span></div>
+            <div class="actions">
+                <button class="primary" id="rp-record" type="button" disabled>Record replay</button>
+            </div>
+        </section>
+
+        <section class="panel" id="rp-jobs-panel">
+            <h2>Recordings <span class="hint" id="rp-jobs-count"></span>
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About the recordings" aria-describedby="tip-rpjobs" aria-expanded="false">i</button>
+                    <span class="help-pop" role="tooltip" id="tip-rpjobs">Every job on the replay queue: the ones recorded here and the automatic replay after training. A finished recording is added to the
+                        Replay viewer's list; Open in viewer plays it.</span></span></h2>
+            <div id="replay-jobs"></div>
+        </section>
+    </div>
+
+    </div><!-- /.tab-panel -->
 </main>
 
+<script src="common.js"></script>
 <script type="module" src="/viewer.mjs"></script>
+<script src="recorder.js"></script>
 <script src="shell.js"></script>
 </body>
 </html>

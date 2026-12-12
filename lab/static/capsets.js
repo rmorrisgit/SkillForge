@@ -1,4 +1,4 @@
-// SkillForge Lab, Skill Library > Capability Sets: frozen skill manifests as cards and a details modal (lab/capsets.py, /api/capsets).
+// SkillForge Lab, Skill Library > Capability Sets: frozen skill manifests as list rows and details in the page's detail panel (lab/capsets.py, /api/capsets).
 // A capability set is a frozen list of exact skill versions that a Hybrid model trains with. Its manifest file and hash are never edited here:
 // only an optional display name and description (a sidecar file), archiving and deleting of sets nothing references are changeable.
 // Text from manifests and imported packages is untrusted: it is only ever inserted with el()/textContent.
@@ -82,23 +82,22 @@ const CapSets = (() => {
         const cb = manage ? el("input", { type: "checkbox", class: "ws-pick cs-pick", checked: picked.has(s.id), "aria-label": `select ${s.name} for archiving or deletion` }) : null;
         const models = s.used.models.length, jobs = s.used.jobs.length, cfgs = s.used.configs.length;
         const useText = models || jobs || cfgs ? [models && `${models} model${models === 1 ? "" : "s"}`, jobs && `${jobs} queued or running job${jobs === 1 ? "" : "s"}`, cfgs && `${cfgs} saved configuration${cfgs === 1 ? "" : "s"}`].filter(Boolean).join(" \u00b7 ") : "not used yet";
-        const fact = (k, v, title) => el("div", { class: "sk-fact", title: title || (v ? `${k}: ${v}` : "") }, el("span", { class: "k" }, k), el("span", { class: "v" }, v));
         const protectedBadge = manage ? (s.protected ? el("span", { class: "badge protected", title: s.reasons.map(WS.reasonText).join("\n") }, `protected: ${s.reasons[0].label}`)
             : el("span", { class: "badge done", title: "no model, job or configuration names this set; it can be archived or deleted" }, "removable")) : null;
-        const node = el("div", { class: `lib-item sk-card cs-card g-${groupOf(s)}${s.id === openId ? " sel" : ""}${manage && picked.has(s.id) ? " is-selected" : ""}${manage ? (s.protected ? " is-protected" : " is-removable") : ""}`,
-            tabindex: 0, role: "button", "data-id": s.id, "data-hash": s.manifest_hash, "aria-label": `${s.name}: open details` },
-            el("div", { class: "t" },
-                el("div", { class: "sk-name" }, cb, el("b", { title: s.name }, s.name), el("span", { class: "tag sk-ver" }, `${s.skill_count} skill${s.skill_count === 1 ? "" : "s"}`)),
+        const meta = [`${s.action_space_size ?? "?"} actions`, shortHash(s.manifest_hash, 12), s.library].join(" \u00b7 ");
+        const isSel = s.id === openId;
+        const node = el("div", { class: `lib-item sk-row cs-card g-${groupOf(s)}${isSel ? " sel" : ""}${manage && picked.has(s.id) ? " is-selected" : ""}${manage ? (s.protected ? " is-protected" : " is-removable") : ""}`,
+            tabindex: 0, role: "button", "data-id": s.id, "data-hash": s.manifest_hash, "aria-current": isSel ? "true" : "false", "aria-label": `${s.name}: show details`, title: [s.description, s.versions.join("\n")].filter(Boolean).join("\n\n") },
+            cb,
+            el("div", { class: "sk-rmain" },
+                el("div", { class: "sk-name" }, el("b", { title: s.name }, s.name), el("span", { class: "tag sk-ver" }, `${s.skill_count} skill${s.skill_count === 1 ? "" : "s"}`)),
+                el("div", { class: "sk-rmeta", title: s.versions.join(", ") }, s.versions.join(", ") || "no skills"),
+                el("div", { class: "sk-rmeta", title: s.manifest_hash }, meta),
                 el("div", { class: "sk-badges" }, el("span", { class: `badge ${s.production ? "done" : "stopped"}`, title: s.production ? "a production set: every skill is a registered, LLM-discovered production skill" : "a non-production set: training with it needs the explicit non-production opt-in" }, s.production ? "production" : "non-production"),
                     el("span", { class: `badge ${usedCount(s) ? "running" : ""}`, title: useText }, usedCount(s) ? "in use" : "unused"),
                     el("span", { class: `badge ${s.integrity.ok ? "done" : "failed"}`, title: s.integrity.checks.map((c) => `${c.ok ? "ok" : "FAILED"}: ${c.text}`).join("\n") }, s.integrity.ok ? "integrity verified" : "integrity check failed"),
-                    protectedBadge)),
-            el("div", { class: "sk-facts" },
-                fact("Skills", s.versions.join(", ") || "none", s.versions.join("\n")),
-                fact("Used by", useText),
-                fact("Environment", `${s.environment.label} \u00b7 skill API ${s.api_version ?? "?"}${s.api_compatible ? "" : " (differs from this checkout's " + s.current_api_version + ")"}`)),
-            el("div", { class: "sk-desc", title: s.description || "" }, s.description || "No description. Add one in the details."),
-            el("div", { class: "sk-eval", title: s.manifest_hash }, el("span", {}, `${s.action_space_size ?? "?"} actions \u00b7 ${shortHash(s.manifest_hash, 12)} \u00b7 ${s.library}`)));
+                    s.api_compatible ? null : el("span", { class: "badge stopped", title: `skill API ${s.api_version ?? "?"}; this checkout uses ${s.current_api_version}` }, "API differs"),
+                    protectedBadge)));
         if (cb) {
             cb.addEventListener("click", (ev) => ev.stopPropagation());
             cb.addEventListener("change", () => { cb.checked ? picked.add(s.id) : picked.delete(s.id); node.classList.toggle("is-selected", cb.checked); renderBulk(); });
@@ -113,17 +112,20 @@ const CapSets = (() => {
         const grid = document.getElementById("cs-grid");
         if (!grid) return;
         document.getElementById("cs-count").textContent = `${rows.length} of ${SETS.length}`;
+        const keepY = grid.scrollTop;
         if (!SETS.length) grid.replaceChildren(el("div", { class: "empty-state sk-full", id: "sets-empty" }, el("b", {}, "No capability sets yet"),
             el("div", { class: "hint" }, "A capability set freezes exact versions of registered skills, in action order, for Hybrid PPO. Register skills through Discovery first, then tick the versions on the Capabilities page; the set is frozen under its own hash."),
-            el("div", { class: "actions" }, el("a", { class: "btn primary-link", href: "/capabilities.html" }, "Create a capability set"), el("a", { class: "btn small", href: "/discovery.html" }, "Discover skills"))));
+            el("div", { class: "actions" }, el("a", { class: "btn primary-link", href: "/capabilities.html?tab=sets" }, "Create capability set"), el("a", { class: "btn small", href: "/discovery.html" }, "Discover skills"))));
         else if (!rows.length) grid.replaceChildren(el("div", { class: "empty sk-full" }, "No capability sets match these filters."));
         else grid.replaceChildren(...rows.slice(0, shown).map(setCard), ...(rows.length > shown ? [el("button", { class: "small sk-full", type: "button", onclick: () => { shown += 200; renderCards(); } }, `Show ${Math.min(200, rows.length - shown)} more`)] : []));
+        grid.scrollTop = keepY;
         renderBulk();
     }
 
     function render() {
         if (!host) return;
         if (!loaded) { host.replaceChildren(el("div", { class: "empty" }, "Loading capability sets\u2026")); return; }
+        const y = document.getElementById("cs-grid")?.scrollTop || 0;
         const manageBar = el("div", { class: "ws-manage", id: "cs-manage-bar", hidden: !manage },
             el("button", { class: "small", type: "button", id: "cs-select-matching", onclick: () => { for (const s of filtered()) picked.add(s.id); renderCards(); } }, "Select all matching"),
             el("button", { class: "small", type: "button", id: "cs-select-unused", title: "select every matching set that no model, job or configuration names", onclick: () => { for (const s of filtered()) if (!s.protected) picked.add(s.id); renderCards(); } }, "Select all unused"),
@@ -135,13 +137,14 @@ const CapSets = (() => {
             el("button", { class: "small danger", type: "button", id: "cs-delete", onclick: () => preview("delete") }, "Permanent delete\u2026"),
             el("button", { class: "small", type: "button", id: "cs-clear-sel", onclick: () => { picked.clear(); renderCards(); } }, "Clear selection"));
         host.replaceChildren(
-            el("div", { class: "hint" }, "Frozen collections of exact skill versions that Hybrid models train with. Names and descriptions are optional labels kept beside the set; the set itself, its hash and its action order never change. A different composition is a new set (build it on the Capabilities page)."),
             ...buildToolbar(), manageBar,
             el("div", { class: "sk-legend hint" }, el("span", {}, el("i", { class: "dot g-registered" }), "production"), el("span", {}, el("i", { class: "dot g-reference" }), "non-production"), el("span", {}, el("i", { class: "dot g-failed" }), "integrity check failed"),
                 el("span", { class: "right-count" }, el("span", { id: "cs-count" }, ""))),
-            el("div", { class: "sk-grid", id: "cs-grid" }), bulk);
+            el("div", { class: "sk-results", id: "cs-grid" }), bulk);
         renderCards();
         renderAdv();
+        const g = document.getElementById("cs-grid");
+        if (g) g.scrollTop = y;
     }
 
     function renderBulk() {
@@ -163,12 +166,12 @@ const CapSets = (() => {
         if (window.SKM) window.SKM.afterSets();
     }
 
-    // ---- the details modal -------------------------------------------------------------------------------------------------------------------------
+    // ---- the details (shown in the detail panel of skills.html) -------------------------------------------------------------------------------------------------------------------------
 
     const SET_TABS = [["overview", "Overview"], ["skills", "Skills"], ["actions", "Action map"], ["used", "Used by"], ["integrity", "Integrity"]];
     const SK = () => window.SKM;
 
-    async function open(id, tabName) {
+    async function open(id, tabName, quiet) {
         const s = byId(id);
         if (!s) { toast(`Capability set ${id} was not found`); return; }
         openId = s.id;
@@ -178,9 +181,8 @@ const CapSets = (() => {
         renderTabs(null);
         SK().foot();
         SK().body().replaceChildren(el("div", { class: "empty" }, "Loading\u2026"));
-        SK().show();
-        document.querySelectorAll("#cs-grid .cs-card").forEach((c) => c.classList.toggle("sel", c.dataset.id === s.id));
-        history.replaceState(null, "", `?set=${encodeURIComponent(s.id)}`);
+        SK().show(s.id, quiet);
+        document.querySelectorAll("#cs-grid .cs-card").forEach((c) => { const on = c.dataset.id === s.id; c.classList.toggle("sel", on); c.setAttribute("aria-current", String(on)); });
         try {
             const d = await api("capsets/detail?id=" + encodeURIComponent(s.id));
             if (my !== SK().current()) return;
@@ -201,14 +203,16 @@ const CapSets = (() => {
             el("span", { class: `badge ${d.integrity.ok ? "done" : "failed"}` }, d.integrity.ok ? "integrity verified" : "integrity check failed"), el("span", { class: `badge ${d.in_use ? "running" : ""}` }, d.in_use ? "in use" : "unused"));
         renderTabs(d);
         const why = d.in_use ? `Cannot be archived or deleted: ${d.reasons.length} reference${d.reasons.length === 1 ? "" : "s"} (see Used by).` : "";
-        const train = el("a", { class: "btn small primary-link", id: "cs-train", href: d.training_url, "aria-label": `Use ${d.name} in Training: opens Training with this capability set loaded. Nothing is started.`,
-            title: "Opens Training with this capability set selected. Nothing is queued or started." }, "Use in Training");
+        const warn = [d.integrity.ok ? "" : "Its integrity check failed: do not train with it.", d.api_compatible ? "" : `Skill API ${d.api_version ?? "?"}; this checkout uses ${d.current_api_version}.`, d.production ? "" : "Non-production: Training applies the explicit non-production opt-in."].filter(Boolean).join(" ");
+        const train = el("a", { class: "btn primary-link cs-configure", id: "cs-train", href: d.training_url, "aria-label": `Configure training with ${d.name}: opens Training with this capability set loaded. Nothing is started.`,
+            title: `Opens Training with this capability set selected; Training runs its own compatibility checks. Nothing is queued or started.${warn ? " " + warn : ""}` }, "Configure training");
         const arch = el("button", { class: "small", type: "button", id: "cs-m-archive", disabled: d.in_use, title: why || "Move this unused set to the archive (reversible)",
             onclick: () => WS.preview("archive", { ids: [d.id] }, { base: "capsets", entriesLabel: "Skills", onDone: async () => { SK().close(); await refreshAll(); } }) }, "Archive\u2026");
         const del = el("button", { class: "small danger", type: "button", id: "cs-m-delete", disabled: d.in_use, title: why || "Delete this unused set permanently (needs a typed confirmation)",
             onclick: () => WS.preview("delete", { ids: [d.id] }, { base: "capsets", entriesLabel: "Skills", onDone: async () => { SK().close(); await refreshAll(); } }) }, "Permanent delete\u2026");
         SK().foot(train, arch, del);
         renderBody(d);
+        if (SK().loaded) SK().loaded();
     }
 
     function renderBody(d) {
@@ -278,7 +282,7 @@ const CapSets = (() => {
         let a;
         try { a = await api("capsets/archived"); } catch (e) { box.replaceChildren(el("div", { class: "msg bad" }, e.message)); return; }
         const reload = () => { archivedPanel(box, onChange); refreshAll(); if (onChange) onChange(); };
-        const nodes = [el("h3", { class: "cs-arch-title" }, "Archived capability sets"),
+        const nodes = [el("h3", { class: "cs-arch-title sub-head" }, "Archived capability sets"),
             el("div", { class: "hint" }, `${a.archived_items} set(s), ${WS.size(a.bytes)} archived under runs/_archive/workspace/capability_sets/. Archived sets are left out of Training and the catalogue. Restoring moves the unchanged file back where it was.`)];
         if (!a.archives.length) nodes.push(el("div", { class: "empty" }, "No capability set has been archived."));
         for (const x of a.archives) {
@@ -295,6 +299,8 @@ const CapSets = (() => {
         box.replaceChildren(...nodes);
     }
 
-    return { mount(h) { host = h; render(); }, load, render, open, setManage, archivedPanel, byId, sets: () => SETS, counts: () => COUNTS, isLoaded: () => loaded,
+    const getState = () => ({ q: { ...q }, shown });
+    const setState = (st) => { if (st && st.q) { for (const k of Object.keys(q)) if (typeof st.q[k] === "string") q[k] = st.q[k]; shown = st.shown || 100; } };
+    return { mount(h) { host = h; render(); }, getState, setState, load, render, open, setManage, archivedPanel, byId, sets: () => SETS, counts: () => COUNTS, isLoaded: () => loaded,
         closed() { openId = null; document.querySelectorAll("#cs-grid .cs-card").forEach((c) => c.classList.remove("sel")); } };
 })();

@@ -22,7 +22,7 @@
                  health?.llm ? `${health.llm.endpoint || ""} · model ${health.llm.model || "?"}${health.llm.error ? " · " + health.llm.error : ""}` : ""));
         const f = health?.workspace_view;
         $("ov-focus").textContent = !f ? "" : f.focus
-            ? `The workspace is focused on ${f.focus}: Discovery and Capabilities show this library alone. Change it on the Capabilities page (Library management).`
+            ? `The workspace is focused on ${f.focus}: the Skill Library and Discovery show this library alone (Capabilities always lists every library). Use "Clear focus" on either page to lift it.`
             : "No library focus: every capability library is shown.";
     }
 
@@ -44,7 +44,8 @@
                 const p = j.progress || {};
                 return el("tr", {}, el("td", {}, el("span", { class: `badge ${j.status}` }, j.status)), el("td", {}, j.kind),
                           el("td", { class: "mono" }, j.kind === "train" && j.status === "running"
-                              ? el("a", { href: `/runs.html?run=${encodeURIComponent(j.name)}&tab=training` }, j.name) : j.name),
+                              ? el("a", { href: `/runs.html?run=${encodeURIComponent(j.name)}&tab=training` }, j.name)
+                              : j.kind === "capability_eval" ? el("a", { href: `/capabilities.html?tab=eval&job=${j.id}`, title: "Open this evaluation in Capabilities › Evaluation" }, j.name) : j.name),
                           el("td", { class: "num" }, p.fraction !== undefined && p.fraction !== null ? fmt.pct(p.fraction, 0) : ""));
             }))) : el("div", { class: "empty" }, "Nothing running or queued."));
     }
@@ -127,12 +128,12 @@
                        score: num(o.score), pellets: num(o.pellets_total), levels: num(o.levels_cleared), fastest: ticks.length ? Math.min(...ticks) : null,
                        deaths: num(o.deaths), steps: num(o.steps), url: r.url || null, title: r.title });
         }
-        for (const g of lb.games[e.name] || []) {                          // runs/<run>/replays (Runs page, Games tab); no clear times recorded there
+        for (const g of lb.games[e.name] || []) {                          // runs/<run>/replays (Runs page, Training room); no clear times recorded there
             const pp = (g.pellets_per_level || []).filter((p) => num(p) !== null);
             out.push({ kind: "game", e, suite: g.suite, checkpoint: g.policy === "final" ? "final" : Number(String(g.policy).replace(/^ckpt/, "")) || g.policy,
                        episode: g.episode, origin: "games", score: num(g.score), pellets: pp.length ? pp.reduce((a, b) => a + b, 0) : null,
                        levels: num(g.levels_cleared), fastest: null, deaths: num(g.deaths), steps: num(g.steps),
-                       url: `/runs.html?run=${encodeURIComponent(e.name)}&tab=games&model=${encodeURIComponent(g.policy)}`, title: g.file });
+                       url: `/runs.html?run=${encodeURIComponent(e.name)}&tab=room&model=${encodeURIComponent(g.policy)}`, title: g.file });
         }
         return out;
     }
@@ -147,13 +148,13 @@
         const onDisk = e.source === "local" && (ck === "final" ? art.model : typeof ck === "number" && (art.checkpoints || []).includes(ck));
         if (!onDisk) return el("span", { class: "hint", title: e.source === "local" ? "model file not on disk" : "no model file in this Library entry" }, label);
         const point = ck === "final" ? "final" : `ckpt${ck}`;
-        return el("a", { href: `/runs.html?run=${encodeURIComponent(e.name)}&tab=games&model=${point}`,
+        return el("a", { href: `/runs.html?run=${encodeURIComponent(e.name)}&tab=room&model=${point}`,
                          title: ck === "final" ? `runs/${e.name}/model.zip` : `runs/${e.name}/checkpoints/model_${ck}_steps.zip` }, label);
     }
 
     // a recorded replay of the same run, suite and training point (aggregate rows), or the game itself
     function replayLink(row) {
-        if (row.kind === "game") return row.url ? el("a", { class: "btn", href: row.url, title: row.title || "" }, row.origin === "games" ? "Games tab" : "Watch") : "—";
+        if (row.kind === "game") return row.url ? el("a", { class: "btn", href: row.url, title: row.title || "" }, row.origin === "games" ? "Training room" : "Watch") : "—";
         // same suite and training point; a replay without a checkpoint label counts only when its recorded timesteps are the evaluation's
         const r = (row.e.replays || []).find((x) => x.suite === row.suite && (x.checkpoint === row.checkpoint
             || ((x.checkpoint === null || x.checkpoint === undefined) && row.at !== null && x.timesteps === row.at)));

@@ -2,17 +2,15 @@
 // evaluation history, PPO's own statistics from progress.csv and its training summary) and draws: a one-line verdict,
 // learning curves at each checkpoint, stuck metrics (standing still, stalls), PPO health checks and a checkpoint table.
 // The progress tiles come from runs.js (the live snapshot, LIVE) when the run has one, else from the training data here.
-// Uses common.js (el, fmt, api, RUN_COLORS, SUITE_HELP) and charts.js.
+// Uses common.js (el, fmt, api, RUN_COLORS, suiteLabel) and charts.js.
 
 const Training = (function () {
     const STORE = "skillforge.training.";
     const REFRESH_MS = 5000;                 // while the tab is open and the run is training
     const STEPS_PER_S = 15;                  // game steps per second of real play (frame_skip 4 at 60 frames/s)
-    const OTHER_COLOR = "#9aa6c2";
 
-    let run = null, data = null, other = null, timer = null, open = false, runs = [];
+    let run = null, data = null, timer = null, open = false;
     let suite = localStorage.getItem(STORE + "suite") || "sto_fixed";
-    let otherName = "";
 
     // ---- metrics ----------------------------------------------------------------------------------------------------
 
@@ -126,24 +124,25 @@ const Training = (function () {
     }
 
     function series(key, scale = 1) {
-        const mine = { name: run, color: RUN_COLORS[0], points: points(data.history.rows, key).map((p) => ({ ...p, y: p.y === null ? null : p.y * scale })) };
-        if (!other) return [mine];
-        return [mine, { name: other.run.name, color: OTHER_COLOR,
-                        points: points(other.history.rows, key).map((p) => ({ ...p, y: p.y === null ? null : p.y * scale })) }];
+        return [{ name: run, color: RUN_COLORS[0], points: points(data.history.rows, key).map((p) => ({ ...p, y: p.y === null ? null : p.y * scale })) }];
     }
 
     function renderTiles() {
-        if (data.has_live && typeof LIVE !== "undefined" && LIVE) return;     // runs.js shows the live tiles
-        const p = data.progress[data.progress.length - 1] || {}, info = data.run;
-        const total = info.timesteps, done = info.timesteps_done ?? p.timesteps;
+        if (data.has_live && typeof LIVE !== "undefined" && LIVE) return;     // runs.js shows the live tiles (from the same server numbers)
+        // while this Lab trains the run, data.live is the server's live_progress (the Training page's queue numbers); else the run's files
+        const p = data.progress[data.progress.length - 1] || {}, info = data.run, L = data.live;
+        const total = (L && L.total) || info.timesteps, done = L && L.timesteps !== null && L.timesteps !== undefined ? L.timesteps : info.timesteps_done ?? p.timesteps;
         $("bar").style.width = `${(100 * (total && done ? Math.min(1, done / total) : 0)).toFixed(1)}%`;
-        const eta = info.status === "running" && p.fps && total ? (total - done) / p.fps : null;
+        const eta = L ? L.eta_seconds : info.status === "running" && p.fps && total ? (total - done) / p.fps : null;
         const s = data.summary;
+        const live = typeof liveState === "function" ? liveState(L, null) : null;
+        if (live) { $("run-badge").replaceChildren(el("span", { class: `badge ${live.cls}` }, live.text)); $("tr-live").textContent = live.line; }
+        else $("tr-live").textContent = info.status === "finished" ? "Training finished: these are the run's final numbers." : "";
         $("stats").replaceChildren(
             stat("Timesteps", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""}`),
-            stat("Steps / s", fmt.int(s?.steps_per_second ?? p.fps)),
-            stat("Elapsed", fmt.dur(s?.wall_seconds ?? p.elapsed)),
-            stat("ETA", eta === null ? "—" : fmt.dur(eta)),
+            stat("Steps / s", fmt.int(L ? L.fps : s?.steps_per_second ?? p.fps)),
+            stat("Elapsed", fmt.dur(L ? L.elapsed : s?.wall_seconds ?? p.elapsed)),
+            stat("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)),
             stat("Training episodes", fmt.int(s?.training_episodes?.episodes)),
             stat("Mean training reward", fmt.int(p.ep_rew_mean)),
             stat("Evaluations", fmt.int(data.history.rows.length)),
@@ -163,10 +162,16 @@ const Training = (function () {
                             format: (v) => fmt.int(v), series: series("score") });
         const lvl = [{ name: "pellets eaten (level 1)", color: RUN_COLORS[0], points: points(rows, "first_level_fraction").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) },
                      { name: "cleared level 1", color: RUN_COLORS[1], points: points(rows, "completion_rate").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) }];
-        if (other) lvl.push({ name: `${other.run.name}: pellets eaten`, color: OTHER_COLOR,
-                              points: points(other.history.rows, "first_level_fraction").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) });
         chart("tr-level", { title: "Level 1 progress", help: "Share of level 1's 244 pellets eaten, and share of games that cleared it",
                             min: 0, max: 100, format: (v) => `${Math.round(v)}%`, series: lvl });
+        chart("tr-lives", { title: "Lives lost and levels cleared", help: `Per evaluation game (${suite}); 3 lives per game`, min: 0,
+                            format: (v) => fmt.num(v, 2), series: [
+                                { name: "lives lost", color: RUN_COLORS[3], points: points(rows, "deaths") },
+                                { name: "levels cleared", color: RUN_COLORS[2], points: points(rows, "levels_cleared") }] });
+        // PPO's own episode reward (progress.csv): shaped by the objective, so not comparable across objectives and not the game score
+        const reward = data.progress.filter((r) => typeof r.ep_rew_mean === "number").map((r) => ({ x: r.timesteps, y: r.ep_rew_mean }));
+        chart("tr-reward", { title: "Training reward", help: "Mean episode reward in training, shaped by the objective: not the game score, not comparable across objectives",
+                             format: (v) => fmt.num(v, 0), series: [{ name: "ep_rew_mean", color: RUN_COLORS[0], points: reward }] });
     }
 
     function renderStuck() {
@@ -225,13 +230,16 @@ const Training = (function () {
         const rows = data.history.rows, key = mainMetric(data.run.objective, rows);
         const best = Math.max(...col(rows, key).filter((v) => v !== null));
         $("tr-ckpt-note").textContent = rows.length ? `bold = best ${METRIC[key].label.toLowerCase()}` : "";
-        const head = ["Steps", "Score", "Level 1 pellets", "Cleared level 1", "Deaths", "Standing still", "Longest stop", "Games & heatmap"];
-        // the model's games on the Games tab, when that model was saved (the final model, or a checkpoint at this step)
+        const head = ["Steps", "Score", "Level 1 pellets", "Cleared level 1", "Deaths", "Standing still", "Longest stop", "Open model"];
+        // the saved model at this step (the final model, or a checkpoint) in the Training room (its games) or Heatmaps (its heatmap)
         const ckpts = data.run.checkpoints || [];
         const watch = (tsteps, isFinal) => {
             const policy = isFinal && data.run.has_model ? "final" : ckpts.includes(tsteps) ? `ckpt${tsteps}` : null;
-            return policy ? el("a", { href: "#", title: "This model's 8 games and its heatmap, on the Games tab",
-                                      onclick: (e) => { e.preventDefault(); Games.show(policy); } }, "watch") : "—";
+            if (!policy) return "—";
+            const go = (tab, text, title) => el("a", { href: `?run=${encodeURIComponent(run)}&tab=${tab}${policy === "final" ? "" : `&model=${policy}`}`, title,
+                                                   onclick: (e) => { e.preventDefault(); Games.show(policy, tab); } }, text);
+            return el("span", { class: "tr-open" }, go("room", "games", "This model's 8 recorded games and its deaths, in the Training room"), " · ",
+                      go("heatmaps", "heatmap", "This model's heatmap, on the Heatmaps tab"));
         };
         const finalT = data.summary?.total_timesteps;
         $("tr-ckpts").replaceChildren(
@@ -260,25 +268,39 @@ const Training = (function () {
     function fillSelects() {
         const suites = data.run.suites.length ? data.run.suites : ["sto_fixed"];
         if (!suites.includes(suite)) suite = suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
-        $("tr-suite").replaceChildren(...suites.map((s) => el("option", { value: s }, `${s}${SUITE_HELP[s] ? ` (${SUITE_HELP[s]})` : ""}`)));
+        // readable labels; the option values stay the evaluation protocol ids (det_fixed, sto_fixed, det_noop30) that name the data columns
+        $("tr-suite").replaceChildren(...suites.map((s) => el("option", { value: s, title: s }, suiteLabel(s, data.suite_episodes?.[s]))));
         $("tr-suite").value = suite;
-        // other runs with evaluations: same objective first
-        const others = runs.filter((r) => r.name !== run && r.evaluations > 0)
-            .sort((a, b) => (b.objective === data.run.objective) - (a.objective === data.run.objective) || a.name.localeCompare(b.name));
-        $("tr-other").replaceChildren(el("option", { value: "" }, "none"),
-            ...others.map((r) => el("option", { value: r.name }, `${r.name} · ${r.objective}`)));
-        if (!others.some((r) => r.name === otherName)) { otherName = ""; other = null; }
-        $("tr-other").value = otherName;
-        const objs = other && other.run.objective !== data.run.objective;
-        $("tr-note").textContent = objs ? `${other.run.name} has another objective (${other.run.objective}); game score and level progress still compare.` : "";
     }
 
     // hybrid runs: what PPO did with its capabilities at each evaluation (hybrid_eval.jsonl): how often it started one, how much of the game
     // the capabilities played, how long a multi-step execution lasted and why it ended; and the capability-removed evaluation when it exists
+    // Selection telemetry of a hybrid run (hybrid_telemetry.json, hybrid_eval.jsonl, any circumstances analysis): the same /api/skills/experiment
+    // answer and renderer (skillview.js) the Model Library used. Loaded when the section is opened, once per run.
+    let usageFor = null;
+    function loadUsage() {
+        const d = $("tr-caps-usage");
+        if (d.hidden || !d.open || usageFor === run) return;
+        usageFor = run;
+        const want = run, body = $("tr-caps-usage-body");
+        body.replaceChildren(el("div", { class: "hint" }, "Loading…"));
+        api(`skills/experiment?id=${encodeURIComponent("local:" + want)}`)
+            .then((x) => { if (want === run) renderExperimentSkills(body, x); })
+            .catch((e) => { if (want === run) { usageFor = null; body.replaceChildren(el("span", { class: "na" }, `Selection telemetry unavailable: ${e.message}`)); } });
+    }
+    $("tr-caps-usage").addEventListener("toggle", loadUsage);
+
     function renderCapabilities() {
         const c = data.capabilities, box = $("tr-caps");
-        $("tr-caps-panel").hidden = !c;
-        if (!c) return;
+        const hybrid = data.run.classification?.policy === "hybrid";        // selectable capabilities: there is selection telemetry to show
+        $("tr-caps-panel").hidden = !c && !hybrid;
+        $("tr-caps-usage").hidden = !hybrid;
+        loadUsage();
+        if (!c) {
+            $("tr-caps-note").textContent = "";
+            box.replaceChildren(el("div", { class: "hint" }, "No hybrid_eval.jsonl for this run: capability use at each evaluation is not recorded."));
+            return;
+        }
         const multi = c.max_option_steps > 1;
         $("tr-caps-note").textContent = multi ? `multi-step: a capability keeps control for up to ${c.max_option_steps} steps` : "single-step: one step per selection";
         const rows = c.evaluations.slice().reverse().map((e) => ({ e, s: e.suites[suite] })).filter((x) => x.s);
@@ -315,10 +337,62 @@ const Training = (function () {
         box.replaceChildren(...parts);
     }
 
+    // The latest completed evaluation, every protocol side by side (formerly in the Training page's queue card). It says the step it was
+    // measured at, so it never reads as the current state of a run that is still training. The selected protocol's row is marked.
+    function renderLatest() {
+        const rows = data.history.rows, last = rows[rows.length - 1], cols = data.history.columns || [];
+        const fromCols = [...new Set(cols.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
+        const suites = fromCols.length ? fromCols : data.run.suites;
+        const running = data.run.status === "running";
+        if (!last) {
+            const first = data.eval_freq ? ` The first comes at ${fmt.steps(data.eval_freq)} steps.` : "";
+            $("tr-latest-note").textContent = "";
+            $("tr-latest").replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "hint" }, `No evaluation yet.${running ? first : ""}`))));
+            return;
+        }
+        const at = `${fmt.int(last.timesteps)} steps`;
+        $("tr-latest-note").textContent = last.label === "final" ? `final model, evaluated at ${at}`
+            : `evaluated at ${at}${running ? " · training has continued since" : ""}`;
+        // the aggregate over all of a protocol's games (formerly also in the Model Library): mean ± spread, the best game, survival and speed
+        const v = (s, k) => last[`${s}_${k}`];
+        const has = (x) => x !== null && x !== undefined && x !== "";
+        const head = [["Evaluation protocol"], ["Level completion rate"], ["Pellet fraction", "share of level 1's pellets eaten (mean); pellets per level below"],
+                      ["Game score", "mean ± standard deviation; the best game below"], ["Deaths", "lives lost per game, of 3"], ["Levels cleared", "mean per game"],
+                      ["Survival", "mean agent steps per game"], ["Level 1 clear time", "mean game ticks, over the games that cleared level 1"]];
+        $("tr-latest").replaceChildren(
+            el("thead", {}, el("tr", {}, head.map(([h, t], i) => el("th", { class: i ? "num" : "", title: t || "" }, h)))),
+            el("tbody", {}, suites.map((s) => el("tr", { class: s === suite ? "sel" : "", title: s === suite ? "the protocol the charts below use" : "" },
+                el("td", {}, suiteLabel(s, data.suite_episodes?.[s]), " ", el("code", { class: "hint" }, s)),
+                el("td", { class: "num" }, fmt.pct(v(s, "completion_rate"), 0)),
+                el("td", { class: "num" }, fmt.pct(v(s, "first_level_fraction")),
+                   has(v(s, "pellets_per_level")) ? el("div", { class: "hint" }, `${fmt.num(v(s, "pellets_per_level"), 0)} per level`) : null),
+                el("td", { class: "num" }, fmt.int(v(s, "score")), has(v(s, "score_std")) ? ` ± ${fmt.int(v(s, "score_std"))}` : "",
+                   has(v(s, "score_max")) ? el("div", { class: "hint" }, `best ${fmt.int(v(s, "score_max"))}`) : null),
+                el("td", { class: "num" }, fmt.num(v(s, "deaths"), 2)),
+                el("td", { class: "num" }, fmt.num(v(s, "levels_cleared"), 2)),
+                el("td", { class: "num" }, has(v(s, "steps")) ? `${fmt.int(v(s, "steps"))} steps` : "—"),
+                el("td", { class: "num" }, has(v(s, "first_level_clear_ticks")) ? `${fmt.int(v(s, "first_level_clear_ticks"))} ticks` : el("span", { class: "hint" }, "not cleared"))))));
+    }
+
+    // What the training summary adds to the tiles (formerly in the Model Library): time spent evaluating, throughput without it, and the
+    // training episodes that cleared a level. Only for a run that has finished (train_summary.json); a running run shows the live tiles.
+    function renderFacts() {
+        const s = data.summary, t = s?.training_episodes, box = $("tr-facts");
+        if (!s) { box.replaceChildren(); return; }
+        const bits = [];
+        if (s.wall_seconds) bits.push(`Training took ${fmt.dur(s.wall_seconds)}${s.eval_seconds ? `, ${fmt.dur(s.eval_seconds)} of it evaluating` : ""}`);
+        if (s.steps_per_second) bits.push(`${fmt.int(s.steps_per_second)} steps/s${s.steps_per_second_excluding_eval ? ` (${fmt.int(s.steps_per_second_excluding_eval)} excluding evaluation)` : ""}`);
+        if (t) bits.push(`${fmt.int(t.episodes)} training episodes, ${fmt.int(t.episodes_clearing_a_level)} cleared a level`,
+                         t.first_level_clear_timesteps ? `first level cleared in training at ${fmt.int(t.first_level_clear_timesteps)} steps` : "no level cleared in training");
+        box.replaceChildren(...bits.flatMap((b, i) => [i ? el("span", { class: "sep" }, " · ") : null, el("span", {}, b)]).filter(Boolean));
+    }
+
     function render() {
         if (!data || !open) return;
         fillSelects();
         renderTiles();
+        renderFacts();
+        renderLatest();
         renderVerdict();
         renderLearning();
         renderStuck();
@@ -334,10 +408,9 @@ const Training = (function () {
         if (!run || !open) return;
         const want = run;
         try {
-            const [d, list] = await Promise.all([api(`training/${encodeURIComponent(want)}`), api("runs")]);
+            const d = await api(`training/${encodeURIComponent(want)}`);
             if (want !== run) return;
-            data = d; runs = list.runs;
-            if (otherName && (!other || other.run.name !== otherName)) other = await api(`training/${encodeURIComponent(otherName)}`).catch(() => null);
+            data = d;
         } catch (e) {
             $("tr-verdict").replaceChildren(el("span", { class: "hint" }, `Cannot load the training data: ${e.message}`));
             return;
@@ -347,16 +420,13 @@ const Training = (function () {
     }
 
     $("tr-suite").addEventListener("change", () => { suite = $("tr-suite").value; localStorage.setItem(STORE + "suite", suite); render(); });
-    $("tr-other").addEventListener("change", async () => {
-        otherName = $("tr-other").value;
-        other = otherName ? await api(`training/${encodeURIComponent(otherName)}`).catch(() => null) : null;
-        render();
-    });
 
     return {
         // runs.js: the selected run changed
-        setRun(name) { if (name === run) return; run = name; data = null; other = null; otherName = ""; load(); },
+        setRun(name) { if (name === run) return; run = name; data = null; usageFor = null; load(); },
         // runs.js: the Training tab was opened or closed
         setOpen(on) { open = on; if (on) { if (data) render(); load(); } else clearTimeout(timer); },
+        // runs.js: the run's status changed (e.g. training just finished): reload now instead of at the next refresh
+        reload() { if (open) load(); },
     };
 })();

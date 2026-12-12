@@ -8,6 +8,16 @@
     --run: #6f93f5; --run-soft: #212b44; --code-bg: #0b0e15; --code-ink: #cfd6e4;
     --side: #151922; --side-w: 200px; --statusbar-h: 26px;
     --radius: 8px; --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+    /* visual hierarchy, all derived from the colours above (the hex values are the same mixes, for browsers without color-mix):
+       --band      major panel and section headers: the accent, muted (about 12% over the panel)
+       --band-line the band's lower edge (the accent at about 28%)
+       --sub-band  secondary headers and accordion headers: a subtle dark contrast (the line colour halfway over the panel)
+       --tab-bg    inactive tabs: the muted dark page background */
+    --band: #232b3f; --band-line: #33405f; --sub-band: #22272f; --tab-bg: var(--bg);
+}
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    :root { --band: color-mix(in srgb, var(--accent) 12%, var(--panel)); --band-line: color-mix(in srgb, var(--accent) 28%, var(--panel));
+            --sub-band: color-mix(in srgb, var(--line) 50%, var(--panel)); }
 }
 * { box-sizing: border-box; }
 html { font-size: 14px; }
@@ -71,11 +81,33 @@ label.has-error > span:first-child, .field.has-error > .lbl { color: var(--bad);
 .page-head h1 { margin: 0; font-size: 19px; font-weight: 650; }
 .page-head .hint { flex: 1 1 300px; }
 .page-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.tabbar { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 0 14px; flex-wrap: wrap; }
-.tabbar button { background: none; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0;
-                 padding: 6px 10px; margin-bottom: -1px; font-size: 12.5px; font-weight: 600; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
-.tabbar button:hover:not(:disabled) { color: var(--ink); border-color: transparent; background: var(--panel); }
-.tabbar button.on { color: var(--ink); border-bottom-color: var(--accent); background: var(--panel); }
+/* the same title position and spacing on every page: Runs and Replay (main.live-main) start 2px higher, and Compare's main is a 20px-gap stack */
+main.live-main:has(> .page-head:first-child) { padding-top: 16px; }
+main.stack > .page-head { margin-bottom: -8px; }
+/* ---- tabs: one look for every tab group in the Lab ----
+   .tabbar (shell.js: Training, Discovery, Capabilities), .subtabs (Runs), .lib-tabs (Model Library, Skill Library categories and detail sections).
+   The group sits on a thin accent line; inactive tabs are muted dark, the active one is solid accent; hover and keyboard focus are the same everywhere. */
+.tabbar, .subtabs, .lib-tabs { display: flex; flex-wrap: wrap; gap: 0; align-items: stretch; padding: 0; margin-bottom: 0; border: 0; position: relative; }
+/* connected tabbed content: one continuous strip sitting directly on a .tab-panel. The panel has a neutral border (left, right, bottom) and a 2px
+   accent top border across its full width; every tab ends exactly at the panel's top edge (no overlap), and the active tab's accent background meets that border with no seam.
+   Tabs touch each other (no gaps), are square except the strip's outer top corners, and inactive ones are divided by a 1px vertical line.
+   Place the strip outside any unrelated card, immediately before its .tab-panel. */
+.tab-panel { box-sizing: border-box; min-width: 0; margin: 0; padding: 14px 16px 16px; border: 1px solid var(--line); border-top: 2px solid var(--accent);
+             border-radius: 0 0 var(--radius) var(--radius); }
+@media (max-width: 640px) { .tab-panel { padding: 10px 10px 12px; } }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button) {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 6px 12px; min-height: 30px; box-sizing: border-box;
+    border: 0; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-radius: 0; background: var(--tab-bg); color: var(--muted);
+    font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer; }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):first-child { border-left: 1px solid var(--line); border-top-left-radius: var(--radius); }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):last-child { border-top-right-radius: var(--radius); }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):hover:not(:disabled) { background: var(--accent-soft); color: var(--ink); }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):is(.on, [aria-selected="true"]),
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):is(.on, [aria-selected="true"]):hover:not(:disabled) {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-ink); position: relative; z-index: 2; }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; position: relative; z-index: 3; }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):is(.on, [aria-selected="true"]):focus-visible { outline-color: var(--ink); }
+:is(.tabbar > button, .subtabs > .subtab, .lib-tabs > button):disabled { opacity: .5; cursor: not-allowed; }
 .tab-count:empty { display: none; }
 .tab-count { font-size: 10.5px; min-width: 17px; padding: 0 5px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); text-align: center; }
 .tab-count.error { background: var(--bad); color: #1a0705; }
@@ -83,7 +115,7 @@ label.has-error > span:first-child, .field.has-error > .lbl { color: var(--bad);
 
 /* sticky action bar: stays at the bottom of the window (above the status bar) while a long form scrolls */
 .actionbar { position: sticky; bottom: 0; z-index: 15; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-             margin: 14px -18px -16px; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line);
+             margin: 14px calc(-1 * var(--pad-x, 18px)) calc(-1 * var(--pad-y, 16px)); padding: 10px var(--pad-x, 18px); background: var(--panel); border-top: 1px solid var(--line);
              border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 -6px 14px rgba(0, 0, 0, .25); }
 .actionbar .spacer { flex: 1; }
 body.has-statusbar .actionbar { bottom: var(--statusbar-h); }
@@ -91,14 +123,57 @@ body.has-statusbar .actionbar { bottom: var(--statusbar-h); }
 /* compact help line under a control */
 .help { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; line-height: 1.35; font-weight: 400; }
 
+/* ---- help icon and tooltip (markup: common.js helpTip; behaviour: shell.js). Shown on hover, keyboard focus, click or tap; Escape hides it ---- */
+.help-tip { position: relative; display: inline-flex; vertical-align: middle; flex: none; font-weight: 400; }
+.help-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; min-width: 18px; padding: 0; margin: 0;
+            border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); color: var(--muted); font: 700 11px/1 system-ui, sans-serif; cursor: help; }
+.help-btn:hover:not(:disabled), .help-tip.open > .help-btn { border-color: var(--accent); color: var(--accent); }
+.help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.help-pop { display: none; position: absolute; z-index: 45; top: calc(100% + 6px); left: 50%; transform: translateX(calc(-50% + var(--tip-dx, 0px)));
+            width: max-content; max-width: min(340px, calc(100vw - 24px)); padding: 8px 10px; background: var(--code-bg); color: var(--ink);
+            border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+            font: 400 12.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; text-transform: none; letter-spacing: 0;
+            white-space: normal; overflow-wrap: anywhere; cursor: auto; }
+.help-pop::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }       /* the pointer can cross the gap */
+.help-tip.tip-up > .help-pop { top: auto; bottom: calc(100% + 6px); }
+.help-tip.tip-up > .help-pop::before { top: auto; bottom: -8px; }
+.help-tip:is(:hover, :has(> .help-btn:focus-visible), .open):not(.dismissed) > .help-pop { display: block; }
+.help-pop code { font-size: 11.5px; }
+.help-pop p { margin: 0 0 6px; }
+.help-pop p:last-child { margin-bottom: 0; }
+/* a label with its help icon beside it, for controls whose own <label> stays plain (the icon is not part of the control's name) */
+.lbl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 4px; }
+.lbl-row > .lbl, .lbl-row > label.lbl { font-weight: 600; font-size: 13px; }
+.lbl-row > .lbl-link { font-size: 12px; font-weight: 400; }
+.check-row { display: flex; align-items: flex-start; gap: 6px; }
+.check-row > .help-tip { margin-top: 1px; }
+
 main { padding: 16px 22px 40px; max-width: none; margin: 0; }
 .grid { display: grid; grid-template-columns: minmax(380px, 460px) 1fr; gap: 20px; align-items: start; }
 @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
 .stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+/* a panel's padding is two variables, so its header band (below) and its sticky action bar can reach its edges whatever the padding */
+.panel { --pad-y: 16px; --pad-x: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--pad-y) var(--pad-x); min-width: 0; }
 .panel > h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; gap: 10px; }
 .panel > h2 .right { margin-left: auto; display: flex; gap: 8px; align-items: center; font-weight: 400; }
+
+/* ---- section headers ----
+   .band-head: a major header, a full-width band in the muted accent across the top of its panel. Every panel whose first element is its
+   <h2> gets it; titles that are not (the Model and Skill Library details) carry the class. Controls, counts and badges stay on one baseline.
+   .sub-head: a secondary header on a subtle dark band. Accordion headers and the Training sections use the same treatment. */
+.panel > h2:first-child, .panel .band-head {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 42px; box-sizing: border-box;
+    margin: 0 calc(-1 * var(--pad-x)) 14px; padding: 8px var(--pad-x); background: var(--band); border-bottom: 1px solid var(--band-line); color: var(--ink); }
+.panel > h2:first-child, .panel > .band-head:first-child, .panel > :first-child > .band-head:first-child {
+    margin-top: calc(-1 * var(--pad-y)); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+.panel .band-head:not(:first-child) { border-top: 1px solid var(--band-line); }
+.panel > h2:first-child .right, .panel .band-head .right { flex-wrap: wrap; min-width: 0; }
+:is(.panel > h2:first-child, .panel .band-head) :is(.badge, .tag, .tab-count) { margin: 0; }
+.sub-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 16px 0 8px; padding: 5px 10px; background: var(--sub-band);
+            border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 6px; }
+.sub-head:first-child { margin-top: 0; }
+.sub-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; font-weight: 400; }
 .panel h3 { font-size: 13px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
 .hint { color: var(--muted); font-size: 12.5px; }
 .empty { color: var(--muted); padding: 12px 0; }
@@ -223,7 +298,7 @@ td.diffval { font-family: var(--mono); font-size: 12.5px; }
 
 /* Live page */
 main.live-main { padding-top: 14px; }
-.live-main > .panel { padding: 12px 16px; }
+.live-main > .panel { --pad-y: 12px; --pad-x: 16px; }
 .live-stats { grid-template-columns: repeat(8, 1fr); }
 .live-stats .stat { padding: 5px 9px; }
 .live-stats .stat .v { font-size: 14px; }
@@ -271,17 +346,11 @@ main.live-main { padding-top: 14px; }
 .tr-hhead { display: flex; gap: 8px; align-items: center; }
 .tr-hval { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .tr-htext { font-size: 13px; }
-#pane-training > .panel { margin-top: 14px; }
-.subtabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }
-.subtab { background: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; padding: 7px 16px;
-          margin-bottom: -1px; font-size: 13.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
-.subtab:hover { color: var(--ink); }
-.subtab.on { color: var(--accent); background: var(--panel); border-color: var(--line); }
-#heat-panel h2 .right label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 13px; }
+#pane-training > .panel + .panel { margin-top: 14px; }
+.subtabs { margin-top: 12px; }           /* the tab look is the shared one (tabs, above) */
 #heat-panel h2 .right select { width: auto; padding: 3px 6px; font-size: 13px; }
 #heat-panel h2 { flex-wrap: wrap; }
 #heat-panel h2 .right { flex-wrap: wrap; min-width: 0; }
-#heat-panel #heat-file { max-width: min(360px, 100%); }
 .live-heat { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start; }
 .live-heat[hidden] { display: none; }
 .live-heat .heat-canvas { width: min(100%, 448px); background: #000; }
@@ -339,7 +408,7 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 #skills-panel .stats { margin: 10px 0; }
 #skills-table tr.skill td:first-child { color: #7a5fd0; }
 #skills-table tr.never td { opacity: .55; }
-#skills-table tr.never td:first-child::after { content: " · never picked"; font-size: 11px; }
+#skills-table tr.never td:first-child::after { content: " Â· never picked"; font-size: 11px; }
 #skills-table .track.mini { display: inline-block; vertical-align: middle; width: 60px; height: 6px; margin-left: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; }
 #skills-table .track.mini .fill { display: block; height: 100%; background: var(--accent); }
 #skills-table tr.skill .track.mini .fill { background: #9b87d9; }
@@ -381,7 +450,7 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 .heat-tip div { margin-top: 3px; }
 
 /* Example experiments (Lab) and loaded-settings banner */
-.examples { padding: 12px 16px; }
+.examples { --pad-y: 12px; --pad-x: 16px; }
 .examples > h2 { margin-bottom: 8px; }
 .ex-note { margin-bottom: 6px; }
 .ex-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
@@ -403,7 +472,7 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 .lib-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 10px; margin-bottom: 10px; }
 .lib-filters label { font-size: 12px; font-weight: 600; display: block; }
 .lib-filters select, .lib-filters input { margin-top: 2px; font-weight: 400; padding: 4px 6px; }
-.lib-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.lib-tabs { margin-bottom: 0; }       /* the tab look is the shared one (tabs, above) */
 .lib-list { min-width: 0; }                      /* the page scrolls; no scroll box inside the panel */
 .lib-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; cursor: pointer; }
 .lib-item:hover { border-color: var(--muted); }
@@ -495,7 +564,7 @@ table.eval-table td.mono { white-space: normal; }
 .ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
 .ov-grid .ov-wide { grid-column: span 2; }
 @media (max-width: 1200px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } .ov-grid .ov-wide { grid-column: auto; } }
-.ov-grid .panel { padding: 12px 14px; }
+.ov-grid .panel { --pad-y: 12px; --pad-x: 14px; }
 .ov-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-bottom: 8px; }
 .ov-fact { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; color: inherit; text-decoration: none; }
 a.ov-fact:hover { border-color: var(--accent); }
@@ -557,7 +626,7 @@ details.more.bad .more-note { color: var(--bad); }
 .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin: 6px 0 10px; }
 .info-card { border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; background: var(--bg); font-size: 12.5px; }
 .info-card b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px; text-transform: none; }
-/* Discovery › Search and agents: budget groups and the estimate above the queue button */
+/* Discovery â€º Search and agents: budget groups and the estimate above the queue button */
 .budget-group { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 6px; }
 .budget-title { font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 4px; }
 .budget-estimate { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--bg); margin: 10px 0; }
@@ -575,7 +644,7 @@ tr.warn td { background: var(--warn-soft); }
 
 /* ---- Skills catalogue (skills.html): view tabs, full-width toolbar, two-column card grid, in-page skill details, bulk-action bar ---- */
 .sk-page { min-width: 0; }                         /* width and padding come from the shared main rule, like Discovery, Training, Runs and Compare */
-.sk-tabs { margin: 0 0 12px; display: flex; gap: 6px; flex-wrap: wrap; font-weight: 400; }
+.sk-tabs { margin: 0 0 12px; }              /* catalogue categories: compact pills (.chips / .chip-btn), not connected content tabs */
 
 /* view tabs: Catalogue plus one closable tab per opened skill (and the comparison), on the top edge of the one card that holds the catalogue and the
    details; they stay at the top while the page scrolls. The catalogue and detail panels inside that card draw no card of their own. */
@@ -595,7 +664,7 @@ tr.warn td { background: var(--warn-soft); }
 /* one skill's details (or the comparison), using the full width of the page */
 .sk-doc-head { display: flex; gap: 8px 16px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
 .sk-doc-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
-.sk-doc-tabs { margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.sk-doc-tabs { margin: 0; }
 .sk-spacer { flex: 1 1 0; }
 .sk-toolbar { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(130px, 1fr)); gap: 8px 10px; margin-bottom: 8px; }
 .sk-toolbar label { display: block; min-width: 0; font-size: 12px; font-weight: 600; }
@@ -655,7 +724,7 @@ body.has-statusbar .sk-backdrop { bottom: var(--statusbar-h); }
 .sk-m-sub { margin-top: 2px; }
 .sk-m-sub:empty { display: none; }
 .sk-m-close { flex: none; font-size: 20px; line-height: 1; padding: 2px 11px 5px; }
-.sk-m-tabs { margin: 0; padding: 4px 18px 10px; border-bottom: 1px solid var(--line); }
+.sk-m-tabs { margin: 0; padding: 4px 18px 0; }
 .sk-m-head:not(:has(+ .sk-m-tabs:not([hidden]))) { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .sk-m-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 18px 18px; }
 .sk-m-foot { flex: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 18px; border-top: 1px solid var(--line); background: var(--side); }
@@ -703,3 +772,510 @@ body.has-statusbar .sk-backdrop { bottom: var(--statusbar-h); }
 .variant-obs-exec { font-size: 12px; color: var(--muted); }
 .variant-obs-exec b { color: var(--ink); font-weight: 600; }
 .field.disabled > .lbl, .field.disabled > .help { opacity: .55; }
+
+/* ---- on/off toggle switch ------------------------------------------------------------------------------------------
+   One style for every standalone boolean setting: <input type="checkbox" class="switch" role="switch">. It stays a real checkbox
+   (same events, .checked, label click, Space to flip, Tab focus, disabled), so no script needs to know about it.
+   Multi-selection checkboxes (pick rows to compare, archive, metric lists) keep the plain checkbox. */
+input[type=checkbox].switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 32px; height: 18px;
+    margin: 0 4px 0 0; padding: 0; vertical-align: middle; border-radius: 99px; border: 1px solid var(--line-strong); background: var(--bg);
+    cursor: pointer; transition: background-color .15s, border-color .15s; }
+input[type=checkbox].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--muted); transition: transform .15s, background-color .15s; }
+input[type=checkbox].switch:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox].switch:checked::before { transform: translateX(14px); background: var(--accent-ink); }
+input[type=checkbox].switch:hover:not(:disabled) { border-color: var(--muted); }
+input[type=checkbox].switch:checked:hover:not(:disabled) { border-color: var(--accent); filter: brightness(1.08); }
+input[type=checkbox].switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=checkbox].switch:disabled { opacity: .45; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { input[type=checkbox].switch, input[type=checkbox].switch::before { transition: none; } }
+@media (forced-colors: active) {
+    input[type=checkbox].switch { border-color: ButtonText; }
+    input[type=checkbox].switch::before { background: ButtonText; }
+    input[type=checkbox].switch:checked { background: Highlight; }
+    input[type=checkbox].switch:checked::before { background: HighlightText; }
+}
+label.check > input.switch { margin-top: 1px; }
+
+/* ---- Runs page: run picker (policy filter + compact clickable rows) ---- */
+.run-picker { flex: 1 1 520px; min-width: 0; max-width: 760px; display: grid; gap: 6px; }
+.run-picker-head { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.run-picker-head label.inline { font-weight: 600; }
+.run-picker-head select { width: auto; max-width: 100%; padding: 3px 6px; font-weight: 400; }
+.run-list { max-height: 172px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px 78px; gap: 10px; align-items: center; width: 100%; padding: 4px 10px;
+    border: 0; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; border-radius: 0; background: none; color: var(--ink);
+    font-weight: 400; font-size: 12.5px; text-align: left; cursor: pointer; }
+.run-row:last-child { border-bottom: 0; }
+.run-row:hover:not(:disabled) { background: var(--panel); border-color: var(--line); border-left-color: transparent; }
+.run-row.on, .run-row.on:hover:not(:disabled) { background: var(--accent-soft); border-left-color: var(--accent); }
+.run-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.run-row .rn { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-row.on .rn { font-weight: 700; }
+.run-row .rs { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.run-row .badge { margin: 0; justify-self: start; white-space: nowrap; }
+.run-list-empty { padding: 8px 10px; color: var(--muted); font-size: 12.5px; }
+.run-side { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 700px) { .run-row { grid-template-columns: minmax(0, 1fr) auto 70px; } .run-row .rp { display: none; } }
+
+/* Runs page: heatmap with nothing to show */
+.heat-empty { margin: 0; padding: 6px 0; color: var(--muted); font-size: 13px; }
+
+/* ---- accordion: one collapsible section (capability libraries, training settings). <details class="acc"><summary>â€¦</summary><div class="acc-body">â€¦</div></details> ---- */
+.acc-list { display: grid; gap: 8px; min-width: 0; }
+details.acc { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; margin: 0; padding: 0; }
+.acc-list > details.acc, details.acc.in-list { background: var(--bg); }
+/* accordion headers: the secondary header band (--sub-band), like the Training sections; hover brightens it, an open one keeps its lower edge */
+details.acc > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 14px; min-height: 38px; box-sizing: border-box; cursor: pointer; list-style: none;
+    font-weight: 600; font-size: 14px; border-radius: calc(var(--radius) - 1px); user-select: none; background: var(--sub-band); }
+details.acc > summary::-webkit-details-marker { display: none; }
+details.acc > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 4px 2px 2px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(-45deg); transition: transform .15s; }
+details.acc[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; }
+details.acc > summary:hover, .acc-list > details.acc > summary:hover { background: var(--accent-soft); }
+details.acc > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+details.acc[open] > summary { border-bottom: 1px solid var(--line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+details.acc > .acc-body { padding: 12px 14px; min-width: 0; }
+.acc-title { margin: 0; font-size: 14px; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.acc-meta { color: var(--muted); font-weight: 400; font-size: 12.5px; white-space: nowrap; }
+.acc-meta b { color: var(--ink); font-weight: 600; }
+.acc-end { margin-left: auto; }
+details.acc .badge { margin: 0; white-space: nowrap; }
+details.acc.bad { border-color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { details.acc > summary::before { transition: none; } }
+
+/* ---- two columns only when the content area (the page minus the sidebar) is wide: pages with a form beside a queue stack below that.
+   main is the container, so the sidebar, its collapse at 900px and browser zoom are all accounted for ---- */
+main.exp-main, main.disc-main, main.cap-main { container: page / inline-size; }
+.exp-grid, .work-grid, .cap-grid { grid-template-columns: minmax(0, 1fr); }
+.exp-grid > .stack, .work-grid > .stack { width: 100%; }
+@container page (min-width: 1480px) {
+    .exp-grid, .work-grid { grid-template-columns: minmax(520px, 1fr) minmax(460px, 1fr); }
+    .cap-grid { grid-template-columns: minmax(0, 3fr) minmax(380px, 2fr); }
+}
+
+/* ---- Discovery: one-line table rows, badges that never clip, readable form width when the panels are full width ---- */
+#runs td.cut { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#runs td.cut .hint { display: inline; margin-left: 6px; }
+#runs td .badge, .job .head .badge { white-space: nowrap; flex: none; }
+#runs td.mono { white-space: nowrap; }
+.disc-main .job .cmdline { max-height: 5.5em; overflow: auto; }
+.disc-main .panel > h2 { flex-wrap: wrap; }
+#runs td.cut { max-width: 44ch; }
+
+/* ---- Discovery page layout: the same structure as Training. Top: the title (left) and the queue (upper right); below, full-width cards in
+   this order: New discovery run, Reference configurations, Discovery runs. Inside a card, a field row is a grid of compact columns
+   (fields keep a readable width instead of stretching over the card); .field.wide takes two columns; long lists and tables use the full width. ---- */
+.disc-main .exp-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; margin-bottom: 16px; }
+.disc-main .exp-top > .page-head { margin: 0; }
+.disc-main .disc-stack { gap: 16px; }
+.disc-main .disc-stack > .panel { min-width: 0; }
+@container page (min-width: 1000px) { .disc-main .exp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+:is(#disc-form, #refcfg) .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 20px; max-width: 1200px; }
+:is(#disc-form, #refcfg) .row > * { flex: initial !important; }           /* the fixed widths of the former flex rows no longer apply */
+:is(#disc-form, #refcfg) .row > label.hint { align-self: center; margin-bottom: 12px; }
+@container page (min-width: 760px) { #refcfg .row > .field.wide { grid-column: span 2; } }
+#refcfg [data-tabpane] > .hint { max-width: 1200px; }
+
+/* ---- New discovery run: the six sections in two independent columns (Methodology, Capability and protocol, Strategic objective | Knowledge and
+   evidence, Search and agents, Target library), one below the other when narrow; each column stacks its own sections, so no section waits for the
+   other column's height. Sections, their headers and the shared submission area look like Training's (.exp-sec, .exp-sec-title, .exp-actions). ---- */
+.disc-main .disc-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; margin-top: 4px; }
+.disc-main .disc-col { display: grid; gap: 14px; align-content: start; min-width: 0; container: dcol / inline-size; }
+.disc-main .disc-wide { margin: 0; }
+@container page (min-width: 1100px) {
+    .disc-main .disc-cfg { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .disc-main .disc-cfg > .disc-wide { grid-column: 1 / -1; }
+}
+:is(.exp-main, .disc-main) .exp-sec { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); min-width: 0; }
+.disc-main .exp-sec[hidden] { display: none; }
+.disc-main .exp-sec:has(.has-error) { border-color: var(--bad); }
+.disc-main .exp-sec-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; padding: 8px 14px; min-height: 38px; box-sizing: border-box; font-size: 14px; font-weight: 650;
+    text-transform: none; letter-spacing: 0; color: var(--ink); border-bottom: 1px solid var(--line); background: var(--sub-band);
+    border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+.disc-main .exp-sec-title .tab-count { margin-left: auto; }
+.disc-main .disc-body { padding: 12px 14px 2px; min-width: 0; }
+.disc-main .disc-body > details.advanced, .disc-main .disc-body > .msg, .disc-main .disc-body > .mode-help { margin-bottom: 12px; }
+.disc-main div.field { margin-bottom: 12px; }
+.disc-main div.field > select, .disc-main div.field > input { display: block; }
+#disc-form .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 0 16px; }
+#disc-form .row > * { flex: initial !important; min-width: 0; }
+#disc-form .row > label.hint { align-self: center; margin-bottom: 12px; }
+@container dcol (min-width: 380px) { #disc-form .row > .field.wide { grid-column: span 2; } }
+#disc-form .field.narrow, #disc-form label.field.narrow { max-width: 280px; }
+#disc-form #sec-inputs .field.narrow { max-width: 460px; }          /* the bundle names carry a short description */
+#disc-form label.check-inline { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+#disc-form .lbl-row small { font-weight: 400; color: var(--muted); }
+#disc-form .lbl-row > small.hint { font-size: 12px; overflow-wrap: anywhere; }
+/* the methodologies: six radio cards in a 2 x 3 grid like Training's policy cards (one column in a narrow column) */
+#disc-form .choice-list.mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+@container dcol (max-width: 420px) { #disc-form .choice-list.mode-grid { grid-template-columns: minmax(0, 1fr); } }
+.policy-grid > .choice.disabled > label { cursor: not-allowed; opacity: .6; }
+#disc-form .mode-help { font-size: 12.5px; }
+/* capability type: two cards like the methodology cards, a little narrower */
+#disc-form .choice-list.cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 520px; }
+#disc-form .policy-grid > .choice > label { min-height: 40px; }
+/* Evaluation protocol (wider) and Frozen protocol on one line, top-aligned; one below the other in a narrow column */
+#disc-form .proto-row { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 16px; align-items: start; }
+@container dcol (min-width: 480px) { #disc-form .proto-row { grid-template-columns: minmax(0, 2fr) minmax(150px, 1fr); } }
+#disc-form .proto-row > .field[hidden] { display: none; }
+#disc-form .proto-row:has(> #protocol-wrap[hidden]) { grid-template-columns: minmax(0, 1fr); }
+#disc-form select { min-width: 0; text-overflow: ellipsis; }
+#disc-form #protocol-card > * { margin-bottom: 10px; }
+#disc-form #protocol-card:empty { display: none; }
+.prereq-ok { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 12.5px; }
+.prereq-ok .badge { margin: 0; }
+.prereq-ok > .hint, .prereq-ok > .actions { flex-basis: 100%; margin-top: 0 !important; }
+#disc-form .proto-warn { padding: 6px 10px; font-size: 12.5px; }
+#disc-form .proto-warn .help-tip { vertical-align: -2px; }
+/* compact label/value tables (Methodology details, Protocol details) */
+table.kv-table { margin: 8px 0 4px; width: 100%; table-layout: fixed; }
+table.kv-table th { width: 34%; text-align: left; vertical-align: top; color: var(--muted); font-weight: 600; font-size: 12px; white-space: normal; }
+table.kv-table td { font-size: 12.5px; overflow-wrap: anywhere; white-space: normal; }
+@container dcol (max-width: 420px) { table.kv-table th { width: 40%; } }
+#disc-form .objective-who { margin: 0 0 10px; }
+#disc-form .obj-table td { white-space: normal; overflow-wrap: anywhere; }
+/* the strategy catalogue in the Strategic objective card: its table keeps a readable width (it scrolls sideways only in a very narrow column) */
+#disc-form .strategy-wrap { overflow-x: auto; }
+#disc-form .strategy-wrap > table { min-width: 500px; width: 100%; }
+#disc-form .strategy-wrap td, #disc-form .strategy-wrap th { white-space: normal; overflow-wrap: normal; word-break: normal; }
+#disc-form .strategy-wrap td { vertical-align: top; }
+#disc-form .strategy-wrap td.st-name { width: 38%; }
+#disc-form .strategy-wrap .st-pair { font-size: 11.5px; margin-top: 2px; overflow-wrap: anywhere; color: var(--ink); opacity: .85; }
+#disc-form .strategy-wrap .st-hc { font-size: 11.5px; }
+#disc-form .strategy-wrap .grade { white-space: nowrap; }
+#disc-form .strategy-wrap td:last-child { width: 1%; }
+#disc-form .field-note { display: block; margin-top: 3px; font-size: 11.5px; overflow-wrap: anywhere; }
+/* Agent and search settings: the four main controls share the column width (LLM model and Search get more), wrapping when narrow */
+#disc-form .agent-row { display: flex; flex-wrap: wrap; column-gap: 14px; }
+#disc-form .agent-row > .field { min-width: 0; }
+#disc-form .agent-row > .f-model { flex: 2.2 1 160px; }
+#disc-form .agent-row > .f-backend { flex: 1 1 122px; }
+@container dcol (min-width: 480px) { #disc-form .agent-row .lbl-row { flex-wrap: nowrap; white-space: nowrap; } }   /* the four selects stay on one line */
+#disc-form .agent-row .lbl-row { min-height: 20px; }
+#disc-form .agent-row > .f-search { flex: 1.6 1 140px; }
+#disc-form .agent-row > .f-budget { flex: 1 1 104px; }
+#disc-form .agent-row > .field[hidden] { display: none; }
+#disc-form summary .help-tip { margin-left: 4px; vertical-align: -2px; }
+/* the search parameters' collapsed groups */
+#disc-form details.budget-group { border-top: 0; padding-top: 0; margin: 0 0 10px; }
+#disc-form details.budget-group > summary.budget-title { font-size: 13px; color: var(--ink); margin: 0; }
+#disc-form details.budget-group[open] > summary.budget-title { margin-bottom: 8px; }
+/* the shared submission area: three budget tiles, the breakdown behind them, validation, command and the queue buttons */
+.disc-main .disc-actions { margin-top: 16px; }
+.disc-main .disc-actions > .exp-group-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 0 0 6px; font-size: 12px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .6px; color: var(--muted); border-bottom: 2px solid var(--band-line); }
+.disc-main .disc-actions .actionbar { margin-bottom: -16px; }
+#disc-form .budget-estimate { padding: 0; border: 0; background: none; margin: 0 0 10px; }     /* no box around the statistics */
+.budget-tiles { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 10px; margin-bottom: 8px; }
+.budget-tile { flex: 0 1 180px; min-width: 130px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; background: var(--panel); }
+.budget-tile .v { font-size: 19px; font-weight: 650; color: var(--ink); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.budget-tile .k { font-size: 12px; color: var(--muted); }
+.budget-tiles .budget-shape { flex: 1 1 220px; align-self: center; }
+.budget-tiles .budget-head { flex: 0 1 190px; display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 13px; }
+.budget-tiles .budget-head .hint { font-size: 11.5px; }
+#budget-details { margin: 0; }
+#rc-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 20px; max-width: 1200px; }     /* the reference models side by side */
+#rc-slots > .row { display: block; max-width: none; }
+#disc-form .info-grid, #refcfg .info-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+#disc-form .help-tip, #refcfg .help-tip { vertical-align: middle; }
+
+/* ---- Training page layout. Top: the page title (left) and the queue (upper right). Below, the full-width New training run card: its three
+   groups (.exp-group: Setup, Training settings, Evaluation) in source order, two equal columns when the content area is wide (Setup and
+   Evaluation on the left, Training settings on the right), one below the other when it is not; groups keep their own height (align-items
+   start, no stretching). The shared submission area (.exp-actions) spans the card below them. Manual replays are recorded on the Replay page. ---- */
+.exp-main .exp-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; align-items: start; margin-bottom: 16px; }
+.exp-main .exp-top > .page-head { margin: 0; }
+.exp-main .exp-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 20px; align-items: start; margin-top: 6px; }
+.exp-main .exp-group { display: grid; gap: 12px; align-content: start; min-width: 0; container: group / inline-size; }
+.exp-main .exp-group-title { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 0 6px; font-size: 12px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .6px; color: var(--muted); border-bottom: 2px solid var(--band-line); }
+.exp-main .exp-actions > .exp-group-title { margin-bottom: 12px; }
+@container page (min-width: 1000px) {
+    .exp-main .exp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    /* left column: Setup, then Evaluation directly under it; right column: Training settings, spanning both rows so neither column waits
+       for the other one's taller group (no empty band under the shorter one); the source and reading order stay Setup, Training settings, Evaluation */
+    .exp-main .exp-cfg { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr; }
+    .exp-main .exp-cfg > [data-group="Setup"] { grid-column: 1; grid-row: 1; }
+    .exp-main .exp-cfg > [data-group="Training settings"] { grid-column: 2; grid-row: 1 / span 2; }
+    .exp-main .exp-cfg > [data-group="Evaluation"] { grid-column: 1; grid-row: 2; }
+}
+/* a narrow group: the policy summary's key column gives up its fixed width instead of pushing the table out of the section */
+@container group (max-width: 420px) {
+    .exp-main .variant table.data td.key { width: auto; }
+    .exp-main .variant table.data td { white-space: normal; overflow-wrap: anywhere; }
+}
+.exp-main #examples { margin-top: 16px; }
+/* In a section, items marked .col share a row of responsive columns; everything else (long help, option lists, settings grids) spans the full width */
+.exp-main .exp-sec[hidden] { display: none; }
+.exp-main .exp-sec > .acc-body { padding: 12px 14px; min-width: 0; }
+.exp-main .exp-sec-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 8px 14px; min-height: 38px; box-sizing: border-box; font-size: 14px; font-weight: 650;
+    text-transform: none; letter-spacing: 0; color: var(--ink); border-bottom: 1px solid var(--line); background: var(--sub-band);
+    border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+.exp-main .exp-sec:has(.has-error) { border-color: var(--bad); }
+.exp-main .acc-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); column-gap: 24px; align-content: start; }
+.exp-main .acc-body > * { min-width: 0; }
+.exp-main .acc-body > :not(.col) { grid-column: 1 / -1; }
+.exp-main .acc-body > .field, .exp-main .acc-body > label.field { margin-bottom: 12px; }
+.exp-main .acc-body details.advanced { margin-bottom: 12px; }
+.exp-main .acc-body .weights { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.exp-main .acc-body .choice-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 8px 14px; }
+.exp-main div.field { margin-bottom: 12px; }
+
+/* policy type: four compact, equal radio cards in a 2 x 2 grid (one column when narrow). The whole card selects; the help icon sits at its right */
+.exp-main .acc-body .choice-list.policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 720px; }
+@container group (max-width: 460px) { .exp-main .acc-body .choice-list.policy-grid { grid-template-columns: minmax(0, 1fr); } }
+.policy-grid > .choice { position: relative; display: flex; align-items: stretch; padding: 0; gap: 0; cursor: default; min-width: 0; }
+.policy-grid > .choice > label { flex: 1; display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 8px 38px 8px 12px; cursor: pointer; min-width: 0; }
+.policy-grid > .choice > label input { margin: 0; flex: none; }
+.policy-grid > .choice > label b { font-weight: 600; overflow-wrap: anywhere; }
+.policy-grid > .choice > .help-tip { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
+.policy-grid > .choice:hover { border-color: var(--line-strong); }
+.policy-grid > .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.policy-grid > .choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Action masking: the Lab's toggle switch (on = stationary, off = none) with its help icon. Scoped so the settings grid's
+   label rules (.adv-grid label: display block) do not apply */
+.mask-field .check-row { align-items: center; }
+.mask-field .mask-toggle { display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.mask-field .mask-toggle > input.switch { margin: 0; }
+.mask-field .mask-toggle > span.lbl { display: inline; margin: 0; font-family: inherit; font-size: 13px; font-weight: 600; }   /* not the grid's code-font key style */
+.mask-field.changed #mask-lbl { color: var(--warn); }
+.mask-field.has-error #mask-lbl { color: var(--bad); }
+.mask-field.has-error input.switch { outline: 2px solid var(--bad); outline-offset: 2px; }
+.mask-field .mask-custom { display: block; color: var(--warn); font-size: 11.5px; margin-top: 4px; }
+.mask-field .mask-custom[hidden] { display: none; }
+.mask-field .lbl { font-weight: 600; font-size: 13px; }
+
+/* an advanced setting: its key (the label) with the help icon beside it, the value box, and what the run uses when that differs */
+.adv-field { display: block; min-width: 0; }
+.adv-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; min-width: 0; }
+.adv-key { font-size: 12px; font-family: var(--mono); overflow-wrap: anywhere; }
+.adv-field > small.eff { display: block; color: var(--accent); font-size: 11px; margin-top: 3px; line-height: 1.3; }
+.adv-field:has(input.has-error) .adv-key { color: var(--bad); }
+.adv-field:has(input.changed) .adv-key { color: var(--warn); }
+.field.disabled .lbl-row > .lbl { opacity: .55; }
+.exp-main .exp-actions { margin-top: 14px; }
+.exp-main .exp-actions .actionbar { margin-bottom: -16px; }
+.exp-main #new-run .saved-row { max-width: 900px; }
+
+/* ---- Runs page: three tabs (runs.js applyTab). A pane is switched off with a class so its controls keep their own hidden flags ---- */
+.pane-off { display: none !important; }
+.tr-live { margin: -4px 0 4px; min-height: 1em; }
+.tr-live:empty { display: none; }
+.tr-controls #tr-terminal:empty { display: none; }
+#tr-latest tr.sel td { background: var(--accent-soft); }
+#tr-latest td code { font-size: 11.5px; }
+#pane-heatmaps > .panel, #pane-room > .panel:first-child { margin-top: 14px; }
+.tr-open { white-space: nowrap; }
+
+/* ---- Training page: a running job as a compact summary (lab.js renderRunning) ---- */
+.job.compact .progress { margin: 10px 0 8px; }
+.job.compact .job-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
+.job.compact .job-stats .stat { padding: 5px 9px; }
+.job.compact .job-stats .stat .v { font-size: 14px; }
+@media (max-width: 560px) { .job.compact .job-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .live-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* the Evaluation picker's readable labels are long: let the label wrap and the select shrink on phones */
+.tr-controls label.inline { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.tr-controls label.inline select { flex: 1 1 auto; min-width: 0; }
+.tr-controls label.tr-follow { font-weight: 400; cursor: pointer; }
+/* no training job: greyed like the other disabled controls (the switch itself dims through input.switch:disabled) */
+.tr-controls label.tr-follow.disabled { color: var(--muted); cursor: not-allowed; }
+
+/* ---- Model Library: a model list that stays in view, a compact action toolbar and accordion sections (library.js) ---- */
+main.lib-main { container: page / inline-size; }
+.lib-main .lib-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+/* stacked: the list scrolls within a bounded height so the details stay a short scroll away */
+.lib-main #list-panel .lib-list { max-height: 55vh; overflow-y: auto; }
+/* tags and section notes wrap instead of widening the page (long capability set and run names) */
+.lib-main .tag { max-width: 100%; overflow-wrap: anywhere; }
+#detail .acc-meta { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+#detail details.acc > summary .badge { white-space: normal; text-align: left; }
+@container page (min-width: 960px) {
+    .lib-main .lib-layout { grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr); }
+    /* the list scrolls on its own and stays beside the details while they scroll */
+    .lib-main #list-panel { position: sticky; top: 14px; max-height: calc(100vh - var(--statusbar-h) - 28px); display: flex; flex-direction: column; }
+    .lib-main #list-panel .lib-list { flex: 1 1 auto; min-height: 160px; max-height: none; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+}
+.lib-main .lib-filters .lib-search { grid-column: 1 / -1; }
+.lib-more { margin: 0 0 10px; padding: 6px 10px; }
+.lib-more .lib-filters { margin: 8px 0 2px; }
+.lib-more .more-note { font-weight: 400; color: var(--warn); }
+.lib-list-actions { margin-bottom: 10px; }
+.lib-title { margin: 0 0 4px; font-size: 17px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.lib-toolbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 12px 0 10px; padding: 10px 12px;
+               border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.tb-group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.tb-name { font-size: 10.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-right: 2px; }
+.tb-group select { width: auto; max-width: 220px; padding: 3px 6px; font-size: 12.5px; }
+.tb-combo { display: inline-flex; gap: 4px; align-items: center; }
+.tb-off { display: inline-block; cursor: not-allowed; }
+.tb-off:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.tb-status { flex-basis: 100%; }
+.tb-status:empty { display: none; }
+.tb-menu > summary { list-style: none; cursor: pointer; }
+.tb-menu > summary::-webkit-details-marker { display: none; }
+.tb-menu[open] > summary { border-color: var(--accent); color: var(--accent); }
+.tb-group:has(.tb-menu[open]) { flex-basis: 100%; }
+.tb-pop { display: grid; gap: 8px; margin-top: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.tb-pop label.inline { align-items: flex-start; }
+.tb-pop .btn { justify-self: start; }
+.lib-runnote { margin: 0 0 10px; }
+#detail details.acc > summary .acc-title { margin: 0; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--ink); }
+#detail .sub-section + .sub-section { margin-top: 14px; }
+#detail .sub-section > h4 { margin: 0 0 6px; font-size: 13px; }
+#detail .kv-list code { font-size: 12px; }
+@container page (max-width: 700px) {
+    .lib-main .kv { grid-template-columns: minmax(0, 1fr); gap: 0 12px; }
+    .lib-main .kv > div:nth-child(odd) { margin-top: 6px; }
+}
+/* Runs â€º Training stats: the run's training summary under the tiles */
+.tr-facts { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.tr-facts:empty { display: none; }
+.tr-facts .sep { opacity: .6; }
+#tr-caps-usage { margin-top: 12px; }
+
+/* ---- Skill Library: master-detail, like the Model Library (skills.js, capsets.js) ---- */
+main.sk-page { container: page / inline-size; }
+.sk-ms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.sk-ms > .panel { min-width: 0; margin: 0; }
+.sk-listpanel { display: flex; flex-direction: column; }
+/* stacked: the list and the details take turns; Back to list returns (the archive is a wide table, so it never shows a details panel) */
+.sk-ms[data-view="detail"] > .sk-listpanel, .sk-ms[data-view="list"] > .sk-detailpanel { display: none; }
+.sk-ms.no-detail[data-view] > .sk-detailpanel { display: none; }
+.sk-ms.no-detail[data-view] > .sk-listpanel { display: flex; }
+.sk-back { align-self: flex-start; margin-bottom: 10px; }
+/* .sk-head scrolls on its own on wide screens (overflow-y: auto), which clips anything outside its padding box. It therefore spans the whole
+   panel, top edge included (negative margin, matching padding), so the shared header band (.panel > :first-child > .band-head:first-child:
+   negative top and side margins, top radius) sits inside that padding and reaches the card's top, left and right edges without being clipped */
+.sk-head { flex: none; min-width: 0; margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 0; padding: var(--pad-y) var(--pad-x) 0; }
+.sk-head h2 { flex-wrap: wrap; gap: 4px 10px; font-size: 15px; }        /* the size of every other card header (.panel > h2) */
+.sk-head h2 .right { flex-wrap: wrap; min-width: 0; margin-left: auto; display: flex; gap: 8px; align-items: center; justify-content: flex-end; font-weight: 400; }
+.sk-head .chips { margin: 0 0 8px; }
+.sk-tabs .chip-btn { white-space: nowrap; }
+.sk-head .sk-tabs { margin: 10px 0 10px; align-items: center; gap: 6px 4px; }
+.sk-tabs .help-tip { margin-right: 8px; }
+/* muted result count (and the category's information tooltip) directly above the results */
+.sk-meta { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; margin: 4px 0 6px; font-size: 12px; min-height: 18px; }
+.sk-meta .hint { color: var(--muted); }
+.sk-meta[hidden] { display: none; }
+/* the results scroll on their own; the search and filters above them stay in place */
+.sk-results, #cs-grid { display: flex; flex-direction: column; gap: 0; overflow-y: auto; min-height: 140px; max-height: 70vh; padding-right: 4px; }
+#sets-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#sets-list > .hint { font-size: 12px; margin-bottom: 6px; }
+.sk-results > *, #cs-grid > * { flex: none; }
+.sk-listpanel .sk-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sk-listpanel .sk-search { grid-column: 1 / -1; }
+.sk-listpanel .sk-adv .lib-filters { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.sk-listpanel .sk-bulk { position: static; margin-top: 8px; box-shadow: none; flex: none; }
+.sk-listpanel .sk-legend { margin: 0 0 8px; font-size: 12px; }
+
+/* compact selectable rows: the left border carries the status colour, the open entry is highlighted */
+.sk-row.cs-card { min-height: 0; }
+.sk-row { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 6px; padding: 7px 10px; border-left-width: 3px; background: var(--bg); min-width: 0; }
+.sk-row.g-registered { border-left-color: var(--ok); } .sk-row.g-candidate { border-left-color: var(--accent); } .sk-row.g-reference { border-left-color: var(--warn); }
+.sk-row.g-failed { border-left-color: var(--bad); } .sk-row.g-other { border-left-color: var(--muted); }
+.sk-row.sel { border-color: var(--accent); border-left-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.sk-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sk-row > input[type=checkbox] { flex: none; margin: 3px 0 0; }
+.sk-row.is-selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sk-row.is-protected { background-image: repeating-linear-gradient(135deg, transparent 0 9px, rgba(233, 162, 59, .06) 9px 18px); }
+.sk-row.is-hidden { opacity: .65; }
+.sk-rmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sk-rmeta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-row .sk-badges { margin-top: 2px; }
+
+/* the detail panel */
+.sk-detailpanel .sk-doc-head { margin-bottom: 8px; }
+.sk-detailpanel .sk-doc-actions { margin-left: 0; width: 100%; }
+.sk-detailpanel .sk-doc-actions:empty { display: none; }
+.sk-detailpanel .sk-tab-body { min-width: 0; overflow-wrap: anywhere; }
+.sk-detailpanel .table-wrap, .sk-detailpanel .src-code { max-width: 100%; }
+.sk-doc-tabs { position: static; }
+.btn.cs-configure { font-size: 13.5px; padding: 6px 16px; }
+
+@container page (min-width: 960px) {
+    .sk-ms { grid-template-columns: minmax(360px, 2fr) minmax(0, 3fr); }
+    .sk-ms[data-view] > .sk-listpanel, .sk-ms[data-view] > .sk-detailpanel { display: flex; }
+    .sk-ms[data-view] > .sk-detailpanel { flex-direction: column; }
+    .sk-ms.no-detail { grid-template-columns: minmax(0, 1fr); }
+    .sk-ms.no-detail[data-view] > .sk-detailpanel { display: none; }
+    /* the list stays beside the details while they scroll, and scrolls on its own */
+    .sk-ms:not(.no-detail) > .sk-listpanel { position: sticky; top: 14px; max-height: calc(100vh - var(--statusbar-h) - 28px); }
+    .sk-ms:not(.no-detail) .sk-head { max-height: 52%; overflow-y: auto; }
+    .sk-ms:not(.no-detail) .sk-results, .sk-ms:not(.no-detail) #cs-grid { flex: 1 1 auto; max-height: none; min-height: 160px; }
+    .sk-ms:not(.no-detail) #sets-list { flex: 1 1 auto; }
+    .sk-back { display: none; }
+    /* with Back to list hidden, the details' title is the top of the panel: its band takes the panel's top edge */
+    .sk-detailpanel .sk-doc-head.band-head { margin-top: calc(-1 * var(--pad-y)); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+}
+@container page (max-width: 959px) {
+    .sk-listpanel .sk-toolbar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container page (max-width: 640px) {
+    .sk-listpanel .sk-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Skill Library refinements: requirement pill, run line, independently scrolling panels */
+.req-pill { display: inline-block; font-size: 11.5px; font-weight: 650; padding: 0 7px; border-radius: 99px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.req-pill.req-all { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+.req-pill.req-part { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.req-pill.req-zero { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); }
+.req-pill.req-none { color: var(--muted); font-weight: 400; }
+.sk-rmeta.sk-run { font-family: var(--mono); font-size: 11.5px; }
+@container page (min-width: 960px) {
+    /* the catalogue and the details each scroll within the window; the page itself stays put */
+    .sk-ms:not(.no-detail) > .sk-detailpanel { position: sticky; top: 14px; max-height: calc(100vh - var(--statusbar-h) - 28px); overflow-y: auto; }
+}
+.sk-detailpanel > * { flex: none; min-width: 0; }
+
+/* Runs â€º Training room: placeholder cards while the model trains or its replays are recorded (runs.js showSkeleton). They use the real cards'
+   classes, so the grid, the fitted width and the maze's aspect ratio are the real ones; only the content is muted bars. */
+.sk-kind { margin-bottom: 8px; }
+.board.skeleton { cursor: default; pointer-events: none; }
+.board.skeleton:hover { border-color: var(--line); }
+.board.skeleton .board-head { min-height: 17px; align-items: center; }
+.board.skeleton .sk-bar, .board.skeleton .sk-maze {
+    display: block; border-radius: 4px; background-size: 200% 100%; animation: sk-shimmer 1.8s ease-in-out infinite;
+    background-image: linear-gradient(90deg, var(--line) 0%, var(--line-strong) 50%, var(--line) 100%);
+}
+.board.skeleton .sk-bar { height: 11px; }
+.board.skeleton .sk-bar.thin { height: 8px; opacity: .65; }
+.board.skeleton .sk-bar.end { margin-left: auto; }
+.board.skeleton .sk-maze { aspect-ratio: 224 / 248; width: 100%; background-image: linear-gradient(90deg, #070a12 0%, #111827 50%, #070a12 100%); }
+.board.skeleton .env-info > div { display: grid; gap: 5px; }
+.board.skeleton .probs-box { display: grid; gap: 6px; margin-top: 6px; }
+.board.skeleton .sk-prob { display: flex; align-items: center; gap: 8px; }
+.board.skeleton .sk-prob .sk-bar { flex: none; }
+.board.skeleton .sk-prob .sk-bar:last-child { height: 9px; }
+@keyframes sk-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .board.skeleton .sk-bar, .board.skeleton .sk-maze { animation: none; }
+}
+
+/* ---- connected tab panels in the master-detail lists (Model Library, Skill Library): the panel takes the list's flex/scroll role ---- */
+.lib-tabpanel { display: flex; flex-direction: column; }
+.lib-tabpanel > :not(.lib-list) { flex: none; }
+@container page (min-width: 960px) {
+    .lib-main .lib-tabpanel { flex: 1 1 auto; min-height: 0; }
+}
+.tab-panel.sk-tab-body { padding-top: 12px; }
+
+/* a compact read-only fact with an info tooltip (not a setting): label, value, help icon */
+.info-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 12px; font-size: 13px; }
+.info-row > .lbl { font-weight: 600; }
+.info-row > .lbl::after { content: ":"; }
+.info-row > .info-val { color: var(--ink); }
+
+/* ---- Replay page: Replay viewer | Record replay (connected tabs; recorder.js). The viewer pane stays laid out while Record replay is open
+   (zero height, invisible), so the WASM viewer's canvas keeps its width and needs no re-measuring when its tab opens again ---- */
+.rp-tab-panel > .panel, .rp-record-pane > .panel { --pad-y: 12px; --pad-x: 16px; }
+.rp-viewer-pane[data-tabpane][hidden] { display: block !important; visibility: hidden; height: 0; min-height: 0; overflow: hidden; padding-block: 0; border-width: 0; margin: 0; }
+.rp-record-pane { display: grid; gap: 14px; min-width: 0; }
+#rp-form .row, #rp-form > label.field { max-width: 900px; }
+#replay-jobs .job:last-child { margin-bottom: 0; }
+.progress.rp-indeterminate { position: relative; margin: 8px 0 6px; }
+.progress.rp-indeterminate > div { position: absolute; left: 0; width: 30%; animation: rp-slide 1.4s ease-in-out infinite; }
+@keyframes rp-slide { 0% { left: -30%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .progress.rp-indeterminate > div { animation: none; left: 0; width: 100%; opacity: .5; } }
