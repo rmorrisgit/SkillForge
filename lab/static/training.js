@@ -163,12 +163,12 @@ const Training = (function () {
     function standardReference(hash) {
         if (!hash) return Promise.resolve(null);
         if (!REF.has(hash)) REF.set(hash, (async () => {
-            const runs = (await api("runs")).runs.filter((r) => r.status === "finished" && r.eval_hash === hash && r.classification?.policy === "standard");
+            // /api/results: every run's final evaluation per suite, read from its train_summary.json (one small request)
+            const runs = (await api("results")).runs.filter((r) => r.status === "finished" && r.eval_hash === hash && r.policy === "standard");
             if (!runs.length) return null;
-            const d = await api(`compare?runs=${encodeURIComponent(runs.map((r) => r.name).join(","))}`);
             const bySuite = {};
-            for (const r of d.runs) for (const [sname, fe] of Object.entries(r.summary?.final_eval || {})) {
-                (bySuite[sname] ||= []).push({ name: r.name, score: fe.score?.mean, pellets: fe.first_level_fraction?.mean, clears: fe.completion_rate });
+            for (const r of runs) for (const [sname, f] of Object.entries(r.results || {})) {
+                if (f.source === "final") (bySuite[sname] ||= []).push({ name: r.name, score: f.score, pellets: f.pellets, clears: f.clears });
             }
             return bySuite;
         })().catch(() => null));

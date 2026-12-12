@@ -167,3 +167,85 @@ function drawChart(container, opts) {
 function historyPoints(history, column) {
     return (history?.rows || []).map((r) => ({ x: r.timesteps, y: typeof r[column] === "number" ? r[column] : null, label: r.label }));
 }
+
+// Horizontal bars, one per item, with a dot for every value behind it (e.g. a setup's mean, with one dot per seed).
+//   drawBars(container, {title, sub, help, headline, bars: [{name, color, value, points: [{y, label}]}], format, min, max})
+// Bars keep the given order. The value is written at the end of each bar; hovering a dot names it.
+function drawBars(container, opts) {
+    if (container._chart) { container._chart.destroy(); container._chart = null; }
+    const { color, font, tooltip } = chartTheme(false);
+    const format = opts.format || ((v) => String(v));
+    const bars = opts.bars.filter((b) => typeof b.value === "number");
+    container.innerHTML = "";
+    container.classList.add("chart");
+    if (opts.title) container.append(el("h4", opts.help ? { title: opts.help } : {}, opts.title));
+    if (opts.sub) container.append(el("div", { class: "sub" }, opts.sub));
+    if (opts.headline && opts.headline.value !== null && opts.headline.value !== undefined) {
+        container.append(el("div", { class: "chart-headline" }, el("b", {}, opts.headline.value), opts.headline.text ? el("span", {}, opts.headline.text) : null));
+    }
+    const height = opts.height || Math.max(120, 46 * bars.length + 40);
+    if (!bars.length || !chartsAvailable()) {
+        container.append(el("div", { class: "plot empty-plot", style: `height:${height}px` }, bars.length ? CHART_MISSING : "nothing recorded"));
+        return;
+    }
+    const plot = el("div", { class: "plot", style: `height:${height}px` }), canvas = document.createElement("canvas");
+    plot.append(canvas);
+    container.append(plot);
+    const muted = color("--muted"), ink = color("--ink"), panel = color("--panel");
+    const animate = !container._drawn;
+    container._drawn = true;
+    // each bar fades in from its left end: the colour gets stronger towards the value
+    const barFill = (ctx) => {
+        const b = bars[ctx.dataIndex], { ctx: c, chartArea } = ctx.chart;
+        if (!b || !chartArea) return chartRgba(b?.color || muted, 0.6);
+        const g = c.createLinearGradient(chartArea.left, 0, chartArea.right, 0);
+        g.addColorStop(0, chartRgba(b.color, 0.25));
+        g.addColorStop(1, chartRgba(b.color, 0.85));
+        return g;
+    };
+    const dots = bars.flatMap((b) => (b.points || []).filter((p) => typeof p.y === "number").map((p) => ({ x: p.y, y: b.name, label: p.label, color: b.color })));
+    const valueLabels = {
+        id: "barValues",
+        afterDatasetsDraw(chart) {
+            const meta = chart.getDatasetMeta(0), c = chart.ctx;
+            c.save();
+            c.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+            c.fillStyle = ink; c.textBaseline = "middle"; c.textAlign = "left";
+            meta.data.forEach((bar, i) => {
+                const top = Math.max(bar.x, ...dots.filter((d) => d.y === bars[i].name).map((d) => chart.scales.x.getPixelForValue(d.x)));
+                c.fillText(format(bars[i].value), top + 8, bar.y);
+            });
+            c.restore();
+        },
+    };
+    container._chart = new Chart(canvas, {
+        type: "bar",
+        data: {
+            labels: bars.map((b) => b.name),
+            datasets: [
+                { type: "bar", label: "mean", data: bars.map((b) => b.value), backgroundColor: barFill, borderRadius: 5, borderSkipped: false,
+                  barPercentage: 0.72, categoryPercentage: 0.9, order: 2 },
+                { type: "scatter", label: "runs", data: dots, pointRadius: 4.5, pointHoverRadius: 6, pointBackgroundColor: dots.map((d) => d.color),
+                  pointBorderColor: panel, pointBorderWidth: 1.5, order: 1 },
+            ],
+        },
+        options: {
+            indexAxis: "y", responsive: true, maintainAspectRatio: false,
+            animation: animate ? { duration: 700, easing: "easeOutQuart" } : false,
+            layout: { padding: { right: 56 } },                 // room for the value written after the longest bar
+            scales: {
+                x: { suggestedMin: opts.min ?? 0, suggestedMax: opts.max, ticks: { color: muted, font, maxTicksLimit: 6, callback: (v) => format(v) },
+                     grid: { color: color("--line"), drawTicks: false }, border: { display: false } },
+                y: { type: "category", ticks: { color: ink, font: { ...font, size: 12 } }, grid: { display: false }, border: { color: color("--line-strong") } },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: {
+                    title: (items) => (items[0]?.dataset.type === "scatter" ? items[0].raw.label || "" : items[0]?.label || ""),
+                    label: (item) => item.dataset.type === "scatter" ? format(item.raw.x) : `mean ${format(item.parsed.x)}`,
+                } },
+            },
+        },
+        plugins: [valueLabels],
+    });
+}

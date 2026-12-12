@@ -281,6 +281,8 @@ td.diffval { font-family: var(--mono); font-size: 12.5px; }
 .chart-headline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
 .chart-headline b { font-size: 26px; line-height: 1.1; font-weight: 700; letter-spacing: -0.5px; }
 .chart-headline span { color: var(--muted); font-size: 12px; }
+.lb-bar { display: block; height: 5px; margin-top: 4px; margin-left: auto; width: 100%; min-width: 60px; background: var(--bg); border-radius: 99px; overflow: hidden; }
+.lb-bar i { display: block; height: 100%; margin-left: auto; border-radius: 99px; background: linear-gradient(90deg, rgba(47,111,223,0.35), var(--accent)); }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
 .chart svg .grid line { stroke: var(--line); }

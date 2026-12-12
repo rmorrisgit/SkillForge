@@ -9,6 +9,8 @@ const params = new URLSearchParams(location.search);
 let suite = params.get("suite") || "sto_fixed";
 let metrics = (params.get("metrics") || "completion_rate,first_level_fraction").split(",").filter((m) => METRICS[m]);
 selected = (params.get("runs") || "").split(",").filter(Boolean);
+let groupSeeds = params.get("seeds") !== "lines";        // runs that differ only in their seed: one line (mean, with a min-max band)
+let barMetric = params.get("bar") || "completion";
 
 function colorOf(name) { return RUN_COLORS[selected.indexOf(name) % RUN_COLORS.length]; }
 function labelOf(r) { return r.label || r.name; }
@@ -23,6 +25,8 @@ function syncUrl() {
     if (selected.length) p.set("runs", selected.join(","));
     if (suite !== "sto_fixed") p.set("suite", suite);
     if (metrics.join(",") !== "completion_rate,first_level_fraction") p.set("metrics", metrics.join(","));
+    if (!groupSeeds) p.set("seeds", "lines");
+    if (barMetric !== "completion") p.set("bar", barMetric);
     history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
 }
 
@@ -178,17 +182,50 @@ function renderWarnings() {
     if (selected.length === 1) box.append(el("div", { class: "hint", style: "margin-bottom:10px" }, "Select another experiment to compare."));
 }
 
+// ---- setups: runs with the same training settings except the seed --------------------------------------------------
+// The training hash leaves the seed out, so seeds of one setup share it (and, being shown together, the evaluation hash).
+// A run without a recorded training hash is a setup of its own.
+function setups(runs) {
+    const m = new Map();
+    for (const r of runs) {
+        const k = groupSeeds && r.training_hash ? `${r.training_hash}|${r.eval_hash || ""}` : `run:${r.name}`;
+        m.set(k, [...(m.get(k) || []), r]);
+    }
+    return [...m.values()].map((list) => {
+        const strip = (r) => labelOf(r).replace(/[_-]?(s|seed)\d+$/i, "");
+        const base = list.every((r) => strip(r) === strip(list[0])) ? strip(list[0]) : `${labelOf(list[0])} …`;
+        return { runs: list, color: colorOf(list[0].name), name: list.length > 1 ? `${base} · ${list.length} seeds` : labelOf(list[0]) };
+    });
+}
+
+// one setup's curve: the mean of its seeds at each evaluation (matched by order; seeds evaluate at the same steps), and the
+// lowest and highest seed as a band. Evaluations only some seeds reached (one still training) are left out.
+function setupCurve(setup, column) {
+    const per = setup.runs.map((r) => historyPoints(r.history, column).filter((p) => p.y !== null));
+    if (per.length === 1) return { points: per[0], band: null };
+    const n = Math.min(...per.map((p) => p.length)), points = [], band = [];
+    for (let i = 0; i < n; i++) {
+        const at = per.map((p) => p[i]), ys = at.map((p) => p.y), x = Math.round(at.reduce((a, p) => a + p.x, 0) / at.length);
+        points.push({ x, y: ys.reduce((a, b) => a + b, 0) / ys.length, label: at.every((p) => p.label === "final") ? "final" : undefined });
+        band.push({ x, lo: Math.min(...ys), hi: Math.max(...ys) });
+    }
+    return { points, band };
+}
+
 function renderCharts() {
     const box = $("charts");
     box.innerHTML = "";
-    const runs = curveRuns();
+    const runs = curveRuns(), groups = setups(runs);
     for (const key of metrics) {
         const m = METRICS[key];
         const c = el("div");
         box.append(c);
+        const curves = groups.map((g) => ({ g, ...setupCurve(g, `${suite}_${key}`) }));
         drawChart(c, {
-            title: `${m.label} · ${suite}`, sub: m.help, min: m.min, max: m.max, format: m.format,
-            series: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name), points: historyPoints(r.history, `${suite}_${key}`) })),
+            title: `${m.label} · ${suite}`, sub: m.help + (curves.some((x) => x.band) ? " · line = mean of the seeds, band = lowest to highest seed" : ""),
+            min: m.min, max: m.max, format: m.format,
+            series: curves.map(({ g, points }) => ({ name: g.name, color: g.color, points })),
+            bands: curves.filter((x) => x.band).map(({ g, band }) => ({ color: g.color, points: band })),
         });
     }
     if (!metrics.length) box.append(el("div", { class: "empty" }, "Choose at least one chart."));
@@ -223,8 +260,32 @@ function finalRow(r) {
     };
 }
 
+// the final results as bars: one bar per setup (the mean of its seeds), one dot per run
+const BAR_METRICS = {
+    completion: { label: "Cleared level 1", help: "share of the evaluation games that cleared level 1", format: (v) => fmt.pct(v, 0), max: 1, get: (f) => f.completion },
+    score: { label: "Game score", help: "mean points per evaluation game", format: (v) => fmt.int(v), get: (f) => f.score },
+    pellets: { label: "Level 1 pellets eaten", help: "mean share of level 1's 244 pellets", format: (v) => fmt.pct(v, 0), max: 1, get: (f) => f.pellets },
+    deaths: { label: "Lives lost", help: "mean lives lost per game (3 per game; fewer is better)", format: (v) => fmt.num(v, 2), max: 3, get: (f) => f.deaths, low: true },
+};
+function renderBars() {
+    const M = BAR_METRICS[barMetric] || BAR_METRICS.completion;
+    $("bar-metric").value = barMetric;
+    const bars = setups(visibleRuns()).map((g) => {
+        const pts = g.runs.map((r) => ({ y: M.get(finalRow(r)), label: labelOf(r) })).filter((p) => typeof p.y === "number");
+        return { name: g.name, color: g.color, value: pts.length ? pts.reduce((a, p) => a + p.y, 0) / pts.length : null, points: g.runs.length > 1 ? pts : [] };
+    }).filter((b) => b.value !== null).sort((a, b) => (M.low ? a.value - b.value : b.value - a.value));
+    const best = bars[0];
+    drawBars($("final-bars"), {
+        title: `${M.label} · ${suite}`, help: M.help, format: M.format, max: M.max,
+        sub: `${M.help}${bars.some((b) => b.points.length) ? " · bar = mean of the seeds, dots = each seed" : ""}`,
+        headline: best && bars.length > 1 ? { value: M.format(best.value), text: `${best.name}, the ${M.low ? "lowest" : "highest"} of ${bars.length}` } : null,
+        bars,
+    });
+}
+
 function renderFinal() {
     $("final-suite").textContent = `· ${suite}`;
+    renderBars();
     const rows = visibleRuns().map((r) => ({ r, f: finalRow(r) }));
     // best per column: higher is better unless noted; first clear timesteps: lower is better (null = never)
     const cols = [
@@ -345,6 +406,9 @@ function renderDiff() {
 }
 
 $("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderCost(); });
+$("group-seeds").checked = groupSeeds;
+$("group-seeds").addEventListener("change", () => { groupSeeds = $("group-seeds").checked; syncUrl(); if (data) { renderCharts(); renderBars(); } });
+$("bar-metric").addEventListener("change", () => { barMetric = $("bar-metric").value; syncUrl(); if (data) renderBars(); });
 $("protocol").addEventListener("change", () => { protocol = $("protocol").value; render(); });
 $("source-filter").addEventListener("change", renderRuns);
 $("refresh").addEventListener("click", async () => { await loadRuns(); loadCompare(); });

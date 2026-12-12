@@ -55,6 +55,8 @@
             <label class="field" id="protocol-wrap" style="display:none"><span class="lbl">Evaluation protocol <small>only results with the same eval_hash are comparable</small></span>
                 <select id="protocol" style="width:auto"></select></label>
             <label class="field"><span class="lbl">Suite</span><select id="suite" style="width:auto"></select></label>
+            <label class="field" title="Runs with the same training settings except the seed (same training hash) become one line: their average, with a band from the lowest to the highest seed">
+                <span class="lbl">Seeds</span><span><input type="checkbox" class="switch" role="switch" id="group-seeds"> one line per setup</span></label>
             <div class="field"><span class="lbl" style="display:block;font-weight:600;font-size:13px;margin-bottom:6px">Charts</span>
                 <div class="checks" id="metric-checks"></div></div>
         </div>
@@ -64,6 +66,12 @@
 
     <section class="panel" id="final-panel" style="display:none">
         <h2>Final results <span class="hint" id="final-suite"></span></h2>
+        <div class="controls" style="margin-bottom:6px">
+            <label class="field"><span class="lbl">Bar chart</span><select id="bar-metric" style="width:auto">
+                <option value="completion">Cleared level 1</option><option value="score">Game score</option>
+                <option value="pellets">Level 1 pellets eaten</option><option value="deaths">Lives lost</option></select></label>
+        </div>
+        <div id="final-bars" style="margin-bottom:12px"></div>
         <div class="hint" style="margin-bottom:8px">From <code>train_summary.json</code> → <code>final_eval</code>. Unfinished runs show their latest evaluation instead. Best value per column in bold.</div>
         <div class="table-wrap"><table class="data" id="final-table"></table></div>
     </section>
