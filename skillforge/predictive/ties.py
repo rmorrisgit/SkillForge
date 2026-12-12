@@ -42,3 +42,32 @@ def abstain_on_ties(source):
     if WRAPPER not in text:
         return source, False
     return text.replace(WRAPPER, WRAPPER_TIE_ABSTAIN), True
+
+
+# discovery.tie_policy: "lowest_id" (default; the standard skeleton, unchanged) | "abstain" (this module's skeleton)
+POLICIES = ("lowest_id", "abstain")
+DEFAULT_POLICY = "lowest_id"
+
+
+def uses_abstain(source):
+    """True when a predictive source carries the tie-abstain skeleton."""
+    return isinstance(source, str) and WRAPPER_TIE_ABSTAIN in source.replace("\r\n", "\n")
+
+
+def apply_policy(source, policy):
+    """The source a discovery run evaluates under `policy`: unchanged for lowest_id; the abstain skeleton for abstain. Raises ValueError for an
+    unknown policy, or when abstain cannot be applied (a composed predictive source always carries the standard skeleton)."""
+    if policy not in POLICIES:
+        raise ValueError(f"tie policy must be one of {POLICIES}, got {policy!r}")
+    if policy == DEFAULT_POLICY:
+        return source
+    out, applied = abstain_on_ties(source)
+    if not applied:
+        raise ValueError("tie policy abstain needs the standard predictive skeleton (compose() output)")
+    return out
+
+
+def record_of(source):
+    """{"tie_policy": ...} for candidate and registration provenance when the source uses the abstain skeleton, else {} (nothing recorded for the
+    default, so earlier records are unchanged)."""
+    return {"tie_policy": {"policy": "abstain", "version": VERSION}} if uses_abstain(source) else {}

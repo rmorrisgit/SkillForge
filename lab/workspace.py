@@ -23,7 +23,7 @@ A candidate inside a protected run is protected with it (the run is one piece of
 of the selection does not count (two runs that only cite each other can go together).
 
 Archiving moves the selection to runs/_archive/workspace/<archive_id>/files/<original path> and writes archive.json (what, where from,
-sizes and the catalogue rows at archive time). The Skill Catalogue, the Discovery page and the Capabilities page skip runs/_archive, so
+sizes and the catalogue rows at archive time). The Skill Catalogue, the Discovery page and the Skill Library's Libraries skip runs/_archive, so
 archived items disappear from them and are listed separately; restoring moves them back to exactly where they were. Archiving never
 deletes. Permanent deletion is a separate operation: it needs the plan id of a preview of exactly the same files and the typed phrase
 "DELETE <n>", and every deletion is recorded in runs/_archive/workspace/deletions.jsonl. Standard library only."""

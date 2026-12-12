@@ -38,6 +38,8 @@ def setUpModule():
 
 
 def make_evaluator(**over):
+    if SHARED is None:                   # imported by another test module whose run did not include this module's setUpModule
+        setUpModule()
     return SkillEvaluator(fast_config(**over), DEV, HELD) if over else SHARED
 
 

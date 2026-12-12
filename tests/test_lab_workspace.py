@@ -473,7 +473,7 @@ class Lab(unittest.TestCase):
     def test_page_wiring(self):
         static = os.path.join(S.LAB_DIR, "static")
         read = lambda n: open(os.path.join(static, n), encoding="utf-8").read()
-        for page in ("skills.html", "discovery.html", "capabilities.html", "runs.html"):
+        for page in ("skills.html", "discovery.html", "runs.html"):
             self.assertIn('<script src="workspace.js"></script>', read(page), page)
         js = read("workspace.js")
         for route in ("workspace/archives", "workspace/fresh-library", '"clear"'):

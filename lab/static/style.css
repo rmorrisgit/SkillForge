@@ -930,6 +930,8 @@ main.exp-main, main.disc-main, main.cap-main { container: page / inline-size; }
 #disc-form .proto-warn .help-tip { vertical-align: -2px; }
 /* compact label/value tables (Methodology details, Protocol details) */
 table.kv-table { margin: 8px 0 4px; width: 100%; table-layout: fixed; }
+table.kv-table:has(+ table.kv-cont) { margin-bottom: 0; }
+table.kv-table.kv-cont { margin-top: 0; }                 /* continues the table above it */
 table.kv-table th { width: 34%; text-align: left; vertical-align: top; color: var(--muted); font-weight: 600; font-size: 12px; white-space: normal; }
 table.kv-table td { font-size: 12.5px; overflow-wrap: anywhere; white-space: normal; }
 @container dcol (max-width: 420px) { table.kv-table th { width: 40%; } }
@@ -1162,7 +1164,7 @@ main.sk-page { container: page / inline-size; }
 .sk-meta[hidden] { display: none; }
 /* the results scroll on their own; the search and filters above them stay in place */
 .sk-results, #cs-grid { display: flex; flex-direction: column; gap: 0; overflow-y: auto; min-height: 140px; max-height: 70vh; padding-right: 4px; }
-#sets-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#sets-list, #libs-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 #sets-list > .hint { font-size: 12px; margin-bottom: 6px; }
 .sk-results > *, #cs-grid > * { flex: none; }
 .sk-listpanel .sk-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1205,7 +1207,7 @@ main.sk-page { container: page / inline-size; }
     .sk-ms:not(.no-detail) > .sk-listpanel { position: sticky; top: 14px; max-height: calc(100vh - var(--statusbar-h) - 28px); }
     .sk-ms:not(.no-detail) .sk-head { max-height: 52%; overflow-y: auto; }
     .sk-ms:not(.no-detail) .sk-results, .sk-ms:not(.no-detail) #cs-grid { flex: 1 1 auto; max-height: none; min-height: 160px; }
-    .sk-ms:not(.no-detail) #sets-list { flex: 1 1 auto; }
+    .sk-ms:not(.no-detail) #sets-list, .sk-ms:not(.no-detail) #libs-list { flex: 1 1 auto; }
     .sk-back { display: none; }
     /* with Back to list hidden, the details' title is the top of the panel: its band takes the panel's top edge */
     .sk-detailpanel .sk-doc-head.band-head { margin-top: calc(-1 * var(--pad-y)); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
@@ -1279,3 +1281,133 @@ main.sk-page { container: page / inline-size; }
 .progress.rp-indeterminate > div { position: absolute; left: 0; width: 30%; animation: rp-slide 1.4s ease-in-out infinite; }
 @keyframes rp-slide { 0% { left: -30%; } 100% { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .progress.rp-indeterminate > div { animation: none; left: 0; width: 100%; opacity: .5; } }
+
+/* ---- Model Library › Policy weakness analysis (library.js) and Discovery's evidence roles ---- */
+#wk-evidence tr.sel td { background: var(--accent-soft); }
+.wk .wk-row { max-width: 640px; }
+#wk-jobs .job:last-child { margin-bottom: 0; }
+.ev-roles { margin: 4px 0 6px; }
+/* Discovery › Failure evidence card: the Model Library link at the right of its header */
+#sec-evidence .exp-sec-title .ctx-link { margin-left: auto; font-weight: 400; font-size: 12.5px; }
+#sec-evidence #evidence-missing .msg { margin: 6px 0 0; }
+#sec-evidence .ev-sub { margin: 10px 0 4px; }
+
+/* ---- Skill Library › Libraries and its dedicated views (libraries.js), and the Evaluation page (evaluation.html): forms, the version picker, review and checks ---- */
+.cap-form label { display: block; margin: 0 0 10px; font-size: 13px; }
+.cap-form label > input[type=text], .cap-form label > input[type=number], .cap-form label > select { margin-top: 3px; }
+.cap-form input[type=text], .cap-form input[type=number], .cap-form select { width: 100%; height: 34px; padding: 5px 9px; box-sizing: border-box; }
+.cap-form .hint { overflow-wrap: anywhere; }
+.cap-form .mono, .cap-tbl .mono, .cap-summary .mono, .lib-set .mono, .cv-step .mono { font-family: var(--mono); font-size: 12px; }
+.cap-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 0 14px; align-items: end; }
+.cap-cols > label { min-width: 0; }
+.cap-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 4px; }
+.cap-why { color: var(--muted); font-size: 12.5px; }
+.cap-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; }
+.cap-toggle > label { display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.cap-toggle[hidden] { display: none; }
+.panel > h2 .count, .cv-bar .count { font-weight: 600; color: var(--accent); font-size: 12.5px; }
+.panel > h2 .count:empty, .cv-bar .count:empty { display: none; }
+
+.cap-lib .acc-title { font-size: 14px; }
+.cap-lib .acc-sel { color: var(--accent); font-weight: 600; font-size: 12.5px; }
+.cap-lib .acc-sel:empty { display: none; }
+.cap-tbl { width: 100%; table-layout: fixed; }
+.cap-tbl td, .cap-tbl th { font-size: 12.5px; padding: 5px 8px; vertical-align: middle; overflow-wrap: anywhere; }
+.cap-tbl th.c-pick, .cap-tbl td.c-pick { width: 34px; padding-left: 4px; padding-right: 0; text-align: center; }
+.cap-tbl td.c-pick input { margin: 0; }
+.cap-tbl col.w-pick { width: 34px; } .cap-tbl col.w-ver { width: 17%; } .cap-tbl col.w-origin { width: 18%; }
+.cap-tbl col.w-elig { width: 16%; } .cap-tbl col.w-status { width: 14%; } .cap-tbl col.w-act { width: 12%; }
+.cap-tbl a.cap-name { font-weight: 600; }
+.cap-tbl tr.picked td { background: var(--accent-soft); }
+.cap-tbl tr.locked td:not(.c-pick) { opacity: .55; }
+.cap-tbl .badge { text-transform: none; letter-spacing: 0; font-weight: 600; white-space: nowrap; }
+.cap-tbl { min-width: 560px; }
+
+.cap-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; margin: 10px 0; font-size: 13px; }
+.cap-facts b { font-size: 14px; font-weight: 650; }
+.cap-summary { width: 100%; table-layout: fixed; }
+.cap-summary td, .cap-summary th { font-size: 12.5px; padding: 4px 8px; overflow-wrap: anywhere; }
+.cap-summary .badge { text-transform: none; letter-spacing: 0; }
+.cap-empty { color: var(--muted); font-size: 13px; padding: 6px 0; }
+.cap-checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.cap-checks li { padding: 6px 10px; border-radius: 6px; border-left: 3px solid var(--line-strong); background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
+.cap-checks li.bad { border-left-color: var(--bad); }
+.cap-checks li.warn { border-left-color: var(--warn); }
+.cap-checks li.ok { border-left-color: var(--ok); }
+.cap-checks:empty { display: none; }
+.set-kind { font-size: 12px; padding: 2px 10px; }
+.cap-create { margin-top: 12px; }
+.cap-create .primary { font-size: 14px; padding: 9px 20px; }
+.cap-done { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.cap-done .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.c-route { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; }
+.c-route .arrow { color: var(--muted); }
+
+/* the dedicated views: numbered steps in one flow, no nested cards */
+.cv-step { margin: 0 0 18px; min-width: 0; }
+.cv-step > .sub-head { margin-top: 0; }
+.cv-num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; margin-right: 4px; }
+.cv-field { display: block; max-width: 460px; font-size: 13px; }
+.cv-field select { width: 100%; height: 34px; margin-top: 3px; }
+.cv-libinfo { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 8px; font-size: 13px; }
+.cv-libinfo:empty { display: none; }
+.cv-bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 8px; font-size: 12.5px; }
+.cv-cols { display: grid; gap: 4px 28px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.cv-narrow { max-width: 620px; }
+@container page (min-width: 1100px) { .cv-step .cv-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } .cv-step .cap-form.cv-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* a view takes the whole master-detail area; Back to Skill Library returns to the catalogue */
+.sk-ms.view-full { grid-template-columns: minmax(0, 1fr); }
+.sk-ms.view-full[data-view] > .sk-listpanel { display: none; }
+.sk-ms.view-full[data-view] > .sk-detailpanel { display: flex; flex-direction: column; position: static; max-height: none; overflow: visible; }
+
+/* the catalogue header's Library actions menu */
+.sk-menu { position: relative; display: inline-block; }
+.sk-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; line-height: 1.4;
+    border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.sk-menu > summary:hover, .sk-menu[open] > summary { background: var(--accent-soft); }
+.sk-menu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sk-menu > summary::-webkit-details-marker { display: none; }
+.sk-menu > summary::after { content: "\25BE"; font-size: 11px; opacity: .8; }
+.sk-menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 260px; display: grid; background: var(--panel, var(--bg)); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+/* shown as a popover (libraries.js): in the top layer, outside the catalogue header's scroll box (.sk-head overflow-y: auto) and the sticky list panel,
+   so it is neither clipped nor adds a scrollbar; placed with fixed coordinates under its button. Without popover support the absolute rule above applies. */
+.sk-menu-pop[popover] { position: fixed; inset: auto; margin: 0; color: var(--ink); overflow: visible; }
+.sk-menu-pop[popover]:not(:popover-open) { display: none; }
+.sk-menu-pop > button { text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 4px; font-size: 13px; white-space: nowrap; }
+.sk-menu-pop > button:hover, .sk-menu-pop > button:focus-visible { background: var(--accent-soft); }
+
+/* a library's details */
+.lib-sets { display: grid; gap: 8px; }
+.lib-set { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
+.lib-set-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.lib-set .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lib-mgmt-bar { margin: 0 0 12px; }
+.lib-mgmt-panel .cap-form { max-width: 620px; }
+.lib-mgmt-panel .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.cap-refine, #refine-box .cap-form { max-width: 620px; }
+.cap-tbl.lib-caps { min-width: 620px; }
+
+/* Evaluation page */
+main.cap-main { container: page / inline-size; }
+.cap-main .page-head .right { margin-left: auto; }
+.cap-pane { display: grid; gap: 14px; min-width: 0; }
+.cap-pane > .panel, .cap-row > .panel { margin: 0; }
+.cap-row { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@container page (min-width: 980px) { .cap-row.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#eval-settings .cap-cols { max-width: 620px; }
+#eval-settings label { margin-bottom: 0; }
+.e-cap { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 10px; margin: 0 0 10px; border-radius: 6px; background: var(--bg); font-size: 13px; min-height: 38px; overflow-wrap: anywhere; }
+.e-cap .badge { text-transform: none; letter-spacing: 0; }
+.e-cap.empty { color: var(--muted); }
+.eq-table tr.sel td, #evals tr.sel td { background: var(--accent-soft); }
+.eq-table .eq-bar { margin: 2px 0 4px; min-width: 120px; }
+.eq-table td { vertical-align: middle; }
+#m-msg, #e-msg, #h-msg, .e-cap, #h-set { overflow-wrap: anywhere; min-width: 0; }
+.h-set { display: grid; gap: 4px; padding: 8px 10px; margin: 0 0 10px; border-radius: 6px; background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
+.h-set .mono { font-family: var(--mono); font-size: 12px; }
+.sk-detailpanel .kv .badge, .cv-libinfo .badge, .lib-set-head .badge { white-space: nowrap; }
+/* dedicated views (Create capability set, Combine libraries…): no tab strip, so no tab underline or panel border; Back sits at the header's upper right */
+.sk-ms.view-full .sk-tab-body.tab-panel { border: 0; border-radius: 0; padding: 4px 0 0; }
+.sk-ms.view-full .sk-detailpanel .sk-doc-head { flex-wrap: nowrap; }
+.sk-ms.view-full .sk-detailpanel .sk-doc-actions { width: auto; margin-left: auto; flex: none; }

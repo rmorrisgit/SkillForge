@@ -43,6 +43,61 @@ pellet = 10.0
 level_clear = 500.0
 step = -0.1
 life_loss = -1000.0
+# Reward profiles (reward-terms-v3, docs/REWARD_PROFILES.md "Gameplay-shaping terms"). EXPERIMENTAL, untested. Each is selectable as an objective
+# (--objective <name>, the Lab's Objective list); add, edit or remove a profile here, or save a Lab configuration: no code change is needed.
+# Game score has weight 0 in all of them; every shaping term is bounded per step, and the potential terms (pellet_progress, danger_margin,
+# escape_routes, isolation, exploration) cannot change which policy is optimal. stagnation and repetition keep cautious profiles from stalling.
+[reward.presets.profile_speedrun]    # rapid level completion, efficient navigation
+pellet = 10.0
+level_clear = 1000.0
+step = -1.0
+life_loss = -10.0
+pellet_progress = 0.5
+exploration = 5.0
+stagnation = -1.0
+repetition = -0.5
+reversal = -0.5
+[reward.presets.profile_survival]    # avoid deaths, anticipate danger, keep escape routes (a drought penalty against stalling)
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = -100.0
+danger_margin = 20.0
+escape_routes = 20.0
+stagnation = -0.5
+repetition = -0.5
+[reward.presets.profile_progress]    # continuous pellet collection and navigation, no stagnation
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = -25.0
+pellet_progress = 0.5
+stagnation = -2.0
+repetition = -1.0
+reversal = -0.5
+[reward.presets.profile_strategic]   # clear whole regions, leave no stray pellets, eat power pellets when ghosts are close
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = -25.0
+region_clear = 30.0
+isolation = 20.0
+pill_timing = 25.0
+ghost = 20.0
+exploration = 5.0
+[reward.presets.profile_combined]    # survival, progress, efficiency and strategy together, for multi-level play
+pellet = 10.0
+level_clear = 1000.0
+step = -0.5
+life_loss = -50.0
+pellet_progress = 0.3
+stagnation = -1.0
+repetition = -0.5
+danger_margin = 10.0
+escape_routes = 10.0
+region_clear = 15.0
+isolation = 10.0
+pill_timing = 15.0
 
 [ppo]                       # passed to stable_baselines3.PPO (best tested settings)
 learning_rate = 2.5e-4
@@ -99,3 +154,16 @@ allow_non_production = false   # true only for tests: lets mock/fixture skills i
 [features]                 # optional information control (docs/HYBRID_PILOT.md)
 timers = false             # true: add the engine timing facts the skills see (frightened time left, clock) to the observation
 
+# [curriculum]             # optional, TRAINING episodes only, off by default (skillforge/curriculum.py); evaluation always starts fresh level-one games.
+# enabled = true           # enable from the command line with --set curriculum.enabled=true (and --set curriculum.<key>=<value>)
+# probability = 0.5        # share of training episodes that start from a pathfinding-controller state instead of a fresh game
+# seed = 0                 # state pool and start draws (with each env's reset seed)
+# pool_games = 32          # controller games, each after a random 0..start_noops no-op prefix (varies the ghost arrangement)
+# interval = 20            # steps between saved states
+# start_noops = 60
+# epsilon = 0.0            # share of random actions while generating states
+# max_level = 4            # highest level a start state may be on
+# weight_early = 1.0       # stage weights: level 1 with < 82 / 82-162 / >= 163 pellets eaten, and levels 2..max_level
+# weight_mid = 1.0
+# weight_late = 1.0
+# weight_later = 1.0

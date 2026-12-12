@@ -46,7 +46,7 @@ ACTIONS_PACMAN = ["no-op", "up", "down", "left", "right"]
 
 def unsupported_sections(cfg):
     """Top-level configuration sections skillforge.config does not know (written by a different SkillForge version)."""
-    return sorted(set(cfg) - set(config_mod.SECTIONS))
+    return sorted(set(cfg) - set(config_mod.SECTIONS) - {"curriculum"})     # [curriculum] is optional, present only when enabled
 
 
 def author():
@@ -220,7 +220,8 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
                      "checkpoint_timesteps": int(checkpoint_timesteps), "checkpoint_freq": cfg["train"].get("checkpoint_freq"),
                      "n_envs": cfg["train"].get("n_envs"), "complete": summary is not None},
         "policy": describe(cfg),
-        "reward": {"objective": cfg["reward"]["objective"], "weights": cfg["reward"]["weights"]},
+        "reward": {"objective": cfg["reward"]["objective"], "weights": cfg["reward"]["weights"],
+                   **({"configuration": meta["reward_configuration"]} if isinstance(meta.get("reward_configuration"), dict) else {})},
         "evaluation": {"suite": suite_name, "deterministic": suite.get("deterministic"), "aggregate": aggregate,
                        "aggregate_unavailable": reason,
                        "reference": {"records": "evals.jsonl", "history": "eval_history.csv", "label": str(label)}},

@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const [browserPath, base, shotDir] = process.argv.slice(2);
 const port = 9344;
-const NAV = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"];   // the grouped sidebar (Workspace, Development, Analysis)
+const NAV = ["Overview", "Model Library", "Skill Library", "Discovery", "Training", "Runs", "Evaluation", "Compare", "Replay"];   // the grouped sidebar (Workspace, Development, Analysis)
 const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-run", `--remote-debugging-port=${port}`,
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "lab_cdp_"))}`, "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

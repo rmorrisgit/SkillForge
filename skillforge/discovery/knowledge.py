@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 API_PATH = os.path.join(ROOT, "docs", "SKILL_API.md")
 CHARS_PER_TOKEN = 3.8                     # median characters per token measured on recorded Qwen2.5-Coder prompts (3.75 to 3.91); Llama 3.1 is not measured
 PROTOCOLS = ("global", "specialist", "ppo_relative_v1", "ppo_relative_v2", "predictive_strategic", "predictive_ppo_single_step", "predictive_ppo_option",
-             "predictive_option_nav")
+             "predictive_option_nav", "predictive_reward_aligned")
 GOALS = ("speedrun", "score", "general")
 ROLES = ("curriculum", "programmer", "critic")
 
@@ -90,6 +90,9 @@ def protocol_key(cfg):
         return "predictive_strategic"            # the strategic predictive protocol (skillforge.predictive.strategic); every other config keeps its key
     if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "ppo_single_step":
         return "predictive_ppo_single_step"      # the single-step PPO-relative predictive protocol (skillforge.predictive.evaluator)
+    if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and \
+            ((cfg.get("evaluation") or {}).get("ppo_relative") or {}).get("tail", "ppo_relative") == "reward_aligned_v2":
+        return "predictive_reward_aligned"       # the PPO comparison is reward-aligned-v2 (skillforge/discovery/reward_aligned.py)
     if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "ppo_option":
         return "predictive_ppo_option"           # the same with option execution (skillforge/skills/options.py)
     if (cfg.get("discovery") or {}).get("capability_kind") == "predictive" and (cfg.get("predictive") or {}).get("protocol") == "option_nav":
@@ -109,8 +112,14 @@ def goal_key(cfg, evidence=None, reference_objective=None):
     return {"speedrun": "speedrun", "score": "score"}.get(reference_objective, "general")
 
 
+NOT_BUNDLES = ("api", "variants")         # top-level bundles.toml tables that are not bundles
+
+
 class Knowledge:
-    def __init__(self, name="K0", directory="knowledge/pacman", protocol="global", goal="general"):
+    def __init__(self, name="K0", directory="knowledge/pacman", protocol="global", goal="general", variants=None):
+        """variants: {setting: value} of the bundles.toml [variants.<setting>.<value>] tables to apply, for example {"tie_policy": "abstain"}. A
+        variant replaces named include entries with other sections (versioned text for a non-default setting); the bundle keeps its name and the
+        record says which variant it carries. None or {} = the bundle exactly as before."""
         self.name, self.protocol, self.goal = name, protocol, goal
         self.dir = directory if os.path.isabs(directory) else os.path.join(ROOT, directory)
         self.legacy = name == "K0"
@@ -120,9 +129,18 @@ class Knowledge:
             raise KnowledgeError(f"protocol must be one of {PROTOCOLS} and goal one of {GOALS}, got {protocol!r}, {goal!r}")
         with open(os.path.join(self.dir, "bundles.toml"), "rb") as f:
             self._bundles = tomllib.load(f)
-        if name not in self._bundles or name == "api":
-            raise KnowledgeError(f"unknown knowledge bundle {name!r}; bundles: {sorted(k for k in self._bundles if k != 'api')}")
+        if name not in self._bundles or name in NOT_BUNDLES:
+            raise KnowledgeError(f"unknown knowledge bundle {name!r}; bundles: {sorted(k for k in self._bundles if k not in NOT_BUNDLES)}")
+        self.variants, self._replace, self._replaced = {}, {}, set()
+        for setting, value in (variants or {}).items():
+            table = ((self._bundles.get("variants") or {}).get(setting) or {}).get(value)
+            if table is None:
+                raise KnowledgeError(f"{self.dir}/bundles.toml has no [variants.{setting}.{value}]")
+            self.variants[setting] = {"value": value, "version": table["version"]}
+            self._replace.update(table["replace"])
         if self.legacy:
+            if self.variants:
+                raise KnowledgeError(f"bundle {name} is the frozen original prompts; it has no variant {sorted(self.variants)}")
             return
         b = self._bundles[name]
         self.compact_feedback = bool(b.get("compact_feedback"))
@@ -135,6 +153,9 @@ class Knowledge:
             self._sections[role] = [s for entry in spec["include"] for s in self._resolve(entry, f"{name}.{role}")]
             # `tail` sections are placed by the prompt builder at the END of the prompt, after the reply-format instruction (programmer: the required-parameter instructions)
             self._tails[role] = [s for entry in spec.get("tail", []) for s in self._resolve(entry, f"{name}.{role}.tail")]
+        if self._replace and not self._replaced:            # the setting would change behaviour the agents are never told about
+            raise KnowledgeError(f"bundle {name} contains none of the sections variant {sorted(self.variants)} replaces ({sorted(self._replace)}); "
+                                 "its agents could not be told about that setting")
         self._roles = self._load_roles(b["roles"])
 
     # -- loading
@@ -147,6 +168,9 @@ class Knowledge:
         return self._files[rel]
 
     def _resolve(self, entry, where):
+        if entry in self._replace:
+            self._replaced.add(entry)
+            entry = self._replace[entry]
         fmt = entry.format_map({"protocol": self.protocol, "goal": self.goal})
         # the environment's one live API document (bundles.toml [api] doc); a recorded bundle may pin a frozen copy (its own api_doc), so that a
         # later correction of the live document does not change what that recorded condition told the agents
@@ -247,6 +271,9 @@ class Knowledge:
                 rec["roles"][role]["tail_sections"] = [s.info() for s in self.tail_sections(role)]
         rec["bundle_sha256"] = sha256(json.dumps([[r, [s["sha256"] for s in v["sections"]] + [s["sha256"] for s in v.get("tail_sections", [])], v["role_text_sha256"]]
                                                   for r, v in rec["roles"].items()]))
+        if self.variants:                                    # only a non-default variant adds the key: records of the plain bundle are unchanged
+            rec["variants"] = dict(self.variants)
+            rec["variant_label"] = self.name + "+" + "+".join(f"{k}={v['value']}" for k, v in sorted(self.variants.items()))
         rec["over_budget"] = [{"role": r, "est_tokens": t, "budget_tokens": b} for r, t, b in self.budget_report()]
         rec["research"] = self.research
         rec["knowledge_sources"] = self.knowledge_sources()
@@ -261,9 +288,15 @@ def read_exact(path):
 def bundle_names(directory="knowledge/pacman"):
     path = directory if os.path.isabs(directory) else os.path.join(ROOT, directory)
     with open(os.path.join(path, "bundles.toml"), "rb") as f:
-        return sorted(k for k in tomllib.load(f) if k != "api")
+        return sorted(k for k in tomllib.load(f) if k not in NOT_BUNDLES)
+
+
+def variants_of(cfg):
+    """The knowledge variants a resolved discovery config selects: only settings away from their default (so the plain bundle is loaded as before)."""
+    d = cfg["discovery"]
+    return {"tie_policy": d["tie_policy"]} if d.get("tie_policy", "lowest_id") != "lowest_id" else {}
 
 
 def load(cfg, evidence=None, reference_objective=None):
     d = cfg["discovery"]
-    return Knowledge(d["knowledge"], d["knowledge_dir"], protocol_key(cfg), goal_key(cfg, evidence, reference_objective))
+    return Knowledge(d["knowledge"], d["knowledge_dir"], protocol_key(cfg), goal_key(cfg, evidence, reference_objective), variants=variants_of(cfg))

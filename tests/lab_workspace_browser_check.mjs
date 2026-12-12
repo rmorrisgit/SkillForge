@@ -4,7 +4,7 @@
 // It needs at least two libraries with usable registered versions (protected), a protected discovery run and some unprotected ones. Checks: manage
 // mode and protection badges in Library › Skills, the archive preview and archiving, the Archived tab and restoring, the delete preview's typed
 // confirmation and deletion, a protected-only selection, hiding and unhiding protected history, the Discovery form's six approaches and filtered
-// bundles and its command, the run list's selection, queue clearing, a fresh focused library, focus on the Capabilities page, combining versions of
+// bundles and its command, the run list's selection, queue clearing, a fresh focused library, the Skill Library's Create capability set view, combining versions of
 // two libraries into a new library with a manifest, and the Runs page. (tests/workspace_browser_check.mjs is the separate developer-workspace check.)
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -191,31 +191,38 @@ try {
     check("show everything lifts the filter", await waitFor(`document.querySelectorAll("#runs tbody tr[data-run]").length > 0`));
     check("no script errors on the Discovery page", errors.length === 0, errors.join(" | "));
 
-    // ---- Capabilities: focus, cross-library combination
+    // ---- Skill Library: libraries, the Create capability set view and cross-library combination
     errors.length = 0;
-    await send("Page.navigate", { url: base + "/capabilities.html" });
-    check("capabilities: fresh library form", await waitFor(`!!document.querySelector("#fresh-lib .ws-fresh")`));
-    check("capabilities: every library is listed (the focus is not applied), collapsed, with a header", await waitFor(`document.querySelectorAll(".cap-lib").length > 2 && [...document.querySelectorAll(".cap-lib")].every((d) => !d.open && d.querySelector("summary .badge") && !d.querySelector(".cap-focus-btn")) && !document.getElementById("ws-focus-toggle")`),
-        await js(`[...document.querySelectorAll(".cap-lib h3")].map((h) => h.textContent).join(", ")`));
-    const ticked = await js(`(() => { const out = []; for (const card of document.querySelectorAll(".cap-lib")) { card.open = true; const box = card.querySelector("tbody input[type=checkbox]:not([disabled])");
-        if (box && out.length < 2) { box.click(); out.push(card.querySelector("h3").textContent); } } return out; })()`);
+    await send("Page.navigate", { url: base + "/skills.html?view=create" });
+    check("skill library: create capability set view", await waitFor(`!!document.getElementById("cv-lib")`));
+    check("skill library: every library is offered (the focus is not applied)", await waitFor(`document.getElementById("cv-lib").options.length > 2`),
+        await js(`[...document.getElementById("cv-lib").options].map((o) => o.value).join(", ")`));
+    // a capability set takes one library: its versions are listed after the library is chosen
+    const oneLib = await js(`(() => { const s = document.getElementById("cv-lib"); const o = [...s.options].find((x) => x.value); s.value = o.value; s.dispatchEvent(new Event("change"));
+        return document.querySelectorAll("#cv-table tbody input").length > 0 && [...document.querySelectorAll("#cv-table tbody input")].every((b) => b.dataset.lib === o.value); })()`);
+    check("a manifest from two libraries cannot be selected", oneLib);
+    // Combine libraries: versions of several libraries into one new library
+    await send("Page.navigate", { url: base + "/skills.html?view=combine" });
+    check("skill library: combine view", await waitFor(`!!document.getElementById("cb-sources")`));
+    const ticked = await js(`(() => { const out = []; for (const card of document.querySelectorAll("#cb-sources .cap-lib")) { card.open = true; const box = card.querySelector("tbody input[type=checkbox]:not([disabled])");
+        if (box && out.length < 2) { box.click(); out.push(card.dataset.lib); } } return out; })()`);
     check("versions of two libraries ticked", ticked.length === 2, ticked.join(", "));
-    check("a manifest from two libraries is refused", await js(`document.getElementById("m-build").disabled && /combine them first/.test(document.getElementById("selection").textContent)`));
-    await js(`document.getElementById("c-target").value = ""; document.getElementById("c-target").dispatchEvent(new Event("change"));
-        document.getElementById("c-new").value = "ws_combo"; document.getElementById("c-new").dispatchEvent(new Event("input"));
-        document.getElementById("c-mixed").checked = true; document.getElementById("c-non-llm").checked = true;`);
-    check("combine is enabled", await js(`!document.getElementById("c-run").disabled`));
-    await js(`document.getElementById("c-run").click()`);
-    check("combined into a new library with a manifest; lineage names both libraries", await waitFor(`/runs\\/ws_combo \\(new\\).*manifest/.test(document.getElementById("c-msg").textContent)
-        && !/unidentified/.test(document.getElementById("c-msg").textContent)`, 30000),
-        await js(`document.getElementById("c-msg").textContent`));
-    check("the combined library is listed", await waitFor(`[...document.querySelectorAll(".cap-lib h3")].some((h) => /ws_combo/.test(h.textContent))`));
+    await js(`document.getElementById("cb-target").value = ""; document.getElementById("cb-target").dispatchEvent(new Event("change"));
+        document.getElementById("cb-new").value = "ws_combo"; document.getElementById("cb-new").dispatchEvent(new Event("input"));
+        for (const id of ["cb-mixed", "cb-non-llm"]) { const b = document.getElementById(id); if (!b.closest("[hidden]") && !b.checked) b.click(); }`);
+    check("combine is enabled", await js(`!document.getElementById("cb-run").disabled`));
+    await js(`document.getElementById("cb-run").click()`);
+    check("combined into a new library with a manifest; lineage names both libraries", await waitFor(`/runs\\/ws_combo \\(new library\\).*capability set/.test(document.getElementById("cb-msg").textContent)
+        && !/unidentified/.test(document.getElementById("cb-msg").textContent)`, 30000),
+        await js(`document.getElementById("cb-msg").textContent`));
+    await send("Page.navigate", { url: base + "/skills.html?tab=libraries" });
+    check("the combined library is listed", await waitFor(`!!document.querySelector('#lib-grid .lib-item[data-lib="ws_combo"]')`));
     await shot("ws_combine.png");
     await js(`fetch("/api/workspace/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: null }) }).then((r) => r.json())`);
     check("focus cleared", (await js(`fetch("/api/workspace/view").then((r) => r.json()).then((v) => v.focus)`)) === null);
     await send("Page.navigate", { url: base + "/runs.html" });
     check("runs: finished-queue panel", await waitFor(`document.getElementById("queue-finished").textContent.length > 0`), await js(`document.getElementById("queue-finished").textContent`));
-    check("no script errors on the Capabilities and Runs pages", errors.length === 0, errors.join(" | "));
+    check("no script errors on the Skill Library and Runs pages", errors.length === 0, errors.join(" | "));
 } catch (e) {
     check("browser check ran", false, e.stack || String(e));
 } finally {

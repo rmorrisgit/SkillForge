@@ -31,9 +31,9 @@ On a fresh installation every page starts empty: no models, skills, capability s
 | Page | What it does | Command it runs |
 |---|---|---|
 | Overview (`/overview.html`) | Counts and recent items across the workspace; links into each step of the research cycle | read only |
-| Model Library (`/library.html`) | Trained models (local, imported, and any bundled examples): configuration, hashes, training and evaluation, replays and provenance; export, import, retrain; evaluate a model | read only, plus inert imports and `skillforge.evaluate` |
+| Model Library (`/library.html`) | Trained models (local, imported, and any bundled examples): configuration, hashes, training and evaluation, replays and provenance; export, import, retrain; evaluate a model; analyze a Standard PPO model's weaknesses (failure evidence, per model and checkpoint) and open Discovery with it | read only, plus inert imports, `skillforge.evaluate` and `skillforge.discovery evidence` |
 | Skill Library (`/skills.html`) | Registered skills, discovery candidates, failed attempts and capability sets; compare versions; export and import skill packages; manage the workspace (archive, restore, delete) | read only, plus inert imports |
-| Discovery (`/discovery.html`) | Configure and queue skill discovery with one of six methodologies; build failure evidence from a trained model; create PPO reference configurations; inspect recorded discovery runs | `skillforge.discovery run`, `evidence`, `protocol`, `library snapshot`, `predictive-references` |
+| Discovery (`/discovery.html`) | Configure and queue skill discovery with one of six methodologies (failure-driven runs choose an evidence file generated in the Model Library); create PPO reference configurations; inspect recorded discovery runs | `skillforge.discovery run`, `protocol`, `library snapshot`, `predictive-references` |
 | Capabilities (`/capabilities.html`) | Versions per library, capability sets (frozen manifests), evaluation against a trained policy, library management | `skillforge.discovery library ...`, `diagnostics.selection_quality` |
 | Training (`/experiments.html`) | Configure, validate and queue Standard, skill-aware or Hybrid PPO training; save and load reusable configurations; the automatic replay after training | `skillforge.train` |
 | Runs (`/runs.html`) | The job monitor (every queued and running job, with progress, cancel and the queue switches); per run: 8 replayed games and the heatmap of the model at any checkpoint, death analysis, and training statistics. `/live.html` and `/heatmaps.html` redirect here | read only, plus stop and pause, `skillforge.run_replays`, `skillforge.heatmap` |
@@ -45,7 +45,7 @@ On a fresh installation every page starts empty: no models, skills, capability s
 The steps, and where each one happens:
 
 1. **Train PPO** on Training.
-2. **Identify weaknesses:** Discovery › Knowledge and evidence › "Measure a trained PPO policy's weaknesses".
+2. **Identify weaknesses:** Model Library › select the trained Standard PPO model › **Analyze weaknesses** (Policy weakness analysis). **Open in Discovery** then selects the evidence file.
 3. **Discover capabilities** on Discovery.
 4. **Evaluate them against PPO:** Capabilities › Evaluation.
 5. **Combine and freeze a capability set:** Capabilities › Capability sets and Library management.
@@ -54,7 +54,7 @@ The steps, and where each one happens:
 
 A finished training job, and each row of Overview › Recent experiments, has two links:
 
-- **Find weaknesses** opens `discovery.html?policy=<run>`.
+- **Analyze weaknesses** opens `library.html?id=local:<run>&analyze=1` (the model's Policy weakness analysis). Older `discovery.html?policy=<run>` links forward there.
 - **Evaluate capabilities** opens `capabilities.html?tab=eval&run=<run>`.
 
 The same cycle from the command line, with the page for each step:
@@ -62,7 +62,7 @@ The same cycle from the command line, with the page for each step:
 | Step | Page | Equivalent command |
 |---|---|---|
 | Train standard PPO | Training | `python -m skillforge.train --objective speedrun --timesteps 3000000 --seed 1 --name speedrun_3M_seed1` |
-| Measure its failures | Discovery › Knowledge and evidence | `python -m skillforge.discovery evidence --set "evaluation.ppo_relative.references=[{name = \"ppo\", run = \"runs/speedrun_3M_seed1\"}]" --out runs/_lab/evidence/evidence_speedrun_3M_seed1.json` |
+| Measure its failures | Model Library › Analyze weaknesses | `python -m skillforge.discovery evidence --set "evaluation.ppo_relative.references=[{name = \"ppo\", run = \"runs/speedrun_3M_seed1\"}]" --out runs/_lab/evidence/evidence_speedrun_3M_seed1.json` |
 | Discover skills from them | Discovery › Methodology: failure-driven | `python -m skillforge.discovery run --set llm.model="qwen2.5-coder:7b" --set discovery.evidence="runs/_lab/evidence/evidence_speedrun_3M_seed1.json" --set discovery.objective_policy="evidence"` |
 | Freeze a capability set | Capabilities › Capability sets | `python -m skillforge.discovery library snapshot` |
 | Train hybrid PPO | Training › Policy and capabilities: Hybrid PPO | `... --set hybrid.manifest="runs/skill_library/manifests/<file>.json" --set hybrid.library="runs/skill_library" --set mask.mode="stationary"` |
@@ -71,7 +71,7 @@ The same cycle from the command line, with the page for each step:
 
 ## Discovery
 
-The tabs are Methodology, Capability and protocol, Strategic objective, Knowledge and evidence, Search and agents, and Target library. The run list and the run detail are on the right. *Reference configurations* (New configuration, Your configurations, Protocol templates, Frozen protocols) builds PPO-relative configurations from your own models.
+The tabs are Methodology, Capability and protocol, Strategic objective, Knowledge bundle, Failure evidence (failure-driven only), Search and agents, and Target library. The run list and the run detail are on the right. *Reference configurations* (New configuration, Your configurations, Protocol templates, Frozen protocols) builds PPO-relative configurations from your own models.
 
 - **Methodology.** All six are offered and none is preferred. They are named ways of filling the existing discovery settings (`MODES` in `lab/discovery.py`); the discovery engine is the same for all of them.
 
@@ -109,10 +109,11 @@ The tabs are Methodology, Capability and protocol, Strategic objective, Knowledg
   - The catalogue and objective statements are readable in full: description, weakness, situation and metric with their definitions, thresholds, and which protocols can measure them. Catalogues are the folders under `configs/objectives/`; objectives entered on the page are stored under `runs/_lab/objectives/`.
   - The "Advanced gameplay strategies" table lists 15 strategies with the metric that expresses each, its horizon and commit, and an honest grade (below). "Use" switches to human-directed discovery, the predictive capability type and the strategic protocol, and says which settings it changed.
   - Catalogues and objectives that do not fit the chosen protocol's vocabulary are listed with the reason.
-- **Knowledge and evidence.**
+- **Knowledge bundle** (every methodology; with the research-findings file for knowledge-guided and combined) and, directly below it for failure-driven discovery only, **Failure evidence**.
   - For each bundle: what each agent role receives (research goal, evaluation requirements, capability API, game mechanics, maze information, predictive simulation, research findings, tunable parameters), the sections from `knowledge/pacman/bundles.toml`, and the token budget. Bundles that do not fit the capability type or the methodology are named with the reason. See [KNOWLEDGE.md](KNOWLEDGE.md).
-  - Failure evidence files are summarised: the policy, its deaths, pellets and completion against the controller, and the ranked objective pairs.
-  - Evidence can be built from any Standard PPO run, from its final model or a checkpoint.
+  - Failure evidence: the chosen file names its source policy, model checkpoint, games and seed, and the evaluation baseline (set by the protocol); the policy-versus-controller table and the ranked objective pairs are collapsed below. A failure-driven run without a file says so where the file is chosen. `discovery.html?evidence=<file>` selects the failure-driven methodology and that file.
+  - The **evidence source policy** (the model the file measured) informs which objectives the curriculum chooses. It is not the capability evaluation baseline, which the evaluation protocol sets (for PPO-relative protocols, the reference policies pinned in its configuration), and it does not decide which PPO model is trained later with the discovered capabilities.
+  - Evidence is generated in the Model Library (select a Standard PPO model, **Analyze weaknesses**), from its final model or a checkpoint, with a game count, command preview and the evidence builds on the discovery queue. Each model lists its evidence files per checkpoint with **Open in Discovery**. Existing evidence files (`runs/evidence*.json`, `runs/*/evidence*.json`, `runs/_lab/evidence/*.json`) are listed as before.
   - Research-findings files can be read as the curriculum agent receives them.
 - **Search and agents.** The LLM model, the search strategy ([SEARCH.md](SEARCH.md)) and its budgets (`BUDGET_FIELDS` in `lab/discovery.py`):
   - Independent sampling: candidate budget (`discovery.sampling_budget`, programmer calls, repairs included) and evaluation budget (`discovery.shortlist`).

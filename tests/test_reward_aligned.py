@@ -70,6 +70,21 @@ class Requirements(unittest.TestCase):
     def test_spec_hash_is_stable_and_versioned(self):
         self.assertEqual(RA.spec_hash(), RA.spec_hash())
         self.assertEqual(RA.VERSION, "reward-aligned-v1")
+        self.assertEqual(RA.spec_hash(), "ada34d2f60c3a510")                    # v1 records (training-ready qualifications) carry this hash
+        self.assertNotEqual(RA.spec_hash(RA.V2), RA.spec_hash())
+        self.assertEqual(RA.V2["thresholds"], RA.THRESHOLDS)                    # v2 changes the safety MEASURE, not a threshold
+
+    def test_v2_judges_safety_by_the_first_life_and_reports_total_lives(self):
+        rel = {"passed": True, "errors": 0, "masked": 0, "determinism_mismatches": 0, "mean_steps": 10, "usable_rate": 0.5}
+        s = {"20": {"return_vs_policy": {"lo": 2.0}, "return_vs_random": {"lo": 5.0}, "death_vs_policy": {"hi": 0.06}, "lives_lost_vs_policy": {"hi": 0.3}}}
+        v1 = {r["name"]: r for r in RA.requirements(rel, self.rows(12, 6), s)}
+        v2 = {r["name"]: r for r in RA.requirements(rel, self.rows(12, 6), s, RA.V2)}
+        self.assertFalse(v1["safety"]["passed"])                                 # v1: all lives lost over the horizon
+        self.assertTrue(v2["safety"]["passed"])                                  # v2: first life lost
+        self.assertEqual(v2["safety"]["value"]["measure"], "first_life")
+        self.assertEqual(v2["safety"]["value"]["total_lives_lost_diagnostic"], {"hi": 0.3})
+        s["20"]["death_vs_policy"] = {"hi": 0.12}
+        self.assertFalse({r["name"]: r for r in RA.requirements(rel, self.rows(12, 6), s, RA.V2)}["safety"]["passed"])
 
 
 class Ties(unittest.TestCase):

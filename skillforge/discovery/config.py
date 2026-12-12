@@ -21,7 +21,11 @@ import tomllib
 ROLES = ("curriculum", "programmer", "critic")
 # execution: "commit" (the original window: the skill acts while applicable for `commit` steps, the policy fills the gaps) or "option" (the skill runs as an
 # option of at most `commit` steps and its first unusable result ends it; skillforge/skills/options.py; protocol version 4)
-ADDITIVE_PPO_DEFAULTS = {"start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None, "execution": "commit"}
+ADDITIVE_PPO_DEFAULTS = {"start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None, "execution": "commit",
+                         # tail: "ppo_relative" (default, every frozen protocol) | "reward_aligned_v2" (predictive capabilities: the development comparison with
+                         # PPO is reward-aligned-v2, skillforge/discovery/reward_aligned.py, its thresholds unchanged; screen_only). evaluation_reward: weight
+                         # overrides of the reference run's own reward used to SCORE branches (an evaluation reward: the reference policy was not trained on it).
+                         "tail": "ppo_relative", "evaluation_reward": {}}
 # discovery keys added after runs were recorded: left out of config_hash while at their default, so an unchanged configuration keeps its hash
 # runtime_repair (independent search): a sample is run on the first development states right after it is read; a runtime error is shown to the programmer
 # once as a targeted repair request within the same call budget (like an unreadable reply). Acceptance is unchanged: the repaired code is evaluated in full.
@@ -37,7 +41,13 @@ ADDITIVE_DISCOVERY_DEFAULTS = {"objective_catalogue": "configs/objectives/catalo
                                # degeneracy_repair (independent search): a readable, reliable sample whose development screen fails ONLY because it returns one
                                # action almost everywhere (non_degenerate) gets one targeted repair carrying the evaluator's own degeneracy message, inside the
                                # same call budget. Acceptance is unchanged: the repaired code is evaluated in full. Off by default (earlier runs unchanged).
-                               "degeneracy_repair": False}
+                               "degeneracy_repair": False,
+                               # tie_policy (predictive capabilities; skillforge/predictive/ties.py, tie-abstain-v1): "lowest_id" (default, the standard
+                               # skeleton: the best-scoring legal action, ties to the lower action id) | "abstain" (return None when two or more actions share
+                               # the best score, so the policy keeps control). Applied to every composed candidate, recorded per candidate and in the
+                               # registered provenance; the knowledge bundle's tie text follows it (bundles.toml [variants.tie_policy]). Not part of any
+                               # protocol hash: acceptance is unchanged; a transformed source has its own hash.
+                               "tie_policy": "lowest_id"}
 # predictive keys added after runs were recorded (same rule). protocol: "original" (one-step behaviour metrics) | "strategic" (skillforge.predictive.strategic)
 ADDITIVE_PREDICTIVE_DEFAULTS = {"protocol": "original"}
 # what the agents were given (docs/KNOWLEDGE.md, "Research knowledge and origin classes"): human objective? human research text? (provenance input_class)
@@ -160,6 +170,8 @@ DEFAULTS = {
             "start_random_steps": 0, "pellet_accounting": "legacy", "outside_branches": 0, "outside_min_net_benefit_lb": None,
             # execution: "commit" (default, protocols 1-3) or "option" (protocol 4): see ADDITIVE_PPO_DEFAULTS
             "execution": "commit",
+            # tail and evaluation_reward: see ADDITIVE_PPO_DEFAULTS (defaults leave every hash unchanged)
+            "tail": "ppo_relative", "evaluation_reward": {},
         },
     },
     "acceptance": {
@@ -197,6 +209,8 @@ def _merge(base, over, path=""):
     for k, v in over.items():
         if path == "llm.agents.":
             out[k] = v                                  # per-agent tables are validated separately
+        elif path == "evaluation.ppo_relative." and k == "evaluation_reward":
+            out[k] = v                                  # reward-term weights, validated in resolve()
         elif k not in out:
             raise DiscoveryConfigError(f"unknown config key {path + k!r}")
         elif isinstance(out[k], dict) and isinstance(v, dict):
@@ -258,6 +272,12 @@ def resolve(raw):
         raise DiscoveryConfigError("discovery.search is refine|independent")
     if d["capability_kind"] not in ("reactive", "predictive"):
         raise DiscoveryConfigError("discovery.capability_kind is reactive|predictive")
+    from skillforge.predictive import ties as _ties
+    if d["tie_policy"] not in _ties.POLICIES:
+        raise DiscoveryConfigError(f"discovery.tie_policy is {'|'.join(_ties.POLICIES)}")
+    if d["tie_policy"] != _ties.DEFAULT_POLICY and d["capability_kind"] != "predictive":
+        raise DiscoveryConfigError("discovery.tie_policy = abstain applies to predictive capabilities (the skeleton that breaks ties); "
+                                   "a reactive skill(state) chooses its own action")
     if d["capability_kind"] == "predictive":
         if d["knowledge"] == "K0":
             raise DiscoveryConfigError("discovery.capability_kind = predictive needs a knowledge bundle that explains predictive capabilities (KP); "
@@ -272,6 +292,18 @@ def resolve(raw):
         if pr["protocol"] == "option_nav" and cfg["evaluation"]["ppo_relative"]["execution"] != "option":
             raise DiscoveryConfigError("predictive.protocol = option_nav measures navigation objectives with option execution (skillforge/predictive/navigation.py): "
                                        "set evaluation.ppo_relative.execution = \"option\"; commits are the evaluated maximum durations")
+        ra = cfg["evaluation"]["ppo_relative"]
+        if ra.get("tail", "ppo_relative") not in ("ppo_relative", "reward_aligned_v2"):
+            raise DiscoveryConfigError("evaluation.ppo_relative.tail is ppo_relative|reward_aligned_v2")
+        if ra.get("tail") == "reward_aligned_v2" and not (pr["protocol"] in ("ppo_option", "option_nav") and ra["screen_only"]):
+            raise DiscoveryConfigError("evaluation.ppo_relative.tail = reward_aligned_v2 needs an option-execution predictive protocol (ppo_option or option_nav) "
+                                       "and screen_only = true: reward-aligned-v2 is development evidence only")
+        from skillforge.config import ALL_REWARD_TERMS as _terms
+        ew = ra.get("evaluation_reward") or {}
+        if not isinstance(ew, dict) or set(ew) - set(_terms) or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in ew.values()):
+            raise DiscoveryConfigError(f"evaluation.ppo_relative.evaluation_reward is a table of numeric weights over {_terms}")
+        if ew and ra.get("tail") != "reward_aligned_v2":
+            raise DiscoveryConfigError("evaluation.ppo_relative.evaluation_reward is used only by tail = reward_aligned_v2 (the frozen tails judge lives, then pellets)")
         if pr["protocol"] == "option_nav" and not cfg["evaluation"]["ppo_relative"]["screen_only"]:
             raise DiscoveryConfigError("predictive.protocol = option_nav is a development-screening protocol: set evaluation.ppo_relative.screen_only = true. A screened "
                                        "capability is confirmed under a separate objective-aligned PPO-relative protocol (it is never registered by this one)")
@@ -408,6 +440,10 @@ def config_hash(cfg):
     for k, default in ADDITIVE_PREDICTIVE_DEFAULTS.items():
         if (body.get("predictive") or {}).get(k, default) == default:
             (body.get("predictive") or {}).pop(k, None)
+    ppo = (body.get("evaluation") or {}).get("ppo_relative") or {}
+    for k in ("tail", "evaluation_reward"):                              # added after runs were recorded: hashed only when set
+        if ppo.get(k, ADDITIVE_PPO_DEFAULTS[k]) == ADDITIVE_PPO_DEFAULTS[k]:
+            ppo.pop(k, None)
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 

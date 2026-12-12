@@ -1,0 +1,85 @@
+# PGD-2 discovery pilot, REACTIVE arm. Matched to configs/pgd2_predictive.toml: same model, sampling, budgets, repairs, objectives, PPO references, development seed,
+# option durations and acceptance numbers. The ONLY differences are what the capability is (skill(state), a pure function of the observable state, no simulator)
+# and the knowledge bundle that explains it (K3 vs KP4: both carry the same game mechanics; KP4 adds the predictive format).
+# Capabilities run as OPTIONS (skillforge/skills/options.py): control is kept while the skill returns a usable action, for at most each of `commits` steps; a None
+# return terminates it at once. Development evidence only: screen_only = true (no confirmatory seed is touched).
+#   python -m skillforge.discovery run --config configs/pgd2_reactive.toml --objective-file configs/objectives/pgd2/01_safe_escape.json --library runs/pgd2/discovery_reactive
+
+[llm]
+endpoint = "http://127.0.0.1:11434"
+model = "qwen2.5-coder:7b"
+temperature = 0.4
+num_ctx = 20480
+max_tokens = 2048
+seed = 1
+timeout_s = 900.0
+max_retries = 1
+
+[discovery]
+provider = "ollama"
+backend = "direct"
+capability_kind = "reactive"
+knowledge = "K3"
+search = "independent"
+sampling_budget = 6                 # programmer CALLS per objective, repairs included
+shortlist = 2
+format_retries = 2
+critic_mode = "none"
+optimize_parameters = false         # equal across arms: no parameter search
+max_objectives = 1
+static_check = "repair"
+runtime_repair = true
+none_guard = true
+library = "runs/pgd2/discovery_reactive"
+
+[acceptance]
+mode = "ppo_relative"
+
+[acceptance.ppo_relative]           # the numbers of the PPO-relative protocol, unchanged
+min_branched = 60
+min_episodes = 12
+min_net_benefit = 0.10
+min_net_benefit_lb = 0.0
+min_score_advantage_lb = 0.0
+max_death_increase_ub = 0.10
+max_skill_only_death_rate = 0.20
+horizon_tolerance = 0.10
+min_net_benefit_vs_random = 0.0
+min_distinct_rate = 0.10
+min_pellet_advantage_lb = 0.0
+secondary_min_net_benefit = 0.0
+secondary_max_death_increase_ub = 0.10
+
+[evaluation.ppo_relative]
+outcome = "reward"                  # survival first, then pellets (the speedrun PPO's reward)
+execution = "option"
+screen_only = true
+dev_seed = 9911                     # discovery/development pools; screening uses 9921, held-out replication 9811, PGD-1 evidence 9711
+confirm_seeds = [9931, 9932]        # unused while screen_only = true; reserved, fresh
+pool_states = 1500
+stride = 15
+noop_max = 30
+max_games = 200
+max_steps_per_game = 3000
+max_branches = 150
+horizon = 240
+checkpoints = [20, 60, 120, 240]
+commits = [5, 10, 20]               # maximum option durations evaluated
+gate_commit = 20
+reference_seed = 31
+bootstrap = 2000
+ci_seed = 1
+confidence = 0.95
+direct_death_window = 2
+neutral_score_band = 50
+neutral_pellet_band = 3
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ppo"
+run = "runs/speedrun_1M_maskstationary_seed2"
+sha256 = "9b4615ad6de84c14a1f81bc38861112414372dc92284918293fd4d6449378d42"
+
+[[evaluation.ppo_relative.references]]
+name = "speedrun_ent001_ppo"
+run = "runs/speedrun_1M_maskstationary_ent001_seed1"
+sha256 = "dff7e98d98d3c570f9a1a35bfd96d0cf03c285f1cd444ab20e77ca0fea6c9b1d"

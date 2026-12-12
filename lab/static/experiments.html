@@ -14,13 +14,13 @@
         <div class="nav-group">Workspace</div>
         <a href="/overview.html" title="Workspace summary, jobs, recent experiments and discovery runs">Overview</a>
         <a href="/library.html" title="Trained models, bundled examples and imported model packages">Model Library</a>
-        <a href="/skills.html" title="Skills, discovery candidates, failed attempts and capability sets">Skill Library</a>
+        <a href="/skills.html" title="Capability libraries, capability sets, skills, discovery candidates and failed attempts">Skill Library</a>
         <div class="nav-group">Development</div>
         <a href="/discovery.html" title="Discover new capabilities with the LLM workflow">Discovery</a>
-        <a href="/capabilities.html" title="Capability libraries, sets (manifests), evaluation and library management">Capabilities</a>
         <a href="/experiments.html" class="active" title="Training: configure, validate and queue training runs">Training</a>
         <div class="nav-group">Analysis</div>
         <a href="/runs.html" title="Jobs, live training, games, heatmaps and training statistics">Runs</a>
+        <a href="/evaluation.html" title="Evaluate capabilities against trained policies and analyse Hybrid PPO capability selection">Evaluation</a>
         <a href="/compare.html" title="Compare evaluation curves, results and settings">Compare</a>
         <a href="/replay.html" title="Watch recorded games">Replay</a>
     </nav>
@@ -146,7 +146,7 @@
                             <span class="help-tip"><button type="button" class="help-btn" aria-label="About the capability set" aria-describedby="tip-manifest" aria-expanded="false">?</button>
                                 <span class="help-pop" role="tooltip" id="tip-manifest">A frozen manifest under <code>runs/&lt;library&gt;/manifests/</code>: exact capability versions in action order.
                                     Its hash becomes part of the training hash.</span></span>
-                            <a class="lbl-link" href="/capabilities.html?tab=sets">Build or freeze one on Capabilities</a></div>
+                            <a class="lbl-link" href="/skills.html?view=create">Build or freeze one in the Skill Library</a></div>
                         <select id="manifest"></select></div>
                     <div class="hint" id="manifest-info" style="overflow-wrap:anywhere;margin:-6px 0 10px"></div>
                     <!-- owned by the Policy choice above: ticked for Skill-aware PPO (hybrid.availability_only), never for a hybrid variant -->
@@ -202,6 +202,16 @@
                     <div class="weights" id="weights"></div>
                     <div class="hint">Reward per step = Σ weight × term. Only weights that differ from the preset are passed as <code>--set</code>.</div>
                 </div>
+                <!-- the Lab's shared collapsible (details.advanced), like the other "more" settings of the Training page -->
+                <details class="advanced" id="reward-advanced">
+                    <summary>Advanced reward configuration</summary>
+                    <div class="hint" style="margin:6px 0">Optional terms, 0 in every preset. A non-zero weight is passed as <code>--set</code>, changes the training hash and is
+                        recorded in the run's <code>meta.json</code>; with all of them at 0 the run is exactly the preset. Every PPO variant receives the same reward per
+                        primitive environment step (a capability's option sums the steps it plays). <code>pellet_progress</code> is potential-based shaping: it adds
+                        no net reward for eating, so it does not duplicate <code>pellet</code>. Save the result with Save configuration.</div>
+                    <div class="weights" id="weights-advanced"></div>
+                    <div class="hint" id="reward-overlaps" hidden></div>
+                </details>
             </div>
             </section>
 

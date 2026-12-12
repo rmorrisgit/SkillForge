@@ -114,7 +114,7 @@ const WS = (() => {
         let a;
         try { a = await api("workspace/archives"); } catch (e) { host.replaceChildren(el("div", { class: "msg bad" }, e.message)); return; }
         const reload = () => { archivesPanel(host, opts); if (opts.onChange) opts.onChange(); };
-        const nodes = [el("div", { class: "hint" }, `Archived items are kept under runs/_archive/workspace/ and left out of the catalogue, the Discovery page and the Capabilities page. `
+        const nodes = [el("div", { class: "hint" }, `Archived items are kept under runs/_archive/workspace/ and left out of the catalogue, the Discovery page and the Skill Library's Libraries. `
             + `${a.archived_items} item(s), ${size(a.bytes)} archived. Restoring moves them back to where they were.`)];
         if (!a.archives.length) nodes.push(el("div", { class: "empty" }, "Nothing has been archived."));
         for (const x of a.archives) {

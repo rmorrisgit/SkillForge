@@ -34,6 +34,14 @@ DEGENERACY_REPAIR_MESSAGE = ("the development screen found the code reliable but
                              "Make score() distinguish the actions' futures, or return None where no action is better. Reply with the complete corrected reply.")
 
 
+# the same repair under discovery.tie_policy = abstain, where ties already return None (the predictive evaluator's matching feedback)
+DEGENERACY_REPAIR_MESSAGE_ABSTAIN = ("the development screen found the code reliable but DEGENERATE (dev:non_degenerate): one action was returned in almost "
+                                     "every state, which makes the capability a primitive action behind a gate. Ties already make this capability return "
+                                     "None (tie policy: abstain), so score() gives that one action the single highest value almost everywhere it applies. "
+                                     "Make score() distinguish the actions' futures, or return None where no action is better. Reply with the complete "
+                                     "corrected reply.")
+
+
 def _degenerate(cheap, ev):
     """The evaluator's own dev:non_degenerate rule (skillforge/predictive/evaluator.py) applied to the screen's action counts; False when the
     evaluator has no such rule (reactive evaluators) or the screen recorded no counts."""
@@ -120,7 +128,7 @@ def run_independent(wf, index, objective):
                     parses["degeneracy_asked"] = True
                     stats["degeneracy_repair_requests"] = stats.get("degeneracy_repair_requests", 0) + 1
                     last_failure["kind"] = "degenerate"
-                    raise SchemaError(["behaviour: " + DEGENERACY_REPAIR_MESSAGE])
+                    raise SchemaError(["behaviour: " + (DEGENERACY_REPAIR_MESSAGE_ABSTAIN if d.get("tie_policy") == "abstain" else DEGENERACY_REPAIR_MESSAGE)])
             return proposal
         parses = {"n": 0, "degeneracy_asked": False, "max": min(1 + d["format_retries"], d["sampling_budget"] - calls_used)}
         try:

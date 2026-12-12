@@ -808,7 +808,7 @@ class Pages(unittest.TestCase):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
 
     def test_untrusted_text_is_never_inserted_as_html_or_executed(self):
-        for name in ("skills.js", "skillview.js", "capsets.js"):
+        for name in ("skills.js", "skillview.js", "capsets.js", "libraries.js", "capshared.js", "evaluation.js"):
             src = self.read(name)
             for banned in ("innerHTML", "insertAdjacentHTML", "outerHTML", "document.write", "eval(", "new Function", "setTimeout(\""):
                 self.assertNotIn(banned, src, f"{name}: {banned}")
@@ -816,8 +816,8 @@ class Pages(unittest.TestCase):
 
     def test_every_page_has_the_same_sidebar_and_no_collection_switch(self):
         import re
-        expected = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"]
-        for page in ("overview", "library", "skills", "discovery", "capabilities", "experiments", "runs", "compare", "replay"):
+        expected = ["Overview", "Model Library", "Skill Library", "Discovery", "Training", "Runs", "Evaluation", "Compare", "Replay"]
+        for page in ("overview", "library", "skills", "discovery", "evaluation", "experiments", "runs", "compare", "replay"):
             html = self.read(page + ".html")
             self.assertEqual(re.findall(r"<a href=\"/[a-z]+\.html\"[^>]*>([^<]+)</a>", html.split("</nav>")[0]), expected, page)
             self.assertNotIn('id="collection"', html, page)

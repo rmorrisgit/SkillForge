@@ -1,7 +1,7 @@
 """The one place environments are built, so training, evaluation, replays and checks see the same setup.
 
 Wrapper stack (inside out):
-    PacmanEnv -> NoopStart -> RewardObjective -> FeaturesV2 [-> TimerFeatures if features.timers] -> TimeLimit
+    PacmanEnv [-> CurriculumStart if [curriculum] is enabled, training env only] -> NoopStart -> RewardObjective -> FeaturesV2 [-> TimerFeatures if features.timers] -> TimeLimit
       [-> HybridActions if hybrid.manifest] -> Monitor [-> ActionMasker if masked]
 vectorized with DummyVecEnv. Training wraps the VecEnv in VecNormalize for reward scaling only (features_v2 is
 fixed-scale); evaluation uses the plain VecEnv. HybridActions (skills/hybrid_env.py) is outermost, so the policy's
@@ -56,19 +56,69 @@ class RewardObjective(gym.Wrapper):
         level_clear  levels completed this step
         step         1 for every step
         life_loss    lives lost this step (a negative weight is a penalty)
+    plus the optional terms of skillforge/rewards.py (ghost, fruit, power_pellet, pellet_progress), computed only when their weight is non-zero.
     Only the reward changes. Observations and info (score, lives, level, dots_eaten, ticks) are the game's own, so
     the game score and every evaluation metric are independent of the objective. info["reward_terms"] holds the
-    step's terms."""
+    step's terms (the five core terms, plus each active optional term)."""
 
-    def __init__(self, env, weights):
+    def __init__(self, env, weights, gamma=0.99):
         super().__init__(env)
         self.weights = {t: float(weights[t]) for t in REWARD_TERMS}
+        from skillforge import rewards
+        self.optional = {t: float(weights[t]) for t in rewards.active_optional(weights)}       # {} for every earlier config: the original path
+        self.events = any(t in self.optional for t in rewards.EVENT_TERMS + ("pill_timing",))
+        # reward-terms-v3 gameplay shaping (rewards.Shaping): only when one of its terms is active, so every earlier config takes the original path
+        self.shaping = rewards.Shaping(weights, gamma) if any(t in self.optional for t in rewards.SHAPING_TERMS) else None
+        self.gamma = float(gamma)
         self.last = None
+        self.extra = None                                  # optional-term state: (power-pellet tiles, ghost chain count, potential)
 
     def reset(self, *, seed=None, options=None):
         obs, info = self.env.reset(seed=seed, options=options)
         self.last = info["score"], info["dots_eaten"], info["level"], info["lives"]
+        if self.optional:
+            self.extra = self._extra_state(obs, False)
+        if self.shaping is not None:
+            self.shaping.reset(obs)
         return obs, info
+
+    # -- optional terms (skillforge/rewards.py)
+    def _extra_state(self, obs, terminated):
+        from skillforge import rewards
+        pills = rewards.pill_tiles(obs) if self.events else 0
+        chain = int(self.env.unwrapped.timers()[6]) if self.events else 0
+        phi = rewards.potential(obs, terminated) if "pellet_progress" in self.optional else 0.0
+        return pills, chain, phi
+
+    def _optional_terms(self, obs, terminated, terms):
+        from skillforge import rewards
+        prev = self.extra
+        cur = self._extra_state(obs, terminated)
+        out, pills = {}, 0
+        if self.events:
+            ghosts, fruits, pills = rewards.events(prev[:2], cur[:2], terms["score"], terms["pellet"], terms["level_clear"])
+            out.update({k: v for k, v in (("ghost", ghosts), ("fruit", fruits), ("power_pellet", pills)) if k in self.optional})
+        if "pellet_progress" in self.optional:
+            out["pellet_progress"] = self.gamma * cur[2] - prev[2]
+        if self.shaping is not None:
+            out.update(self.shaping.step(obs, dict(terms, _pills=pills), terminated))
+        self.extra = cur
+        return out
+
+    def snapshot_state(self):
+        """What skillforge.snapshots captures: the original tuple when no optional term is active (unchanged), else both parts."""
+        if self.shaping is not None:                         # reward-terms-v3: plus the shaping state
+            return self.last, self.extra, self.shaping.snapshot()
+        return self.last if not self.optional else (self.last, self.extra)
+
+    def restore_state(self, state):
+        if not self.optional:
+            self.last = state
+        elif self.shaping is not None:
+            self.last, self.extra, sh = state
+            self.shaping.restore(sh)
+        else:
+            self.last, self.extra = state
 
     def step(self, action):
         obs, _, terminated, truncated, info = self.env.step(action)
@@ -82,18 +132,27 @@ class RewardObjective(gym.Wrapper):
             "life_loss": max(lives - info["lives"], 0),
         }
         self.last = info["score"], info["dots_eaten"], info["level"], info["lives"]
+        reward = sum(self.weights[t] * terms[t] for t in REWARD_TERMS)
+        if self.optional:
+            extra = self._optional_terms(obs, terminated, terms)
+            terms.update(extra)
+            reward += sum(self.optional[t] * extra[t] for t in extra)
         info["reward_terms"] = terms
-        return obs, sum(self.weights[t] * terms[t] for t in REWARD_TERMS), terminated, truncated, info
+        return obs, reward, terminated, truncated, info
 
 
-def make_env(cfg, noop_max=None, monitor_path=None):
+def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False):
     """One environment for a resolved config. noop_max overrides env.noop_max (evaluation suites). With an action
     mask (mask.mode != "none") the env is wrapped in sb3_contrib's ActionMasker, which only adds the action_masks()
-    method that MaskablePPO reads; dynamics, observations and rewards are unchanged."""
+    method that MaskablePPO reads; dynamics, observations and rewards are unchanged.
+    curriculum=True (make_training_env only) adds CurriculumStart innermost when the config enables [curriculum]."""
     e = cfg["env"]
     env = PacmanEnv(frame_skip=e["frame_skip"])
+    if curriculum and cfg.get("curriculum"):
+        from skillforge.curriculum import CurriculumStart
+        env = CurriculumStart(env, cfg["curriculum"])
     env = NoopStart(env, e["noop_max"] if noop_max is None else noop_max)
-    env = RewardObjective(env, cfg["reward"]["weights"])
+    env = RewardObjective(env, cfg["reward"]["weights"], gamma=cfg["ppo"].get("gamma", 0.99))
     env = FeaturesV2(env)
     if cfg.get("features", {}).get("timers"):
         from skillforge.skills.hybrid_env import TimerFeatures
@@ -108,7 +167,8 @@ def make_env(cfg, noop_max=None, monitor_path=None):
         from skillforge.skills.hybrid_env import HybridActions, build_space
         # max_option_steps > 1: multi-step hybrid PPO (capabilities run as options); the default 1 is the single-step semantics
         env = HybridActions(env, build_space(cfg), **obs_opts, max_option_steps=int(hy.get("max_option_steps", 1)), gamma=cfg["ppo"].get("gamma", 0.99))
-    env = Monitor(env, filename=monitor_path, info_keywords=MONITOR_KEYS)
+    keys = MONITOR_KEYS + (("curriculum_start", "start_level") if curriculum and cfg.get("curriculum") else ())
+    env = Monitor(env, filename=monitor_path, info_keywords=keys)
     mode = mask_mode(cfg)
     if mode != "none":
         from sb3_contrib.common.wrappers import ActionMasker
@@ -130,15 +190,15 @@ def vec_action_masks(venv, mode):
     return np.stack([_env_mask(e, mode) for e in venv.envs])
 
 
-def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None):
+def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None, curriculum=False):
     if monitor_dir:
         os.makedirs(monitor_dir, exist_ok=True)
     paths = [os.path.join(monitor_dir, f"env{i}") if monitor_dir else None for i in range(n_envs)]
-    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p) for p in paths])
+    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p, curriculum) for p in paths])
 
 
 def make_training_env(cfg, monitor_dir=None):
-    venv = make_vec_env(cfg, cfg["train"]["n_envs"], monitor_dir=monitor_dir)
+    venv = make_vec_env(cfg, cfg["train"]["n_envs"], monitor_dir=monitor_dir, curriculum=True)
     return VecNormalize(venv, norm_obs=False, norm_reward=bool(cfg["normalize"]["reward"]), gamma=float(cfg["ppo"]["gamma"]))
 
 

@@ -51,7 +51,7 @@ try {
     const listing = await api("skills");
     const items = await js(`document.querySelectorAll("#list .lib-item").length`);
     check("skills page lists catalogue entries (duplicates hidden by default)", listing.entries.filter((e) => e.registered || e.kind === "library").length === 0 ? true : items > 0, `${items} registered skills shown of ${listing.entries.length} entries`);
-    check("the five Skill Library tabs", (await js(`[...document.querySelectorAll('#tabs [role="tab"]')].map((b) => b.textContent.replace(/ \\(\\d+\\)$/, "")).join("|")`)) === "Capability Sets|Registered Skills|Discovery Candidates|Failed Attempts|Archived");
+    check("the six Skill Library categories", (await js(`[...document.querySelectorAll('#tabs [role="tab"]')].map((b) => b.textContent.replace(/ \\(\\d+\\)$/, "")).join("|")`)) === "Libraries|Capability Sets|Registered Capabilities|Discovery Candidates|Failed Attempts|Archived");
     check("the Skill Library nav item is active and there is no collection switch", await js(`document.querySelector("header.top nav a.active").textContent`) === "Skill Library" && await js(`!document.querySelector(".collection-switch")`));
     check("status chips are drawn with counts", await js(`document.querySelectorAll("#status-chips button").length`) >= 1);
     check("no script errors on the catalogue", errors.length === 0, errors.join(" | ").slice(0, 300));

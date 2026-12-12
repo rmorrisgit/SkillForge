@@ -651,9 +651,9 @@ class CompareIntegration(Base):
 
 
 class Pages(unittest.TestCase):
-    PAGES = ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "capabilities.html", "compare.html", "runs.html", "replay.html")
-    # the sidebar: Workspace (Overview, Model Library, Skill Library), Development (Discovery, Capabilities, Training), Analysis (Runs, Compare, Replay)
-    ORDER = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"]
+    PAGES = ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "evaluation.html", "compare.html", "runs.html", "replay.html")
+    # the sidebar: Workspace (Overview, Model Library, Skill Library), Development (Discovery, Training), Analysis (Runs, Evaluation, Compare, Replay)
+    ORDER = ["Overview", "Model Library", "Skill Library", "Discovery", "Training", "Runs", "Evaluation", "Compare", "Replay"]
     GROUPS = ["Workspace", "Development", "Analysis"]
 
     def read(self, name):
@@ -670,7 +670,7 @@ class Pages(unittest.TestCase):
             self.assertNotIn('expert-mode', html, page)                          # one interface: no Standard/Expert display modes
             self.assertIn('<script src="shell.js"></script>', html, page)
         for page, active in (("overview.html", "Overview"), ("experiments.html", "Training"), ("discovery.html", "Discovery"), ("compare.html", "Compare"), ("runs.html", "Runs"),
-                             ("library.html", "Model Library"), ("skills.html", "Skill Library"), ("capabilities.html", "Capabilities"), ("replay.html", "Replay")):
+                             ("library.html", "Model Library"), ("skills.html", "Skill Library"), ("evaluation.html", "Evaluation"), ("replay.html", "Replay")):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r'class="active"[^>]*>([^<]+)<', nav), [active], page)
 

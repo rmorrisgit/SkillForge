@@ -17,7 +17,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, sys, time
 
-from skillforge import config as config_mod, experiment_meta
+from skillforge import config as config_mod, curriculum, experiment_meta
 from skillforge.envs import make_training_env
 from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
@@ -46,13 +46,19 @@ def run_metadata(cfg):
         "action_mask": config_mod.mask_mode(cfg), "algorithm": algorithm(cfg).__name__,
         "sb3_contrib": _version("sb3_contrib") if config_mod.mask_mode(cfg) != "none" else None,
         "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
+        # the reward this run optimised: preset, customised terms, optional terms and their definitions (skillforge/rewards.py); not hashed
+        "reward_configuration": config_mod.reward_record(cfg),
+        **({"init_model": {"path": cfg["train"]["init_model"], "sha256": config_mod.file_sha256(cfg["train"]["init_model"])}}
+           if cfg["train"].get("init_model") else {}),
+        # curriculum runs only (skillforge/curriculum.py): the training start states' composition; evaluation is unaffected
+        **({"curriculum": curriculum.summary(cfg["curriculum"], cfg["env"]["frame_skip"])} if cfg.get("curriculum") else {}),
     }
 
 
 def training_level_clears(run_dir, n_envs):
     """Training episodes from the Monitor logs. Vector envs step in lockstep, so an episode that ends after an
     env's k-th step ends at training timestep k * n_envs."""
-    episodes, clears = 0, []
+    episodes, clears, by_start = 0, [], {}
     for path in sorted(glob.glob(os.path.join(run_dir, "monitor", "*.monitor.csv"))):
         with open(path) as f:
             next(f)                                     # '#{"t_start": ..., "env_id": ...}'
@@ -60,11 +66,19 @@ def training_level_clears(run_dir, n_envs):
             for row in csv.DictReader(f):
                 steps += int(row["l"])
                 episodes += 1
-                if int(float(row["level"])) > 0:
-                    clears.append({"timesteps": steps * n_envs, "levels_cleared": int(float(row["level"])),
-                                   "score": int(float(row["score"]))})
-    return {"episodes": episodes, "episodes_clearing_a_level": len(clears),
-            "level_clears": sorted(clears, key=lambda c: c["timesteps"])}
+                start = int(float(row.get("start_level") or 0))          # curriculum runs: the level the episode started on
+                cleared = int(float(row["level"])) - start
+                if "curriculum_start" in row:
+                    b = by_start.setdefault(row["curriculum_start"], {"episodes": 0, "episodes_clearing_a_level": 0, "levels_cleared": 0})
+                    b["episodes"] += 1
+                    b["episodes_clearing_a_level"] += cleared > 0
+                    b["levels_cleared"] += cleared
+                if cleared > 0:
+                    clears.append({"timesteps": steps * n_envs, "levels_cleared": cleared, "score": int(float(row["score"]))})
+    out = {"episodes": episodes, "episodes_clearing_a_level": len(clears), "level_clears": sorted(clears, key=lambda c: c["timesteps"])}
+    if by_start:                                       # curriculum runs only: training episodes reported per start stage
+        out["by_curriculum_start"] = by_start
+    return out
 
 
 def make_evaluator(cfg, run_dir):
@@ -209,6 +223,10 @@ def train(cfg, run_dir, live_hz=None):
     model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
                            policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
     model.set_logger(configure(run_dir, ["csv"]))
+    if t.get("init_model"):                       # warm start (e.g. a planner-cloned policy, diagnostics/planner_bc.py): policy and value weights only
+        src = algorithm(cfg).load(t["init_model"], device="cpu")
+        model.policy.load_state_dict(src.policy.state_dict())
+        del src
     from skillforge.skills.hybrid_env import collect_telemetry, hybrid_wrappers
     hybrids = hybrid_wrappers(venv)
     if hybrids:                                   # hybrid run: tie the checkpoint to the exact skills and action mapping it trains with
