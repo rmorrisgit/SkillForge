@@ -1,12 +1,9 @@
-// SkillForge Lab page: configure and validate a run, queue it, watch it, record replays.
+// SkillForge Lab Training page: configure and validate a run, queue it and watch it (manual replays are recorded on the Replay page, recorder.js).
 
 let INFO = null;            // /api/info
-let RUNS = [];              // /api/runs
 let nameAuto = true;        // the run name follows the suggestion until the user types one
 let lastPlan = null;
 let validateSeq = 0;
-const openLogs = new Set();
-let liveSuite = "sto_fixed";
 
 // ---- form ------------------------------------------------------------------------------------------------------
 
@@ -157,8 +154,9 @@ function syncMask() {
     const note = $("eff-mask.mode");
     if (note) {
         note.hidden = !(maskAuto && ppoType() === "hybrid");
-        note.textContent = 'Set to "stationary" because Hybrid PPO masks unavailable capabilities; Standard PPO restores "none".';
+        note.textContent = "Turned on because Hybrid PPO masks unavailable capabilities; Standard PPO turns it off again.";
     }
+    showMaskChoice();
 }
 
 // What the chosen variant gives PPO: actions, observations, whether capabilities execute, predicted outcomes, manifest. A combination of the
@@ -245,7 +243,7 @@ function markChanged() {
     const preset = INFO.presets[$("objective").value];
     for (const t of INFO.reward_terms) {
         const v = $(`w-${t}`).value.trim();
-        $(`w-${t}`).classList.toggle("changed", v !== "" && Number(v) !== preset[t]);
+        $(`w-${t}`).classList.toggle("changed", !!preset && v !== "" && Number(v) !== preset[t]);     // no preset (loaded unknown objective): nothing to compare with
     }
     for (const a of INFO.advanced) {
         const inp = $(`adv-${a.key}`);
@@ -253,9 +251,10 @@ function markChanged() {
         syncSlider(a.key);
     }
     for (const [, id] of HY_SWITCHES) $(id).closest("label")?.classList.toggle("changed", $(id).checked);       // the availability-only switch has no label of its own: the Policy choice owns it
-    $("hy-option-steps").closest("label").classList.toggle("changed", optionSteps() > 1);
+    $("hy-option-steps").classList.toggle("changed", optionSteps() > 1);
     $("extra-sets").classList.toggle("changed", $("extra-sets").value.trim() !== "");
     $("allow-nonprod").closest("label").classList.toggle("changed", $("allow-nonprod").checked);
+    showMaskChoice();
     noteMore();
 }
 
@@ -274,7 +273,7 @@ const ADV_PLACE = {
     "ppo.n_steps": ["adv-ppo", true], "ppo.batch_size": ["adv-ppo", true], "ppo.n_epochs": ["adv-ppo", true],
     "ppo.max_grad_norm": ["adv-ppo", true], "policy.net_arch": ["adv-ppo", true], "normalize.reward": ["adv-ppo", true],
     "env.noop_max": ["adv-obs", false], "env.frame_skip": ["adv-obs", true], "env.max_episode_steps": ["adv-obs", true],
-    "eval.freq": ["adv-eval", false], "eval.seed": ["adv-eval", true], "train.checkpoint_freq": ["adv-eval", false],   // standard: the Lab starts it at 200k, unlike default.toml
+    "eval.freq": ["adv-eval", false], "eval.seed": ["adv-eval", true], "train.checkpoint_freq": ["adv-ckpt", false],   // standard: the Lab starts it at 200k, unlike default.toml
 };
 
 function sliderPos(s, v) { return s.log ? Math.log10(v) : v; }
@@ -298,7 +297,51 @@ function syncSlider(key) {
 const MORE_LABEL = { "adv-ppo": "More PPO settings (rollout, optimisation, network, reward normalisation)",
                      "adv-obs": "More environment settings (frame skip, episode length)", "adv-eval": "More evaluation settings (evaluation seed)" };
 
+// Action masking (mask.mode): a toggle switch over the hidden text field that holds the value spec() sends ('"none"' or '"stationary"', TOML
+// text as before). The field stays the one source of truth: syncMask() sets it for Hybrid PPO, applySpec() fills it from a loaded configuration,
+// validation marks it, and showMaskChoice() makes the switch show it (on = stationary). Flipping the switch writes the field and fires its input
+// event, so the form's usual handling applies (the user's own choice: no automatic switch back, changed marks, validation, command).
+const MASK_OPTIONS = [['"none"', "no masking"], ['"stationary"', "masking"]];          // names in the "the run uses …" note
+function maskField(a) {
+    const input = el("input", { type: "text", id: "adv-mask.mode", value: a.start ?? a.default, hidden: true, tabindex: "-1", "aria-hidden": "true", "data-shown-by": "mask-field" });
+    const def = String(a.default).replace(/"/g, "");
+    const tip = helpTip("action masking",
+        el("p", {}, el("b", {}, "On"), " (", el("code", {}, "stationary"), ", MaskablePPO): while Pac-Man is stopped against a wall, only the directions he can move into ",
+            "are allowed, so a no-op or a blocked direction cannot keep him standing still. Early turns while he moves are untouched. ",
+            el("b", {}, "Off"), " (", el("code", {}, "none"), "): PPO chooses from all five actions at every step."),
+        el("p", {}, "Hybrid PPO needs masking (unavailable capabilities are masked), so the Lab turns it on for a Hybrid PPO run and off again for Standard PPO. ",
+            "Configuration key ", el("code", {}, "mask.mode"), ", default ", el("code", {}, def), "; changes the training hash."));
+    const tipId = tip.querySelector(".help-pop").id;
+    const sw = el("input", { type: "checkbox", class: "switch", role: "switch", id: "mask-switch", name: "mask-mode", "aria-describedby": tipId });
+    // the switch's label is not a <label class="check">: .changed goes on the field (badges count the hidden input once)
+    const box = el("div", { class: "adv-field mask-field", id: "mask-field" },
+        el("div", { class: "check-row" }, el("label", { class: "mask-toggle", for: "mask-switch" }, sw, el("span", { class: "lbl", id: "mask-lbl" }, "Action masking")), tip),
+        input,
+        el("small", { class: "eff", id: "eff-mask.mode", hidden: true }),
+        el("small", { class: "mask-custom", id: "mask-custom", hidden: true }));
+    sw.addEventListener("change", () => {
+        input.value = sw.checked ? '"stationary"' : '"none"';
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    return box;
+}
+
+// the switch shows the hidden field's value; a value that is neither mode (typed in a saved configuration) shows off and says so
+function showMaskChoice() {
+    const inp = $("adv-mask.mode"), sw = $("mask-switch");
+    if (!inp || !sw) return;
+    // either TOML string form ("stationary" or 'stationary', as a saved configuration may write it) is the same mode
+    const v = inp.value.trim().replace(/^'([^']*)'$/, '"$1"').replace(/\s/g, "");
+    const known = v === '"stationary"' || v === '"none"';
+    sw.checked = v === '"stationary"';
+    $("mask-field").classList.toggle("changed", inp.classList.contains("changed"));
+    const c = $("mask-custom");
+    c.hidden = known;
+    c.textContent = known ? "" : `The current value ${inp.value.trim() || "(empty)"} is not a supported mode (none or stationary); switch masking on or off.`;
+}
+
 function advField(a) {
+    if (a.key === "mask.mode") return maskField(a);
     const [, , s] = ADV_PLACE[a.key] || ["adv-grid", false];
     const input = el("input", { type: "text", id: `adv-${a.key}`, value: a.start ?? a.default, spellcheck: "false" });
     let control = input;
@@ -308,8 +351,11 @@ function advField(a) {
         range.addEventListener("input", () => { input.value = sliderValue(s, Number(range.value)); });
         control = el("div", { class: "adv-pair" }, input, range);
     }
-    return el("label", { title: `default ${a.default}` }, el("span", {}, a.key), control,
-              el("small", { class: "eff", id: `eff-${a.key}`, hidden: true }), el("small", {}, a.help));
+    // the key is the label; what it does and its default are in the help tooltip beside it
+    return el("div", { class: "adv-field" },
+        el("div", { class: "adv-head" }, el("label", { class: "adv-key", for: `adv-${a.key}` }, a.key),
+            helpTip(a.key, el("p", {}, a.help), el("p", {}, "Default ", el("code", {}, a.default), "."))),
+        control, el("small", { class: "eff", id: `eff-${a.key}`, hidden: true }));
 }
 
 // the collapsible "more settings" section of a tab (created once, right after the tab's main grid)
@@ -345,7 +391,7 @@ function buildForm() {
         const [where, more] = ADV_PLACE[a.key] || ["adv-grid", false];
         (more ? moreBox(where) : $(where)).append(advField(a));
     }
-    $("adv-grid").hidden = !$("adv-grid").children.length;
+    $("adv-grid-sec").hidden = !$("adv-grid").children.length;
     $("extra-sets").addEventListener("change", () => { if (absorbSwitchLines()) { markChanged(); scheduleValidate(); } });
     $("timesteps").value = INFO.default_timesteps;
     $("seed").value = INFO.default_seed;
@@ -368,6 +414,7 @@ function buildForm() {
     $("name").addEventListener("input", () => { nameAuto = $("name").value.trim() === ""; scheduleValidate(); });
     $("suggest-name").addEventListener("click", () => { nameAuto = true; $("name").value = ""; validate(); });
     $("new-run").addEventListener("input", (ev) => {
+        if (ev.target.name === "mask-mode") return;                         // the Action masking switch writes adv-mask.mode and fires its input event
         if (ev.target.id === "adv-mask.mode") maskAuto = false;             // the user's own mask setting is left alone
         if (ev.target.id !== "name") { markChanged(); scheduleValidate(); }
         if (ev.target.type === "checkbox" || ev.target.id === "manifest") showManifest();
@@ -395,7 +442,6 @@ async function validate() {
 }
 
 // The setting a validation message is about (the server's messages name their key), or null. Used to mark the setting and to jump to it.
-const TAB_LABEL = { general: "General", policy: "Policy and capabilities", reward: "Reward", ppo: "PPO", obs: "Observations and features", eval: "Evaluation and recording" };
 function fieldForError(msg) {
     const m = (re) => msg.match(re);
     let x;
@@ -422,9 +468,14 @@ function errorItem(msg) {
     if (!f) return el("li", {}, msg);
     (f.closest("label") || f).classList.add("has-error");
     f.classList.add("has-error");
-    const tab = f.closest("[data-tabpane]")?.dataset.tabpane;
-    return el("li", {}, msg, el("button", { class: "link goto", type: "button", onclick: () => window.SFShell?.reveal(f) },
-        `Go to the setting${tab ? ` (${TAB_LABEL[tab]})` : ""}`));
+    // a hidden value field shown by another control (Action masking): mark that control, and go to its chosen (or first) option
+    const shown = f.dataset.shownBy ? $(f.dataset.shownBy) : null;
+    if (shown) shown.classList.add("has-error");
+    const target = shown ? shown.querySelector("input:not([hidden])") || shown : f;
+    const group = f.closest("[data-group]")?.dataset.group;                 // Setup, Training settings or Evaluation
+    const sec = f.closest("[data-section]")?.dataset.section;
+    return el("li", {}, msg, el("button", { class: "link goto", type: "button", onclick: () => window.SFShell?.reveal(target) },
+        `Go to the setting${group ? ` (${group}${sec ? ` › ${sec}` : ""})` : ""}`));
 }
 
 // what each setting will actually be (the server's resolved configuration), next to fields whose shown value differs from it
@@ -435,7 +486,9 @@ function showEffective(plan) {
         if (!note || eff === undefined || (a.key === "mask.mode" && maskAuto && ppoType() === "hybrid")) continue;
         const shown = norm($(`adv-${a.key}`).value);
         const same = shown === norm(eff) || (shown !== "" && isFinite(Number(shown)) && isFinite(Number(eff)) && Number(shown) === Number(eff));
-        const t = shown === "" ? `empty: the run uses ${eff}` : !same ? `the run uses ${eff}` : "";
+        // Action masking names its modes as its options do (Hybrid PPO with No masking still runs masked: the server adds stationary)
+        const show = (v) => (a.key === "mask.mode" ? MASK_OPTIONS.find(([m]) => norm(m) === norm(v))?.[1] ?? v : v);
+        const t = shown === "" ? `empty: the run uses ${show(eff)}` : !same ? `the run uses ${show(eff)}${a.key === "mask.mode" && ppoType() === "hybrid" ? " (Hybrid PPO needs it)" : ""}` : "";
         note.textContent = t;
         note.hidden = !t;
     }
@@ -467,7 +520,7 @@ function showValidation(plan) {
     if (loadedCtx) renderLoaded(plan.ok ? plan : null);
 }
 
-// one line on the General tab with what the other tabs set, so nothing that matters is out of sight
+// one line in the General section with what the other sections set, so nothing that matters is out of sight
 function showSummary(plan) {
     const hybrid = ppoType() === "hybrid";
     const m = hybrid ? INFO.manifests.find((x) => x.id === $("manifest").value) : null;
@@ -500,9 +553,8 @@ async function refreshState() {
     window.SFShell?.state(st);
     $("pause").checked = st.paused;
     renderQueue(st.train_jobs, st.paused);
-    renderReplayJobs(st.replay_jobs);
-    const finishedNow = st.train_jobs.filter((j) => j.finished).length + st.replay_jobs.filter((j) => j.finished).length;
-    if (finishedNow !== refreshState._finished) { refreshState._finished = finishedNow; loadRuns(); if (nameAuto) validate(); }
+    const finishedNow = st.train_jobs.filter((j) => j.finished).length;
+    if (finishedNow !== refreshState._finished) { refreshState._finished = finishedNow; if (nameAuto) validate(); }
 }
 
 function jobButtons(job, kind) {
@@ -522,14 +574,13 @@ function jobButtons(job, kind) {
                                  title: "the replay recorded automatically after training" }, "Watch replay"));
             }
             b.push(el("a", { class: "small btn", href: `/compare.html?runs=${encodeURIComponent(job.name)}` }, "Compare"));
-            b.push(el("button", { class: "small", onclick: () => prefillReplay(job.name) }, "Record replay"));
+            b.push(el("a", { class: "small btn", href: recordReplayUrl(job.name), title: "Opens Replay › Record replay with this run selected" }, "Record replay"));
             // the trained policy is a research asset: weaknesses for failure-driven discovery, and the policy capabilities are evaluated against
             b.push(el("a", { class: "small btn", href: `/discovery.html?policy=${encodeURIComponent(job.name)}`,
                              title: "Measure this policy's weaknesses (failure evidence) and use them for failure-driven discovery" }, "Find weaknesses"));
             b.push(el("a", { class: "small btn", href: `/capabilities.html?tab=eval&run=${encodeURIComponent(job.name)}`,
                              title: "Evaluate capabilities against this policy (counterfactual, no retraining); for a Hybrid PPO run, analyse its own capability selection" }, "Evaluate capabilities"));
         }
-        b.push(el("button", { class: "small", onclick: () => toggleLog(job) }, openLogs.has(job.id) ? "Hide output" : "Output"));
         b.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
     }
     return el("div", { class: "actions" }, b);
@@ -541,11 +592,6 @@ async function act(job, action) {
     refreshState();
 }
 
-async function toggleLog(job) {
-    if (openLogs.has(job.id)) openLogs.delete(job.id); else openLogs.add(job.id);
-    refreshState();
-}
-
 const jobCache = new Map();   // id -> {sig, node}
 
 function renderQueue(jobs, paused) {
@@ -553,13 +599,16 @@ function renderQueue(jobs, paused) {
     if (!jobs.length) { box.innerHTML = ""; box.append(el("div", { class: "empty" }, "No runs queued. Configure a run and press Add to queue.")); jobCache.clear(); return; }
     const nodes = [];
     for (const job of jobs) {
-        const sig = JSON.stringify([job, openLogs.has(job.id), paused]);
+        // the running card's signature leaves out the log tail and the evaluation history it no longer shows, so it redraws only when its numbers change
+        const p = job.progress;
+        const sig = JSON.stringify(job.status === "running"
+            ? [job.id, job.name, job.status, job.info, p && [p.timesteps, p.total, p.fps, Math.round(p.elapsed || 0), p.eta_seconds && Math.round(p.eta_seconds)]]
+            : [{ ...job, log_tail: undefined }, paused]);
         let c = jobCache.get(job.id);
-        if (!c || c.sig !== sig || job.status === "running") {
-            const node = job.status === "running" ? renderRunning(job, c?.node) : renderJob(job, paused);
+        if (!c || c.sig !== sig) {
+            const node = job.status === "running" ? renderRunning(job) : renderJob(job, paused);
             c = { sig, node };
             jobCache.set(job.id, c);
-            if (openLogs.has(job.id) && job.status !== "running") loadLog(job, node);
         }
         nodes.push(c.node);
     }
@@ -583,7 +632,7 @@ function replayLine(r) {
     if (r.file) return el("div", { class: "hint", style: "margin-top:6px" }, `Replay saved as ${r.file} and listed in the `, el("a", { href: "/library.html" }, "Model Library"), ".");
     if (r.status === "dismissed") return null;
     return el("div", { class: "hint", style: "margin-top:6px;color:var(--warn)" },
-        `Training finished successfully, but the automatic replay was not saved (${r.status === "not_started" ? "not started" : r.status}${r.error ? ": " + r.error : ""}). You can record one under Record a replay.`);
+        `Training finished successfully, but the automatic replay was not saved (${r.status === "not_started" ? "not started" : r.status}${r.error ? ": " + r.error : ""}). You can record one on the Replay page (Record replay).`);
 }
 
 function renderJob(job, paused) {
@@ -596,193 +645,38 @@ function renderJob(job, paused) {
         job.status === "done" && job.replay ? replayLine(job.replay) : null,
         job.status === "stopped" ? el("div", { class: "hint", style: "margin-top:6px" },
             `Stopped. The partial folder runs/${job.name} stays on disk (no train_summary.json); delete it before reusing the name.`) : null);
-    if (openLogs.has(job.id)) node.append(el("pre", { class: "log" }, "loading…"));
     return node;
 }
 
-async function loadLog(job, node) {
-    try {
-        const { lines } = await api(`jobs/${job.id}/log`);
-        const pre = node.querySelector("pre.log");
-        if (pre) { pre.textContent = lines.join("\n") + (job.log_file ? `\n\n(full log: ${job.log_file})` : ""); pre.scrollTop = pre.scrollHeight; }
-    } catch { /* job dismissed */ }
-}
-
-function renderRunning(job, old) {
+// A running training job, as a compact summary: name, status, progress and its speed. Evaluations, learning curves and health are on
+// the Runs page (Watch training); the raw output is in the Lab terminal (View in Terminal). The numbers are the server's
+// live_progress(), the same source the Runs page's live tiles use.
+function renderRunning(job) {
     const p = job.progress || {};
-    // keep the log's scroll position if the user scrolled up
-    const oldPre = old?.querySelector("pre.log");
-    const stick = !oldPre || oldPre.scrollTop + oldPre.clientHeight >= oldPre.scrollHeight - 8;
-    const prevScroll = oldPre?.scrollTop;
-
-    const node = el("div", { class: "job running" },
+    const has = (v) => v !== null && v !== undefined;
+    return el("div", { class: "job running compact" },
         el("div", { class: "head" }, el("span", { class: "badge running" }, "running"), el("span", { class: "name" }, job.name),
            el("span", { class: "meta" }, jobMeta(job)),
-           el("a", { class: "btn", href: `/runs.html?run=${encodeURIComponent(job.name)}&tab=training`,
-                     title: "How the run is going, on the Runs page (Training stats)" }, "Watch training"),
+           el("a", { class: "btn small", href: `/runs.html?run=${encodeURIComponent(job.name)}&tab=training`,
+                     title: "Progress, evaluations, learning curves and training health of this run (Runs › Training stats)" }, "Watch training"),
            jobButtons(job, "train")),
-        el("div", { class: "cmdline" }, job.command));
-    node.append(el("div", { class: "progress" }, el("div", { style: `width:${(100 * (p.fraction || 0)).toFixed(1)}%` })));
-    node.append(el("div", { class: "stats" },
-        stat("Timesteps", p.timesteps !== null && p.timesteps !== undefined ? `${fmt.int(p.timesteps)} / ${fmt.steps(p.total)}` : "starting…"),
-        stat("Steps / s", fmt.int(p.fps)),
-        stat("Elapsed", fmt.dur(p.elapsed)),
-        stat("ETA", p.eta_seconds !== null && p.eta_seconds !== undefined ? fmt.dur(p.eta_seconds) : "—")));
-
-    const hist = p.history;
-    if (hist?.rows?.length) {
-        const suites = [...new Set(hist.columns.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
-        const last = hist.rows[hist.rows.length - 1];
-        node.append(el("h3", {}, `Latest evaluation · ${last.label === "final" ? "final" : fmt.int(last.timesteps) + " steps"}`));
-        node.append(el("table", { class: "data compact" },
-            el("thead", {}, el("tr", {}, el("th", {}, "suite"), el("th", { class: "num" }, "completion"), el("th", { class: "num" }, "pellet fraction"),
-                               el("th", { class: "num" }, "score"), el("th", { class: "num" }, "deaths"))),
-            el("tbody", {}, suites.map((s) => el("tr", {}, el("td", { title: SUITE_HELP[s] || "" }, s),
-                el("td", { class: "num" }, fmt.pct(last[`${s}_completion_rate`], 0)),
-                el("td", { class: "num" }, fmt.pct(last[`${s}_first_level_fraction`])),
-                el("td", { class: "num" }, fmt.int(last[`${s}_score`])),
-                el("td", { class: "num" }, fmt.num(last[`${s}_deaths`], 2)))))));
-        if (!suites.includes(liveSuite)) liveSuite = suites[0];
-        const chartBox = el("div", { style: "margin-top:12px" });
-        node.append(chartBox);
-        requestAnimationFrame(() => drawChart(chartBox, {
-            title: `${liveSuite}: pellet fraction and completion rate`, small: true, height: 170, min: 0, max: 1, xMax: p.total,
-            format: (v) => fmt.pct(v, 0),
-            series: [
-                { name: "pellet fraction", color: RUN_COLORS[0], points: historyPoints(hist, `${liveSuite}_first_level_fraction`) },
-                { name: "completion rate", color: RUN_COLORS[1], points: historyPoints(hist, `${liveSuite}_completion_rate`) },
-            ],
-        }));
-    } else {
-        node.append(el("div", { class: "hint", style: "margin-top:10px" }, "First evaluation after eval.freq steps (200k by default)."));
-    }
-    const pre = el("pre", { class: "log" }, (job.log_tail || []).join("\n"));
-    node.append(pre);
-    requestAnimationFrame(() => { pre.scrollTop = stick ? pre.scrollHeight : prevScroll; });
-    return node;
+        el("div", { class: "progress" }, el("div", { style: `width:${(100 * (p.fraction || 0)).toFixed(1)}%` })),
+        el("div", { class: "stats job-stats" },
+            stat("Timesteps", has(p.timesteps) ? `${fmt.int(p.timesteps)} / ${fmt.steps(p.total)}` : "starting…"),
+            stat("Steps / s", fmt.int(p.fps)),
+            stat("Elapsed", fmt.dur(p.elapsed)),
+            stat("ETA", has(p.eta_seconds) ? fmt.dur(p.eta_seconds) : "—")));
 }
 
 function stat(k, v) { return el("div", { class: "stat" }, el("div", { class: "k" }, k), el("div", { class: "v" }, v)); }
 
 // ---- replays ---------------------------------------------------------------------------------------------------
+// Manual replays are recorded on the Replay page (Replay › Record replay, recorder.js); this page only links there.
 
-async function loadRuns() {
-    try { RUNS = (await api("runs")).runs; } catch { return; }
-    const sel = $("rp-run"), keep = sel.value;
-    const usable = RUNS.filter((r) => r.has_model || r.checkpoints.length);
-    sel.innerHTML = "";
-    if (!usable.length) sel.append(el("option", { value: "" }, "no runs with a model yet"));
-    for (const r of usable) sel.append(el("option", { value: r.name }, `${r.name}${r.status !== "finished" ? ` (${r.status})` : ""}`));
-    if (keep && usable.some((r) => r.name === keep)) sel.value = keep;
-    fillReplayRun();
-}
-
-function fillReplayRun() {
-    const r = RUNS.find((x) => x.name === $("rp-run").value);
-    const ck = $("rp-checkpoint"), su = $("rp-suite");
-    const keepCk = ck.value, keepSu = su.value;
-    ck.innerHTML = ""; su.innerHTML = "";
-    if (r) {
-        if (r.has_model) ck.append(el("option", { value: "final" }, `final model (${fmt.steps(r.timesteps_done)})`));
-        for (const c of r.checkpoints) ck.append(el("option", { value: c }, `checkpoint ${fmt.steps(c)} (${fmt.int(c)})`));
-        for (const s of (r.suites.length ? r.suites : INFO.suites)) su.append(el("option", { value: s }, s));
-        if ([...ck.options].some((o) => o.value === keepCk)) ck.value = keepCk;
-        su.value = [...su.options].some((o) => o.value === keepSu) ? keepSu : (r.suites.includes("sto_fixed") ? "sto_fixed" : su.options[0]?.value);
-    }
-    suggestTitle();
-    planReplay();
-}
-
-let titleAuto = true;
-function suggestTitle() {
-    if (!titleAuto) return;
-    const run = $("rp-run").value;
-    if (!run) { $("rp-title").value = ""; return; }
-    const ck = $("rp-checkpoint").value;
-    $("rp-title").value = `${run}${ck && ck !== "final" ? " @" + fmt.steps(Number(ck)) : ""}: ${replaySelect()} (${$("rp-suite").value})`;
-}
-
-function replaySelect() {
-    return $("rp-select").value === "index" ? `index:${$("rp-index").value || 0}` : $("rp-select").value;
-}
-
-function replayBody() {
-    return { run: $("rp-run").value, checkpoint: $("rp-checkpoint").value, suite: $("rp-suite").value,
-             select: replaySelect(), title: $("rp-title").value };
-}
-
-let rpTimer = null;
-function planReplay() {
-    clearTimeout(rpTimer);
-    rpTimer = setTimeout(async () => {
-        const msg = $("rp-msg");
-        msg.innerHTML = "";
-        if (!$("rp-run").value) { $("rp-record").disabled = true; $("rp-command").querySelector("span").textContent = ""; return; }
-        try {
-            const plan = await api("replay-plan", replayBody());
-            $("rp-command").querySelector("span").textContent = plan.command;
-            $("rp-record").disabled = false;
-        } catch (e) {
-            msg.append(el("div", { class: "msg bad" }, e.message));
-            $("rp-record").disabled = true;
-        }
-    }, 200);
-}
-
-function prefillReplay(run) {
-    $("rp-run").value = run;
-    titleAuto = true;
-    fillReplayRun();
-    $("replay-panel").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function setupReplay() {
-    $("rp-run").addEventListener("change", () => { titleAuto = true; fillReplayRun(); });
-    for (const id of ["rp-checkpoint", "rp-suite", "rp-select", "rp-index"]) {
-        $(id).addEventListener("input", () => {
-            $("rp-index-wrap").style.display = $("rp-select").value === "index" ? "" : "none";
-            suggestTitle(); planReplay();
-        });
-    }
-    $("rp-title").addEventListener("input", () => { titleAuto = $("rp-title").value.trim() === ""; planReplay(); });
-    $("rp-copy").addEventListener("click", () => copyText($("rp-command").querySelector("span").textContent));
-    $("rp-record").addEventListener("click", async () => {
-        try { const job = await api("replay", replayBody()); toast(`Recording replay of ${job.name}`); }
-        catch (e) { toast(e.message); }
-        refreshState();
-    });
-}
-
-function renderReplayJobs(jobs) {
-    const box = $("replay-jobs");
-    const sig = JSON.stringify(jobs);
-    if (box._sig === sig) return;
-    box._sig = sig;
-    box.innerHTML = "";
-    for (const job of [...jobs].reverse()) {
-        const i = job.info || {};
-        const file = i.replay_file;
-        const actions = [];
-        if (job.status === "running") {
-            const stop = el("button", { class: "small danger" }, "Stop");
-            armedClick(stop, () => act(job, "stop"));
-            actions.push(stop);
-        } else if (job.status === "queued") {
-            actions.push(el("button", { class: "small danger", onclick: () => act(job, "remove") }, "Remove"));
-        } else {
-            if (file) actions.push(el("a", { href: `/replay.html?replay=${encodeURIComponent(file)}`, target: "_blank" }, "Open in viewer"));
-            actions.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
-        }
-        actions.unshift(terminalButton({ job: job.id, stream: "replay" }));
-        box.append(el("div", { class: `job ${job.status}` },
-            el("div", { class: "head" }, el("span", { class: `badge ${job.status}` }, job.status), el("span", { class: "name" }, job.name),
-               el("span", { class: "meta" }, `${i.checkpoint ?? "final"} · ${i.suite} · ${i.select}${job.exit_code !== null && job.exit_code !== undefined ? " · exit code " + job.exit_code : ""}`),
-               el("div", { class: "actions" }, actions)),
-            el("div", { class: "cmdline" }, job.command),
-            job.error ? el("div", { class: "err" }, job.error) : null,
-            (job.log_tail?.length && job.status !== "queued") ? el("pre", { class: "log", style: "max-height:120px" },
-                job.log_tail.slice(job.status === "running" ? -6 : -3).join("\n")) : null));
-    }
+function recordReplayUrl(run, checkpoint) {
+    const q = new URLSearchParams({ tab: "record", run });
+    if (checkpoint) q.set("checkpoint", checkpoint);
+    return `/replay.html?${q}`;
 }
 
 
@@ -808,9 +702,12 @@ async function loadSettingsFromLibrary(id, replay, budget) {
 
 function applySpec(s) {
     $("objective").value = s.objective;
+    // an objective the form has no preset for (e.g. profile_combined from a research config) must not stop the rest of the settings
+    // (action masking included) from loading; validation then names the objective as the problem
+    const pre = INFO.presets[s.objective];
     for (const t of INFO.reward_terms) {
         $(`w-${t}`).value = s.weights[t];
-        $(`wp-${t}`).textContent = `preset ${INFO.presets[s.objective][t]}`;
+        $(`wp-${t}`).textContent = pre ? `preset ${pre[t]}` : "no preset";
     }
     $("timesteps").value = s.timesteps;
     $("seed").value = s.seed;
@@ -822,6 +719,9 @@ function applySpec(s) {
     if (hy) { $("manifest").value = hy.manifest; $("allow-nonprod").checked = !!hy.allow_non_production; }
     for (const [, id] of HY_SWITCHES) $(id).checked = false;
     $("hy-option-steps").value = "1";
+    // a loaded mask.mode is the configuration's own choice, never the Lab's automatic Hybrid PPO one: without this, an earlier automatic
+    // switch-on would make showManifest() turn a loaded Standard PPO model's masking off again
+    maskAuto = false;
     if (!absorbSwitchLines()) syncStepsField();        // a loaded "hybrid.availability_only=true" or "hybrid.max_option_steps=K" line selects Skill-aware or Multi-step PPO
     showManifest();
     $("name").value = s.name;
@@ -870,7 +770,6 @@ function useManifest(q) {
     showManifest();
     markChanged();
     setRunKind("New Hybrid PPO run with a capability set (opened from the Skill Library or Capabilities)");
-    window.SFShell?.showTab("exp", "policy");
     return Promise.resolve();
 }
 
@@ -881,12 +780,8 @@ function handleQuery() {
     if (manifest) return useManifest(q);
     if (!load && !record) return Promise.resolve();
     history.replaceState(null, "", location.pathname);
-    if (record) {
-        $("rp-run").value = record;
-        titleAuto = true;
-        fillReplayRun();
-        if (q.get("checkpoint")) { $("rp-checkpoint").value = q.get("checkpoint"); suggestTitle(); planReplay(); }
-        $("replay-panel").scrollIntoView({ block: "start" });
+    if (record) {                                    // older links and bookmarks: recording moved to the Replay page
+        location.replace(recordReplayUrl(record, q.get("checkpoint")));
         return Promise.resolve();
     }
     return loadSettingsFromLibrary(load, q.get("replay"), q.get("budget"));
@@ -898,10 +793,8 @@ async function start() {
     try { INFO = await api("info"); }
     catch (e) { $("server-status").textContent = "server not reachable"; return; }
     buildForm();
-    setupReplay();
     $("pause").addEventListener("change", async () => { await api("pause", { paused: $("pause").checked }); refreshState(); });
-    $("clear-finished").addEventListener("click", async () => { await api("clear", {}); openLogs.clear(); refreshState(); });
-    await loadRuns();
+    $("clear-finished").addEventListener("click", async () => { await api("clear", {}); refreshState(); });
     await handleQuery();
     validate();
     refreshState();

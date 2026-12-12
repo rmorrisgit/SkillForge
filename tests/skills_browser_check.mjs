@@ -37,7 +37,7 @@ try {
     const open = async (path, ready) => { errors = []; await send("Page.navigate", { url: base + path }); await sleep(300); if (ready) await waitFor(ready, 20000); };
     // headings are upper-cased by CSS (innerText returns what is drawn), so text checks are case-insensitive
     // skill details and the comparison open as page tabs: PANE is the visible one, BODY its section body
-    const PANE = `document.querySelector(".sk-doc:not([hidden])")`, BODY = `${PANE}?.querySelector(".sk-tab-body")`;
+    const PANE = `document.getElementById("sk-detail")`, BODY = `document.getElementById("detail")`;
     const detailReady = `(${PANE}?.dataset.loaded === "1" && !${BODY}.innerText.startsWith("Loading"))`;
     const tabText = async () => js(`(${BODY}?.innerText ?? "").toLowerCase()`);
     const clickTab = async (key) => { await js(`${PANE}.querySelector('.sk-doc-tabs [data-tab="${key}"]').click()`); await sleep(300); await waitFor(`!${BODY}.innerText.startsWith("Loading")`, 15000); };
@@ -47,11 +47,11 @@ try {
     const api = async (p) => (await fetch(base + "/api/" + p)).json();
 
     // ---- catalogue ------------------------------------------------------------------------------------------------------------
-    await open("/skills.html", `document.querySelectorAll("#list .lib-item").length > 0 || document.querySelector("#list .empty")`);
+    await open("/skills.html?tab=registered", `document.querySelectorAll("#list .lib-item").length > 0 || document.querySelector("#list .empty")`);
     const listing = await api("skills");
     const items = await js(`document.querySelectorAll("#list .lib-item").length`);
     check("skills page lists catalogue entries (duplicates hidden by default)", listing.entries.filter((e) => e.registered || e.kind === "library").length === 0 ? true : items > 0, `${items} registered skills shown of ${listing.entries.length} entries`);
-    check("the five Skill Library tabs", (await js(`[...document.querySelectorAll("#tabs button")].map((b) => b.textContent.replace(/ \\(\\d+\\)$/, "")).join("|")`)) === "Registered Skills|Discovery Candidates|Failed Attempts|Capability Sets|Archived");
+    check("the five Skill Library tabs", (await js(`[...document.querySelectorAll('#tabs [role="tab"]')].map((b) => b.textContent.replace(/ \\(\\d+\\)$/, "")).join("|")`)) === "Capability Sets|Registered Skills|Discovery Candidates|Failed Attempts|Archived");
     check("the Skill Library nav item is active and there is no collection switch", await js(`document.querySelector("header.top nav a.active").textContent`) === "Skill Library" && await js(`!document.querySelector(".collection-switch")`));
     check("status chips are drawn with counts", await js(`document.querySelectorAll("#status-chips button").length`) >= 1);
     check("no script errors on the catalogue", errors.length === 0, errors.join(" | ").slice(0, 300));
@@ -108,7 +108,7 @@ try {
     // ---- compare ----------------------------------------------------------------------------------------------------------------------
     const cmp = listing.entries.filter((e) => e.has.evaluation && (e.registered || e.kind === "library")).slice(0, 2);
     if (cmp.length === 2) {
-        await open("/skills.html", `document.querySelectorAll("#list .lib-item").length > 0`);
+        await open("/skills.html?tab=registered", `document.querySelectorAll("#list .lib-item").length > 0`);
         await js(`(() => { const ids = ${JSON.stringify(cmp.map((e) => e.id))}; for (const row of document.querySelectorAll("#list .lib-item")) if (ids.includes(row.dataset.id)) row.querySelector("input").click(); })()`);
         const enabled = await js(`!document.getElementById("compare-selected").disabled`);
         if (enabled) {
@@ -129,8 +129,8 @@ try {
     if (mans.length) {
         await js(`document.querySelector("#cs-grid .cs-card").click()`);
         await waitFor(`!!document.getElementById("cs-train")`);
-        const t = (await js(`document.getElementById("sk-modal").innerText`)).toLowerCase();
-        check("capability set modal shows identity, eligibility, compatibility and Use in Training", t.includes("manifest hash") && t.includes("production eligibility") && t.includes("compatibility") && t.includes("use in training"));
+        const t = (await js(`document.getElementById("sk-detail").innerText`)).toLowerCase();
+        check("capability set details show identity, eligibility, compatibility and Configure training", t.includes("manifest hash") && t.includes("production eligibility") && t.includes("compatibility") && t.includes("configure training"));
         await js(`document.querySelector('#sk-m-tabs [data-tab="actions"]').click()`);
         check("capability set modal shows the action map", (await js(`document.getElementById("detail").innerText`)).toLowerCase().includes("action map"));
         await shot("skills_capability_set.png");

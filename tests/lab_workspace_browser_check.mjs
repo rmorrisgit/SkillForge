@@ -195,14 +195,12 @@ try {
     errors.length = 0;
     await send("Page.navigate", { url: base + "/capabilities.html" });
     check("capabilities: fresh library form", await waitFor(`!!document.querySelector("#fresh-lib .ws-fresh")`));
-    check("capabilities: focused on the fresh library only", await waitFor(`document.querySelectorAll(".cap-lib").length === 1 && /ws_check_fresh/.test(document.querySelector(".cap-lib h3").textContent)`),
+    check("capabilities: every library is listed (the focus is not applied), collapsed, with a header", await waitFor(`document.querySelectorAll(".cap-lib").length > 2 && [...document.querySelectorAll(".cap-lib")].every((d) => !d.open && d.querySelector("summary .badge") && !d.querySelector(".cap-focus-btn")) && !document.getElementById("ws-focus-toggle")`),
         await js(`[...document.querySelectorAll(".cap-lib h3")].map((h) => h.textContent).join(", ")`));
-    await js(`document.getElementById("ws-focus-toggle").click()`);
-    check("capabilities: show everything", await waitFor(`document.querySelectorAll(".cap-lib").length > 2`));
-    const ticked = await js(`(() => { const out = []; for (const card of document.querySelectorAll(".cap-lib")) { const box = card.querySelector("tbody input[type=checkbox]:not([disabled])");
+    const ticked = await js(`(() => { const out = []; for (const card of document.querySelectorAll(".cap-lib")) { card.open = true; const box = card.querySelector("tbody input[type=checkbox]:not([disabled])");
         if (box && out.length < 2) { box.click(); out.push(card.querySelector("h3").textContent); } } return out; })()`);
     check("versions of two libraries ticked", ticked.length === 2, ticked.join(", "));
-    check("a manifest from two libraries is refused", await js(`document.getElementById("m-build").disabled && /combine them below/.test(document.getElementById("selection").textContent)`));
+    check("a manifest from two libraries is refused", await js(`document.getElementById("m-build").disabled && /combine them first/.test(document.getElementById("selection").textContent)`));
     await js(`document.getElementById("c-target").value = ""; document.getElementById("c-target").dispatchEvent(new Event("change"));
         document.getElementById("c-new").value = "ws_combo"; document.getElementById("c-new").dispatchEvent(new Event("input"));
         document.getElementById("c-mixed").checked = true; document.getElementById("c-non-llm").checked = true;`);
@@ -213,8 +211,8 @@ try {
         await js(`document.getElementById("c-msg").textContent`));
     check("the combined library is listed", await waitFor(`[...document.querySelectorAll(".cap-lib h3")].some((h) => /ws_combo/.test(h.textContent))`));
     await shot("ws_combine.png");
-    await js(`document.getElementById("ws-focus-clear").click()`);
-    check("focus cleared", await waitFor(`!document.getElementById("ws-focus-clear")`));
+    await js(`fetch("/api/workspace/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: null }) }).then((r) => r.json())`);
+    check("focus cleared", (await js(`fetch("/api/workspace/view").then((r) => r.json()).then((v) => v.focus)`)) === null);
     await send("Page.navigate", { url: base + "/runs.html" });
     check("runs: finished-queue panel", await waitFor(`document.getElementById("queue-finished").textContent.length > 0`), await js(`document.getElementById("queue-finished").textContent`));
     check("no script errors on the Capabilities and Runs pages", errors.length === 0, errors.join(" | "));

@@ -41,11 +41,13 @@
             actions.push(stop);
         }
         const link = job.kind === "train" || job.kind === "heatmap" || job.kind === "games"
-            ? el("a", { href: `/runs.html?run=${encodeURIComponent(job.name)}${job.kind === "train" ? "&tab=training" : ""}` }, job.name)
-            : job.kind === "discovery" || job.kind === "evidence" ? el("a", { href: "/discovery.html" }, job.name) : job.name;
+            ? el("a", { href: `/runs.html?run=${encodeURIComponent(job.name)}&tab=${{ train: "training", heatmap: "heatmaps", games: "room" }[job.kind]}` }, job.name)
+            : job.kind === "discovery" || job.kind === "evidence" ? el("a", { href: "/discovery.html" }, job.name)
+            : job.kind === "capability_eval" ? el("a", { href: `/capabilities.html?tab=eval&job=${job.id}`, title: "Open this evaluation in Capabilities › Evaluation" }, job.name) : job.name;
         return el("tr", {}, el("td", {}, KIND[job.kind] || job.kind), el("td", {}, link),
             el("td", {}, el("span", { class: `badge ${job.status}` }, job.status === "queued" && paused[job.kind] ? "queued (paused)" : job.status)),
-            el("td", {}, progressText(job)), el("td", { class: "num" }, job.started ? fmt.dur(Date.now() / 1000 - job.started) : "—"),
+            el("td", {}, progressText(job)), el("td", { class: "num" }, job.kind === "train" && job.progress ? fmt.dur(job.progress.elapsed)       // the server's clock, as on the Training page
+                : job.started ? fmt.dur(Date.now() / 1000 - job.started) : "—"),
             el("td", {}, el("div", { class: "actions" }, actions)));
     }
 
@@ -54,6 +56,7 @@
         let st;
         try { st = await api("state"); } catch { window.SFShell?.stateError(); return; }
         window.SFShell?.state(st);
+        document.dispatchEvent(new CustomEvent("sf:state", { detail: st }));   // the Runs page reads its run's training job from it
         const paused = { train: st.paused, discovery: st.discovery_paused, evidence: st.discovery_paused };
         const jobs = [...st.train_jobs, ...(st.discovery_jobs || []), ...st.replay_jobs, ...st.eval_jobs, ...(st.heatmap_jobs || []), ...(st.games_jobs || [])]
             .filter((j) => j.status === "queued" || j.status === "running")

@@ -153,8 +153,12 @@ function capabilityTags(c) {
             el("span", { class: "tag", title: "longest a selected capability may run before the policy chooses again" }, `max option ${c.max_option_steps} step${c.max_option_steps === 1 ? "" : "s"}`)];
 }
 
+const MORE_FILTERS = ["f-env", "f-budget", "f-seed", "f-algo", "f-exec", "f-capset", "f-maxopt", "f-artifact"];   // inside "More filters"
+
 function renderList() {
     const rows = filtered();
+    const moreOn = MORE_FILTERS.filter((id) => $(id).value).length;      // a collapsed section never hides an active filter silently
+    $("more-filters-note").textContent = moreOn ? ` · ${moreOn} active` : "";
     $("count").textContent = `${rows.length} of ${ENTRIES.length}`;
     const box = $("list");
     if (!ENTRIES.length) {
@@ -207,6 +211,9 @@ function renderCompareButton() {
 }
 
 // ---- detail ----------------------------------------------------------------------------------------------------
+// The Library manages a model as an asset: what it is, how it was configured and verified, its files and where it came from, and what can be
+// done with it. Training progress and evaluation analysis of a local run live on Runs › Training stats (View run). A model with no local run
+// (an imported package, a bundled example) keeps its recorded training and evaluation here, read from its own files: nothing is recomputed.
 
 async function select(id, replay) {
     selectedId = id;
@@ -228,15 +235,42 @@ async function loadDetail() {
     renderDetail(e);
 }
 
-function section(title, ...body) { return el("div", { class: "detail-section" }, el("h3", {}, title), ...body); }
+// the Runs page lists local runs with a configuration (and the one training now): those are the models whose analysis lives there
+let RUN_NAMES = new Set();
+function runOf(e) { return e.source === "local" && RUN_NAMES.has(e.name) ? e.name : null; }
+function runUrl(e) { return `/runs.html?run=${encodeURIComponent(runOf(e))}&tab=training`; }
+function noRunReason(e) {
+    if (e.source === "imported") return "An imported package has no local training run. Its recorded training and evaluation are under Recorded training and evaluation below.";
+    if (e.source === "bundled") return "A bundled example has no local training run. What it ships is under Recorded training and evaluation below.";
+    return `runs/${e.name} has no configuration (config.json), so it is not listed on Runs.`;
+}
+
+// accordion sections of the detail; which ones are open is kept while switching models and through refreshes
+const OPEN = new Set(["policy"]);
+let shown = null;                 // the entry the detail shows (charts are drawn when their section opens)
+function acc(key, title, meta, body) {
+    const d = el("details", { class: "acc detail-section", "data-acc": key },
+        el("summary", {}, el("h3", { class: "acc-title" }, title), meta ? el("span", { class: "acc-meta" }, meta) : null),
+        el("div", { class: "acc-body" }, ...[].concat(body).filter(Boolean)));
+    d.open = OPEN.has(key);
+    d.addEventListener("toggle", () => {
+        if (d.open) OPEN.add(key); else OPEN.delete(key);
+        if (d.open && key === "results" && shown) drawCharts(shown);
+    });
+    return d;
+}
+function sub(title, ...body) { return el("div", { class: "sub-section" }, el("h4", { class: "sub-head" }, title), ...body); }
 
 function renderDetail(e) {
+    shown = e;
     const box = $("detail");
-    const cs = e.config_status;
+    const kind = KINDS[modelKind(e)];
+    if (selectedReplay) OPEN.add("artifacts");
+    const recorded = runOf(e) ? null : recordedEvaluation(e);
     box.replaceChildren(...[      // replaceChildren turns null into the text "null", so absent sections are filtered out
-        el("h2", { style: "margin:0 0 6px;font-size:17px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, e.name,
+        el("h2", { class: "lib-title band-head" }, e.name,
             el("span", { class: "tag" }, SOURCE_LABEL[e.source] || e.source),
-            el("span", { class: `badge ${KINDS[modelKind(e)].badge}`, title: KINDS[modelKind(e)].help }, KINDS[modelKind(e)].label),
+            el("span", { class: `badge ${kind.badge}`, title: kind.help }, kind.label),
             modelClassBadge(e.classification)),
         el("div", { class: "hint" }, `${e.environment_info?.label || e.environment} · ${e.algorithm || "algorithm unknown"} · id ${e.id}`),
         e.source === "bundled" ? el("div", { class: "msg info" }, e.bundled_evaluation
@@ -245,96 +279,160 @@ function renderDetail(e) {
         e.source === "imported" ? el("div", { class: "msg warn" }, "Imported from another SkillForge user. Everything here is shown as data: nothing from the package has been run, loaded as a model or queued for training.") : null,
         e.environment_claimed && e.environment_claimed !== e.environment ? el("div", { class: "msg warn" }, `The package says its environment is ${e.environment_claimed}, which this Lab does not know; it is shown with the default environment's labels.`) : null,
         e.notes ? el("div", { class: "hint" }, `Notes from exporter: ${e.notes}`) : null,
-        actionsSection(e),
-        classSection(e),
-        configSection(e),
-        hybridSection(e),
-        trainingSection(e),
-        replaysSection(e),
-        artifactsSection(e),
-        provenanceSection(e)].filter(Boolean));
+        toolbar(e),
+        runOf(e) ? el("div", { class: "hint lib-runnote" }, "Training progress, evaluation results, learning curves, checkpoint performance and capability selection of this model are on ",
+            el("a", { href: runUrl(e) }, "Runs › Training stats"), ".") : null,
+        el("div", { class: "acc-list lib-accs" }, ...[
+            acc("policy", "Policy and capabilities", e.classification ? modelClassLabel(e.classification) : null, policyBody(e)),
+            acc("config", "Configuration", e.config ? `${e.config.reward?.objective ?? "?"} · ${fmt.steps(e.config.train?.total_timesteps)} steps · seed ${e.config.train?.seed ?? "?"}` : "not available", configBody(e)),
+            acc("verify", "Verification", el("span", { class: `badge ${levelBadge(e.config_status.level)}` }, e.config_status.label), verificationBody(e)),
+            recorded ? acc("results", "Recorded training and evaluation", recorded.meta, recorded.body) : null,
+            acc("artifacts", "Artifacts and references", `${(e.artifacts.files || []).length} files · ${e.replays.length} replay${e.replays.length === 1 ? "" : "s"}`, artifactsBody(e)),
+            acc("provenance", "Provenance", e.provenance.git_commit ? `commit ${String(e.provenance.git_commit).slice(0, 10)}` : null, provenanceBody(e)),
+        ].filter(Boolean))].filter(Boolean));
     if (selectedReplay) box.querySelector(`[data-replay="${CSS.escape(selectedReplay)}"]`)?.scrollIntoView({ block: "center" });
-    drawCharts(e);
+    if (OPEN.has("results")) drawCharts(e);
 }
 
-// -- actions
+// -- actions: one compact toolbar. An action that does not apply stays visible, disabled, with the reason as its tooltip.
 
-function disabledAction(title, reason, label) {
-    return el("div", { class: "dim" }, el("b", {}, title), el("div", {}, el("span", { class: "btn disabled", "aria-disabled": "true" }, label)), el("div", { class: "reason" }, reason));
+function tbLink(label, href, opts = {}) {
+    return el("a", { class: `btn${opts.primary ? " primary-link" : ""}`, href, title: opts.title || null, id: opts.id || null,
+                     target: opts.blank ? "_blank" : null, rel: opts.blank ? "noopener" : null, download: opts.download ? "" : null }, label);
 }
+function tbOff(label, why, id) {
+    return el("span", { class: "tb-off", title: why, tabindex: 0, role: "note", "aria-label": `${label}: ${why}`, id: id || null },
+              el("span", { class: "btn disabled", "aria-disabled": "true" }, label));
+}
+function tbGroup(name, ...items) { return el("div", { class: "tb-group", role: "group", "aria-label": name }, el("span", { class: "tb-name" }, name), ...items.filter(Boolean)); }
 
-function actionsSection(e) {
-    const cells = [];
+function toolbar(e) {
     const replay = e.replays.find((r) => r.file === selectedReplay) || e.replays[0];
-    cells.push(replay
-        ? el("div", {}, el("b", {}, "Watch replay"), el("div", {}, el("a", { class: "btn", href: replay.url, target: "_blank", rel: "noopener" }, "Open in replay viewer")),
-              el("div", { class: "reason" }, replay.title))
-        : disabledAction("Watch replay", "No replay is recorded for this model. Record one from a model (below).", "Open in replay viewer"));
-
-    const opts = replay?.budget_options || e.budget_options || [];
-    const unsup = e.config_status.unsupported_sections || [];
-    const unsupWhy = `The configuration has sections (${unsup.join(", ")}) written by a different SkillForge version; the training form cannot reproduce it. You can still download and inspect the configuration.`;
-    cells.push(unsup.length ? disabledAction("Load settings into the Lab", unsupWhy, "Fill the training form") : e.has_config
-        ? el("div", {}, el("b", {}, "Load settings into the Lab"),
-            el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=original` }, "Fill the training form")),
-            el("div", { class: "reason" }, "Opens the Lab with every recoverable setting filled in. Nothing is queued."))
-        : disabledAction("Load settings into the Lab", "This model has no configuration (config.json is missing).", "Fill the training form"));
-    cells.push(unsup.length ? disabledAction("Retrain with these settings", unsupWhy, "Retrain") : e.has_config && opts.length
-        ? el("div", {}, el("b", {}, "Retrain with these settings"),
-            ...opts.map((o) => el("div", {}, el("a", { class: "btn", href: `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=${o.key}`, title: o.note || "" }, o.label),
-                o.reproduces_original ? null : el("div", { class: "reason" }, o.note))),
-            el("div", { class: "reason" }, "Trains a new model from scratch. Resuming a trained model is a separate operation that needs compatible model files."))
-        : disabledAction("Retrain with these settings", "Needs the model's configuration; model weights are not needed.", "Retrain"));
-    cells.push(el("div", {}, el("b", {}, "Compare"), el("div", {}, el("a", { class: "btn", href: `/compare.html?runs=${encodeURIComponent(compareKey(e))}` }, "Open in Compare")),
-        el("div", { class: "reason" }, e.artifacts.evaluation_history ? "Has evaluation history: curves and results are comparable." : "No evaluation history: Compare shows settings and individual replays only.")));
-    cells.push(e.has_config
-        ? el("div", {}, el("b", {}, "Download configuration"), el("div", {}, el("a", { class: "btn", href: `/api/library/config?id=${encodeURIComponent(e.id)}`, download: "" }, "config.json")),
-            el("div", { class: "reason" }, "The complete resolved configuration."))
-        : disabledAction("Download configuration", "No configuration available.", "config.json"));
-
-    const hasModel = e.artifacts.model || e.artifacts.checkpoints.length > 0;
-    const incl = el("input", { type: "checkbox", id: "incl-models", disabled: !hasModel });
-    const exportLink = el("a", { class: "btn", href: "#" }, "Export package (.zip)");
-    const hasEvals = (e.artifacts.files || []).some((f) => f.name === "evals.jsonl");
-    const inclEvals = el("input", { type: "checkbox", id: "incl-evals", disabled: !hasEvals });
-    const hasCaps = !!(e.hybrid?.enabled || e.shared_capabilities);
-    const inclCaps = el("input", { type: "checkbox", id: "incl-caps", checked: hasCaps, disabled: !hasCaps });
-    exportLink.addEventListener("click", () => { exportLink.href = `/api/library/export?id=${encodeURIComponent(e.id)}&models=${incl.checked ? 1 : 0}&evals=${inclEvals.checked ? 1 : 0}&caps=${inclCaps.checked ? 1 : 0}`; });
-    cells.push(el("div", {}, el("b", {}, "Export model package"), el("div", {}, exportLink),
-        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, incl, hasModel ? "include model weights and checkpoints (large)" : "no model weights to include"),
-        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclEvals, hasEvals ? "include full evaluation records (evals.jsonl)" : "no evaluation records to include"),
-        el("label", { class: "reason", style: "display:flex;gap:5px;align-items:center" }, inclCaps, hasCaps ? "include the capability set and skill sources (inert on import)" : "no capability set (standard model)"),
-        el("div", { class: "reason" }, "Lightweight by default: configuration, summaries, evaluation history, replays, provenance, hashes.")));
-
     const ma = e.actions || {};
     const rec = ma.record_replay || { ok: false, why: "unavailable" };
-    cells.push(rec.ok
-        ? el("div", {}, el("b", {}, "Record a new replay"), el("div", {}, el("a", { class: "btn", href: `/experiments.html?record=${encodeURIComponent(e.name)}` }, "Open the Lab's replay recorder")),
-            el("div", { class: "reason" }, "Runs the existing skillforge.replay record command on this run's model."))
-        : disabledAction("Record a new replay", rec.why, "Record replay"));
+    const unsup = e.config_status.unsupported_sections || [];
+    const unsupWhy = `The configuration has sections (${unsup.join(", ")}) written by a different SkillForge version; the training form cannot reproduce it. You can still download and inspect the configuration.`;
+    const loadQ = (budget) => `/experiments.html?load=${encodeURIComponent(e.id)}${replay ? "&replay=" + encodeURIComponent(replay.file) : ""}&budget=${budget}`;
+
+    const analyse = tbGroup("Analyse",
+        runOf(e) ? tbLink("View run", runUrl(e), { primary: true, id: "view-run", title: "Progress, evaluations, learning curves, checkpoints and capability use: Runs › Training stats" })
+                 : tbOff("View run", noRunReason(e), "view-run"),
+        tbLink("Compare", `/compare.html?runs=${encodeURIComponent(compareKey(e))}`,
+            { title: e.artifacts.evaluation_history ? "Open in Compare: has evaluation history, so curves and results are comparable" : "Open in Compare: no evaluation history, so Compare shows settings and individual replays only" }),
+        replay ? tbLink("Watch replay", replay.url, { blank: true, title: `Open in the replay viewer: ${replay.title}` })
+               : tbOff("Watch replay", "No replay is recorded for this model. Record a new replay from a model with weights."),
+        rec.ok ? tbLink("Record a new replay", `/replay.html?tab=record&run=${encodeURIComponent(e.name)}`, { title: "Opens Replay › Record replay for this run's model (skillforge.replay record)" })
+               : tbOff("Record a new replay", rec.why));
+
+    const opts = replay?.budget_options || e.budget_options || [];
+    let retrain;
+    if (unsup.length) retrain = tbOff("Retrain with these settings", unsupWhy);
+    else if (!e.has_config || !opts.length) retrain = tbOff("Retrain with these settings", "Needs the model's configuration; model weights are not needed.");
+    else if (opts.length === 1) retrain = tbLink("Retrain with these settings", loadQ(opts[0].key), { title: `${opts[0].label}. Trains a new model from scratch; nothing is queued until you add it.${opts[0].note ? " " + opts[0].note : ""}` });
+    else {
+        const sel = el("select", { "aria-label": "training budget for the retrain", title: "Training budget" }, opts.map((o) => el("option", { value: o.key, title: o.note || "" }, o.label)));
+        const go = tbLink("Retrain", loadQ(opts[0].key), { title: "Retrain with these settings: trains a new model from scratch with the chosen budget; nothing is queued until you add it" });
+        sel.addEventListener("change", () => { go.href = loadQ(sel.value); });
+        retrain = el("span", { class: "tb-combo" }, sel, go);
+    }
+    const reuse = tbGroup("Reuse",
+        unsup.length ? tbOff("Load settings", unsupWhy)
+            : e.has_config ? tbLink("Load settings", loadQ("original"), { title: "Load settings into the Lab: fills the training form with every recoverable setting. Nothing is queued." })
+            : tbOff("Load settings", "This model has no configuration (config.json is missing)."),
+        retrain);
+
     const ev = ma.evaluate || { ok: false, why: "unavailable" };
+    let evaluate;
     if (ev.ok) {
         const ck = el("select", { "aria-label": "model to evaluate" }, e.artifacts.model ? el("option", { value: "final" }, "final model") : null,
             e.artifacts.checkpoints.map((c) => el("option", { value: c }, `checkpoint ${fmt.steps(c)}`)));
-        const status = el("div", { class: "reason", id: "eval-status" });
-        const btn = el("button", { class: "small", type: "button" }, "Evaluate model");
+        const btn = el("button", { class: "small", type: "button", title: "Evaluate a trained model: runs python -m skillforge.evaluate on the frozen evaluation suites" }, "Evaluate");
         btn.addEventListener("click", async () => {
-            try { const job = await api("evaluate", { run: e.name, checkpoint: ck.value }); status.textContent = `Queued evaluation job ${job.id}. Results are saved in runs/${e.name}/ and its output is in the Lab's job log.`; }
+            const status = $("eval-status");
+            try { const job = await api("evaluate", { run: e.name, checkpoint: ck.value }); status.textContent = `Queued evaluation job ${job.id}. Results are saved in runs/${e.name}/ and its output is in the Lab terminal.`; }
             catch (err) { status.textContent = err.message; }
         });
-        cells.push(el("div", {}, el("b", {}, "Evaluate a trained model"), el("div", {}, ck, " ", btn), status,
-            el("div", { class: "reason" }, "Runs python -m skillforge.evaluate on the frozen evaluation suites.")));
-    } else cells.push(disabledAction("Evaluate a trained model", ev.why, "Evaluate model"));
-    return section("Actions", el("div", { class: "action-grid" }, cells));
+        evaluate = el("span", { class: "tb-combo" }, ck, btn);
+    } else evaluate = tbOff("Evaluate", `Evaluate a trained model: ${ev.why}`);
+
+    const hasModel = e.artifacts.model || e.artifacts.checkpoints.length > 0;
+    const hasEvals = (e.artifacts.files || []).some((f) => f.name === "evals.jsonl");
+    const hasCaps = !!(e.hybrid?.enabled || e.shared_capabilities);
+    const incl = el("input", { type: "checkbox", class: "switch", role: "switch", id: "incl-models", disabled: !hasModel });
+    const inclEvals = el("input", { type: "checkbox", class: "switch", role: "switch", id: "incl-evals", disabled: !hasEvals });
+    const inclCaps = el("input", { type: "checkbox", class: "switch", role: "switch", id: "incl-caps", checked: hasCaps, disabled: !hasCaps });
+    const exportLink = el("a", { class: "btn primary-link", href: "#" }, "Export package (.zip)");
+    exportLink.addEventListener("click", () => { exportLink.href = `/api/library/export?id=${encodeURIComponent(e.id)}&models=${incl.checked ? 1 : 0}&evals=${inclEvals.checked ? 1 : 0}&caps=${inclCaps.checked ? 1 : 0}`; });
+    const exportBox = el("details", { class: "tb-menu" }, el("summary", { class: "btn", title: "Export model package: configuration, summaries, evaluation history, replays, provenance and hashes; weights optional" }, "Export model package"),
+        el("div", { class: "tb-pop" },
+            el("label", { class: "inline" }, incl, hasModel ? "include model weights and checkpoints (large)" : "no model weights to include"),
+            el("label", { class: "inline" }, inclEvals, hasEvals ? "include full evaluation records (evals.jsonl)" : "no evaluation records to include"),
+            el("label", { class: "inline" }, inclCaps, hasCaps ? "include the capability set and skill sources (inert on import)" : "no capability set (standard model)"),
+            el("div", { class: "hint" }, "Lightweight by default: configuration, summaries, evaluation history, replays, provenance, hashes."), exportLink));
+    const files = tbGroup("Files",
+        e.has_config ? tbLink("Download configuration", `/api/library/config?id=${encodeURIComponent(e.id)}`, { download: true, title: "config.json: the complete resolved configuration" })
+                     : tbOff("Download configuration", "No configuration available."),
+        exportBox);
+    return el("div", { class: "lib-toolbar", id: "lib-toolbar" }, analyse, reuse, tbGroup("Evaluate", evaluate), files, el("div", { class: "hint tb-status", id: "eval-status" }));
 }
 
-// -- configuration
+// -- policy and capabilities
+
+// The policy variant and what it can do, derived from the stored configuration and metadata (lab/model_class.py), never from the name.
+function classBody(e) {
+    const c = e.classification;
+    if (!c) return el("div", { class: "empty" }, "Not classified: no configuration or metadata to classify from.");
+    const obsLevel = { none: "none", availability: "availability bit per capability", skill: "availability and the primitive action each would play", outcomes: "availability, action and simulated outcomes" };
+    return sub("Policy variant", el("div", { id: "model-class" }, modelClassBadge(c), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(c))),
+        kv([["Action space", c.action_space === "primitive" ? "primitive actions only (5)" : "primitive actions and capability actions"],
+            ["Capability observations", c.observations?.capabilities ? `yes: ${obsLevel[c.observations.level] || c.observations.level}` : "no"],
+            ["Capability execution", `${EXEC_LABEL[c.execution] || c.execution}${c.max_option_steps && c.execution === "multi_step" ? ` (options of up to ${c.max_option_steps} steps)` : ""}`],
+            ["Maximum option duration", c.max_option_steps ? `${c.max_option_steps} step${c.max_option_steps === 1 ? "" : "s"}` : null],
+            ["Learning algorithm", c.algorithm?.name], ["Derived from", (c.derived_from || []).join(", ") || "nothing recorded"]]));
+}
+
+// The capability set the model was trained with (an asset). How the policy used it is selection telemetry: on Runs for a local run, here otherwise.
+function hybridBody(e) {
+    const h = e.hybrid;
+    if (!h) return null;
+    const observedOnly = e.classification?.variant === "skill_aware";      // capabilities observed, never selected: there is no selection telemetry
+    const cs = capsetOf(e.classification) || (h.manifest_hash ? CAPSETS[h.manifest_hash] : null);
+    const setRow = h.enabled ? el("div", { class: "msg info", id: "model-capset" }, observedOnly ? "Capability set (observed, not executed): " : "Capability set (executed): ",
+        cs ? el("a", { href: `/skills.html?set=${encodeURIComponent(cs.id)}`, title: "open the capability set in the Skill Library" }, cs.name)
+           : el("b", {}, h.manifest_hash ? `not on this machine (${h.manifest_hash.slice(0, 12)})` : "not recorded"),
+        cs ? ` · ${cs.skill_count} skill${cs.skill_count === 1 ? "" : "s"} · ${cs.production ? "production" : "non-production"} · ${cs.integrity.ok ? "integrity verified" : "integrity check failed"}` : "") : null;
+    let usage = null;
+    if (h.enabled && observedOnly) usage = el("div", { class: "hint" }, "Skill-aware PPO never selects or executes capabilities, so there is no skill usage to show.");
+    else if (h.enabled && runOf(e)) usage = el("div", { class: "hint" }, "How the policy selected these skills, in training and at each evaluation: ",
+        el("a", { href: runUrl(e) }, "Runs › Training stats › Capabilities"), ".");
+    else if (h.enabled) {
+        // no local run: the recorded selection telemetry stays here (the same answer and renderer Runs uses)
+        usage = el("div", { class: "hint" }, "Loading skill usage…");
+        api("skills/experiment?id=" + encodeURIComponent(e.id)).then((d) => renderExperimentSkills(usage, d)).catch((err) => usage.replaceChildren(el("span", { class: "na" }, `Skill usage unavailable: ${err.message}`)));
+    }
+    return sub(observedOnly ? "Capability set (observations only)" : "Capability set and skills", setRow,
+        el("div", { class: "hint" }, "Recorded as stored in the run's config.json and meta.json."),
+        e.shared_capabilities ? el("div", { class: "msg info" }, `This package carries the capability set ${(e.shared_capabilities.manifest_hash || "?").slice(0, 12)} and ` +
+            `${e.shared_capabilities.skills.filter((s) => s.source).length} capability source(s) as inert data: they are shown for inspection and are never executed, ` +
+            "registered or used for training here.") : null,
+        kv([["Capability set", h.enabled ? "in use" : "not in use (the hybrid section is present with an empty set: a standard-model control)"], ["Capability set file", h.manifest], ["Capability set hash", h.manifest_hash], ["Library holding the skills", h.library], ["Allow non-production skills", h.allow_non_production === null || h.allow_non_production === undefined ? null : String(h.allow_non_production)],
+            ["Skill API", h.api_version], ["Action space", h.action_space_size ? `${h.action_space_size} actions (${h.n_primitive} primitive)` : null],
+            ["Steps per selection", h.steps_per_selection], ["Action mask", h.mask_mode], ["Timer features in observation", h.timer_features === null || h.timer_features === undefined ? null : String(h.timer_features)],
+            ["Skill information", h.skill_information], ["Action map", h.action_map ? h.action_map.join(", ") : null]]),
+        h.skills.length ? el("div", { class: "table-wrap" }, el("table", { class: "data compact", style: "margin-top:8px" }, el("thead", {}, el("tr", {}, ["skill", "version", "sha256"].map((x) => el("th", {}, x)))),
+            el("tbody", {}, h.skills.map((s) => el("tr", {}, el("td", { class: "mono" }, s.skill_id), el("td", {}, s.version), el("td", { class: "mono" }, s.sha256)))))) : null,
+        h.enabled ? el("h4", { style: "margin-top:14px" }, "Skills used and how the policy used them ", el("a", { class: "btn", href: "/skills.html" }, "Open the Skill Library")) : null, usage);
+}
+
+function policyBody(e) { return [classBody(e), hybridBody(e)]; }
+
+// -- configuration and verification
 
 function weightsTable(e) {
     const terms = e.environment_info?.reward_terms || Object.keys(e.weights || {});
     if (!e.weights) return na();
-    return el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, terms.map((t) => el("th", { class: "num" }, t)))),
-        el("tbody", {}, el("tr", {}, terms.map((t) => el("td", { class: "num" }, fmt.value(e.weights[t]))))));
+    return el("div", { class: "table-wrap" }, el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, terms.map((t) => el("th", { class: "num" }, t)))),
+        el("tbody", {}, el("tr", {}, terms.map((t) => el("td", { class: "num" }, fmt.value(e.weights[t])))))));
 }
 
 function suitesText(suites) {
@@ -342,36 +440,38 @@ function suitesText(suites) {
     return suites.map((s) => `${s.name}: ${s.deterministic ? "argmax" : "sampled"} actions, ${s.episodes} game${s.episodes === 1 ? "" : "s"}, no-op starts 0–${s.noop_max}`).join(" · ");
 }
 
-function configSection(e) {
-    const c = e.config, cs = e.config_status;
-    const parts = [];
-    parts.push(el("div", { class: `msg ${cs.level === "ok" ? "ok" : cs.level === "bad" ? "bad" : "warn"}` }, el("b", {}, cs.label), el("div", {}, cs.detail)));
-    if (!c) {
-        parts.push(el("div", { class: "empty" }, "No configuration is available for this model, so settings, hyperparameters and hashes cannot be shown."));
-        return section("Configuration", ...parts);
-    }
+function configBody(e) {
+    const c = e.config;
+    if (!c) return el("div", { class: "empty" }, "No configuration is available for this model, so settings and hyperparameters cannot be shown.");
     const ppo = c.ppo || {};
-    parts.push(kv([
-        ["Reward objective", c.reward?.objective], ["Reward weights", weightsTable(e)],
-        ["Training budget", `${fmt.int(c.train?.total_timesteps)} timesteps`], ["Training seed", c.train?.seed],
-        ["Algorithm", e.algorithm], ["Action masking", c.mask?.mode ?? "none (not recorded: older config)"],
-        ["Reward normalization", c.normalize ? String(c.normalize.reward) : null],
-        ["Network architecture", c.policy ? JSON.stringify(c.policy.net_arch) : null],
-        ["Parallel environments", c.train?.n_envs], ["Checkpoint frequency", c.train?.checkpoint_freq ? `${fmt.int(c.train.checkpoint_freq)} steps (not covered by any hash)` : null],
-        ["Learning hyperparameters", el("div", {}, Object.entries(ppo).map(([k, v]) => el("div", {}, `${k} = ${fmt.value(v)}`)))],
-        ["Environment settings", c.env ? `frame_skip ${c.env.frame_skip} · max_episode_steps ${fmt.int(c.env.max_episode_steps)} · training no-op max ${c.env.noop_max}` : null],
-        ["Observation", e.environment_info ? `${e.environment_info.observation.id}: ${e.environment_info.observation.description}` : null],
-        ["Actions", e.environment_info?.actions?.join(", ")],
-        ["Evaluation", c.eval ? `seed ${c.eval.seed} · every ${fmt.int(c.eval.freq)} steps · ${suitesText(c.eval.suites) || "suites unknown"}` : null],
-    ]));
-    const row = (label, h) => el("tr", {}, el("td", {}, label), el("td", { class: "mono" }, h.stored || na("not stored")), el("td", { class: "mono" }, h.computed || na("not computable"), h.note ? el("div", { class: "hint", style: "max-width:380px;white-space:normal;overflow-wrap:anywhere" }, h.note) : null),
+    return [
+        sub("Training", kv([
+            ["Reward objective", c.reward?.objective], ["Reward weights", weightsTable(e)],
+            ["Training budget", `${fmt.int(c.train?.total_timesteps)} timesteps`], ["Training seed", c.train?.seed],
+            ["Algorithm", e.algorithm], ["Action masking", c.mask?.mode ?? "none (not recorded: older config)"],
+            ["Reward normalization", c.normalize ? String(c.normalize.reward) : null],
+            ["Parallel environments", c.train?.n_envs], ["Checkpoint frequency", c.train?.checkpoint_freq ? `${fmt.int(c.train.checkpoint_freq)} steps (not covered by any hash)` : null]])),
+        sub("Hyperparameters", kv([
+            ["Network architecture", c.policy ? JSON.stringify(c.policy.net_arch) : null],
+            ["Learning hyperparameters", el("div", { class: "kv-list" }, Object.entries(ppo).map(([k, v]) => el("div", {}, el("code", {}, k), ` = ${fmt.value(v)}`)))]])),
+        sub("Environment and evaluation", kv([
+            ["Environment settings", c.env ? `frame_skip ${c.env.frame_skip} · max_episode_steps ${fmt.int(c.env.max_episode_steps)} · training no-op max ${c.env.noop_max}` : null],
+            ["Observation", e.environment_info ? `${e.environment_info.observation.id}: ${e.environment_info.observation.description}` : null],
+            ["Actions", e.environment_info?.actions?.join(", ")],
+            ["Evaluation", c.eval ? `seed ${c.eval.seed} · every ${fmt.int(c.eval.freq)} steps · ${suitesText(c.eval.suites) || "suites unknown"}` : null]])),
+    ];
+}
+
+function verificationBody(e) {
+    const cs = e.config_status;
+    const parts = [el("div", { class: `msg ${cs.level === "ok" ? "ok" : cs.level === "bad" ? "bad" : "warn"}` }, el("b", {}, cs.label), el("div", {}, cs.detail))];
+    const row = (label, h) => el("tr", {}, el("td", {}, label), el("td", { class: "mono" }, h.stored || na("not stored")), el("td", { class: "mono" }, h.computed || na("not computable"), h.note ? el("div", { class: "hint", style: "white-space:normal;overflow-wrap:anywhere" }, h.note) : null),
         el("td", {}, el("span", { class: `badge ${h.status === "match" ? "done" : h.status === "mismatch" ? "failed" : "stopped"}` }, h.status.replace("_", " "))));
-    parts.push(el("h3", {}, "Verification"),
-        el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, el("th", {}, "hash"), el("th", {}, "stored (original)"), el("th", {}, "recomputed here"), el("th", {}, "result"))),
-            el("tbody", {}, row("training_hash", cs.training_hash), row("eval_hash", cs.eval_hash))),
+    parts.push(el("div", { class: "table-wrap" }, el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, el("th", {}, "hash"), el("th", {}, "stored (original)"), el("th", {}, "recomputed here"), el("th", {}, "result"))),
+            el("tbody", {}, row("training_hash", cs.training_hash), row("eval_hash", cs.eval_hash)))),
         el("div", { class: "hint", style: "margin-top:6px" }, `A training hash covers ${cs.covers}`));
     const assumed = Object.entries(cs.assumed || {});
-    if (assumed.length) parts.push(el("details", {}, el("summary", {}, `${assumed.length} settings were taken from configs/default.toml, not from the original (reconstruction)`),
+    if (assumed.length) parts.push(el("details", { class: "advanced" }, el("summary", {}, `${assumed.length} settings were taken from configs/default.toml, not from the original (reconstruction)`),
         kv(assumed.map(([k, v]) => [k, fmt.value(v)]))));
     if (cs.missing?.length) parts.push(el("div", { class: "msg warn" }, `Could not be recovered: ${cs.missing.join(", ")}`));
     if (cs.notes?.length) parts.push(el("ul", { class: "hint" }, cs.notes.map((n) => el("li", {}, n))));
@@ -381,21 +481,24 @@ function configSection(e) {
         parts.push(el("div", { class: "hint" }, `Independent reconstruction from the replay metadata and configs/default.toml: training hash ${rc.training_hash_match ? "matches" : "does not match"}, evaluation hash ${rc.evaluation_hash_match ? "matches" : "does not match"}.` +
             (d.length ? ` It differs from the stored configuration only in settings outside the hashes: ${d.map(([k, v]) => `${k} (original ${fmt.value(v.original)}, default ${fmt.value(v.reconstructed)})`).join("; ")}.` : "")));
     }
-    return section("Configuration", ...parts);
+    return parts;
 }
 
-// -- training and evaluation
+// -- recorded training and evaluation, for a model with no local run (imported, bundled). The same files the package carries; nothing recomputed.
 
-function trainingSection(e) {
-    const parts = [];
-    const a = e.artifacts, h = e.history, s = e.summary;
+function recordedEvaluation(e) {
+    const h = e.history, s = e.summary;
     const hasData = (h && h.rows.length) || s || e.progress_curve?.length;
+    const last = h?.rows?.[h.rows.length - 1];
+    const meta = !hasData ? "none recorded" : last ? `${h.rows.length} evaluation${h.rows.length === 1 ? "" : "s"} · latest at ${fmt.steps(last.timesteps)} steps` : "training log only";
+    const parts = [];
     if (!hasData) {
         parts.push(el("div", { class: "empty" }, e.source === "bundled"
             ? "This bundled example is replay-only: it ships no training log or aggregate evaluation. Train it yourself with “Retrain with these settings” to get curves."
-            : "No training progress or evaluation history is available for this model."));
-        return section("Training and evaluation", ...parts);
+            : "No training progress or evaluation history is recorded for this model."));
+        return { meta, body: parts };
     }
+    parts.push(el("div", { class: "hint" }, "This model has no local training run, so its own recorded results are shown here (for a run trained here they are on Runs › Training stats)."));
     if (e.bundled_evaluation) {
         const b = e.bundled_evaluation;
         parts.push(el("div", { class: "msg info" }, `Copied from the original run's own files (${b.file}, ${fmt.num(b.bytes / 1024, 0)} KiB, ${b.records} checkpoint evaluations). Omitted: ${b.omitted.join("; ")}. Source files: ${Object.entries(b.source_files).map(([n, f]) => `${n} sha256 ${String(f.sha256).slice(0, 10)}`).join(", ")}.`));
@@ -413,10 +516,10 @@ function trainingSection(e) {
     if (h && h.rows.length) {
         const suites = [...new Set(h.columns.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
         if (!suites.includes(evalSuite)) evalSuite = suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
-        const sel = el("select", { style: "width:auto", "aria-label": "evaluation suite" }, suites.map((x) => el("option", { value: x, selected: x === evalSuite }, `${x}${SUITE_HELP[x] ? " (" + SUITE_HELP[x] + ")" : ""}`)));
+        const sel = el("select", { style: "width:auto", "aria-label": "evaluation protocol" }, suites.map((x) => el("option", { value: x, selected: x === evalSuite }, suiteLabel(x))));
         sel.addEventListener("change", () => { evalSuite = sel.value; loadDetail(); });
-        parts.push(el("h3", {}, "Aggregate evaluation (all test games of a suite, not single episodes)"), el("div", { class: "controls" }, el("label", { class: "field" }, el("span", { class: "lbl" }, "Suite"), sel)));
-        const last = h.rows[h.rows.length - 1], p = `${evalSuite}_`;
+        parts.push(el("h4", {}, "Aggregate evaluation (all test games of a protocol, not single episodes)"), el("label", { class: "inline" }, "Evaluation ", sel));
+        const p = `${evalSuite}_`;
         parts.push(el("div", { class: "hint" }, `Latest evaluation: ${last.label === "final" ? "final model" : "checkpoint"} at ${fmt.int(last.timesteps)} steps.`),
             kv([["Average score", `${fmt.int(last[p + "score"])} ± ${fmt.int(last[p + "score_std"])} (max ${fmt.int(last[p + "score_max"])})`],
                 ["Level completion rate", fmt.pct(last[p + "completion_rate"], 0)], ["Levels cleared (mean)", fmt.num(last[p + "levels_cleared"], 2)],
@@ -426,14 +529,14 @@ function trainingSection(e) {
         const checks = Object.entries(METRICS).map(([k, m]) => { const cb = el("input", { type: "checkbox", checked: chartMetrics.includes(k) });
             cb.addEventListener("change", () => { chartMetrics = Object.keys(METRICS).filter((x) => (x === k ? cb.checked : chartMetrics.includes(x))); drawCharts(e); }); return el("label", {}, cb, m.label); });
         parts.push(el("div", { class: "checks", style: "margin:8px 0" }, checks), el("div", { class: "charts", id: "eval-charts" }));
-        parts.push(el("h3", {}, "Checkpoint performance"),
+        parts.push(el("h4", {}, "Checkpoint performance"),
             el("div", { class: "table-wrap" }, el("table", { class: "data compact" },
                 el("thead", {}, el("tr", {}, ["evaluated at", "completion", "pellet fraction", "score", "deaths"].map((x, i) => el("th", { class: i ? "num" : "" }, x)))),
                 el("tbody", {}, h.rows.map((r) => el("tr", {}, el("td", {}, `${r.label === "final" ? "final · " : ""}${fmt.int(r.timesteps)}`),
                     el("td", { class: "num" }, fmt.pct(r[p + "completion_rate"], 0)), el("td", { class: "num" }, fmt.pct(r[p + "first_level_fraction"])),
                     el("td", { class: "num" }, fmt.int(r[p + "score"])), el("td", { class: "num" }, fmt.num(r[p + "deaths"], 2))))))));
-    } else parts.push(el("div", { class: "hint" }, "No evaluation has been recorded yet (the first one comes after eval.freq steps)."));
-    return section("Training and evaluation", ...parts);
+    } else parts.push(el("div", { class: "hint" }, "No evaluation was recorded."));
+    return { meta, body: parts };
 }
 
 function drawCharts(e) {
@@ -453,11 +556,11 @@ function drawCharts(e) {
     }
 }
 
-// -- replays and provenance
+// -- artifacts, replays and references
 
-function replaysSection(e) {
-    const parts = [el("div", { class: "hint" }, "Each replay is one recorded episode. Replays were often chosen because they show interesting or successful play, so they are not typical of the model's average performance; use the aggregate evaluation above for that.")];
-    if (!e.replays.length) { parts.push(el("div", { class: "empty" }, "No replays are associated with this model.")); return section("Replays (single episodes)", ...parts); }
+function replaysBlock(e) {
+    const parts = [el("div", { class: "hint" }, "Each replay is one recorded episode. Replays were often chosen because they show interesting or successful play, so they are not typical of the model's average performance; use the aggregate evaluation for that.")];
+    if (!e.replays.length) { parts.push(el("div", { class: "empty" }, "No replays are associated with this model.")); return sub("Replays (single episodes)", ...parts); }
     parts.push(el("div", { class: "table-wrap" }, el("table", { class: "data compact" },
         el("thead", {}, el("tr", {}, ["model", "suite", "episode", "replay score", "levels", "pellets", "deaths", "duration", ""].map((x) => el("th", {}, x)))),
         el("tbody", {}, e.replays.map((r) => { const o = r.outcome; return el("tr", { "data-replay": r.file, class: r.file === selectedReplay ? "sel" : "" },
@@ -468,8 +571,8 @@ function replaysSection(e) {
             el("td", { class: "num" }, fmt.int(o.score)), el("td", {}, o.levels_cleared ? `${o.levels_cleared} (first in ${fmt.int(o.level_clear_ticks?.[0])} ticks)` : "0"),
             el("td", {}, `${fmt.int(o.pellets_total)} (${(o.pellets_per_level || []).join(", ")})`), el("td", {}, fmt.int(o.deaths)),
             el("td", {}, `${fmt.int(o.steps)} steps · ${fmt.int(o.game_ticks)} ticks`),
-            el("td", {}, el("a", { class: "btn", href: r.url, target: "_blank", rel: "noopener" }, "Watch"))); })))));
-    return section("Replays (single episodes)", ...parts);
+            el("td", {}, el("a", { class: "btn", href: r.url, target: "_blank", rel: "noopener", title: "Watch replay in the replay viewer" }, "Watch"))); })))));
+    return sub("Replays (single episodes)", ...parts);
 }
 
 // the aggregate evaluation of the same model on the replay's suite, from the experiment's evaluation history
@@ -499,61 +602,22 @@ function replayExperiment(r, e) {
         x.extensions.length ? el("div", {}, `extensions: ${x.extensions.join(", ")}`) : null);
 }
 
-// The policy variant and what it can do, derived from the stored configuration and metadata (lab/model_class.py), never from the name.
-function classSection(e) {
-    const c = e.classification;
-    if (!c) return null;
-    const obsLevel = { none: "none", availability: "availability bit per capability", skill: "availability and the primitive action each would play", outcomes: "availability, action and simulated outcomes" };
-    return section("Policy variant", el("div", { id: "model-class" }, modelClassBadge(c), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(c))),
-        kv([["Action space", c.action_space === "primitive" ? "primitive actions only (5)" : "primitive actions and capability actions"],
-            ["Capability observations", c.observations?.capabilities ? `yes: ${obsLevel[c.observations.level] || c.observations.level}` : "no"],
-            ["Capability execution", `${EXEC_LABEL[c.execution] || c.execution}${c.max_option_steps && c.execution === "multi_step" ? ` (options of up to ${c.max_option_steps} steps)` : ""}`],
-            ["Maximum option duration", c.max_option_steps ? `${c.max_option_steps} step${c.max_option_steps === 1 ? "" : "s"}` : null],
-            ["Learning algorithm", c.algorithm?.name], ["Derived from", (c.derived_from || []).join(", ") || "nothing recorded"]]));
-}
-
-function hybridSection(e) {
-    const h = e.hybrid;
-    if (!h) return null;
-    // Skills used (Skill Library): read-only, from the same run files plus the skill catalogue; absent telemetry stays absent.
-    const skillsBox = el("div", { class: "hint" }, "Loading skill usage…");
-    const observedOnly = e.classification?.variant === "skill_aware";      // capabilities observed, never selected: there is no selection telemetry
-    if (h.enabled && observedOnly) skillsBox.replaceChildren(el("div", { class: "hint" }, "Skill-aware PPO never selects or executes capabilities, so there is no skill usage to show."));
-    else if (h.enabled) {
-        api("skills/experiment?id=" + encodeURIComponent(e.id)).then((d) => renderExperimentSkills(skillsBox, d)).catch((err) => skillsBox.replaceChildren(el("span", { class: "na" }, `Skill usage unavailable: ${err.message}`)));
-    } else skillsBox.replaceChildren();
-    const cs = capsetOf(e.classification) || (h.manifest_hash ? CAPSETS[h.manifest_hash] : null);
-    const setRow = h.enabled ? el("div", { class: "msg info", id: "model-capset" }, observedOnly ? "Capability set (observed, not executed): " : "Capability set (executed): ",
-        cs ? el("a", { href: `/skills.html?set=${encodeURIComponent(cs.id)}`, title: "open the capability set in the Skill Library" }, cs.name)
-           : el("b", {}, h.manifest_hash ? `not on this machine (${h.manifest_hash.slice(0, 12)})` : "not recorded"),
-        cs ? ` · ${cs.skill_count} skill${cs.skill_count === 1 ? "" : "s"} · ${cs.production ? "production" : "non-production"} · ${cs.integrity.ok ? "integrity verified" : "integrity check failed"}` : "") : null;
-    return section(observedOnly ? "Capability set (observations only)" : "Capability set and skills", setRow,
-        el("div", { class: "hint" }, "Recorded as stored in the run's config.json and meta.json."),
-        e.shared_capabilities ? el("div", { class: "msg info" }, `This package carries the capability set ${(e.shared_capabilities.manifest_hash || "?").slice(0, 12)} and ` +
-            `${e.shared_capabilities.skills.filter((s) => s.source).length} capability source(s) as inert data: they are shown for inspection and are never executed, ` +
-            "registered or used for training here.") : null,
-        kv([["Capability set", h.enabled ? "in use" : "not in use (the hybrid section is present with an empty set: a standard-model control)"], ["Capability set file", h.manifest], ["Capability set hash", h.manifest_hash], ["Library holding the skills", h.library], ["Allow non-production skills", h.allow_non_production === null || h.allow_non_production === undefined ? null : String(h.allow_non_production)],
-            ["Skill API", h.api_version], ["Action space", h.action_space_size ? `${h.action_space_size} actions (${h.n_primitive} primitive)` : null],
-            ["Steps per selection", h.steps_per_selection], ["Action mask", h.mask_mode], ["Timer features in observation", h.timer_features === null || h.timer_features === undefined ? null : String(h.timer_features)],
-            ["Skill information", h.skill_information], ["Action map", h.action_map ? h.action_map.join(", ") : null]]),
-        h.skills.length ? el("table", { class: "data compact", style: "margin-top:8px" }, el("thead", {}, el("tr", {}, ["skill", "version", "sha256"].map((x) => el("th", {}, x)))),
-            el("tbody", {}, h.skills.map((s) => el("tr", {}, el("td", { class: "mono" }, s.skill_id), el("td", {}, s.version), el("td", { class: "mono" }, s.sha256))))) : null,
-        h.enabled ? el("h4", { style: "margin-top:14px" }, "Skills used and how the policy used them ", el("a", { class: "btn", href: "/skills.html" }, "Open the Skill Library")) : null, skillsBox);
-}
-
-function artifactsSection(e) {
+function artifactsBody(e) {
     const files = e.artifacts.files || [];
     const refs = e.replays.filter((r) => r.experiment?.references?.run).map((r) => [r.file, r.experiment.references]);
-    if (!files.length && !refs.length) return null;
     const exportText = { default: "included in exports", optional: "optional in exports", "optional (weights)": "optional in exports (model weights)", "not exported": "not exported" };
-    return section("Artifacts and references",
-        files.length ? el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, ["file", "kind", "size", "export"].map((h, i) => el("th", { class: i === 2 ? "num" : "" }, h)))),
-            el("tbody", {}, files.map((f) => el("tr", {}, el("td", { class: "mono" }, f.name), el("td", {}, f.kind), el("td", { class: "num" }, `${fmt.num(f.bytes / 1024, 0)} KiB`), el("td", {}, exportText[f.export] || f.export))))) : null,
-        refs.length ? el("div", { class: "hint", style: "margin-top:8px" }, "Replays reference the run that produced them (recorded when the replay was made; the files may not exist on this machine):") : null,
-        ...refs.map(([file, r]) => el("div", { class: "hint mono" }, `${file}: run ${r.run}${r.model ? `, model ${r.model.file} (sha256 ${String(r.model.sha256).slice(0, 12)}, ${fmt.num(r.model.bytes / 1024, 0)} KiB)` : ""}`)));
+    return [
+        sub("Files", el("div", { class: "m" }, artifactTags(e.artifacts)),
+            files.length ? el("div", { class: "table-wrap" }, el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, ["file", "kind", "size", "export"].map((h, i) => el("th", { class: i === 2 ? "num" : "" }, h)))),
+                el("tbody", {}, files.map((f) => el("tr", {}, el("td", { class: "mono" }, f.name), el("td", {}, f.kind), el("td", { class: "num" }, `${fmt.num(f.bytes / 1024, 0)} KiB`), el("td", {}, exportText[f.export] || f.export))))))
+                : el("div", { class: "empty" }, "No files are listed for this model.")),
+        replaysBlock(e),
+        refs.length ? sub("References", el("div", { class: "hint" }, "Replays reference the run that produced them (recorded when the replay was made; the files may not exist on this machine):"),
+            ...refs.map(([file, r]) => el("div", { class: "hint mono" }, `${file}: run ${r.run}${r.model ? `, model ${r.model.file} (sha256 ${String(r.model.sha256).slice(0, 12)}, ${fmt.num(r.model.bytes / 1024, 0)} KiB)` : ""}`))) : null,
+    ];
 }
 
-function provenanceSection(e) {
+function provenanceBody(e) {
     const p = e.provenance, cs = e.config_status;
     const v = p.versions;
     const rows = [
@@ -568,7 +632,7 @@ function provenanceSection(e) {
         ["Imported", p.import ? `${p.import.imported_at} · package sha256 ${p.import.package_sha256?.slice(0, 16)}… · ${p.import.includes_model_weights ? "includes" : "no"} model weights` : null],
         ["Location", e.folder],
     ];
-    return section("Provenance", kv(rows), p.unavailable?.length ? el("div", { class: "hint", style: "margin-top:6px" }, `Not available for this experiment: ${p.unavailable.join(", ")}.`) : null);
+    return [kv(rows), p.unavailable?.length ? el("div", { class: "hint", style: "margin-top:6px" }, `Not available for this experiment: ${p.unavailable.join(", ")}.`) : null];
 }
 
 // ---- import ----------------------------------------------------------------------------------------------------
@@ -606,8 +670,14 @@ async function loadCapsets() {
     } catch { CAPSETS = {}; CAPSET_BY_FILE = {}; }
 }
 
+// the runs the Runs page lists (same filter as runs.js: a configuration, or training now), for View run
+async function loadRunNames() {
+    try { RUN_NAMES = new Set((await api("runs")).runs.filter((r) => r.has_config !== false || r.status === "running").map((r) => r.name)); }
+    catch { RUN_NAMES = new Set(); }
+}
+
 async function load() {
-    await loadCapsets();
+    await Promise.all([loadCapsets(), loadRunNames()]);
     try { const d = await api("library"); ENTRIES = d.entries; $("server-status").textContent = d.problems?.length ? `${d.problems.length} problem(s) reading the library` : ""; }
     catch { $("server-status").textContent = "server not reachable"; return; }
     renderFilters();

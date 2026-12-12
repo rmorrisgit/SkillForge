@@ -21,7 +21,11 @@
 
     function showTab(group, tab, save = true) {
         const bar = document.querySelector(`.tabbar[data-tabs="${group}"]`);
-        if (!bar) return;
+        if (!bar) {                     // a group of accordion sections instead of tabs: showing one opens it (the others stay as they are)
+            const acc = document.querySelector(`details.acc[data-tabgroup="${group}"][data-tabpane="${tab}"]`);
+            if (acc) acc.open = true;
+            return;
+        }
         const buttons = [...bar.querySelectorAll("button[data-tab]")];
         if (!buttons.some((b) => b.dataset.tab === tab)) tab = buttons[0]?.dataset.tab;
         for (const b of buttons) { const on = b.dataset.tab === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
@@ -43,15 +47,38 @@
             // ?tab=<name> opens that tab (links from other pages), else the last one used on this page
             const want = new URLSearchParams(location.search).get("tab");
             const fromUrl = want && bar.querySelector(`button[data-tab="${CSS.escape(want)}"]`) ? want : null;
-            showTab(group, fromUrl || store.get(TAB_KEY(group)) || bar.dataset.default || "", !!fromUrl);
+            const remembered = bar.dataset.persist === "no" ? null : store.get(TAB_KEY(group));   // data-persist="no": always open on the default tab
+            showTab(group, fromUrl || remembered || bar.dataset.default || "", !!fromUrl && bar.dataset.persist !== "no");
         }
     }
 
-    // A tab's badge: how many of its settings differ from the defaults (.changed), and which tab a validation problem belongs to (.has-error).
+    // A tab's (or accordion section's) badge: how many of its settings differ from the defaults (.changed), and which one a validation
+    // problem belongs to (.has-error). A section's badge is visible while it is collapsed.
     let countTimer = null;
     function countChanged() {
         clearTimeout(countTimer);
         countTimer = setTimeout(() => {
+            for (const d of document.querySelectorAll("details.acc[data-tabpane]")) {
+                const badge = d.querySelector(":scope > summary .tab-count");
+                if (!badge) continue;
+                const changed = d.querySelectorAll("input.changed, select.changed, textarea.changed, label.changed");
+                const errors = d.querySelectorAll("input.has-error, select.has-error, textarea.has-error");
+                badge.textContent = errors.length ? "!" : changed.length ? String(changed.length) : "";
+                badge.classList.toggle("error", errors.length > 0);
+                badge.title = errors.length ? `${errors.length} setting(s) in this section have a validation problem`
+                    : changed.length ? `${changed.length} setting(s) differ from the defaults` : "";
+                d.classList.toggle("bad", errors.length > 0);
+            }
+            for (const s of document.querySelectorAll("section.exp-sec[data-section]")) {      // expanded sections inside a tab: the same badge
+                const badge = s.querySelector(":scope > .exp-sec-title .tab-count");
+                if (!badge) continue;
+                const changed = s.querySelectorAll("input.changed, select.changed, textarea.changed, label.changed");
+                const errors = s.querySelectorAll("input.has-error, select.has-error, textarea.has-error");
+                badge.textContent = errors.length ? "!" : changed.length ? String(changed.length) : "";
+                badge.classList.toggle("error", errors.length > 0);
+                badge.title = errors.length ? `${errors.length} setting(s) in this section have a validation problem`
+                    : changed.length ? `${changed.length} setting(s) differ from the defaults` : "";
+            }
             for (const b of document.querySelectorAll(".tabbar[data-tabs] button[data-tab]")) {
                 const group = b.closest(".tabbar").dataset.tabs;
                 const ps = panes(group).filter((p) => p.dataset.tabpane === b.dataset.tab);
@@ -78,6 +105,52 @@
         elm.classList.add("flash");
         setTimeout(() => elm.classList.remove("flash"), 1600);
         return true;
+    }
+
+    // ---- help tooltips ---------------------------------------------------------------------------------------------
+    // <span class="help-tip"><button type="button" class="help-btn" aria-label="About X" aria-describedby="T">?</button>
+    //   <span class="help-pop" role="tooltip" id="T">…</span></span>
+    // Shown while the pointer is over the icon or the tooltip, while the icon has keyboard focus, and after a click or tap (until a click
+    // elsewhere, another tooltip opens or Escape). Escape hides a hover or focus tooltip too. Handled here for the whole page, so tooltips
+    // added later (lab.js builds some) work the same. The tooltip is kept inside the window.
+    function placeTip(tip) {
+        const pop = tip.querySelector(":scope > .help-pop");
+        if (!pop) return;
+        pop.style.setProperty("--tip-dx", "0px");
+        tip.classList.remove("tip-up");
+        const r = pop.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight, pad = 8;
+        if (!r.width) return;
+        const dx = r.right > vw - pad ? vw - pad - r.right : r.left < pad ? pad - r.left : 0;
+        pop.style.setProperty("--tip-dx", `${Math.round(dx)}px`);
+        const bar = document.body.classList.contains("has-statusbar") ? 26 : 0;
+        if (r.bottom > vh - bar - pad && tip.getBoundingClientRect().top > r.height + pad) tip.classList.add("tip-up");
+    }
+    function closeTips(except) {
+        for (const t of document.querySelectorAll(".help-tip.open")) if (t !== except) { t.classList.remove("open"); t.querySelector(".help-btn")?.setAttribute("aria-expanded", "false"); }
+    }
+    function setupHelpTips() {
+        const show = (tip) => { tip.classList.remove("dismissed"); requestAnimationFrame(() => placeTip(tip)); };
+        document.addEventListener("mouseover", (ev) => { const t = ev.target.closest?.(".help-tip"); if (t && !t.contains(ev.relatedTarget)) show(t); });
+        document.addEventListener("mouseout", (ev) => { const t = ev.target.closest?.(".help-tip"); if (t && !t.contains(ev.relatedTarget)) t.classList.remove("dismissed"); });
+        document.addEventListener("focusin", (ev) => { const t = ev.target.closest?.(".help-tip"); if (t) show(t); });
+        document.addEventListener("focusout", (ev) => { const t = ev.target.closest?.(".help-tip"); if (t && !t.contains(ev.relatedTarget)) t.classList.remove("dismissed"); });
+        document.addEventListener("click", (ev) => {
+            const btn = ev.target.closest?.(".help-btn");
+            if (!btn) { if (!ev.target.closest?.(".help-pop")) closeTips(null); return; }
+            ev.preventDefault();                          // never activates a surrounding label or form control
+            const tip = btn.closest(".help-tip"), open = !tip.classList.contains("open");
+            closeTips(tip);
+            tip.classList.toggle("open", open);
+            btn.setAttribute("aria-expanded", String(open));
+            if (open) show(tip); else tip.classList.add("dismissed");
+        });
+        document.addEventListener("keydown", (ev) => {
+            if (ev.key !== "Escape") return;
+            const shown = [...document.querySelectorAll(".help-tip")].filter((t) => t.classList.contains("open") || t.matches(":hover") || t.matches(":focus-within"));
+            if (!shown.length) return;
+            for (const t of shown) { t.classList.remove("open"); t.classList.add("dismissed"); t.querySelector(".help-btn")?.setAttribute("aria-expanded", "false"); }
+            ev.stopPropagation();
+        });
     }
 
     // ---- status bar ------------------------------------------------------------------------------------------------
@@ -175,7 +248,8 @@
 
     function start() {
         setupTabs();
-        if (document.querySelector(".tabbar[data-tabs]")) {
+        setupHelpTips();
+        if (document.querySelector(".tabbar[data-tabs], details.acc[data-tabpane], section.exp-sec[data-section]")) {
             // markChanged() and the validation marks toggle .changed / .has-error; follow them (pages without tabs skip this)
             new MutationObserver((list) => { if (list.some((m) => m.target.matches?.("input, select, textarea, label, .field"))) countChanged(); })
                 .observe(document.querySelector("main") || document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });

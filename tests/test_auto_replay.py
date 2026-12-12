@@ -331,7 +331,8 @@ class Page(unittest.TestCase):
 
     def test_the_checkbox_is_on_by_default(self):
         html = self.read("experiments.html")
-        self.assertRegex(html, r'<input type="checkbox" id="auto-replay" checked>\s*Automatically save replay after training')
+        # a toggle switch (class="switch" role="switch") is still a checkbox, ticked by default
+        self.assertRegex(html, r'<input type="checkbox"[^>]*\bid="auto-replay"[^>]*\schecked>\s*Automatically save replay after training')
 
     def test_the_form_sends_the_choice_and_the_queue_links_to_the_replay(self):
         js = self.read("lab.js")

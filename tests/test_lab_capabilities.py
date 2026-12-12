@@ -147,9 +147,11 @@ class Lab(unittest.TestCase):
         for n in ("experiments.html", "discovery.html", "library.html", "skills.html", "compare.html", "runs.html", "replay.html"):
             self.assertIn('href="/capabilities.html"', open(os.path.join(static, n), encoding="utf-8").read(), n)
         js = open(os.path.join(static, "capabilities.js"), encoding="utf-8").read()
-        for route in ("capabilities/overview", "capabilities/manifest", "capabilities/launch", "capabilities/evaluate", "capabilities/evaluations", "capabilities/import"):
+        for route in ("capabilities/overview", "capabilities/manifest", "capabilities/evaluate", "capabilities/evaluations", "capabilities/import"):
             self.assertIn(route, js)
         self.assertNotIn("innerHTML", js)
+        self.assertNotIn("capabilities/launch", js)               # training is configured and queued on the Training page only
+        self.assertNotIn("t-quick", page)
 
 
 if __name__ == "__main__":

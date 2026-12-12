@@ -58,7 +58,7 @@ settings, such as `train.checkpoint_freq`, are in no hash. `python -m lab.librar
 
 ## What a new replay records
 
-`python -m skillforge.replay record runs/<run> ...` (and the Lab's *Record a replay*) now embed the experiment in the replay
+`python -m skillforge.replay record runs/<run> ...` (and the Lab's *Replay › Record replay*) now embed the experiment in the replay
 JSON as `experiment` (schema `skillforge-replay-experiment/1`, about 6 KB). The replay format is still
 `skillforge-replay/1`: the browser viewer, `replay.mjs` and older tools ignore the extra field, and replays without it
 (recorded before this field existed) still play, verify and appear in the Library ("legacy replay").
@@ -130,7 +130,7 @@ python -m skillforge.replay record runs/<run> --suite <suite> --select auto --au
 - **Queue:** the finished entry gets a **Watch replay** link as soon as the recording is done; while it runs the entry says so.
 - **Separation:** the recording is its own job (own log, own status, replay queue). If it fails, the training entry stays *done*, shows
   "Training finished successfully, but the automatic replay was not saved (reason)", and a replay can still be recorded by hand under
-  *Record a replay*. Training that failed or was stopped records nothing. The recorder runs after, and concurrently with, the next
+  *Replay › Record replay*. Training that failed or was stopped records nothing. The recorder runs after, and concurrently with, the next
   queued training run, so a long queue may slow both a little; it plays one evaluation suite and does not train or re-evaluate.
 - It changes no PPO behaviour, uses no new dependency and no LLM.
 

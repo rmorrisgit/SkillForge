@@ -28,7 +28,11 @@
     <div class="status" id="server-status"></div>
 </header>
 
-<main class="lib-layout">
+<main class="lib-main">
+<div class="page-head">
+    <h1>Models</h1>
+</div>
+<div class="lib-layout">
     <section class="panel" id="list-panel">
         <h2>Model Library <span class="hint" id="count"></span>
             <span class="right">
@@ -37,38 +41,46 @@
             </span></h2>
         <div id="import-msg"></div>
         <div class="lib-tabs" id="tabs" role="tablist"></div>
+        <div class="tab-panel lib-tabpanel">
         <div class="lib-filters">
-            <label>Search<input type="text" id="f-search" placeholder="name, objective, hash…" spellcheck="false" autocomplete="off"></label>
-            <label>Environment<select id="f-env"></select></label>
+            <label class="lib-search">Search<input type="text" id="f-search" placeholder="name, objective, hash…" spellcheck="false" autocomplete="off"></label>
             <label>Objective<select id="f-objective"></select></label>
-            <label>Training budget<select id="f-budget"></select></label>
-            <label>Seed<select id="f-seed"></select></label>
-            <label>Learning algorithm<select id="f-algo"></select></label>
             <label>Policy type<select id="f-policy"></select></label>
-            <label>Capability execution<select id="f-exec"></select></label>
-            <label>Capability set<select id="f-capset"></select></label>
-            <label>Max option duration<select id="f-maxopt"></select></label>
             <label>Kind<select id="f-status"></select></label>
-            <label>Artifacts<select id="f-artifact">
-                <option value="">any</option>
-                <option value="config">configuration</option>
-                <option value="model">final model</option>
-                <option value="checkpoints">checkpoints</option>
-                <option value="evaluation_history">evaluation history</option>
-                <option value="training_progress">training progress log</option>
-                <option value="replays">replays</option>
-            </select></label>
         </div>
-        <div class="actions" style="margin-bottom:10px">
+        <details class="advanced lib-more" id="more-filters">
+            <summary>More filters <span class="more-note" id="more-filters-note"></span></summary>
+            <div class="lib-filters">
+                <label>Environment<select id="f-env"></select></label>
+                <label>Training budget<select id="f-budget"></select></label>
+                <label>Seed<select id="f-seed"></select></label>
+                <label>Learning algorithm<select id="f-algo"></select></label>
+                <label>Capability execution<select id="f-exec"></select></label>
+                <label>Capability set<select id="f-capset"></select></label>
+                <label>Max option duration<select id="f-maxopt"></select></label>
+                <label>Artifacts<select id="f-artifact">
+                    <option value="">any</option>
+                    <option value="config">configuration</option>
+                    <option value="model">final model</option>
+                    <option value="checkpoints">checkpoints</option>
+                    <option value="evaluation_history">evaluation history</option>
+                    <option value="training_progress">training progress log</option>
+                    <option value="replays">replays</option>
+                </select></label>
+            </div>
+        </details>
+        <div class="actions lib-list-actions">
             <a class="btn disabled" id="compare-selected" href="#">Compare selected (0)</a>
             <button class="small" id="clear-filters" type="button">Clear filters</button>
         </div>
         <div class="lib-list" id="list"></div>
+        </div><!-- /.tab-panel -->
     </section>
 
     <section class="panel" id="detail-panel">
-        <div id="detail"><div class="empty">Select a model to see its configuration, evaluation, replays and provenance.</div></div>
+        <div id="detail"><div class="empty">Select a model to see its policy, configuration, verification, files and provenance.</div></div>
     </section>
+</div>
 </main>
 
 <script src="common.js"></script>

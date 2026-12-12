@@ -25,7 +25,7 @@ function kvTable(rows) {
         el("div", {}, v === null || v === undefined || v === "" ? el("span", { class: "na" }, "not recorded") : v)]));
 }
 
-function sectionBox(title, ...body) { return el("div", { class: "detail-section" }, el("h3", {}, title), ...body); }
+function sectionBox(title, ...body) { return el("div", { class: "detail-section" }, el("h3", { class: "sub-head" }, title), ...body); }
 
 // ---- source viewer: read-only, highlighted by a small tokenizer, with copy and download ------------------------------------------------------------------
 
@@ -125,7 +125,7 @@ function renderEvaluation(box, ev, opts = {}) {
                     el("td", { class: "hint" }, r.detail || "")))))));
     };
     draw();
-    box.append(el("div", { class: "actions" }, el("label", { class: "inline" }, el("input", { type: "checkbox", onchange: (e) => { onlyFailed = e.target.checked; draw(); } }), " show failed requirements only")), table);
+    box.append(el("div", { class: "actions" }, el("label", { class: "inline" }, el("input", { type: "checkbox", class: "switch", role: "switch", onchange: (e) => { onlyFailed = e.target.checked; draw(); } }), " show failed requirements only")), table);
     if (ev.evidence || ev.scenarios) box.append(sectionBox("Supporting evidence", ev.evidence ? el("pre", { class: "log" }, JSON.stringify(ev.evidence, null, 1)) : null,
         ev.scenarios ? el("pre", { class: "log" }, JSON.stringify(ev.scenarios, null, 1)) : null));
     const stageFacts = ev.stages.filter((s) => Object.keys(s.facts).length);

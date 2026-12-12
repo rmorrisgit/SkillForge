@@ -35,10 +35,10 @@ On a fresh installation every page starts empty: no models, skills, capability s
 | Skill Library (`/skills.html`) | Registered skills, discovery candidates, failed attempts and capability sets; compare versions; export and import skill packages; manage the workspace (archive, restore, delete) | read only, plus inert imports |
 | Discovery (`/discovery.html`) | Configure and queue skill discovery with one of six methodologies; build failure evidence from a trained model; create PPO reference configurations; inspect recorded discovery runs | `skillforge.discovery run`, `evidence`, `protocol`, `library snapshot`, `predictive-references` |
 | Capabilities (`/capabilities.html`) | Versions per library, capability sets (frozen manifests), evaluation against a trained policy, library management | `skillforge.discovery library ...`, `diagnostics.selection_quality` |
-| Training (`/experiments.html`) | Configure, validate and queue Standard, skill-aware or Hybrid PPO training; save and load reusable configurations; record replays | `skillforge.train`, `skillforge.replay record` |
+| Training (`/experiments.html`) | Configure, validate and queue Standard, skill-aware or Hybrid PPO training; save and load reusable configurations; the automatic replay after training | `skillforge.train` |
 | Runs (`/runs.html`) | The job monitor (every queued and running job, with progress, cancel and the queue switches); per run: 8 replayed games and the heatmap of the model at any checkpoint, death analysis, and training statistics. `/live.html` and `/heatmaps.html` redirect here | read only, plus stop and pause, `skillforge.run_replays`, `skillforge.heatmap` |
 | Compare (`/compare.html`) | Evaluation curves, final results, cost, capability usage and settings differences of two or more models | read only |
-| Replay (`/replay.html`) | The replay viewer: playback verified in WASM, timeline, action probabilities, hybrid capability selection and availability, the activity log and the heatmap overlay. The same viewer is the home page `/` (pathfinding baseline by default, `/?mode=replay` for replays); both load `pacman_gym/web/viewer.mjs` | none (runs in the browser) |
+| Replay (`/replay.html`) | The replay viewer: playback verified in WASM, timeline, action probabilities, hybrid capability selection and availability, the activity log and the heatmap overlay. The same viewer is the home page `/` (pathfinding baseline by default, `/?mode=replay` for replays); both load `pacman_gym/web/viewer.mjs`. **Record replay** tab: record an evaluation episode of a trained run (run, model or checkpoint, suite, episode, title), with the command, the recording jobs and Open in viewer; `?tab=record&run=<run>[&checkpoint=<steps>]` preselects a run | viewer: none (runs in the browser); Record replay: `skillforge.replay record` |
 
 ## The research cycle
 
@@ -154,7 +154,12 @@ The library list stays on the left. The tabs are Capabilities, Capability sets, 
 
 ## Training
 
-Tabs: General, Policy and capabilities, Reward, PPO, Observations and features, Evaluation and recording. Less common settings sit in each tab's "More ... settings" section. The command under the form is exactly what runs. The command-line reference is [TRAINING.md](TRAINING.md).
+Tabs, each made of expanded sections:
+- **Setup** (opens first): General (run name, timesteps, seed, starting model) and Policy and capabilities (policy type, capability set, action masking, option duration).
+- **Training settings**: Reward objective and weights, PPO hyperparameters, Observations and features, Environment settings, Extra `--set` overrides.
+- **Evaluation**: Evaluation frequency and protocols, Checkpoint frequency, Replay recording.
+
+Less common settings sit in collapsible "More ... settings" sections. Each tab and section shows how many of its settings differ from the defaults, or "!" when one has a validation problem; a problem's "Go to the setting" link opens its tab. The saved-configuration selector sits above the tabs; saving, validation, the command and Add to queue sit below them, shared by all three. The command under the form is exactly what runs. The command-line reference is [TRAINING.md](TRAINING.md).
 
 - **Policy variants** are combinations of the same settings, not separate training implementations (`lab/model_class.py`):
   - Standard PPO (or MaskablePPO with the stationary-only mask);
@@ -163,7 +168,7 @@ Tabs: General, Policy and capabilities, Reward, PPO, Observations and features, 
   - Hybrid PPO, multi-step: a selected capability runs as an option for up to *Capability execution* steps (`hybrid.max_option_steps`);
   - Hybrid PPO with skill-aware observations (`hybrid.skill_obs`) or predicted-outcome observations (`hybrid.skill_obs_outcomes`).
 
-  The Policy tab shows, for the current settings: which actions PPO can select, what it observes, how capabilities execute, whether predicted outcomes are exposed, and the capability set. See [HYBRID_PILOT.md](HYBRID_PILOT.md).
+  The Policy and capabilities section (Setup tab) shows, for the current settings: which actions PPO can select, what it observes, how capabilities execute, whether predicted outcomes are exposed, and the capability set. See [HYBRID_PILOT.md](HYBRID_PILOT.md).
 - **What is displayed is what runs.**
   - With Hybrid PPO, `mask.mode` shows `"stationary"`, the value the run uses. Switching back to Standard PPO restores `"none"`.
   - After validation, a setting whose resolved value differs from what the box shows says "the run uses ..." (from the server's resolved configuration, `effective` in `/api/validate`).

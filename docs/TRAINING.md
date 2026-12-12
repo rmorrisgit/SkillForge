@@ -106,7 +106,7 @@ Reported per suite:
 Use `pacman_gym.serve` rather than `python -m http.server`. The stock server takes MIME types from the operating system, and on a fresh Windows install `.mjs` and `.js` can be served as `text/plain`, which browsers reject for ES modules. `pacman_gym.serve` serves `pacman_gym/web` by default (`--bind` and `--directory` are optional) and fixes the types on every platform. The Lab serves the same viewer as its Replay page.
 
 Open http://127.0.0.1:8001/ to watch the pathfinding baseline, or the **Replays** tab (http://127.0.0.1:8001/?mode=replay) for recorded episodes:
-- the replay selector, play/pause, restart, speed (0.25x to 20x) and a timeline;
+- a list of the recorded replays left of the game (run, checkpoint, policy type, suite, episode and seed; recordings of one run grouped), with a file opener; play/pause, restart, speed (0.25x to 20x) and a timeline;
 - score, lives, level and remaining pellets;
 - the policy's action probabilities and value estimate at each step, and for hybrid replays the selected capability and capability availability;
 - the activity log (moves, key moments, capability selections), derived by replaying the recorded actions.

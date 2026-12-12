@@ -133,14 +133,14 @@ try {
     await js("document.getElementById('clear-filters').click()");
     await open("/library.html?id=bundled:speedrun_1M_maskstationary_seed3&replay=speedrun_seed3_600000_det_noop30_ep2.json", "document.querySelector('#detail .detail-section')");
     const text = await js("document.getElementById('detail').textContent");
-    for (const t of ["Configuration", "Verification", "Training and evaluation", "Replays (single episodes)", "Provenance", "Original configuration available", "7d0bf23cd2c43538", "fdc4ee563c7026d5",
-        "replay-only", "single episodes", "not typical", "Train a new model for 600K steps", "Download configuration", "Export experiment", "replay-only bundled example", "not available"]) {
+    for (const t of ["Configuration", "Verification", "Recorded training and evaluation", "Replays (single episodes)", "Provenance", "Original configuration available", "7d0bf23cd2c43538", "fdc4ee563c7026d5",
+        "replay-only", "single episodes", "not typical", "Train a new model for 600K steps", "Download configuration", "Export model package", "replay-only bundled example", "not available"]) {
         check(`Library detail contains "${t}"`, text.includes(t));
     }
     check("Library: no stray 'null' text from absent sections", !(await js("document.getElementById('detail').textContent.includes('null')")));
     check("Library: bundled detail has learning curves and a checkpoint table", await js("[...document.querySelectorAll('#eval-charts .chart canvas')].filter((c) => Chart.getChart(c)?.data.datasets.some((d) => d.data.length)).length >= 2 && document.getElementById('detail').textContent.includes('Checkpoint performance')"));
     check("Library: replay aggregate is labelled as not this episode", await js("document.getElementById('detail').textContent.includes('not this episode')"));
-    check("Library: model actions disabled with a reason", await js("[...document.querySelectorAll('#detail .action-grid .dim')].length >= 2"));
+    check("Library: model actions disabled with a reason", await js("[...document.querySelectorAll('#detail .tb-off')].length >= 2"));
     await shot("library_detail.png");
     check("Library: errors", errors.length === 0, errors.join(" | "));
 
@@ -196,7 +196,7 @@ try {
     }
 
     // ---- Runs (formerly Live; /live.html redirects there) and replay viewer --------------------------------------
-    await open("/live.html", "document.getElementById('run')");
+    await open("/live.html", "document.getElementById('run-list')");
     check("Runs: the old /live.html address opens the Runs page", (await js("location.pathname")) === "/runs.html");
     check("Runs: loads with Library link and no errors", (await js("!!document.querySelector('header nav a[href=\"/library.html\"]')")) && errors.length === 0, errors.join(" | "));
     if (BUNDLED) {

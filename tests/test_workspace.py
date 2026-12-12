@@ -378,7 +378,7 @@ class Pages(unittest.TestCase):
             self.assertIn(f'id="{i}"', self.read("experiments.html"), i)
 
     def test_new_scripts_build_the_dom_without_html_strings(self):
-        for name in ("discovery.js", "livejobs.js"):
+        for name in ("discovery.js", "livejobs.js", "recorder.js"):
             src = self.read(name)
             for banned in ("innerHTML", "insertAdjacentHTML", "outerHTML", "document.write", "eval("):
                 self.assertNotIn(banned, src, f"{name}: {banned}")

@@ -13,14 +13,27 @@ const VIEWER_MARKUP = `
 <div id="tabs"><button id="mode-baseline">Pathfinding baseline</button> <button id="mode-replay">Replays</button></div>
 <div id="hud">loading...</div>
 <div id="main">
+<aside id="replays" hidden aria-label="Recorded replays">
+  <div id="rl-head"><b>Replays</b> <span id="rl-count"></span></div>
+  <div id="replay-list" role="listbox" aria-label="Recorded replays"></div>
+  <div id="replay-pick">
+    <!-- the selection model behind the list (value = the listed file; set it and dispatch "change" to load another listed replay) -->
+    <select id="replay-select" hidden aria-hidden="true" tabindex="-1"></select>
+    <label class="dim">open a replay file <input id="replay-file" type="file" accept=".json"></label>
+    <div id="rl-opened" class="dim" hidden></div>
+  </div>
+</aside>
 <div id="stage">
 <canvas id="c" width="224" height="248"></canvas>
 <div id="baseline-panel">Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
   <label><input id="fast" type="checkbox"> 10x speed</label></div>
 <div id="replay-panel" hidden>
-  <div id="replay-pick"><select id="replay-select"></select> <label class="dim">or open a file <input id="replay-file" type="file" accept=".json"></label></div>
-  <div id="replay-meta" class="dim"></div>
-  <div>
+  <div id="probs-box">
+    <div id="replay-action"></div>
+    <div id="probs"></div>
+    <div id="replay-skill" class="dim"></div>
+  </div>
+  <div id="controls">
     <button id="play">Play</button> <button id="restart">Restart</button>
     speed <select id="speed">
       <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option>
@@ -29,11 +42,12 @@ const VIEWER_MARKUP = `
   </div>
   <div><input id="timeline" type="range" min="0" max="0" value="0"></div>
   <div id="heat-row" hidden><label><input id="heat-on" type="checkbox"> heatmap overlay</label>
-    <select id="heat-layer"></select> <select id="heat-file"></select>
+    <select id="heat-layer"></select>
+    <!-- the heatmaps of the replay's own run only; it starts on the replay's own model (HeatOverlay.pick) and is hidden when the run has none -->
+    <select id="heat-file" aria-label="Heatmap of this run" hidden></select>
+    <div id="heat-name" class="dim" aria-live="polite"></div>
     <div><span id="heat-legend" class="dim"></span> <span id="heat-note" class="dim"></span></div></div>
-  <div id="replay-action"></div>
-  <div id="replay-skill" class="dim"></div>
-  <div id="probs"></div>
+  <div id="replay-meta" class="dim"></div>
   <div id="replay-extra" class="dim"></div>
   <div id="replay-verify" class="dim"></div>
   <div id="replay-result"></div>
@@ -450,14 +464,20 @@ function replayProblem(data) {
     return null;
 }
 
-// load a replay given as text (an opened file) or as parsed JSON; problems are shown instead of thrown
-async function openReplay(source, name) {
+// load a replay given as text (an opened file) or as parsed JSON; problems are shown instead of thrown.
+// fromList: the replay is the listed file `name` (highlighted in the list); otherwise an opened file or a replay_url, and no row is selected
+async function openReplay(source, name, fromList = false) {
     try {
         const data = typeof source === "string" ? JSON.parse(source) : source;
         const problem = replayProblem(data);
         if (problem) throw new Error(problem);
         await loadReplay(data, name);
         document.body.dataset.replayError = "";
+        if (fromList && !listInfo.has(name)) { listInfo.set(name, fileInfo(data)); renderList(); }
+        listFile = fromList ? name : null;
+        markSelected(true);
+        $("rl-opened").hidden = fromList;
+        $("rl-opened").textContent = fromList ? "" : `showing ${name} (not in this list)`;
     } catch (e) {
         showOpenError(`${name}: cannot open replay: ${e.message}`);
     }
@@ -482,6 +502,124 @@ function shortLabel(entry) {
     const ck = steps[2] === "final model" ? "final" : n >= 1e6 && n % 1e6 === 0 ? `${n / 1e6}M` : `${Math.round(n / 1e3)}k`;
     return `${objective} · ${parts[1]} · ${ck}`;
 }
+
+// ---- the replay list (left column) -------------------------------------------------------------------------------
+// One row per index entry. Rows start from the index title; each replay file's own source block (run, checkpoint, suite, episode, seed)
+// and policy variant then replace that, and recordings of the same run are grouped. The hidden #replay-select stays the selection model:
+// a row click sets it and dispatches "change", exactly like the URL (?replay=) and the automated checks do.
+let listEntries = [], listFile = null, listGrouped = false;
+const listInfo = new Map();                          // file -> fileInfo(replay), filled in the background after the first replay loads
+const LIST_ENRICH_MAX = 400;                         // replay files read for their metadata (about 50 KB each); later rows keep their index title
+
+const fmtSteps = (n) => (n >= 1e6 && n % 1e5 === 0 ? `${n / 1e6}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+const ckLabel = (ck, steps) => (ck === "final" ? "final model" : ck != null && ck !== "" ? `checkpoint ${typeof ck === "number" ? fmtSteps(ck) : ck}` : "model ?") +
+    (steps ? ` · ${Number(steps).toLocaleString("en-US")} steps` : "");
+
+function fileInfo(data) {
+    const s = data.source ?? {};
+    let policy = null;
+    try { const v = replayVariant(data); policy = v.label + (v.inferred ? " (inferred)" : ""); } catch { /* no policy line */ }
+    return { run: s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: s.timesteps ?? null, suite: s.suite ?? null, episode: s.episode ?? null,
+             seed: s.seed ?? s.training?.seed ?? null, policy, score: data.outcome?.score ?? null };
+}
+
+// what a row shows: from the replay file once read, else what the index title says ("run or objective | seed N | steps (model) | suite ep N | ...")
+function describe(e) {
+    const i = listInfo.get(e.file);
+    if (i && !i.missing) {
+        return { run: i.run ?? "run ?", ck: ckLabel(i.checkpoint, i.timesteps), policy: i.policy,
+                 ids: [i.suite != null ? `${i.suite} ep ${i.episode ?? "?"}` : null, i.seed != null ? `seed ${i.seed}` : null, i.score != null ? `score ${i.score}` : null] };
+    }
+    const p = (e.title || "").split(" | ");
+    const steps = (p[2] || "").match(/^([\d,]+) steps(?: \((.+)\))?/);
+    const known = p.length >= 3 && /^seed \d+$/.test(p[1]) && steps;
+    return { run: known ? p[0] : e.title || e.file, ck: known ? ckLabel(steps[2] === "final model" ? "final" : "", Number(steps[1].replace(/,/g, ""))) : "",
+             policy: null, ids: [known && p[3] ? p[3] : null, known ? p[1] : null, i?.missing ? "replay file not found" : null] };
+}
+
+function listRow(e, inGroup) {
+    const d = describe(e);
+    const b = el("button", "rrow" + (inGroup ? " in-group" : ""));
+    b.type = "button"; b.dataset.file = e.file; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
+    b.title = [e.title, e.file].filter(Boolean).join("\n");
+    if (!inGroup) b.append(el("span", "r-run", d.run));
+    const ck = el("span", "r-ck", d.ck || (inGroup ? e.file : ""));
+    if (e.local) ck.append(el("span", "r-tag", "recorded here"));
+    b.append(ck);
+    if (d.policy) b.append(el("span", "r-pol", d.policy));
+    const ids = d.ids.filter(Boolean).join(" · ");
+    if (ids) b.append(el("span", "r-id", ids));
+    b.append(el("span", "r-file", e.file));
+    return b;
+}
+
+function renderList() {
+    const box = $("replay-list");
+    if (!listEntries.length) return;
+    const top = box.scrollTop, focused = document.activeElement?.closest?.(".rrow")?.dataset.file;
+    const nodes = [];
+    if (listGrouped) {
+        const groups = new Map();
+        for (const e of listEntries) { const r = describe(e).run; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); }
+        for (const [run, list] of groups) {
+            if (list.length === 1) { nodes.push(listRow(list[0], false)); continue; }
+            const g = el("div", "rgroup"); g.setAttribute("role", "group"); g.setAttribute("aria-label", run);
+            g.append(el("div", "rgroup-head", run), ...list.map((e) => listRow(e, true)));
+            g.firstChild.append(el("span", "r-count", `${list.length} recordings`));
+            nodes.push(g);
+        }
+    } else nodes.push(...listEntries.map((e) => listRow(e, false)));
+    box.replaceChildren(...nodes);
+    box.scrollTop = top;
+    if (focused) box.querySelector(`.rrow[data-file="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    markSelected(false);
+}
+
+// highlight the listed replay that is loaded (none for an opened file); reveal: scroll the list (only the list, never the page) to it
+function markSelected(reveal) {
+    const box = $("replay-list");
+    let on = null;
+    for (const r of box.querySelectorAll(".rrow")) { const s = r.dataset.file === listFile; r.setAttribute("aria-selected", String(s)); r.tabIndex = s ? 0 : -1; if (s) on = r; }
+    if (!on) { const first = box.querySelector(".rrow"); if (first) first.tabIndex = 0; }
+    if (on && reveal) {
+        const t = on.offsetTop, b = t + on.offsetHeight;
+        if (t < box.scrollTop) box.scrollTop = t - 24; else if (b > box.scrollTop + box.clientHeight) box.scrollTop = b - box.clientHeight;
+    }
+}
+
+// read each listed replay's own metadata (a few at a time), then show the list grouped by run
+async function enrichList() {
+    const todo = listEntries.filter((e) => !listInfo.has(e.file)).slice(0, LIST_ENRICH_MAX);
+    let next = 0;
+    const worker = async () => {
+        while (next < todo.length) {
+            const e = todo[next++];
+            try {
+                const r = await fetch(REPLAY_DIR + e.file);
+                listInfo.set(e.file, r.ok ? fileInfo(await r.json()) : { missing: true });
+            } catch { /* unreadable: the row keeps its index title */ }
+        }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    listGrouped = true;
+    renderList();
+}
+
+$("replay-list").addEventListener("click", (ev) => {
+    const r = ev.target.closest(".rrow");
+    if (!r) return;
+    const sel = $("replay-select");
+    if (sel.value === r.dataset.file && listFile === r.dataset.file) return;
+    sel.value = r.dataset.file;
+    sel.dispatchEvent(new Event("change"));
+});
+$("replay-list").addEventListener("keydown", (ev) => {
+    const rows = [...$("replay-list").querySelectorAll(".rrow")], i = rows.indexOf(document.activeElement);
+    const to = ev.key === "ArrowDown" ? i + 1 : ev.key === "ArrowUp" ? i - 1 : ev.key === "Home" ? 0 : ev.key === "End" ? rows.length - 1 : null;
+    if (to === null || i < 0 || !rows[to]) return;
+    ev.preventDefault();
+    rows[to].focus();
+});
 
 // training settings of the recorded model (source.training, read from the run's config when the replay was
 // recorded); older files without it show what the source block has and mark the rest as not recorded
@@ -557,23 +695,27 @@ async function loadReplay(data, name) {
 // index.json: the bundled examples; index.local.json (optional, git-ignored): replays recorded on this machine
 async function localEntries() {
     try {
-        const r = await fetch(REPLAY_DIR + "index.local.json");
+        const r = await fetch(REPLAY_DIR + "index.local.json", { cache: "no-cache" });
         const list = r.ok ? (await r.json()).replays : [];
         return Array.isArray(list) ? list.map((e) => ({ ...e, local: true })) : [];
     } catch { return []; }
 }
 
-async function loadList() {
+// want: the file to select (default ?replay=); select: false keeps the replay that is playing (a list refresh). The list can be loaded again.
+async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true } = {}) {
     const sel = $("replay-select");
+    const playingFile = sel.value;
+    sel.replaceChildren();
     let entries;
     try {
-        const r = await fetch(REPLAY_DIR + "index.json");
+        const r = await fetch(REPLAY_DIR + "index.json", { cache: "no-cache" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         entries = (await r.json()).replays;
         if (!Array.isArray(entries)) throw new Error("no replay list");
         entries = [...entries, ...(await localEntries())];
     } catch {
         sel.hidden = true;
+        $("replay-list").replaceChildren(el("div", "afoot", "Replay list not available (replays/index.json could not be loaded). Open a replay file below."));
         $("replay-meta").textContent = "Replay list not available (replays/index.json could not be loaded); open a replay file.";
         document.body.dataset.replayList = "missing";
         document.body.dataset.replaysLoaded = "0";
@@ -581,7 +723,9 @@ async function loadList() {
     }
     if (entries.length === 0) {
         sel.hidden = true;
-        $("replay-meta").textContent = "No replays yet. Record one from a trained model (Training page, Record a replay, or " +
+        $("replay-list").replaceChildren(el("div", "afoot", "No replays yet. Open a replay file below, or record one from a trained model."));
+        $("rl-count").textContent = "0";
+        $("replay-meta").textContent = "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
             "python -m skillforge.replay record runs/<run>), import a model package that carries replays, or open a replay file.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
@@ -593,12 +737,25 @@ async function loadList() {
         if (e.local) opt.dataset.local = "1";
         sel.append(opt);
     }
-    const want = new URLSearchParams(location.search).get("replay");
     if (want && entries.some((e) => e.file === want)) sel.value = want;
+    else if (!select && playingFile && entries.some((e) => e.file === playingFile)) sel.value = playingFile;
+    listEntries = entries;
+    $("rl-count").textContent = String(entries.length);
+    renderList();
     document.body.dataset.replayList = "ok";
     document.body.dataset.replaysLoaded = String(entries.length);
-    await selectReplay();
+    if (select || !playingFile) await selectReplay();
+    enrichList();                                    // in the background: the selected replay is already playing
 }
+
+// A host page that records replays (the Lab's Replay page) asks for the list again after a recording, optionally opening one file:
+// viewer-root.dispatchEvent(new CustomEvent("sfv:reload", { detail: { open: "<file>.json" } })). The standalone page never sends it.
+root.addEventListener("sfv:reload", (ev) => {
+    const open = ev.detail && ev.detail.open;
+    listLoaded = true;                                // before setMode, so switching mode does not load the list a second time
+    if (mode !== "replay") setMode("replay");
+    loadList(open ? { want: open, select: true } : { want: null, select: false });
+});
 
 async function selectReplay() {
     const f = $("replay-select").value;
@@ -611,7 +768,7 @@ async function selectReplay() {
         showOpenError(`${f}: cannot load: ${e.message}`);
         return;
     }
-    await openReplay(text, f);
+    await openReplay(text, f, true);
 }
 
 // ?replay_url=/api/library/replay/<experiment>/<file>.json opens a replay of an imported Library experiment (served by the
@@ -653,7 +810,7 @@ try {
     await import(new URL("/heatoverlay.js", location.href).href);
     const r = await fetch("/api/heatmaps");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"),
+    heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
                                   note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
     $("heat-row").hidden = false;
     heat.refresh();
@@ -667,6 +824,7 @@ function setMode(m) {
     $("mode-replay").classList.toggle("active", m === "replay");
     $("baseline-panel").hidden = m !== "baseline";
     $("replay-panel").hidden = m !== "replay";
+    $("replays").hidden = m !== "replay";
     $("activity").hidden = m !== "replay";
     renderedK = -1;
     last = performance.now(); acc = 0;

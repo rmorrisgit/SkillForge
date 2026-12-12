@@ -20,8 +20,8 @@ discovery runs, common workflows), capabilities.html (Capabilities: versions, ca
 experiments.html (Experiments: configure, validate, queue, watch, record replays, example experiments),
 discovery.html (Discovery: configure and queue discovery runs, follow candidates, knowledge bundles), compare.html (Compare:
 evaluation curves, final results, settings diff for local runs and Library experiments), runs.html (Runs: every queued and
-running Lab job, a Games tab that plays 8 replays of the model at a chosen point in training, with that model's heatmap
-below, and a Training tab: is it learning, is it stuck, training health, checkpoints), library.html (Library: bundled,
+running Lab job, and three tabs: Training stats (live progress, latest evaluation, is it learning, is it stuck, training
+health, checkpoints), Heatmaps (the heatmap of the model at a chosen point in training) and Training room (8 replays of that model and its deaths)), library.html (Library: bundled,
 local and imported experiments; see lab/library.py), skills.html (Skill libraries) and replay.html (Replay: the replay
 viewer inside the Lab, one module shared with the standalone page). /live.html and /heatmaps.html
 (earlier pages) redirect to Runs. The standalone page (pacman_gym/web: pathfinding baseline and replays) is the site root /.
@@ -952,7 +952,7 @@ def live_snapshot(name):
         age = time.time() - os.stat(path).st_mtime
     except OSError:
         age = None
-    return {"name": name, "status": run_status(name), "age": age, "snapshot": snap}
+    return {"name": name, "status": run_status(name), "age": age, "snapshot": snap, "progress": run_progress(name)}
 
 
 PROGRESS_KEYS = {"time/total_timesteps": "timesteps", "time/fps": "fps", "time/time_elapsed": "elapsed",
@@ -995,6 +995,7 @@ def training_detail(name):
             "eval_freq": get_path(cfg, "eval.freq"),
             "suite_episodes": {s["name"]: s.get("episodes") for s in get_path(cfg, "eval.suites") or []},
             "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),
+            "live": run_progress(name),
             "capabilities": capability_telemetry(d, cfg)}
 
 
@@ -1050,7 +1051,26 @@ def live_progress(job):
                 out["eta_seconds"] = max(0.0, (total - prog["timesteps"]) / prog["fps"])
     if hist and hist["rows"]:
         out["latest_eval"] = hist["rows"][-1]
+    # how long since the trainer last wrote progress.csv (once per PPO update): the live view's freshness, independent of live.json,
+    # which is written only while rollouts are collected and so pauses during every update and evaluation
+    try:
+        out["progress_age"] = time.time() - os.stat(os.path.join(d, "progress.csv")).st_mtime
+    except OSError:
+        out["progress_age"] = None
+    out["status"] = job.status
     return out
+
+
+def run_progress(name, history=False):
+    """The progress of a run that is training now in this Lab (the same numbers the Training page's queue shows), or None.
+    The Runs page uses this for its live tiles so both pages agree; `history` keeps the evaluation history (the queue's own copy)."""
+    job = TRAIN.running()
+    if job is None or job.name != name:
+        return None
+    p = live_progress(job)
+    if not history:
+        p.pop("history", None)
+    return p
 
 
 def heatmap_files():
@@ -2047,7 +2067,7 @@ def _capabilities_route(self, method, parts, query):
             # {kind: "hybrid", run}: a trained Hybrid PPO run's own capabilities and selection; otherwise one version against a Standard PPO policy
             plan = (capabilities_mod.hybrid_analysis_plan if body.get("kind") == "hybrid" else capabilities_mod.evaluation_plan)(body, RUNS_DIR)
             capabilities_mod.write_request(plan)
-            job = Job("capability_eval", plan["name"], plan["args"], display_command(plan["args"]), info={"out": plan["out"], "ref": plan["request"]["ref"]})
+            job = Job("capability_eval", plan["name"], plan["args"], display_command(plan["args"]), info=capabilities_mod.job_info(plan))
             return EVALUATE.add(job).to_dict()
         if method == "POST" and head in ("validate", "refine"):
             plan = capabilities_mod.library_job_plan(head, self._body(), RUNS_DIR)

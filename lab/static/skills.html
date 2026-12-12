@@ -29,19 +29,23 @@
 </header>
 
 <main class="sk-page">
-    <!-- page views (skills.js): one card whose top edge holds the Catalogue tab, then one closable tab per opened skill and the comparison -->
-    <div class="panel sk-shell">
-    <div class="subtabs sk-doctabs" id="doc-tabs" role="tablist" aria-label="Skill Library views"></div>
-    <div id="doc-catalogue">
-    <section class="panel" id="list-panel">
-        <div class="lib-tabs sk-tabs" id="tabs" role="tablist" aria-label="catalogue sections"></div>
-        <h2><span id="title">Skills</span> <span class="hint" id="count"></span>
+    <div class="page-head">
+        <h1>Skill Library</h1>
+    </div>
+    <!-- master-detail (skills.js): the catalogue categories, search, filters and results on the left; the selected entry's details on the right.
+         Narrow screens show one at a time (data-view) with a Back to list button. -->
+    <div class="sk-ms" id="sk-ms" data-view="list">
+    <section class="panel sk-listpanel" id="list-panel" aria-label="Skill Library catalogue">
+        <div class="sk-head">
+        <h2 class="band-head">Catalogue
             <span class="right">
+                <a class="btn small primary-link" id="create-set" href="/capabilities.html?tab=sets" title="Opens Capabilities, where versions are ticked and frozen into a capability set. Nothing is created here.">Create capability set</a>
                 <button class="small" id="import-btn" type="button">Import skill package…</button>
                 <input type="file" id="import-file" accept=".zip,application/zip" hidden>
             </span></h2>
+        <div class="chips sk-tabs" id="tabs" role="tablist" aria-label="catalogue categories"></div>
         <div id="import-msg"></div>
-        <div id="catalogue">
+        <div id="catalogue" hidden>
             <div class="sk-toolbar" role="search">
                 <label class="sk-search"><span>Search</span><input type="text" id="f-search" placeholder="name, objective, hash, run…" spellcheck="false" autocomplete="off"></label>
                 <label><span>Capability type</span><select id="f-capability_kind"></select></label>
@@ -51,13 +55,13 @@
                     <option value="default">Status, then name</option><option value="name">Name</option><option value="requirements">Requirements met</option>
                     <option value="version">Version (newest first)</option><option value="run">Discovery run</option></select></label>
             </div>
+            <div class="chips" id="status-chips" aria-label="filter by status"></div>
             <div class="sk-toolbar-row">
-                <div class="chips" id="status-chips" aria-label="filter by status"></div>
+                <label class="inline" id="dup-label" hidden title="duplicates are hidden unless this is ticked or the Duplicate chip is selected"><input type="checkbox" class="switch" role="switch" id="f-duplicates"> show duplicates</label>
+                <label class="inline" title="entries hidden from the active workspace (their files are untouched)"><input type="checkbox" class="switch" role="switch" id="f-hidden"> show hidden <span id="hidden-count"></span></label>
                 <span class="sk-spacer"></span>
-                <label class="inline" id="dup-label" hidden title="duplicates are hidden unless this is ticked or the Duplicate chip is selected"><input type="checkbox" id="f-duplicates"> show duplicates</label>
-                <label class="inline" title="entries hidden from the active workspace (their files are untouched)"><input type="checkbox" id="f-hidden"> show hidden <span id="hidden-count"></span></label>
                 <button class="small" id="clear-filters" type="button">Clear filters</button>
-                <button class="small" id="compare-selected" type="button" disabled>Compare selected (0)</button>
+                <button class="small" id="compare-selected" type="button" disabled title="tick two or more entries with their checkboxes">Compare selected (0)</button>
                 <button class="small" id="manage-toggle" type="button" title="select entries to archive or delete; protected entries are never changed">Manage workspace…</button>
             </div>
             <details class="advanced sk-adv" id="adv-filters">
@@ -86,47 +90,44 @@
                 <button class="small" id="m-select-none" type="button">Deselect all</button>
                 <span class="hint" id="m-usage"></span>
             </div>
-            <div class="sk-legend hint" aria-label="card colours">
+            <div class="sk-legend hint" aria-label="row colours">
                 <span><i class="dot g-registered"></i>registered</span><span><i class="dot g-candidate"></i>discovery candidate</span><span><i class="dot g-reference"></i>reference / diagnostic</span>
                 <span><i class="dot g-failed"></i>failed attempt</span><span><i class="dot g-other"></i>duplicate / other</span>
                 <span class="sk-legend-manage" id="legend-manage" hidden><span class="badge protected">protected</span> kept by a dependency <span class="badge done">removable</span> can be archived or deleted</span>
             </div>
             <div id="ws-focus"></div>
-            <div class="sk-grid" id="list"></div>
         </div>
+        </div>
+        <div class="sk-meta"><span class="hint" id="count"></span></div>
+        <div class="sk-results" id="list" hidden></div>
         <div id="sets-list" hidden></div>
         <div id="archive-list" hidden><div id="arch-skills"></div><div id="arch-sets" class="cs-arch"></div></div>
+        <div class="sk-bulk" id="bulk-bar" hidden role="region" aria-label="selected entries">
+            <span class="sk-bulk-count" id="m-count">0 selected</span>
+            <span class="sk-spacer"></span>
+            <button class="small" id="m-archive" type="button" disabled>Archive…</button>
+            <button class="small danger" id="m-delete" type="button" disabled>Permanent delete…</button>
+            <button class="small" id="m-hide" type="button" disabled title="hide from the active workspace; protected history too; nothing is moved or deleted">Hide</button>
+            <button class="small" id="m-unhide" type="button" disabled>Unhide</button>
+            <button class="small" id="m-clear" type="button">Clear selection</button>
+        </div>
     </section>
 
-    <div class="sk-bulk" id="bulk-bar" hidden role="region" aria-label="selected entries">
-        <span class="sk-bulk-count" id="m-count">0 selected</span>
-        <span class="sk-spacer"></span>
-        <button class="small" id="m-archive" type="button" disabled>Archive…</button>
-        <button class="small danger" id="m-delete" type="button" disabled>Permanent delete…</button>
-        <button class="small" id="m-hide" type="button" disabled title="hide from the active workspace; protected history too; nothing is moved or deleted">Hide</button>
-        <button class="small" id="m-unhide" type="button" disabled>Unhide</button>
-        <button class="small" id="m-clear" type="button">Clear selection</button>
-    </div>
-    </div>
-    <div id="doc-panes"></div>
+    <section class="panel sk-detailpanel" id="detail-panel" aria-label="Details of the selected entry">
+        <button class="small sk-back" id="sk-back" type="button">← Back to list</button>
+        <div class="empty-state" id="sk-empty"><b id="sk-empty-title">Select an entry</b>
+            <div class="hint" id="sk-empty-text">Choose a capability set, skill, candidate or failed attempt in the list to see its details here.</div></div>
+        <div class="sk-doc" id="sk-detail" role="region" aria-label="Details" hidden>
+            <div class="sk-doc-head band-head">
+                <div class="sk-m-titles"><h2 class="detail-title" id="sk-m-title"></h2><div class="sk-m-sub hint" id="sk-m-sub"></div></div>
+                <div class="sk-doc-actions" id="sk-m-foot"></div>
+            </div>
+            <div class="lib-tabs sk-doc-tabs" id="sk-m-tabs" role="tablist" aria-label="sections" hidden></div>
+            <div class="tab-panel sk-tab-body" id="detail"></div>
+        </div>
+    </section>
     </div>
 </main>
-
-<!-- capability-set details (capsets.js); skill details and the comparison open as page tabs instead -->
-<div class="sk-backdrop" id="sk-modal" hidden>
-    <div class="sk-modal" role="dialog" aria-modal="true" aria-labelledby="sk-m-title">
-        <div class="sk-m-head">
-            <div class="sk-m-titles">
-                <h2 class="detail-title" id="sk-m-title"></h2>
-                <div class="sk-m-sub hint" id="sk-m-sub"></div>
-            </div>
-            <button class="sk-m-close" id="sk-m-close" type="button" aria-label="Close (Escape)" title="Close (Escape)">×</button>
-        </div>
-        <div class="lib-tabs sk-m-tabs" id="sk-m-tabs" role="tablist"></div>
-        <div class="sk-m-body" id="detail"></div>
-        <div class="sk-m-foot" id="sk-m-foot"></div>
-    </div>
-</div>
 
 <script src="common.js"></script>
 <script src="/vendor/chart.umd.min.js"></script>

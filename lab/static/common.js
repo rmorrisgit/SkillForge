@@ -28,6 +28,16 @@ function el(tag, attrs, ...children) {
     return node;
 }
 
+// The shared help icon and its tooltip (shell.js shows it on hover, keyboard focus, click or tap; Escape hides it). `about` names the
+// setting for screen readers ("About <about>"); the content can hold elements (code, b). The same markup is written by hand in pages.
+let helpTipSeq = 0;
+function helpTip(about, ...content) {
+    const id = `help-tip-${++helpTipSeq}`;
+    return el("span", { class: "help-tip" },
+        el("button", { type: "button", class: "help-btn", "aria-label": `About ${about}`, "aria-describedby": id, "aria-expanded": "false" }, "?"),
+        el("span", { class: "help-pop", role: "tooltip", id }, ...content));
+}
+
 const fmt = {
     int: (v) => (v === null || v === undefined || v === "") ? "—" : Math.round(v).toLocaleString("en-US"),
     num: (v, d = 1) => (v === null || v === undefined || v === "") ? "—" : Number(v).toFixed(d),
@@ -125,6 +135,20 @@ const SUITE_HELP = {
     sto_fixed: "fixed start, sampled actions, 30 games",
     det_noop30: "random 0..30 no-op starts, argmax actions, 30 games",
 };
+
+// Readable names for the evaluation protocols (the ids above stay the values and the data column prefixes). The game count is the
+// run's own when it is known, else the protocol's usual one.
+const SUITE_LABELS = {
+    det_fixed: { mode: "Deterministic", start: "Fixed start", games: 1 },
+    sto_fixed: { mode: "Stochastic", start: "Fixed start", games: 30 },
+    det_noop30: { mode: "Deterministic", start: "Random start delay", games: 30 },
+};
+function suiteLabel(id, episodes) {
+    const s = SUITE_LABELS[id];
+    const n = Number.isInteger(episodes) && episodes > 0 ? episodes : s?.games;
+    const games = n ? ` (${n} game${n === 1 ? "" : "s"})` : "";
+    return s ? `${s.mode} \u2014 ${s.start}${games}` : `${id}${games}`;
+}
 
 const METRICS = {
     completion_rate: { label: "Completion rate", help: "fraction of test games that cleared level 1", format: (v) => fmt.pct(v, 0), min: 0, max: 0.2 },  // max = at least 20%; grows with the data

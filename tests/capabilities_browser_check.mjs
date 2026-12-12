@@ -64,24 +64,18 @@ try {
     check("freeze is enabled for one library", await js(`!document.getElementById("m-build").disabled`));
     // a cross-library combination is refused in the page
     await js(`(${ROW("predictive_library", "pred_001@v1")}).querySelector("input").click()`);
-    check("a selection across libraries cannot be frozen", await js(`document.getElementById("m-build").disabled && /more than one library/.test(document.getElementById("selection").textContent)`));
+    check("a selection across libraries cannot be created", await js(`document.getElementById("m-build").disabled && /more than one library/.test(document.getElementById("selection").textContent)`));
     await js(`(${ROW("predictive_library", "pred_001@v1")}).querySelector("input").click()`);
     await shot("capabilities_selection.png");
 
     // freeze the combination
     await js(`document.getElementById("m-build").click()`);
-    check("manifest frozen from the combination", await waitFor(`/frozen .*pred_001@v1, pred_002@v1/.test(document.getElementById("m-msg").textContent)`, 20000),
+    check("manifest frozen from the combination", await waitFor(`/Created .*\\(pred_001@v1, pred_002@v1;/.test(document.getElementById("m-msg").textContent)`, 20000),
         await js(`document.getElementById("m-msg").textContent`));
-    const frozenHash = await js(`(/([0-9a-f]{64})\\.json/.exec(document.getElementById("m-msg").textContent) || [])[1]?.slice(0, 12) || "no hash"`);
-    check("the new manifest is chosen for training", await waitFor(`document.getElementById("t-manifest").selectedOptions[0]?.textContent.includes(${JSON.stringify(frozenHash)})`, 10000),
-        await js(`document.getElementById("t-manifest").selectedOptions[0]?.textContent`));
-    check("non-production is ticked for a predictive manifest", await js(`document.getElementById("t-nonprod").checked`));
-
-    // training plan (checked, never queued)
-    await js(`document.getElementById("t-skill_obs").click()`);
-    await js(`document.getElementById("t-check").click()`);
-    check("hybrid training plan validates", await waitFor(`/^ok: .*skillforge\\.train.*hybrid\\.skill_obs=true.*hybrid\\.manifest=/.test(document.getElementById("t-msg").textContent)`, 20000),
-        (await js(`document.getElementById("t-msg").textContent`)).slice(0, 300));
+    const frozenHash = await js(`(/([0-9a-f]{64})\\.json/.exec(document.getElementById("m-msg").textContent) || [])[1] || "no hash"`);
+    // after creation: the set in the Skill Library and in Training (nothing is queued; the page has no training controls of its own)
+    check("View capability set in Skill Library links to the new set", await js(`document.getElementById("m-view").getAttribute("href").startsWith("/skills.html?tab=sets&set=") && document.getElementById("m-view").getAttribute("href").includes(${JSON.stringify(frozenHash)})`));
+    check("Open in Training carries the set and the non-production opt-in; no training controls on this page", await js(`(() => { const h = document.getElementById("m-train").getAttribute("href"); return h.startsWith("/experiments.html?manifest=") && h.includes(${JSON.stringify(frozenHash)}) && h.includes("allow_non_production=1") && !document.getElementById("t-queue") && !document.getElementById("t-manifest") && !document.getElementById("train-panel"); })()`));
 
     // individual evaluation against PPO
     await js(`(${ROW("pd_advanced_recovered", "pred_002@v1")}).querySelector("td:last-child button").click()`);

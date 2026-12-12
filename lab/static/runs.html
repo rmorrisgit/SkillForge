@@ -29,11 +29,14 @@
 </header>
 
 <main class="live-main">
+    <div class="page-head">
+        <h1>Runs</h1>
+    </div>
     <section class="panel" id="jobs-panel">
         <h2>Jobs
             <span class="right">
-                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="q-train"> Pause training queue</label>
-                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:10px"><input type="checkbox" id="q-discovery"> Pause discovery queue</label>
+                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" class="switch" role="switch" id="q-train"> Pause training queue</label>
+                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:10px"><input type="checkbox" class="switch" role="switch" id="q-discovery"> Pause discovery queue</label>
             </span></h2>
         <div class="table-wrap"><table class="data compact" id="jobs-table"></table></div>
         <div class="ws-queues" id="queue-finished"></div>
@@ -41,28 +44,36 @@
 
     <section class="panel">
         <div class="controls">
-            <label class="field" style="min-width:280px"><span class="lbl">Run</span>
-                <select id="run"></select></label>
-            <div class="checks">
-                <label title="Switch to the run that is training now, whenever there is one"><input type="checkbox" id="follow" checked> Follow the running job</label>
+            <div class="run-picker">
+                <div class="run-picker-head">
+                    <label class="inline" for="run-filter">Show
+                        <select id="run-filter" title="Only list runs of one policy type"></select></label>
+                    <span class="hint" id="run-count"></span>
+                </div>
+                <div class="run-list" id="run-list" role="group" aria-label="Runs"></div>
             </div>
-            <div class="spacer" style="flex:1"></div>
-            <span id="run-class" title="the policy variant of this run, from its configuration"></span>
-            <span id="run-badge"></span>
+            <div class="run-side">
+                <span id="run-class" title="the policy variant of this run, from its configuration"></span>
+                <span id="run-badge"></span>
+            </div>
         </div>
         <div id="empty" class="empty" style="display:none"></div>
-        <div id="summary">
+    </section>
+
+    <div id="summary" class="tab-shell">
             <div class="subtabs" role="tablist" aria-label="Runs page view">
-                <button type="button" role="tab" class="subtab" data-tab="games" aria-controls="pane-games">Games &amp; heatmap</button>
                 <button type="button" role="tab" class="subtab" data-tab="training" aria-controls="pane-training">Training stats</button>
+                <button type="button" role="tab" class="subtab" data-tab="heatmaps" aria-controls="pane-heatmaps">Heatmaps</button>
+                <button type="button" role="tab" class="subtab" data-tab="room" aria-controls="pane-room">Training room</button>
             </div>
-            <div class="game-controls point-row" data-pane="games" id="point-row" hidden>
-                <label class="inline" title="Which model plays the games: a checkpoint saved during training, or the final model">Model at
+            <div class="tab-panel">
+            <div class="game-controls point-row" data-pane="heatmaps room" id="point-row" hidden>
+                <label class="inline" title="Which model: a checkpoint saved during training, or the final model. The heatmap and the games always show the same one">Model at
                     <select id="games-point"></select></label>
                 <button class="small" type="button" id="point-all" hidden>Record the missing ones</button>
                 <span class="hint" id="point-note"></span>
             </div>
-            <div class="game-controls player-controls" data-pane="games" id="player-controls" hidden>
+            <div class="game-controls player-controls" data-pane="room" id="player-controls" hidden>
                 <button class="small" type="button" id="play" title="Play or pause all games (space)">▶ Play</button>
                 <button class="small" type="button" id="restart" title="Back to the start of every game">⟲ Restart</button>
                 <label class="inline speed" title="1× is real game time (15 moves a second)">Speed
@@ -77,13 +88,13 @@
                 <input type="range" id="timeline" min="0" max="0" value="0" title="Move through the games: every game is at the same step">
                 <span class="hint" id="play-note"></span>
             </div>
-            <div class="game-controls" data-pane="games">
+            <div class="game-controls" data-pane="room">
                 <span class="lbl">Show</span>
                 <div class="chips" id="game-picks"></div>
                 <button class="small" type="button" id="games-all">All</button>
                 <button class="small" type="button" id="games-none">None</button>
                 <span class="spacer" style="flex:1"></span>
-                <label class="inline"><input type="checkbox" id="fit" checked> Fit to window</label>
+                <label class="inline"><input type="checkbox" class="switch" role="switch" id="fit" checked> Fit to window</label>
                 <label class="inline">Cards
                     <select id="details">
                         <option value="auto">Auto</option>
@@ -91,10 +102,105 @@
                         <option value="compact">Compact</option>
                     </select></label>
             </div>
+
+    <div id="pane-training" data-pane="training" role="tabpanel">
+    <section class="panel" id="tr-glance">
+        <div class="tr-verdict" id="tr-verdict"></div>
+        <div class="progress"><div id="bar" style="width:0%"></div></div>
+        <div class="stats live-stats" id="stats"></div>
+        <div class="tr-live hint" id="tr-live"></div>
+        <div class="tr-facts" id="tr-facts" title="From the run's train_summary.json, written when training finishes"></div>
+        <div class="tr-controls">
+            <label class="inline" title="Which evaluation protocol the charts, the verdict and the tables below use">Evaluation
+                <select id="tr-suite"></select></label>
+            <span class="spacer" style="flex:1"></span>
+            <!-- disabled until the run list shows a training job (runs.js setFollowAvailable); its on/off choice is kept meanwhile -->
+            <label class="inline tr-follow disabled" title="No active training job."
+                   data-title="While this tab is open, switch to the run that is training now. Heatmaps and the Training room keep the run and model you chose.">
+                <input type="checkbox" class="switch" role="switch" id="follow" checked disabled> Follow active training</label>
+            <span id="tr-terminal"></span>
         </div>
     </section>
 
-    <div id="pane-games" data-pane="games" role="tabpanel">
+    <section class="panel" id="tr-latest-panel">
+        <h2 title="The most recent completed evaluation of this run, for every protocol: a checkpoint result, not the current state of training">Latest evaluation
+            <span class="right hint" id="tr-latest-note"></span></h2>
+        <div class="table-wrap"><table class="data compact" id="tr-latest"></table></div>
+    </section>
+
+    <section class="panel">
+        <h2 title="Evaluation games played at each checkpoint (not the training games)">Is it learning?</h2>
+        <div class="tr-charts">
+            <div id="tr-score"></div>
+            <div id="tr-level"></div>
+            <div id="tr-lives"></div>
+            <div id="tr-reward"></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2 title="A stall is at least 5 steps in a row stopped against a wall. A little is normal; a lot, or deaths at the end of stalls, means the policy freezes and gets caught.">Is it getting stuck?</h2>
+        <div class="tr-stuck" id="tr-stuck-facts"></div>
+        <div class="tr-charts">
+            <div id="tr-still"></div>
+            <div id="tr-stalls"></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2 title="PPO's own training numbers, averaged over its last 10 updates. Rules of thumb, not hard limits.">Training health</h2>
+        <div class="tr-health" id="tr-health"></div>
+    </section>
+
+    <section class="panel">
+        <h2>Checkpoints <span class="right hint" id="tr-ckpt-note"></span></h2>
+        <div class="table-wrap"><table class="data compact" id="tr-ckpts"></table></div>
+    </section>
+
+    <section class="panel" id="tr-caps-panel" hidden>
+        <h2>Capabilities <span class="right hint" id="tr-caps-note"></span></h2>
+        <div class="hint">At each evaluation of this hybrid run: how often PPO started a capability, how much of the game the capabilities played, and (multi-step) how long one ran and what ended it. PPO alone decides when to start one.</div>
+        <div class="table-wrap" id="tr-caps"></div>
+        <details class="advanced" id="tr-caps-usage">
+            <summary title="hybrid_telemetry.json and hybrid_eval.jsonl of this run, as recorded (formerly in the Model Library)">Selection telemetry: per-skill use in training and at each evaluation</summary>
+            <div id="tr-caps-usage-body"><div class="hint">Loading…</div></div>
+        </details>
+    </section>
+
+    <section class="panel" id="skills-panel" hidden>
+        <h2>Skills <span class="right hint" id="skills-note"></span></h2>
+        <div class="hint" title="A skill then makes one move for it. Recent rates cover the last 2,000 steps of every game. A skill is only allowed where it applies; &quot;picked when allowed&quot; shows whether PPO uses it when it can.">Each step PPO picks one of the 5 moves or a skill.</div>
+        <div class="stats" id="skills-stats"></div>
+        <div class="table-wrap"><table class="data compact" id="skills-table"></table></div>
+    </section>
+
+    <section class="panel" id="curve-panel">
+        <h2>Training episodes <span class="right hint" id="curve-note"></span></h2>
+        <div id="curve"></div>
+    </section>
+    </div>
+
+    <div id="pane-heatmaps" data-pane="heatmaps" role="tabpanel">
+    <section class="panel" id="heat-panel">
+        <h2>Heatmap
+            <span class="right">
+                <select id="heat-layer" title="Heatmap type: where its policy goes, dies, leaves pellets, meets ghosts, turns back or stands still" aria-label="Heatmap type" hidden></select>
+            </span></h2>
+        <p class="heat-empty" id="heat-empty" hidden>No heatmap available.</p>
+        <div class="live-heat" id="heat-body" hidden>
+            <canvas class="heat-canvas" id="heat-canvas" width="672" height="744"></canvas>
+            <div class="live-heat-info">
+                <div id="heat-source"></div>
+                <div class="hint" id="heat-help"></div>
+                <div class="heat-legend"><span id="heat-legend"></span></div>
+                <div class="hint">Made from all 30 evaluation games of the model above (not only its 8 replays), by the Lab when
+                    a run finishes. Pick another model above to see its own. Point at a tile to read its value.</div>
+            </div>
+        </div>
+    </section>
+    </div>
+
+    <div id="pane-room" data-pane="room" role="tabpanel">
     <section class="panel games-status" id="games-status" hidden></section>
     <div id="boards-empty" class="empty" hidden>No games selected. Pick the games to show above.</div>
     <section class="boards" id="boards"></section>
@@ -130,92 +236,14 @@
         </div>
     </section>
 
-    <section class="panel" id="heat-panel">
-        <h2>Heatmap
-            <span class="right">
-                <label class="inline" title="Show a heatmap of the run on the maze: where its policy goes, dies, leaves pellets, meets ghosts, turns back or stands still"><input type="checkbox" id="heat-on"> Show</label>
-                <select id="heat-layer" title="Heatmap layer"></select>
-                <select id="heat-file" title="Which heatmap: this model's by default; another model or run to compare"></select>
-            </span></h2>
-        <div class="live-heat" id="heat-body">
-            <canvas class="heat-canvas" id="heat-canvas" width="672" height="744"></canvas>
-            <div class="live-heat-info">
-                <div id="heat-source"></div>
-                <div class="hint" id="heat-help"></div>
-                <div class="heat-legend"><span id="heat-legend"></span></div>
-                <div class="hint" id="heat-note"></div>
-                <div class="hint">Made from all 30 evaluation games of the model above (not only its 8 replays), by the Lab when
-                    a run finishes. Point at a tile to read its value.</div>
-            </div>
-        </div>
-    </section>
-
     <div class="hint" style="margin-top:12px">
         The games are 8 of the model's 30 <code>sto_fixed</code> evaluation games, spread from the best to the worst by
         score, recorded once training finishes. The browser re-plays every move in the game engine. Click a game to
         enlarge it.
     </div>
     </div>
-
-    <div id="pane-training" data-pane="training" role="tabpanel">
-    <section class="panel" id="tr-glance">
-        <div class="tr-verdict" id="tr-verdict"></div>
-        <div class="progress"><div id="bar" style="width:0%"></div></div>
-        <div class="stats live-stats" id="stats"></div>
-        <div class="tr-controls">
-            <label class="inline" title="Which evaluation suite the charts and the verdict use">Evaluation
-                <select id="tr-suite"></select></label>
-            <label class="inline" title="Draw another run's evaluations faintly behind this run's, on the same charts">Compare with
-                <select id="tr-other"></select></label>
-            <span class="hint" id="tr-note"></span>
-        </div>
-    </section>
-
-    <section class="panel">
-        <h2 title="Evaluation games played at each checkpoint (not the training games)">Is it learning?</h2>
-        <div class="tr-charts">
-            <div id="tr-score"></div>
-            <div id="tr-level"></div>
-        </div>
-    </section>
-
-    <section class="panel">
-        <h2 title="A stall is at least 5 steps in a row stopped against a wall. A little is normal; a lot, or deaths at the end of stalls, means the policy freezes and gets caught.">Is it getting stuck?</h2>
-        <div class="tr-stuck" id="tr-stuck-facts"></div>
-        <div class="tr-charts">
-            <div id="tr-still"></div>
-            <div id="tr-stalls"></div>
-        </div>
-    </section>
-
-    <section class="panel">
-        <h2 title="PPO's own training numbers, averaged over its last 10 updates. Rules of thumb, not hard limits.">Training health</h2>
-        <div class="tr-health" id="tr-health"></div>
-    </section>
-
-    <section class="panel">
-        <h2>Checkpoints <span class="right hint" id="tr-ckpt-note"></span></h2>
-        <div class="table-wrap"><table class="data compact" id="tr-ckpts"></table></div>
-    </section>
-
-    <section class="panel" id="tr-caps-panel" hidden>
-        <h2>Capabilities <span class="right hint" id="tr-caps-note"></span></h2>
-        <div class="hint">At each evaluation of this hybrid run: how often PPO started a capability, how much of the game the capabilities played, and (multi-step) how long one ran and what ended it. PPO alone decides when to start one.</div>
-        <div class="table-wrap" id="tr-caps"></div>
-    </section>
-
-    <section class="panel" id="skills-panel" hidden>
-        <h2>Skills <span class="right hint" id="skills-note"></span></h2>
-        <div class="hint" title="A skill then makes one move for it. Recent rates cover the last 2,000 steps of every game. A skill is only allowed where it applies; &quot;picked when allowed&quot; shows whether PPO uses it when it can.">Each step PPO picks one of the 5 moves or a skill.</div>
-        <div class="stats" id="skills-stats"></div>
-        <div class="table-wrap"><table class="data compact" id="skills-table"></table></div>
-    </section>
-
-    <section class="panel" id="curve-panel">
-        <h2>Training episodes <span class="right hint" id="curve-note"></span></h2>
-        <div id="curve"></div>
-    </section>
-    </div>
+            </div><!-- /.tab-panel -->
+    </div><!-- /#summary.tab-shell -->
 </main>
 
 <div class="zoom" id="zoom" style="display:none"></div>
@@ -225,6 +253,7 @@
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="charts.js"></script>
 <script src="heatoverlay.js"></script>
+<script src="skillview.js"></script>
 <script src="training.js"></script>
 <script src="runs.js"></script>
 <script src="workspace.js"></script>

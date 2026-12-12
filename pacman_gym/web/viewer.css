@@ -18,14 +18,15 @@
 .sfv #hud, .sfv #baseline-panel {overflow-wrap: anywhere;}
 .sfv #replay-panel {width: 100%; max-width: 600px; box-sizing: border-box; margin: 6px auto; text-align: left;}
 .sfv #replay-panel > div {margin: 4px 0;}
-.sfv #replay-pick {display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center;}
-.sfv #replay-select {max-width: 100%;}
+/* the next-action probabilities sit directly under the board, as wide as it */
+.sfv #replay-panel > #probs-box {width: min(448px, 100%); margin: 6px auto 10px;}
+.sfv #probs-box > div {margin: 3px 0;}
 .sfv #replay-file {max-width: 100%;}
 .sfv #replay-meta, .sfv #replay-action, .sfv #replay-verify, .sfv #replay-result {overflow-wrap: anywhere;}
 .sfv #replay-meta div {margin: 1px 0;}
 .sfv #replay-meta .title {color: #ddd;}
 .sfv #timeline {width: 100%; box-sizing: border-box;}
-.sfv #probs {display: grid; grid-template-columns: minmax(50px, max-content) 1fr 50px; gap: 2px 6px; align-items: center; width: 100%; max-width: 420px;}
+.sfv #probs {display: grid; grid-template-columns: minmax(50px, max-content) 1fr 50px; gap: 2px 6px; align-items: center; width: 100%;}
 .sfv .bar {height: 10px; background: #22d;}
 .sfv .bar.chosen {background: #ff0;}
 .sfv .ok {color: #0f8;}
@@ -35,16 +36,50 @@
 .sfv #heat-legend {display: inline-flex; gap: 6px; align-items: center;}
 .sfv .overlay-ramp {display: inline-block; width: 120px; height: 8px; border-radius: 4px; background-color: #000;}
 .sfv #heat-note a {color: #ff0;}
+/* three columns: the replay list | the game, probabilities, controls and replay information | Activity. The side columns are equal, so
+   the game stays centred whatever the panels hold (and does not move when they are hidden in baseline mode). Narrower: one column, the
+   game first, then the list and Activity under it. */
 .sfv #main {display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 600px) minmax(0, 1fr); column-gap: 16px; align-items: start;}
-.sfv #stage {grid-column: 2; min-width: 0;}
-.sfv #activity {
- grid-column: 3; justify-self: start; width: 100%; max-width: 300px; box-sizing: border-box; margin-top: 8px; text-align: left;
-              border: 1px solid #262640; background: #05050c; }
+.sfv #replays {grid-column: 1; grid-row: 1; justify-self: end; width: 100%; max-width: 300px;}
+.sfv #stage {grid-column: 2; grid-row: 1; min-width: 0;}
+.sfv #activity {grid-column: 3; grid-row: 1; justify-self: start; width: 100%; max-width: 300px;}
+.sfv #replays, .sfv #activity {box-sizing: border-box; margin-top: 8px; text-align: left; border: 1px solid #262640; background: #05050c; min-width: 0;}
 @media (max-width: 1151px) {
-  .sfv #main {display: block;}
-  .sfv #activity {width: auto; max-width: 600px; margin: 12px auto 0;}
+  .sfv #main {grid-template-columns: minmax(0, 1fr);}
+  .sfv #stage {grid-column: 1; grid-row: 1;}
+  .sfv #replays {grid-column: 1; grid-row: 2;}
+  .sfv #activity {grid-column: 1; grid-row: 3;}
+  .sfv #replays, .sfv #activity {justify-self: center; width: 100%; max-width: 600px; margin: 12px auto 0;}
+  .sfv #replay-list {max-height: min(40vh, 320px);}
 }
-.sfv #activity[hidden] {display: none;}
+.sfv #activity[hidden], .sfv #replays[hidden] {display: none;}
+
+/* the replay list: one selectable row per recording, recordings of one run grouped under its name */
+.sfv #rl-head {display: flex; align-items: center; justify-content: space-between; padding: 3px 8px; background: #11112a;}
+.sfv #rl-head b {color: #ff0;}
+.sfv #rl-count {color: #888; font-size: 12px;}
+.sfv #replay-list {max-height: min(64vh, 540px); overflow-y: auto; position: relative;}
+.sfv .rgroup-head {display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; padding: 4px 8px 2px; font-size: 12px; font-weight: bold;
+  color: #ddd; background: #0a0a18; border-bottom: 1px solid #12121c; overflow-wrap: anywhere;}
+.sfv .rgroup-head .r-count {color: #888; font-weight: normal;}
+.sfv.sfv .rrow {display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 4px 6px 4px 8px; border: 0; border-left: 3px solid #223;
+  border-bottom: 1px solid #12121c; border-radius: 0; background: transparent; color: #ddd; font: 12px monospace; text-align: left; cursor: pointer; overflow-wrap: anywhere;}
+.sfv.sfv .rrow.in-group {padding-left: 16px;}
+.sfv.sfv .rrow:hover {background: #14142c;}
+.sfv.sfv .rrow:focus-visible {background: #14142c; outline: 1px solid #ff0; outline-offset: -1px;}
+.sfv.sfv .rrow[aria-selected="true"] {background: #1a1a38; border-left-color: #ff0;}
+.sfv .rrow > span {display: block;}
+.sfv .rrow .r-run {font-weight: bold;}
+.sfv .rrow .r-ck {color: #ccc;}
+.sfv .rrow[aria-selected="true"] .r-run, .sfv .rrow.in-group[aria-selected="true"] .r-ck {color: #ff0;}
+.sfv .rrow .r-pol {color: #c4a5ff;}
+.sfv .rrow .r-id {color: #999; font-size: 11px;}
+.sfv .rrow .r-file {color: #667; font-size: 10px;}
+.sfv .rrow .r-tag {display: inline-block; font-size: 10px; padding: 0 4px; border: 1px solid #446; color: #99a; margin-left: 4px;}
+.sfv #replay-pick {padding: 5px 8px; border-top: 1px solid #1c1c30; font-size: 12px;}
+.sfv #replay-pick label {display: block; overflow-wrap: anywhere;}
+.sfv #rl-opened {margin-top: 3px; color: #ff0; overflow-wrap: anywhere;}
+.sfv #rl-opened[hidden] {display: none;}
 .sfv #act-head {display: flex; align-items: center; justify-content: space-between; padding: 3px 8px; background: #11112a;}
 .sfv #act-head b {color: #ff0;}
 .sfv #act-toggle {padding: 0 6px; font-size: 12px;}
@@ -107,8 +142,18 @@
 /* inside the Lab page: a little breathing room, and the activity panel stacks under the game earlier because the Lab's page margins
    and panel padding leave the three-column layout less room than the bare page has */
 .sfv.in-lab { border-radius: 6px; padding: 8px 12px 16px; }
+/* the Lab's Replay page: the next-action probability bars sit under the playback controls and the timeline (the standalone page keeps them
+   under the board). Only the visual order changes; the markup, and so the reading order, is shared with the standalone page */
+.sfv.in-lab #replay-panel:not([hidden]) { display: flex; flex-direction: column; }
+.sfv.in-lab #replay-panel > * { order: 3; }
+.sfv.in-lab #replay-panel > #controls, .sfv.in-lab #replay-panel > #controls + div { order: 1; }
+.sfv.in-lab #replay-panel > #probs-box { order: 2; width: 100%; box-sizing: border-box; margin: 4px 0; }   /* as wide as the controls and timeline */
 @media (max-width: 1235px) {
-  .sfv.in-lab #main { display: block; }
-  .sfv.in-lab #activity { width: auto; max-width: 600px; margin: 12px auto 0; }
+  .sfv.in-lab #main { grid-template-columns: minmax(0, 1fr); }
+  .sfv.in-lab #stage { grid-column: 1; grid-row: 1; }
+  .sfv.in-lab #replays { grid-column: 1; grid-row: 2; }
+  .sfv.in-lab #activity { grid-column: 1; grid-row: 3; }
+  .sfv.in-lab #replays, .sfv.in-lab #activity { justify-self: center; width: 100%; max-width: 600px; margin: 12px auto 0; }
+  .sfv.in-lab #replay-list { max-height: min(40vh, 320px); }
 }
 .sfv #replay-meta .policy {color: #c4a5ff;}
