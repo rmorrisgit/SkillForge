@@ -37,6 +37,7 @@ DEFAULT_HORIZON = 20
 DEFAULT_CONTINUATION = "controller"
 MAX_HORIZON = 60
 DEFAULT_MAX_SIM_STEPS = 1200          # per decision (context): about ten distinct (horizon, continuation) settings at 5 actions x 20 steps
+VERIFY_STEPS = 4                      # tie-abstain-v2: steps replayed per first action to verify identical futures (future_groups)
 SAFE_RADIUS = 10                      # end_safe_tiles: tiles within this maze distance that Pac-Man reaches strictly before every dangerous ghost
 NEAR_PELLET_RADIUS = 6                # dangerous_near_power_pellet: Manhattan radius counted when a power pellet is eaten
 DANGEROUS = (1, 2)
@@ -115,6 +116,65 @@ class Simulator:
             by_action[a] = o
             out.append(o)
         return root, tuple(out)
+
+    # -- verified equivalence of first actions (tie-abstain-v2, skillforge/predictive/ties.py). Never used by the v1 skeletons or by rollouts().
+    def future_groups(self, snapshot, horizon, continuation, outcomes):
+        """{legal action: representative} where actions with the same representative have VERIFIED identical simulated futures; the representative is
+        the lowest action id of its group (always legal). Two first actions are grouped only when
+          (a) they are the same input to the engine: NOOP and the current heading while Pac-Man moves (the rule rollouts() already shares), or
+          (b) replaying them from `snapshot` (first action, then `continuation`, as in _rollout) gives a byte-identical observation and ghost timers at
+              every step up to some step t < VERIFY_STEPS, and a byte-identical native game state at step t. The engine and the continuations are
+              deterministic functions of that state, so the remaining steps are identical as well;
+        and, in both cases, their recorded outcomes are equal apart from `action`. Equal scores, equal outcome summaries or a merge after
+        VERIFY_STEPS are never taken as equivalence: such actions stay separate (and, under v2, can still tie). Restores into the private env only."""
+        env = self.env
+        raw, info = env.restore_state(snapshot)
+        root = _Root(raw, info, self.mask_mode)
+        by_action = {int(o["action"]): o for o in outcomes}
+        same = lambda a, b: {k: v for k, v in by_action[a].items() if k != "action"} == {k: v for k, v in by_action[b].items() if k != "action"}
+        parent = {a: a for a in root.legal}
+
+        def find(a):
+            while parent[a] != a:
+                a = parent[a]
+            return a
+
+        def join(a, b):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
+        if not root.blocked and root.heading in parent and 0 in parent and same(0, root.heading):
+            join(0, root.heading)
+        k = min(VERIFY_STEPS, int(horizon))
+        traces = {}
+        for a in root.legal:
+            if find(a) != a:
+                continue                                  # already the same input as a lower action
+            env.restore_state(snapshot)
+            traces[a] = self._prefix(root, a, k, continuation)
+        acts = sorted(traces)
+        for i, a in enumerate(acts):
+            for b in acts[i + 1:]:
+                if find(a) != find(b) and same(a, b) and _merged(traces[a], traces[b]):
+                    join(a, b)
+        self.stats["verify_steps"] = self.stats.get("verify_steps", 0) + sum(len(t) for t in traces.values())
+        return {a: find(a) for a in root.legal}
+
+    def _prefix(self, root, first, k, continuation):
+        """The first `k` steps of a rollout as (observation + ghost timers bytes, native state bytes) per step; stops where _rollout would."""
+        env = self.env
+        lib, o, p, fs = env._lib, env._obs, env._pobs, env.frame_skip
+        lives0, level0 = o.lives, o.level
+        out = []
+        for t in range(k):
+            a = first if t == 0 else (lib.pm_bfs_action() if continuation == "controller" else 0 if continuation == "keep" else self._hunt(root.table, root.graph))
+            done = lib.pm_step(int(a), fs, p)
+            lib.pm_get_timers(self._timers)
+            out.append((ctypes.string_at(ctypes.addressof(o), ctypes.sizeof(o)) + bytes(self._timers), env.save_state().data))
+            if o.lives < lives0 or done or o.level != level0:
+                break
+        return out
 
     def branch(self, snapshot, first, horizon, continuation=DEFAULT_CONTINUATION, lead=None, lead_steps=0, trace=False):
         """The outcome of ONE first action from `snapshot` (any horizon up to 10 x max_horizon; used by evaluations, not by capabilities).
@@ -296,6 +356,16 @@ _NO_END = {"end_tile": None, "end_danger_distance": -1, "end_pellet_distance": -
            "end_isolated_pellets": -1, "end_frightened_ghosts": 0, "end_frightened_ticks_left": 0}
 
 
+def _merged(ta, tb):
+    """True when two step prefixes (Simulator._prefix) observe the same at every step up to one where the native game states are identical."""
+    for (obs_a, state_a), (obs_b, state_b) in zip(ta, tb):
+        if obs_a != obs_b:
+            return False
+        if state_a == state_b:
+            return True
+    return False
+
+
 def _isolated(pellet):
     """Pellets with no pellet in any of the four neighbouring tiles (stranded single pellets that cost a detour later)."""
     n = np.zeros_like(pellet)
@@ -352,3 +422,20 @@ class SimContext:
         self.sim_steps += self.simulator.stats["sim_steps"] - before
         self._cache[key] = outs
         return outs
+
+    def future_groups(self, horizon=DEFAULT_HORIZON, continuation=DEFAULT_CONTINUATION):
+        """Simulator.future_groups for this state's outcomes(horizon, continuation), cached like them. Only the tie-abstain-v2 skeleton asks for it;
+        the replayed steps count toward the per-decision simulation budget."""
+        key = ("groups", int(horizon), continuation)
+        if key in self._cache:
+            self.simulator.stats["cache_hits"] += 1
+            return self._cache[key]
+        outs = self.outcomes(horizon, continuation)
+        cost = min(VERIFY_STEPS, int(horizon)) * len(outs)
+        if self.sim_steps + cost > self.simulator.max_sim_steps:
+            raise SimulationBudgetExceeded(f"simulation budget of {self.simulator.max_sim_steps} steps per decision exceeded")
+        before = self.simulator.stats.get("verify_steps", 0)
+        groups = self.simulator.future_groups(self.snapshot, int(horizon), continuation, outs)
+        self.sim_steps += self.simulator.stats.get("verify_steps", 0) - before
+        self._cache[key] = groups
+        return groups

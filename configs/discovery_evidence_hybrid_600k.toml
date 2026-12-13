@@ -1,0 +1,11 @@
+# Failure-driven evidence for the single-step Hybrid PPO reference runs/bcft_exp001_combined_600k_s1 (5 primitive actions + capability exp_001@v1).
+# Opt-in: `hybrid = true` makes the reference runner use the checkpoint's own hybrid environment, its 5+N action mask and its capability manifest
+# (verified against the hash recorded at training). Primitive references (configs/discovery_ppo_relative.toml) are unaffected.
+#   python -m skillforge.discovery evidence --config configs/discovery_evidence_hybrid_600k.toml --out runs/evidence_hybrid_600k.json
+# level_points: each game level the reference reaches is topped up to this many branched states for the per-level tables only (pooled tables unchanged).
+[[evaluation.ppo_relative.references]]
+name = "hybrid_600k"
+run = "runs/bcft_exp001_combined_600k_s1"
+checkpoint = 600000
+hybrid = true
+level_points = 40

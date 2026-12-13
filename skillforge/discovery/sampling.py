@@ -128,7 +128,7 @@ def run_independent(wf, index, objective):
                     parses["degeneracy_asked"] = True
                     stats["degeneracy_repair_requests"] = stats.get("degeneracy_repair_requests", 0) + 1
                     last_failure["kind"] = "degenerate"
-                    raise SchemaError(["behaviour: " + (DEGENERACY_REPAIR_MESSAGE_ABSTAIN if d.get("tie_policy") == "abstain" else DEGENERACY_REPAIR_MESSAGE)])
+                    raise SchemaError(["behaviour: " + (DEGENERACY_REPAIR_MESSAGE_ABSTAIN if d.get("tie_policy") in ("abstain", "abstain_v2") else DEGENERACY_REPAIR_MESSAGE)])
             return proposal
         parses = {"n": 0, "degeneracy_asked": False, "max": min(1 + d["format_retries"], d["sampling_budget"] - calls_used)}
         try:

@@ -135,7 +135,7 @@ class LabForm(unittest.TestCase):
 
     def test_field_is_offered_and_only_a_non_default_value_reaches_the_command(self):
         fields = {f["key"]: f for f in D.options(check_models=False)["budget_fields"]}
-        self.assertEqual(fields["tie_policy"]["choices"], ["lowest_id", "abstain"])
+        self.assertEqual(fields["tie_policy"]["choices"], ["lowest_id", "abstain", "abstain_v2"])
         self.assertEqual(fields["tie_policy"]["setting"], "discovery.tie_policy")
         self.assertFalse(any(s.startswith("discovery.tie_policy") for s in D.build(self.spec(tie_policy="lowest_id")).get("sets", [])))
         p = D.build(self.spec(tie_policy="abstain"))

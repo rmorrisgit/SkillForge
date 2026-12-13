@@ -99,6 +99,9 @@ d = maze_distance(state, state.player.tile, tiles[0]) if tiles else None
 - `distance_map(...)` returns `d[y][x]`, row first, and `-1` for unreachable tiles: test `d[y][x] < 0` before comparing or subtracting.
 - `maze_distance`, `shortest_path`, `first_action`, `step`, `nearest` and `danger_distance` can return `None`: check `is None` before ordering, arithmetic or indexing
   (`cannot order NoneType and int` is a runtime error). `min(..., default=...)` is available for empty sequences.
+- `state.maze.rows`, `.cols` are the numbers 31, 28, not lists. Read tiles as `state.tiles[y][x]` (`0 <= x < 28`, `0 <= y < 31`).
+  `state.power_pellets` can be empty: test it before `[0]`.
+- A search per dot exceeds the step limit. For many targets search ONCE: `nearest(state, source, targets)` or one `distance_map`.
 - Only the keyword arguments listed above exist; there is no `next()`, no import, no f-string, no `print`.
 - Return an int action from `state.legal_actions`, or `None`. Any other value is an error.
 

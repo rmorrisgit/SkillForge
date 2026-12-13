@@ -46,6 +46,9 @@ class KP5(unittest.TestCase):
         self.assertEqual(rec["over_budget"], [])
         self.assertIn("Predictive Capability Programmer", kb.role_specs()["programmer"].title)
         self.assertLess(kn.est_tokens(text) + cfg["llm"]["max_tokens"], cfg["llm"]["num_ctx"])
+        # the guidance from the failed navigation runs of 2026-12-12 (maze access, one search for many targets, action-dependent scores) is in the prompt
+        for phrase in ("are the numbers 31, 28, not lists", "For many targets search ONCE", "Only outcome fields that can differ between the actions rank them"):
+            self.assertIn(phrase, text, phrase)
 
     def test_existing_bundles_keep_their_hashes(self):
         # bundle hashes of KP4 / KP4R under nav-v1, recorded before KP5 existed (knowledge.json of runs made with them reproduce: checked separately)

@@ -876,7 +876,7 @@
                 detail ? el("div", { class: "mono", style: "font-size:11px;white-space:normal" }, detail.length > 220 ? detail.slice(0, 217) + "…" : detail) : null,
                 c.repair_attempts ? el("div", {}, `${c.repair_attempts} repair attempt(s)`) : null,
                 c.normalized ? el("div", {}, "normalized (none_guard)") : null,
-                c.tie_policy === "abstain" ? el("div", {}, "tie policy: abstain") : null];
+                c.tie_policy === "abstain" || c.tie_policy === "abstain_v2" ? el("div", {}, `tie policy: ${c.tie_policy}`) : null];
         };
         const filterBox = el("select", { "aria-label": "candidate filter" }, ...[["all", "all"], ["rejected", "rejected"], ["accepted", "accepted"], ["runtime", "runtime problems"], ["duplicate", "duplicates"]]
             .map(([v, l]) => el("option", { value: v }, l)));
