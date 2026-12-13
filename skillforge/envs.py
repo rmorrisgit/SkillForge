@@ -32,10 +32,14 @@ class NoopStart(gym.Wrapper):
         super().__init__(env)
         self.noop_max = int(noop_max)
         self.noops = 0
+        self.next_noops = None        # one-shot: the next reset takes exactly this many no-ops (and draws nothing); None = the seeded draw above
 
     def reset(self, *, seed=None, options=None):
         obs, info = self.env.reset(seed=seed, options=options)
-        self.noops = int(self.np_random.integers(0, self.noop_max + 1)) if self.noop_max else 0
+        if self.next_noops is not None:
+            self.noops, self.next_noops = int(self.next_noops), None
+        else:
+            self.noops = int(self.np_random.integers(0, self.noop_max + 1)) if self.noop_max else 0
         for _ in range(self.noops):
             obs, _, terminated, truncated, info = self.env.step(0)
             if terminated or truncated:  # needs three deaths within noop_max steps; cannot happen for noop_max <= 100

@@ -44,7 +44,8 @@ ADDITIVE_DISCOVERY_DEFAULTS = {"objective_catalogue": "configs/objectives/catalo
                                "degeneracy_repair": False,
                                # tie_policy (predictive capabilities; skillforge/predictive/ties.py, tie-abstain-v1): "lowest_id" (default, the standard
                                # skeleton: the best-scoring legal action, ties to the lower action id) | "abstain" (return None when two or more actions share
-                               # the best score, so the policy keeps control). Applied to every composed candidate, recorded per candidate and in the
+                               # the best score, so the policy keeps control) | "abstain_v2" (tie-abstain-v2: abstain only when two or more DIFFERENT
+                               # simulated futures share the best score; inputs with verified identical futures count as one). Applied to every composed candidate, recorded per candidate and in the
                                # registered provenance; the knowledge bundle's tie text follows it (bundles.toml [variants.tie_policy]). Not part of any
                                # protocol hash: acceptance is unchanged; a transformed source has its own hash.
                                "tie_policy": "lowest_id"}
@@ -276,7 +277,7 @@ def resolve(raw):
     if d["tie_policy"] not in _ties.POLICIES:
         raise DiscoveryConfigError(f"discovery.tie_policy is {'|'.join(_ties.POLICIES)}")
     if d["tie_policy"] != _ties.DEFAULT_POLICY and d["capability_kind"] != "predictive":
-        raise DiscoveryConfigError("discovery.tie_policy = abstain applies to predictive capabilities (the skeleton that breaks ties); "
+        raise DiscoveryConfigError(f"discovery.tie_policy = {d['tie_policy']} applies to predictive capabilities (the skeleton that breaks ties); "
                                    "a reactive skill(state) chooses its own action")
     if d["capability_kind"] == "predictive":
         if d["knowledge"] == "K0":

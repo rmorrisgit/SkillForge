@@ -125,30 +125,35 @@ def takeover_evidence(runner, spec, seed, n_points):
     last, commit = max(spec["checkpoints"]), spec["gate_commit"]
     points = runner.collect_points(seed, spec["pool_states"])
     order = np.random.default_rng(seed + 1).permutation(len(points))
+
+    def branch(p):
+        f = StateFacts(p["raw"])
+        ref = runner.play(p)
+        take = runner.play(p, mode="controller", commit=commit) if p["policy_action"] != p["controller_action"] else ref
+        return {"p": p, "facts": f, "ref": ref, "take": take, "sits": [s for s in SITUATIONS if f.situation(s)]}
+
     rows, considered = [], 0
     for i in order:
         if considered >= n_points:
             break
-        p = points[i]
         considered += 1
-        f = StateFacts(p["raw"])
-        ref = runner.play(p)
-        take = runner.play(p, mode="controller", commit=commit) if p["policy_action"] != p["controller_action"] else ref
-        rows.append({"p": p, "facts": f, "ref": ref, "take": take, "sits": [s for s in SITUATIONS if f.situation(s)]})
-    table = {}
-    for s in SITUATIONS:
-        rs = [r for r in rows if s in r["sits"]]
-        if not rs:
-            continue
-        g = [r["p"]["episode"] for r in rs]
-        lab = {"benefit": 1.0, "neutral": 0.0, "harm": -1.0}
-        net = [lab[sel.classify(r["take"]["checkpoints"][last], r["ref"]["checkpoints"][last], "pellets_eaten", spec["neutral_score_band"], spec["neutral_pellet_band"])]
-               for r in rs]
-        dd = [float(r["take"]["checkpoints"][last]["died"]) - float(r["ref"]["checkpoints"][last]["died"]) for r in rs]
-        table[s] = {"states": len(rs), "games": len(set(g)), "share_of_states": len(rs) / max(len(rows), 1),
-                    "policy_death_rate": float(np.mean([r["ref"]["checkpoints"][last]["died"] for r in rs])),
-                    "takeover_net_benefit": ci_dict(net, spec["ci_seed"], 500, spec["confidence"], clusters=g),
-                    "takeover_death_delta": ci_dict(dd, spec["ci_seed"], 500, spec["confidence"], clusters=g)}
+        rows.append(branch(points[i]))
+    table = _situation_table(rows, spec, last)
+    level_rows = None
+    if runner.hybrid is not None:
+        # Hybrid references: the pooled tables above stay an unbiased sample of the reference's states; deeper levels are rare in it, so each level seen is topped
+        # up to `level_points` branched states (reference spec key, default 0) that feed ONLY the per-level tables.
+        want, used = int(runner.ref_spec.get("level_points", 0) or 0), {id(r["p"]) for r in rows}
+        level_rows = list(rows)
+        for lv in sorted({p["level"] for p in points}):
+            have = sum(1 for r in rows if r["p"]["level"] == lv)
+            for i in order:
+                if have >= want:
+                    break
+                if points[i]["level"] == lv and id(points[i]) not in used:
+                    level_rows.append(branch(points[i]))
+                    used.add(id(points[i]))
+                    have += 1
     ex = []
     for r in rows:
         if r["p"]["policy_action"] == r["p"]["controller_action"]:
@@ -159,8 +164,71 @@ def takeover_evidence(runner, spec, seed, n_points):
             fr = [int(v) for v in r["p"]["timers"][:4] if v > 0]
             ex.append({"kind": kind, "situation": r["facts"].describe(), "frightened_ticks_left": max(fr) if fr else 0,
                        "policy_action": r["p"]["policy_action"], "controller_action": r["p"]["controller_action"], "policy": a, "controller_takeover": b})
+            if runner.hybrid is not None:
+                ex[-1].update(policy_selected=r["p"]["policy_selected"], policy_capability=r["p"]["policy_capability"], level=r["p"]["level"])
     ex.sort(key=lambda e: (e["kind"], e["situation"]))
-    return {"considered": considered, "commit": commit, "horizon": last, "situations": table, "examples": ex}
+    out = {"considered": considered, "commit": commit, "horizon": last, "situations": table, "examples": ex}
+    if level_rows is not None:
+        out["by_level"] = takeover_by_level(level_rows, spec, last)
+        out["masked_intervention_substitutions"] = runner.masked_substitutions
+    return out
+
+
+def _stats(rs, total, spec, last):
+    g = [r["p"]["episode"] for r in rs]
+    lab = {"benefit": 1.0, "neutral": 0.0, "harm": -1.0}
+    net = [lab[sel.classify(r["take"]["checkpoints"][last], r["ref"]["checkpoints"][last], "pellets_eaten", spec["neutral_score_band"], spec["neutral_pellet_band"])]
+           for r in rs]
+    dd = [float(r["take"]["checkpoints"][last]["died"]) - float(r["ref"]["checkpoints"][last]["died"]) for r in rs]
+    return {"states": len(rs), "games": len(set(g)), "share_of_states": len(rs) / max(total, 1),
+            "policy_death_rate": float(np.mean([r["ref"]["checkpoints"][last]["died"] for r in rs])),
+            "takeover_net_benefit": ci_dict(net, spec["ci_seed"], 500, spec["confidence"], clusters=g),
+            "takeover_death_delta": ci_dict(dd, spec["ci_seed"], 500, spec["confidence"], clusters=g)}
+
+
+def _situation_table(rows, spec, last):
+    """Per declared situation: states, games, the reference death rate and what the controller takeover changed (clustered CIs)."""
+    return {s: _stats([r for r in rows if s in r["sits"]], len(rows), spec, last) for s in SITUATIONS if any(s in r["sits"] for r in rows)}
+
+
+def takeover_by_level(rows, spec, last):
+    """Hybrid evidence: the takeover benefit separately per game level (key = game level number, 1 = the first level; level_index is the engine's 0-based value).
+    Each level has its own overall row (all its states) and its per-situation table."""
+    out = {}
+    for lv in sorted({r["p"]["level"] for r in rows}):
+        rs = [r for r in rows if r["p"]["level"] == lv]
+        out[str(lv + 1)] = {"game_level": lv + 1, "level_index": lv, "states": len(rs), "games": len({r["p"]["episode"] for r in rs}),
+                            "policy_selected_capability_share": float(np.mean([r["p"]["policy_capability"] for r in rs])),
+                            "branched_states": sum(1 for r in rs if r["p"]["policy_action"] != r["p"]["controller_action"]),
+                            "overall": _stats(rs, len(rs), spec, last), "situations": _situation_table(rs, spec, last)}
+    return out
+
+
+def level_profile(games, deaths):
+    """Hybrid evidence: per game level, the play statistics of one policy over `games` (play_game results) and its deaths (analyse death contexts):
+    steps, deaths, deaths per 1000 steps, agreement with the controller, and for a hybrid policy how often it selected a capability."""
+    acc = {}
+    for i, g in enumerate(games):
+        sel_ = g.get("selected")
+        for j, r in enumerate(g["trace"]):
+            a = acc.setdefault(r[1], {"steps": 0, "games": set(), "agree": 0, "capability_selections": 0, "capability_agree": 0})
+            a["steps"] += 1
+            a["games"].add(i)
+            a["agree"] += r[6] == r[7]
+            if sel_ is not None and sel_[j] >= 5:
+                a["capability_selections"] += 1
+                a["capability_agree"] += r[6] == r[7]
+    out = {}
+    for lv, a in sorted(acc.items()):
+        ds = [d for d in deaths if d["level"] == lv]
+        out[str(lv + 1)] = {"game_level": lv + 1, "level_index": lv, "games_reaching": len(a["games"]), "steps": a["steps"], "deaths": len(ds),
+                            "deaths_per_1000_steps": 1000 * len(ds) / max(a["steps"], 1), "agreement_with_controller": a["agree"] / max(a["steps"], 1),
+                            "capability_selection_share": a["capability_selections"] / max(a["steps"], 1),
+                            "capability_agreement_with_controller": a["capability_agree"] / a["capability_selections"] if a["capability_selections"] else None,
+                            "death_contexts": {"deaths": len(ds), "share_with_frightened_ghost_present": sum(d["frightened_ghosts"] > 0 for d in ds) / max(len(ds), 1),
+                                               "share_where_action_differs_from_controller": sum(d["action_differs"] for d in ds) / max(len(ds), 1)},
+                            "failures": pick_failures(ds, 6)}
+    return out
 
 
 def death_shares(deaths):
@@ -222,6 +290,11 @@ def build_evidence(cfg, games=40, seed=9400, takeover_points=300, log=print):
             graph = graph_for(blocked_bytes(raw_tiles(r)))
             out["policies"][r.name] = analyse(r.name, gs, graph)
             deaths = out["policies"][r.name].pop("_deaths")
+            if r.hybrid is not None:                                # hybrid evidence only: per game level, and what the policy selected
+                out.setdefault("by_level", {}).setdefault("policies", {})[r.name] = level_profile(gs, deaths)
+                out.setdefault("hybrid", {})[r.name] = {"identity": r.prov["hybrid"], "model_sha256": r.prov["model_sha256"],
+                                                          "capability_selection_share": sum(x >= 5 for g in gs for x in g["selected"]) / max(sum(len(g["selected"]) for g in gs), 1),
+                                                          "note": "the trace records the primitive action the engine executed; `selected` holds the policy's own action index (5+ = capability)"}
             if r is runners[0]:
                 out["failures"] = pick_failures(deaths)
                 out["death_shares"] = death_shares(deaths)
@@ -231,10 +304,17 @@ def build_evidence(cfg, games=40, seed=9400, takeover_points=300, log=print):
         rng = np.random.default_rng(seed)
         gs = [primary.play_game(lambda obs, raw, pe: pe.baseline_action(), rng) for _ in range(games)]
         out["policies"]["controller"] = analyse("controller", gs, graph_for(blocked_bytes(raw_tiles(primary))))
-        out["policies"]["controller"].pop("_deaths")
+        cdeaths = out["policies"]["controller"].pop("_deaths")
+        if primary.hybrid is not None:
+            out["by_level"]["policies"]["controller"] = level_profile(gs, cdeaths)
         log(f"controller: {out['policies']['controller']['deaths_per_1000_steps']:.2f} deaths per 1000 steps")
         t = takeover_evidence(primary, spec, seed + 7, takeover_points)
         out["situations"], out["takeover"], out["examples"] = t["situations"], {k: t[k] for k in ("considered", "commit", "horizon")}, t["examples"]
+        if primary.hybrid is not None:
+            out["by_level"]["takeover"] = t["by_level"]
+            out["by_level"]["note"] = ("keyed by game level number (1 = first level; level_index is the engine's 0-based value). Pooled tables are unchanged; per-level takeover "
+                                       "tables may add up to the reference's `level_points` extra branched states per level. Failure circumstances and intervention benefits are separate per level.")
+            out["hybrid"][primary.name]["masked_intervention_substitutions"] = t["masked_intervention_substitutions"]
         for s, row in out["situations"].items():
             row["share_of_deaths"] = out["death_shares"].get(s, 0.0)
     finally:

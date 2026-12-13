@@ -286,11 +286,18 @@ def _abs(it, x):
     return abs(x)
 
 
+# Version of the built-in functions' behaviour, recorded in run.json (generation_pipeline.builtins); it is not part of any hash.
+#   builtins-v1  min()/max() of an empty sequence raised even with an explicit default=None (the default was taken as absent)
+#   builtins-v2  an explicit default= is returned for an empty sequence whatever its value, None included (Python semantics)
+BUILTINS_VERSION = "builtins-v2"
+_NO_DEFAULT = object()        # min()/max() called without default=
+
+
 def _extreme(it, args, key, default, want_less):
     items = _items(it, args)
     it.charge(len(items))
     if not items:
-        if default is not None or False:
+        if default is not _NO_DEFAULT:
             return default
         raise SkillRuntimeError("bad_argument", "min()/max() of an empty sequence (pass default=...)")
     keys = [it.call(key, [x]) for x in items] if key is not None else items
@@ -302,12 +309,12 @@ def _extreme(it, args, key, default, want_less):
 
 
 @builtin
-def _min(it, *args, key=None, default=None):
+def _min(it, *args, key=None, default=_NO_DEFAULT):
     return _extreme(it, args, key, default, True)
 
 
 @builtin
-def _max(it, *args, key=None, default=None):
+def _max(it, *args, key=None, default=_NO_DEFAULT):
     return _extreme(it, args, key, default, False)
 
 

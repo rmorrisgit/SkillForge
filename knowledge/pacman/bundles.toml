@@ -381,3 +381,10 @@ include = ["objective.md#goal:{goal}", "predictive_compact.md#Predictive evaluat
 [variants.tie_policy.abstain]
 version = "tie-abstain-v1"
 replace = { "predictive_compact.md#Predictive capability" = "predictive_compact.md#Predictive capability (tie policy: abstain)", "predictive.md#Predictive capabilities" = "predictive.md#Predictive capabilities (tie policy: abstain)", "predictive.md#Predictive capabilities, plain outcomes" = "predictive.md#Predictive capabilities, plain outcomes (tie policy: abstain)", "predictive.md#Predictive reply" = "predictive.md#Predictive reply (tie policy: abstain)" }
+
+# tie_policy = "abstain_v2" (skillforge/predictive/ties.py tie-abstain-v2): abstain only when two or more DIFFERENT simulated futures share the best score;
+# actions with verified identical futures count as one option. Only the compact predictive bundles (KP5) carry v2 text; a bundle without
+# predictive_compact.md#Predictive capability is refused for this setting (knowledge.py: its agents could not be told the rule).
+[variants.tie_policy.abstain_v2]
+version = "tie-abstain-v2"
+replace = { "predictive_compact.md#Predictive capability" = "predictive_compact.md#Predictive capability (tie policy: abstain v2)" }

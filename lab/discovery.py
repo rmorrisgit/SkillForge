@@ -132,9 +132,10 @@ BUDGET_FIELDS = [
      "group": "exploration", "help": "failure-driven: the curriculum may choose among this many top-ranked, not yet exhausted weaknesses"},
     {"key": "static_check", "path": "discovery.static_check", "label": "static check", "kind": "choice", "choices": ["off", "report", "repair"], "applies": "all",
      "group": "repair", "help": "API check before evaluation (static-check-v1): report records it; repair asks for a targeted fix inside the candidate budget"},
-    {"key": "tie_policy", "path": "discovery.tie_policy", "label": "tie policy", "kind": "choice", "choices": ["lowest_id", "abstain"], "applies": "all",
+    {"key": "tie_policy", "path": "discovery.tie_policy", "label": "tie policy", "kind": "choice", "choices": ["lowest_id", "abstain", "abstain_v2"], "applies": "all",
      "group": "generation", "help": "predictive capabilities: lowest_id plays the lower action id when scores tie (NOOP first); abstain returns None so the "
-                                    "policy keeps control (tie-abstain-v1). Recorded per candidate; the knowledge bundle's tie text follows it"},
+                                    "policy keeps control (tie-abstain-v1); abstain_v2 abstains only between different simulated futures, counting inputs "
+                                    "with verified identical futures as one (tie-abstain-v2). Recorded per candidate; the knowledge bundle's tie text follows it"},
     {"key": "max_tokens", "path": "llm.max_tokens", "label": "reply token limit", "minimum": -2, "kind": "int", "applies": "all",
      "group": "generation", "help": "output tokens per reply (Ollama num_predict; -1 = no limit)"},
     {"key": "num_ctx", "path": "llm.num_ctx", "label": "context length", "minimum": 1, "kind": "int", "applies": "all",

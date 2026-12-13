@@ -625,7 +625,8 @@ class PredictiveEvaluator(SkillEvaluator):
         report["stages"]["structural"] = {"passed": True, "simulation": getattr(skill, "settings", None)}
         from skillforge.predictive import ties
         if isinstance(source, str) and ties.uses_abstain(source):             # additive: only tie-abstain sources carry the key (feedback wording)
-            report["skeleton"] = {"tie_policy": "abstain", "version": ties.VERSION}
+            policy = ties.policy_of(source)                                    # v1 reports are unchanged: {"tie_policy": "abstain", "version": "tie-abstain-v1"}
+            report["skeleton"] = {"tie_policy": policy, "version": ties.VERSIONS[policy]}
         dev = self._measure(skill, obj, self.dev(), "dev", collect_examples=True)
         dev.pop("outputs")
         report["stages"]["dev"] = dev
@@ -704,7 +705,7 @@ def feedback(report):
                          f"against the controller; decisive states {row['decisive_states']}, better in {f(row['success_fraction'])} of them; life-loss rate "
                          f"{f(life['capability'])} (controller {f(life['controller'])}, random {f(life['random'])}).")
     failed = set(report.get("failed_requirements") or [])
-    if "dev:non_degenerate" in failed and (report.get("skeleton") or {}).get("tie_policy") == "abstain":
+    if "dev:non_degenerate" in failed and (report.get("skeleton") or {}).get("tie_policy") in ("abstain", "abstain_v2"):
         # discovery.tie_policy = abstain (skillforge/predictive/ties.py): ties already abstain, so the one action is a unique best score almost everywhere
         lines.append("Degenerate behaviour: one action was returned in almost every state. Ties already make this capability return None (tie policy: "
                      "abstain), so score() gives that one action the single highest value in almost every state where it applies. Make score() "

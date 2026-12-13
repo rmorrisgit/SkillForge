@@ -283,7 +283,7 @@
                             <select id="static_check"><option value="off">off</option><option value="report">report</option><option value="repair">repair</option></select></label>
                         <!-- the field rows are grids now (the former flex widths are not used) -->
                         <label class="field" id="tie-policy-wrap" title="predictive capabilities only (tie-abstain-v1): when several actions share the best predicted score, lowest_id plays the lower action id (NOOP first, the original behaviour); abstain returns None so the policy keeps control. Recorded on every candidate; the agents' knowledge describes the chosen rule"><span class="lbl">Tie policy <small>predictive</small></span>
-                            <select id="tie_policy"><option value="lowest_id">lowest_id (default)</option><option value="abstain">abstain</option></select></label>
+                            <select id="tie_policy"><option value="lowest_id">lowest_id (default)</option><option value="abstain">abstain</option><option value="abstain_v2">abstain_v2</option></select></label>
                         <label class="field"><span class="lbl">Critic reviews</span>
                             <select id="critic_mode"><option value="llm">llm (critic agent)</option><option value="none">none (evaluator only)</option></select></label>
                         <label class="field"><span class="lbl">Reply token limit <small>Ollama num_predict; -1 = no limit</small></span><input type="number" id="max_tokens" min="-2" step="1"></label>

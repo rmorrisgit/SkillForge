@@ -65,23 +65,24 @@ class BackendError(RuntimeError):
 FINDINGS_DELIVERY = "findings-v1: curriculum when it runs; otherwise programmer and critic (critic only when called)"
 
 
-def _tie_version():
+def _tie_version(policy="abstain"):
     from skillforge.predictive import ties
-    return ties.VERSION
+    return ties.VERSIONS[policy]
 
 
 def _pipeline_record(d):
     """What happened to generated code between the model's reply and the evaluator, with versions (run.json generation_pipeline; additive)."""
     from skillforge.discovery import none_guard
-    from skillforge.skills import options, static_check
+    from skillforge.skills import helpers, options, static_check
     return {"static_check": {"mode": d.get("static_check", "off"), "version": static_check.VERSION},
             "none_guard": {"enabled": bool(d.get("none_guard")), "version": none_guard.VERSION},
             "runtime_repair": bool(d.get("runtime_repair")), "parameter_declarations": d.get("parameter_declarations"),
             **({"degeneracy_repair": "degeneracy-repair-v1"} if d.get("degeneracy_repair") else {}),
-            **({"tie_policy": {"policy": d["tie_policy"], "version": _tie_version()}} if d.get("tie_policy", "lowest_id") != "lowest_id" else {}),
+            **({"tie_policy": {"policy": d["tie_policy"], "version": _tie_version(d["tie_policy"])}} if d.get("tie_policy", "lowest_id") != "lowest_id" else {}),
             "repair_budget": {"format_retries_per_reply": d["format_retries"],
                               "counted_in": "sampling_budget (independent search)" if d.get("search") == "independent" else "max_programmer_calls / the refine bound"},
             "option_semantics": options.VERSION,
+            "builtins": helpers.BUILTINS_VERSION,
             "original_source_kept": "candidates/<id>/programmer_response<k>.txt (the model's exact reply); skill.py is the evaluated source"}
 
 
