@@ -249,7 +249,14 @@
         // "—" = not recorded in the run's files (the tooltip says so); a recorded 0 is shown as 0
         const v = (x, f) => (x === null || x === undefined ? el("span", { class: "hint", title: NR }, "—") : f(x));
         const sorted = (k) => (s.sort === k ? " lb-sorted" : "");
-        const td = (k, content, title) => el("td", { class: "num" + sorted(k), title: title || null }, content);
+        // the sorted column gets a ranking bar (longest = best shown) when higher is better
+        const sortGet = aggregate ? SORTS[s.sort].a : SORTS[s.sort].g, higher = SORTS[s.sort].dir === "desc";
+        const top = Math.max(0, ...shown.map((r) => num(sortGet?.(r)) ?? 0));
+        const td = (k, content, title, r) => {
+            const x = r && s.sort === k && higher && top > 0 ? num(sortGet(r)) : null;
+            return el("td", { class: "num" + sorted(k), title: title || null }, content,
+                x === null ? null : el("span", { class: "lb-bar" }, el("i", { style: `width:${(100 * x / top).toFixed(1)}%` })));
+        };
         const policyCell = (r) => el("td", { class: "lb-policy" },
             el("a", { class: "mono", href: runHref(r.e), title: r.e.id }, r.e.name || r.e.id),
             el("div", { class: "hint" }, modelClassBadge(r.e.classification), " ", [policyType(r.e).replace(modelClassLabel(r.e.classification), "").replace(/^ · /, ""), r.e.objective || `objective ${NR}`,
@@ -271,18 +278,18 @@
                     el("td", { class: "lb-eval", title: r.c?.eval_hash ? `eval_hash ${r.c.eval_hash}` : "evaluation protocol not recorded" },
                        el("span", { class: "tag" }, "aggregate"), ` ${r.source === "final" ? "final" : `latest · ${r.e.status}`} · ${r.at === null ? "—" : fmt.steps(r.at)}`,
                        r.episodes !== null ? ` · ${r.episodes} games` : ""),
-                    td("score_mean", v(r.score, fmt.int)), td("score_max", v(r.scoreMax, fmt.int)),
-                    td("pellets", v(r.pellets, (x) => `${fmt.pct(x)} / ${r.pelletsMax === null ? "—" : fmt.pct(r.pelletsMax, 0)}`)),
-                    td("level", v(r.levelsMax, fmt.int)), td("completion", v(r.completion, (x) => fmt.pct(x, 0))),
-                    td("fastest", v(r.fastest, fmt.int), "first-level clear, 60 Hz game ticks"),
-                    td("survival", v(r.deaths, (x) => fmt.num(x, 2)), r.steps !== null ? `mean lives lost; mean ${fmt.int(r.steps)} agent steps` : "mean lives lost"),
+                    td("score_mean", v(r.score, fmt.int), null, r), td("score_max", v(r.scoreMax, fmt.int), null, r),
+                    td("pellets", v(r.pellets, (x) => `${fmt.pct(x)} / ${r.pelletsMax === null ? "—" : fmt.pct(r.pelletsMax, 0)}`), null, r),
+                    td("level", v(r.levelsMax, fmt.int), null, r), td("completion", v(r.completion, (x) => fmt.pct(x, 0)), null, r),
+                    td("fastest", v(r.fastest, fmt.int), "first-level clear, 60 Hz game ticks", r),
+                    td("survival", v(r.deaths, (x) => fmt.num(x, 2)), r.steps !== null ? `mean lives lost; mean ${fmt.int(r.steps)} agent steps` : "mean lives lost", r),
                     links(r))
                 : el("tr", {}, el("td", { class: "num" }, String(i + 1)), policyCell(r),
                     el("td", { class: "lb-eval" }, el("span", { class: "tag" }, "single game"),
                        ` ${r.suite || "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`),
-                    td("score_max", v(r.score, fmt.int)), td("pellets", v(r.pellets, fmt.int)), td("level", v(r.levels, fmt.int)),
-                    td("fastest", v(r.fastest, fmt.int), "first-level clear in this game, 60 Hz game ticks"),
-                    td("survival", v(r.deaths, fmt.int), "lives lost in this game"), el("td", { class: "num" }, v(r.steps, fmt.int)),
+                    td("score_max", v(r.score, fmt.int), null, r), td("pellets", v(r.pellets, fmt.int), null, r), td("level", v(r.levels, fmt.int), null, r),
+                    td("fastest", v(r.fastest, fmt.int), "first-level clear in this game, 60 Hz game ticks", r),
+                    td("survival", v(r.deaths, fmt.int), "lives lost in this game", r), el("td", { class: "num" }, v(r.steps, fmt.int)),
                     links(r)))));
         $("lb-more").hidden = rows.length <= LB_TOP;
         $("lb-more").textContent = lb.expanded ? `Show top ${LB_TOP}` : `Show all ${rows.length}`;

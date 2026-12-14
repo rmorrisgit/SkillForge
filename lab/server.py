@@ -1014,6 +1014,30 @@ def run_info(name):
     }
 
 
+def run_results(name):
+    """One run's headline results per evaluation suite, for the Overview leaderboard and the Training stats reference line:
+    the final evaluation (train_summary.json) when the run finished, else its latest evaluation (eval_history.csv)."""
+    d = os.path.join(RUNS_DIR, name)
+    info = run_info(name)
+    summary = cached(os.path.join(d, "train_summary.json"), read_json) or {}
+    final = {}
+    for suite, fe in (summary.get("final_eval") or {}).items():
+        final[suite] = {"score": (fe.get("score") or {}).get("mean"), "clears": fe.get("completion_rate"),
+                        "pellets": (fe.get("first_level_fraction") or {}).get("mean"), "deaths": (fe.get("deaths") or {}).get("mean"),
+                        "episodes": fe.get("episodes"), "source": "final"}
+    hist = cached(os.path.join(d, "eval_history.csv"), read_history)
+    if hist and hist["rows"]:
+        last = hist["rows"][-1]
+        for suite in info["suites"]:
+            if suite not in final and last.get(f"{suite}_score") is not None:
+                final[suite] = {"score": last.get(f"{suite}_score"), "clears": last.get(f"{suite}_completion_rate"),
+                                "pellets": last.get(f"{suite}_first_level_fraction"), "deaths": last.get(f"{suite}_deaths"),
+                                "episodes": None, "source": f"latest evaluation ({last.get('timesteps')} steps)"}
+    cls = info["classification"] or {}
+    return {k: info[k] for k in ("name", "status", "objective", "timesteps", "timesteps_done", "seed", "started", "eval_hash")} | {
+        "policy": cls.get("policy"), "label": cls.get("label"), "results": final}
+
+
 def flatten(obj, prefix=""):
     out = {}
     if isinstance(obj, dict):
@@ -2214,6 +2238,8 @@ class Handler(SimpleHTTPRequestHandler):
             return live_snapshot(parts[1])
         if route == ("GET", "runs") and len(parts) == 1:
             return {"runs": [run_info(n) for n in run_names()]}
+        if route == ("GET", "results") and len(parts) == 1:
+            return {"runs": [run_results(n) for n in run_names()]}
         if route == ("GET", "training") and len(parts) == 2:
             return training_detail(parts[1])
         if route == ("GET", "compare"):

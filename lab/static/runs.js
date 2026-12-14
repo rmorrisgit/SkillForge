@@ -1071,13 +1071,22 @@ function renderCurve(s) {
     const eps = s.recent_episodes || [];
     $("curve-note").textContent = eps.length ? `last ${eps.length} episodes` : "";
     if (!eps.length) { $("curve").innerHTML = "<div class='empty'>No training episode has finished yet.</div>"; return; }
-    const raw = eps.map((e) => ({ x: e[0], y: e[1], label: `score ${e[1]} · ${e[2]} level(s) · ${e[3]} steps` }));
-    const avg = eps.map((e, i) => ({ x: e[0], y: mean(eps.slice(Math.max(0, i - 19), i + 1).map((r) => r[1])) }));
+    // the mean of the last 20 episodes as the line, and the middle half of those 20 scores (25th to 75th percentile) as a band
+    const q = (sorted, f) => { const i = (sorted.length - 1) * f, lo = Math.floor(i); return sorted[lo] + (sorted[Math.ceil(i)] - sorted[lo]) * (i - lo); };
+    const avg = [], band = [];
+    eps.forEach((e, i) => {
+        const win = eps.slice(Math.max(0, i - 19), i + 1).map((r) => r[1]), sorted = [...win].sort((a, b) => a - b);
+        avg.push({ x: e[0], y: mean(win) });
+        band.push({ x: e[0], lo: q(sorted, 0.25), hi: q(sorted, 0.75) });
+    });
+    const recent = eps.slice(-20).map((e) => e[1]);
     $("curve").innerHTML = "";
     drawChart($("curve"), {
-        title: "Game score per training episode", help: "Each point is one finished episode; the line is the mean of the last 20",
+        title: "Game score per training episode", help: "The line is the mean score of the last 20 training episodes; the band holds the middle half of those 20 scores",
         height: 220, min: 0, xMax: s.total_timesteps, format: (v) => fmt.int(v),
-        series: [{ name: "episode score", color: "#9aa6c2", points: raw }, { name: "mean of last 20", color: RUN_COLORS[0], points: avg }],
+        headline: { value: fmt.int(mean(recent)), text: `mean score of the last ${recent.length} training games (best ${fmt.int(Math.max(...recent))})` },
+        bands: [{ name: "middle half of the last 20", color: RUN_COLORS[0], points: band }],
+        series: [{ name: "mean of last 20", color: RUN_COLORS[0], points: avg, fill: false }],
     });
 }
 
