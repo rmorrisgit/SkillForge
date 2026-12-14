@@ -58,7 +58,15 @@
             el("thead", {}, el("tr", {}, ["Run", "Status", "Objective", "Steps", "Seed", "Started", ""].map((h) => el("th", {}, h)))),
             el("tbody", {}, rows.map((r) => el("tr", {},
                 el("td", { class: "mono" }, r.name), el("td", {}, el("span", { class: `badge ${r.status}` }, r.status)), el("td", {}, r.objective || "—"),
-                el("td", { class: "num" }, `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`), el("td", { class: "num" }, r.seed ?? "—"),
+                el("td", { class: "num", title: r.lineage && (r.lineage.inherited_ppo_steps > 0 || r.lineage.status !== "complete")
+                    ? `Current run: ${fmt.int(r.timesteps_done)} steps · Inherited PPO: ${r.lineage.inherited_ppo_steps != null ? fmt.int(r.lineage.inherited_ppo_steps) + " steps" : "unknown"} · Cumulative PPO: ${r.lineage.cumulative_ppo_steps != null ? fmt.int(r.lineage.cumulative_ppo_steps) + " steps" : "unknown"}${r.lineage.bc_samples ? ` · BC samples (separate): ${fmt.int(r.lineage.bc_samples)}` : ""}` : "" },
+                    r.lineage && r.lineage.status === "complete" && r.lineage.inherited_ppo_steps > 0 && r.lineage.cumulative_ppo_steps != null
+                        ? [el("div", {}, `Cumulative PPO: ${fmt.steps(r.lineage.cumulative_ppo_steps)}`),
+                           el("div", { class: "hint" }, `Current run: ${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`)]
+                        : [`${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`,
+                           r.lineage && r.lineage.status && r.lineage.status !== "complete"
+                               ? el("div", { class: "hint" }, `Cumulative PPO: unknown (lineage ${r.lineage.status})`) : null]),
+                el("td", { class: "num" }, r.seed ?? "—"),
                 el("td", {}, when(started(r))),
                 el("td", {}, el("div", { class: "actions" },
                     el("a", { class: "btn", href: `/runs.html?run=${encodeURIComponent(r.name)}` }, "Open"),

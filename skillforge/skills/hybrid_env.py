@@ -130,7 +130,8 @@ def _sim_context(wrapper):
         return None
     if wrapper.simulator is None:
         from skillforge.predictive.simulator import Simulator
-        wrapper.simulator = Simulator(mask_mode=wrapper.space.mask_mode)
+        cm = getattr(wrapper.env.unwrapped, "collision_mode", "legacy")
+        wrapper.simulator = Simulator(mask_mode=wrapper.space.mask_mode, collision_mode=cm)
     from skillforge.predictive.simulator import SimContext
     return SimContext(wrapper.simulator, live=wrapper.env.unwrapped)
 
@@ -220,6 +221,7 @@ class HybridActions(gym.Wrapper):
         self._lives = self._level = None
         self.trace = False            # evaluation tools (heatmaps) set it: info["option_trace"] = the raw observation before each executed step
         self.removed = False          # capability-removed evaluation (diagnostics/stage1_eval.py): every capability is masked out; never set in training
+        self.disabled_actions = set() # individual capability ablation (diagnostics/gameplay_eval.py): capability indices (>= 5) masked out; never set in training
 
     def _resolve(self, info):
         from skillforge.envs import raw_observation
@@ -310,9 +312,15 @@ class HybridActions(gym.Wrapper):
         return self._augment(obs), total, terminated, truncated, info
 
     def action_masks(self):
-        if self.removed:                                   # capability-removed evaluation: the trained policy may only play primitive actions
+        if self.removed or self.disabled_actions:          # evaluation ablation: mask all (removed) or selected capability indices; never set in training
             m = self._resolution.mask.copy()
-            m[5:] = False
+            if self.removed:
+                m[5:] = False
+            else:
+                for idx in self.disabled_actions:
+                    idx = int(idx)
+                    if 5 <= idx < len(m):
+                        m[idx] = False
             return m
         return self._resolution.mask
 
@@ -361,9 +369,13 @@ def build_space(cfg):
         return None
     from skillforge.config import mask_mode
     manifest = load_manifest(h["manifest"])
-    library = Library(h["library"])
-    if manifest.get("tier") == "experimental":
+    if manifest.get("tier") == "mixed":
+        from skillforge.skills.library import MixedLibrary
+        library = MixedLibrary(h.get("library"))
+    elif manifest.get("tier") == "experimental":
         from skillforge.skills.experimental import ExperimentalLibrary
         library = ExperimentalLibrary(h["library"])
+    else:
+        library = Library(h["library"])
     return HybridActionSpace.from_manifest(manifest, library, mask_mode=mask_mode(cfg) if mask_mode(cfg) != "none" else "stationary",
                                            allow_non_production=bool(h.get("allow_non_production")), allow_experimental=bool(h.get("allow_experimental")))

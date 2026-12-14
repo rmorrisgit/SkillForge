@@ -80,9 +80,9 @@ def stage(level_index, dots_eaten):
 
 @functools.lru_cache(maxsize=8)
 def _pool(key):
-    c, frame_skip = json.loads(key)
+    c, frame_skip, cm = json.loads(key)
     from pacman_gym import PacmanEnv
-    env = PacmanEnv(frame_skip=frame_skip)
+    env = PacmanEnv(frame_skip=frame_skip, collision_mode=cm)
     rng = np.random.default_rng([c["seed"], 1])
     pool = {s: [] for s in STAGES}
     try:
@@ -118,20 +118,23 @@ def _close_call(env, raw):
     return any(0 <= D[pac, to_index(ghost_tile(raw, i))] <= CLOSE_CALL_TILES for i in range(4) if int(raw["ghosts"][i][3]) in DANGEROUS_MODES)
 
 
-def pool(c, frame_skip):
-    return _pool(json.dumps([c, int(frame_skip)], sort_keys=True))
+def pool(c, frame_skip, collision_mode="legacy"):
+    return _pool(json.dumps([c, int(frame_skip), str(collision_mode)], sort_keys=True))
 
 
-def summary(c, frame_skip):
+def summary(c, frame_skip, collision_mode="legacy"):
     """What the pool contains (recorded in meta.json): states per stage, per level and per lives remaining, and pellets remaining per stage."""
-    p = pool(c, frame_skip)
+    p = pool(c, frame_skip, collision_mode=collision_mode)
     stages = [s for s in STAGES if STAGES[s] in c]                  # close_calls only when weight_danger is set
     rows = [r for s in stages for r in p[s]]
     hist = lambda i: {str(v): sum(1 for r in rows if r[i] == v) for v in sorted({r[i] for r in rows})}
     left = {s: [PELLETS_PER_LEVEL - r[2] for r in p[s]] for s in stages}
-    return {"settings": c, "states": len(rows), "per_stage": {s: len(p[s]) for s in stages}, "per_level": hist(1), "per_lives": hist(3),
-            "pellets_left_range": {s: [min(v), max(v)] if v else None for s, v in left.items()},
-            "controller": "pathfinding (PacmanEnv.baseline_action)", "applies_to": "training episodes only; evaluation starts fresh games"}
+    out = {"settings": c, "states": len(rows), "per_stage": {s: len(p[s]) for s in stages}, "per_level": hist(1), "per_lives": hist(3),
+           "pellets_left_range": {s: [min(v), max(v)] if v else None for s, v in left.items()},
+           "controller": "pathfinding (PacmanEnv.baseline_action)", "applies_to": "training episodes only; evaluation starts fresh games"}
+    if collision_mode != "legacy":
+        out["collision_mode"] = collision_mode
+    return out
 
 
 class CurriculumStart(gym.Wrapper):
@@ -140,7 +143,7 @@ class CurriculumStart(gym.Wrapper):
     def __init__(self, env, c):
         super().__init__(env)
         self.c = c
-        self.pool = pool(c, env.unwrapped.frame_skip)
+        self.pool = pool(c, env.unwrapped.frame_skip, collision_mode=getattr(env.unwrapped, "collision_mode", "legacy"))
         self.stages = [s for s in STAGES if self.pool[s] and c.get(STAGES[s], 0.0) > 0]
         w = np.array([c[STAGES[s]] for s in self.stages], float)
         self.p = w / w.sum() if len(w) and w.sum() > 0 else None

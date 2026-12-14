@@ -255,9 +255,30 @@ def danger_distance(it, state, tile):
     sources = _dangerous_tiles(state)
     if not sources:
         return None
-    dist, visited = g.bfs([to_index(s) for s in sources])
+    host = state._host
+    t_idx = to_index(t)
+    # Fast exact path when a predictive SimContext is attached (distance_table is already cached for this maze layout):
+    # avoids running a full 300-node Python BFS on every step while preserving exact distances and exact BFS step charge.
+    if host.sim is not None:
+        from skillforge.predictive.simulator import distance_table
+        src_idx = [to_index(s) for s in sources]
+        visited = g.bfs_visited(src_idx)
+        it.charge(visited + 1)
+        table = distance_table(g.blocked)
+        best = -1
+        for s in src_idx:
+            if not g.blocked[s]:
+                d = int(table[s, t_idx])
+                if d >= 0 and (best < 0 or d < best):
+                    best = d
+        return None if best < 0 else best
+    cached = host._danger_bfs
+    if cached is None:
+        cached = g.bfs([to_index(s) for s in sources])
+        host._danger_bfs = cached
+    dist, visited = cached
     it.charge(visited + 1)
-    d = dist[to_index(t)]
+    d = dist[t_idx]
     return None if d < 0 else d
 
 

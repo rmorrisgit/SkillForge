@@ -34,6 +34,7 @@ REWARD_TERMS = _rewards.CORE_TERMS                      # ("score", "pellet", "l
 OPTIONAL_REWARD_TERMS = _rewards.OPTIONAL_TERMS        # ghost, fruit, power_pellet, pellet_progress: recorded only when non-zero
 ALL_REWARD_TERMS = _rewards.ALL_TERMS
 MASK_MODES = ("none", "stationary")                # skillforge.masking.MODES
+COLLISION_MODES = ("legacy", "strict")             # pacman_gym.env.COLLISION_MODES ("legacy" = unmodified floooh/pacman.c; "strict" = post-pacman + post-ghost unconditional collision checks)
 SECTIONS = {
     "env": {"frame_skip", "max_episode_steps", "noop_max"},
     "reward": {"objective", "presets"},
@@ -47,7 +48,8 @@ SECTIONS = {
     "features": {"timers"},                                      # optional: timers = true adds the engine timing facts to the observation (information control)
 }
 # Keys a config may omit (and that are not added to saved configs), so every earlier config.json and training hash is unchanged.
-OPTIONAL_KEYS = {"hybrid": {"allow_experimental", "availability_only",     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
+OPTIONAL_KEYS = {"env": {"collision_mode"},        # "legacy" (default, omitted from saved configs so earlier hashes are unchanged) or "strict" (separately versioned strict-collision engine)
+                 "hybrid": {"allow_experimental", "availability_only",     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
                             # skill_obs = each skill's availability and recommended primitive action as an observation key (skills/hybrid_env.py SKILL_OBS_*);
                             # skill_obs_outcomes = plus 4 simulated-outcome numbers of that action from the skill's own predictive cache (needs skill_obs)
                             "skill_obs", "skill_obs_outcomes",
@@ -169,6 +171,12 @@ def resolve(raw):
             raise ConfigError("hybrid.max_option_steps > 1 needs selectable capabilities (hybrid.manifest, not availability_only)")
     if cfg["env"]["noop_max"] < 0 or cfg["train"]["total_timesteps"] < 1 or cfg["train"]["n_envs"] < 1:
         raise ConfigError("env.noop_max must be >= 0, train.total_timesteps and train.n_envs >= 1")
+    if "collision_mode" in cfg["env"]:
+        cm = cfg["env"]["collision_mode"]
+        if cm not in COLLISION_MODES:
+            raise ConfigError(f"env.collision_mode must be one of {COLLISION_MODES}, got {cm!r}")
+        if cm == "legacy":                         # default omitted so legacy configs & training/eval hashes stay bit-identical
+            cfg["env"].pop("collision_mode")
     suites = cfg["eval"]["suites"]
     names = [s.get("name") for s in suites]
     if not suites or len(set(names)) != len(names):
@@ -230,6 +238,11 @@ def mask_mode(cfg):
     return cfg.get("mask", {}).get("mode", "none")
 
 
+def collision_mode(cfg):
+    """Engine collision mode ('legacy' default, or 'strict' when explicitly configured in env.collision_mode)."""
+    return (cfg or {}).get("env", {}).get("collision_mode", "legacy")
+
+
 def training_hash(cfg):
     train = {k: v for k, v in cfg["train"].items() if k not in ("seed", "checkpoint_freq")}
     if train.get("init_model"):                                       # a warm start is identified by the weights' content, not their path
@@ -256,4 +269,7 @@ def training_hash(cfg):
 
 def eval_hash(cfg):
     ev = {k: v for k, v in cfg["eval"].items() if k != "freq"}
-    return _digest({"eval": ev, "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"]})
+    body = {"eval": ev, "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"]}
+    if collision_mode(cfg) != "legacy":
+        body["collision_mode"] = collision_mode(cfg)
+    return _digest(body)

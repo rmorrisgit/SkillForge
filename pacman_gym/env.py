@@ -4,10 +4,11 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 
-from .build import LIB
+from .build import LIB, LIB_STRICT
 
 ROWS, COLS = 31, 28
 TIMERS_N = 7              # int32 values returned by pm_get_timers (see pacman_core.c)
+COLLISION_MODES = ("legacy", "strict")
 # actions: 0 no-op (keep direction), 1 up, 2 down, 3 left, 4 right
 ACTIONS = ("noop", "up", "down", "left", "right")
 
@@ -44,17 +45,25 @@ def _release(handle, path, tmpdir):
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def _load_lib():
+def lib_path_for(collision_mode="legacy"):
+    if collision_mode not in COLLISION_MODES:
+        raise ValueError(f"collision_mode must be one of {COLLISION_MODES}, got {collision_mode!r}")
+    return LIB_STRICT if collision_mode == "strict" else LIB
+
+
+def _load_lib(collision_mode="legacy"):
     """pacman.c keeps its state in one static struct, so every open env needs its own loaded library.
-    The first open env in a process uses LIB itself; others load a private copy from a temp dir.
-    Returns (lib, path, tmpdir); tmpdir is None when LIB itself was loaded."""
-    if not os.path.exists(LIB):
-        raise FileNotFoundError(f"{LIB} not found, run: python pacman_gym/build.py")
-    path, tmpdir = LIB, None
-    if LIB in _active:
+    The first open env in a process uses the built library itself; others load a private copy from a temp dir.
+    Returns (lib, path, tmpdir); tmpdir is None when the built library itself was loaded."""
+    base_lib = lib_path_for(collision_mode)
+    if not os.path.exists(base_lib):
+        hint = "python pacman_gym/build.py --strict" if collision_mode == "strict" else "python pacman_gym/build.py"
+        raise FileNotFoundError(f"{base_lib} not found, run: {hint}")
+    path, tmpdir = base_lib, None
+    if base_lib in _active:
         tmpdir = tempfile.mkdtemp(prefix=_COPY_PREFIX)
-        path = os.path.join(tmpdir, os.path.basename(LIB))
-        shutil.copy(LIB, path)
+        path = os.path.join(tmpdir, os.path.basename(base_lib))
+        shutil.copy(base_lib, path)
     try:
         lib = ctypes.CDLL(path)
     except OSError:
@@ -89,26 +98,35 @@ def _load_lib():
     if lib.pm_timers_size() != TIMERS_N:
         _release(lib._handle, path, tmpdir)
         raise RuntimeError("timers layout mismatch (rebuild: python pacman_gym/build.py)")
+    try:
+        lib.pm_collision_mode.restype = ctypes.c_int
+        lib_mode = "strict" if int(lib.pm_collision_mode()) == 1 else "legacy"
+    except AttributeError:
+        lib_mode = "legacy"
+    if lib_mode != collision_mode:
+        _release(lib._handle, path, tmpdir)
+        raise RuntimeError(f"loaded library reports collision_mode={lib_mode!r}, expected {collision_mode!r}")
     return lib, path, tmpdir
 
 
 class Snapshot:
     """An exact, immutable copy of the native game state (see pacman_core.c, "native snapshots"): the engine's single static state
-    struct including its RNG and every timer, plus the env's reward baseline. It holds plain bytes, so it can be restored into any
-    PacmanEnv (each env has its own library copy) and as often as needed; restoring never changes the snapshot."""
-    __slots__ = ("data", "score", "frame_skip")
+    struct including its RNG and every timer, plus the env's reward baseline and collision_mode. It holds plain bytes, so it can be
+    restored into any PacmanEnv of the SAME collision_mode (each env has its own library copy) and as often as needed."""
+    __slots__ = ("data", "score", "frame_skip", "collision_mode")
 
-    def __init__(self, data, score, frame_skip):
+    def __init__(self, data, score, frame_skip, collision_mode="legacy"):
         self.data, self.score, self.frame_skip = bytes(data), int(score), int(frame_skip)
+        self.collision_mode = str(collision_mode)
 
     def __len__(self):
         return len(self.data)
 
     def __hash__(self):
-        return hash(self.data)
+        return hash((self.data, self.collision_mode))
 
     def __eq__(self, other):
-        return isinstance(other, Snapshot) and self.data == other.data
+        return isinstance(other, Snapshot) and self.data == other.data and self.collision_mode == other.collision_mode
 
 
 class PacmanEnv(gym.Env):
@@ -125,10 +143,13 @@ class PacmanEnv(gym.Env):
     """
     metadata = {"render_modes": ["ansi"]}
 
-    def __init__(self, frame_skip=4, render_mode=None):
+    def __init__(self, frame_skip=4, render_mode=None, collision_mode="legacy"):
+        if collision_mode not in COLLISION_MODES:
+            raise ValueError(f"collision_mode must be one of {COLLISION_MODES}, got {collision_mode!r}")
         self.frame_skip = int(frame_skip)
+        self.collision_mode = str(collision_mode)
         self.render_mode = render_mode
-        self._lib, path, tmpdir = _load_lib()
+        self._lib, path, tmpdir = _load_lib(self.collision_mode)
         # unloads the library and deletes its temp copy on close(), garbage collection or interpreter exit
         self._release = weakref.finalize(self, _release, self._lib._handle, path, tmpdir)
         self._obs = PmObs()
@@ -187,12 +208,17 @@ class PacmanEnv(gym.Env):
         self._need_snapshots()
         buf = ctypes.create_string_buffer(self._lib.pm_snapshot_size())
         self._lib.pm_save(buf)
-        return Snapshot(buf.raw, self._score, self.frame_skip)
+        return Snapshot(buf.raw, self._score, self.frame_skip, collision_mode=self.collision_mode)
 
     def restore_state(self, snapshot):
-        """Make this env's game exactly the snapshot's state (any snapshot of the same build, from any env). Returns (obs, info) like reset().
-        Rewards after a restore are measured from the snapshot's score, so a restored env gives the same rewards as the original did."""
+        """Make this env's game exactly the snapshot's state (any snapshot of the same build and collision_mode, from any env).
+        Returns (obs, info) like reset(). Rewards after a restore are measured from the snapshot's score."""
         self._need_snapshots()
+        if getattr(snapshot, "collision_mode", "legacy") != self.collision_mode:
+            raise ValueError(
+                f"snapshot collision_mode {getattr(snapshot, 'collision_mode', 'legacy')!r} does not match "
+                f"env collision_mode {self.collision_mode!r}"
+            )
         if len(snapshot.data) != self._lib.pm_snapshot_size():
             raise ValueError("snapshot is from a different build of the native core")
         self._lib.pm_restore(snapshot.data, self._pobs)
@@ -217,8 +243,8 @@ class PacmanEnv(gym.Env):
         return n, bool(over.value), self._get_obs(), self._get_info()
 
     def fork(self):
-        """A new, independent PacmanEnv (its own library copy) in exactly this env's current state. Close it when done."""
-        other = PacmanEnv(frame_skip=self.frame_skip)
+        """A new, independent PacmanEnv (its own library copy, same collision_mode) in exactly this env's current state. Close it when done."""
+        other = PacmanEnv(frame_skip=self.frame_skip, collision_mode=self.collision_mode)
         other.restore_state(self.save_state())
         return other
 

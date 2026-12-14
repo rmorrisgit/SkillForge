@@ -154,9 +154,18 @@ def clone(a):
             best = (float(nll_v), {k: v.clone() for k, v in pol.state_dict().items()}, ep + 1)
     pol.load_state_dict(best[1])
     os.makedirs(a.out, exist_ok=True)
-    model.save(os.path.join(a.out, "model.zip"))
+    model_path = os.path.join(a.out, "model.zip")
+    model.save(model_path)
     json.dump(cfg, open(os.path.join(a.out, "config.json"), "w"), indent=2)
+    from skillforge import lineage as lineage_mod
+    bc_lin = lineage_mod.for_bc_run(
+        a.out, pairs=dmeta.get("pairs"), validation_pairs=dmeta.get("validation_pairs"),
+        epochs=a.epochs, best_epoch=best[2], teacher=dmeta.get("teacher"),
+        planner_sim_steps_per_decision=dmeta.get("sim_steps_per_decision"),
+        model_sha256=lineage_mod._sha256(model_path),
+    )
     meta = dict(run_metadata(cfg), experiment_type="planner_behaviour_cloning",
+                lineage=bc_lin,
                 behaviour_cloning={"data": a.data, "data_meta": dmeta, "epochs": a.epochs, "best_epoch": best[2], "lr": a.lr, "batch": a.batch,
                                    "value_coef": a.value_coef, "ent_coef": a.ent_coef, "return_scale": scale, "history": hist,
                                    "wall_seconds": round(time.time() - t0, 1), "note": "no PPO training; the policy plays without the planner"})

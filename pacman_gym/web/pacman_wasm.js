@@ -53,10 +53,13 @@ export async function loadPacman(wasmBytes) {
         };
     }
 
+    const mode = typeof ex.pm_collision_mode === "function" && ex.pm_collision_mode() === 1 ? "strict" : "legacy";
+
     return {
         reset() { ex.pm_reset_w(); return readObs(); },
         step(action, frameSkip = 4) { const done = ex.pm_step_w(action, frameSkip) !== 0; return { obs: readObs(), done }; },
         baselineAction() { return ex.pm_bfs_action(); },
+        collisionMode() { return mode; },
         obs: readObs,
         obsBytes() { return new Uint8Array(memory.buffer, obsPtr, OBS_DATA_BYTES).slice(); },
     };

@@ -17,7 +17,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, sys, time
 
-from skillforge import config as config_mod, curriculum, experiment_meta
+from skillforge import config as config_mod, curriculum, experiment_meta, lineage as lineage_mod
 from skillforge.envs import make_training_env
 from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
@@ -33,8 +33,9 @@ def _version(package):
 
 def run_metadata(cfg):
     import gymnasium, numpy, stable_baselines3, torch
-    from pacman_gym.build import LIB
-    with open(LIB, "rb") as f:
+    from pacman_gym.env import lib_path_for
+    cm = config_mod.collision_mode(cfg)
+    with open(lib_path_for(cm), "rb") as f:
         lib_hash = hashlib.sha256(f.read()).hexdigest()
     # general fields (experiment_type, author, started, git_commit, git_dirty, python, platform, cpu_count) are shared with discovery
     # run.json (skillforge.experiment_meta.general, docs/lab-interface.md, Metadata contract); experiment_type, author and cpu_count are absent in older runs
@@ -42,7 +43,9 @@ def run_metadata(cfg):
         **experiment_meta.general(experiment_meta.experiment_type(cfg)),
         "torch": torch.__version__, "torch_threads": torch.get_num_threads(),
         "stable_baselines3": stable_baselines3.__version__, "gymnasium": gymnasium.__version__, "numpy": numpy.__version__,
-        "native_library_sha256": lib_hash, "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
+        "native_library_sha256": lib_hash,
+        **({"collision_mode": cm} if cm != "legacy" else {}),
+        "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
         "action_mask": config_mod.mask_mode(cfg), "algorithm": algorithm(cfg).__name__,
         "sb3_contrib": _version("sb3_contrib") if config_mod.mask_mode(cfg) != "none" else None,
         "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
@@ -51,7 +54,7 @@ def run_metadata(cfg):
         **({"init_model": {"path": cfg["train"]["init_model"], "sha256": config_mod.file_sha256(cfg["train"]["init_model"])}}
            if cfg["train"].get("init_model") else {}),
         # curriculum runs only (skillforge/curriculum.py): the training start states' composition; evaluation is unaffected
-        **({"curriculum": curriculum.summary(cfg["curriculum"], cfg["env"]["frame_skip"])} if cfg.get("curriculum") else {}),
+        **({"curriculum": curriculum.summary(cfg["curriculum"], cfg["env"]["frame_skip"], collision_mode=cm)} if cfg.get("curriculum") else {}),
     }
 
 
@@ -127,8 +130,10 @@ def make_evaluator(cfg, run_dir):
             if any(v is not None for v in tele.values()):         # hybrid run: what the policy selected, what was available, how long it kept a skill
                 with open(os.path.join(run_dir, "hybrid_eval.jsonl"), "a") as f:
                     f.write(json.dumps({"label": label, "timesteps": self.num_timesteps, "suites": tele}) + "\n")
+            eval_lin = lineage_mod.for_run(run_dir, checkpoint=None if label == "final" else int(self.num_timesteps),
+                                           current_steps=int(self.num_timesteps))
             with open(os.path.join(run_dir, "evals.jsonl"), "a") as f:
-                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps)) + "\n")
+                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps, lineage=eval_lin)) + "\n")
             with open(os.path.join(run_dir, "eval_history.csv"), "a", newline="") as f:
                 csv.writer(f).writerow(history_row(cfg, label, self.num_timesteps, round(time.perf_counter() - self.t0, 1), results))
             for name, r in results.items():
@@ -251,6 +256,12 @@ def train(cfg, run_dir, live_hz=None):
             from skillforge.skills.hybrid_env import build_space
             meta["skill_obs"] = _skill_obs_meta(build_space(cfg), cfg)
         json.dump(meta, open(meta_path, "w"), indent=2)
+    meta_path = os.path.join(run_dir, "meta.json")
+    with open(meta_path, encoding="utf-8") as f:
+        meta_cur = json.load(f)
+    meta_cur["lineage"] = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=None, meta=meta_cur)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta_cur, f, indent=2)
     if config_mod.option_steps(cfg) > 1:          # decisions are not environment steps: checkpoint by environment steps
         checkpoints = StepCheckpoint(t["checkpoint_freq"], os.path.join(run_dir, "checkpoints"))
     else:
@@ -271,6 +282,15 @@ def train(cfg, run_dir, live_hz=None):
     venv.close()
 
     steps = int(model.num_timesteps)
+    if hybrid_training is not None:
+        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
+            json.dump(hybrid_training, f, indent=2)
+    with open(meta_path, encoding="utf-8") as f:
+        meta_final = json.load(f)
+    final_lineage = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=steps, meta=meta_final)
+    meta_final["lineage"] = final_lineage
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta_final, f, indent=2)
     summary = {
         "total_timesteps": steps, "wall_seconds": round(wall, 1), "steps_per_second": round(steps / wall, 1),
         "steps_per_second_excluding_eval": round(steps / max(wall - evaluator.eval_seconds, 1e-9), 1),
@@ -280,10 +300,8 @@ def train(cfg, run_dir, live_hz=None):
         "training_episodes": training_level_clears(run_dir, t["n_envs"]),
         "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
         "hybrid_training": hybrid_training,        # None for a standard run
+        "lineage": final_lineage,
     }
-    if hybrid_training is not None:
-        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
-            json.dump(hybrid_training, f, indent=2)
     with open(os.path.join(run_dir, "train_summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
     print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
@@ -310,6 +328,9 @@ def main(argv=None):
     run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
     if a.live and not a.live_hz > 0:
         p.error("--live-hz must be > 0")
+    if a.torch_threads is not None:
+        import torch
+        torch.set_num_threads(int(a.torch_threads))
     train(cfg, run_dir, live_hz=a.live_hz if a.live else None)
     return 0
 
@@ -331,6 +352,7 @@ def arg_parser():
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
     p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")
     p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
+    p.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (recorded in meta.json; e.g. 1 speeds up hybrid rollouts)")
     return p
 
 

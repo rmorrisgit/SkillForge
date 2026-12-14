@@ -35,7 +35,7 @@ def reset_info(venv, index=0):
     return venv.reset_infos[index]
 
 
-def run_episodes(venv, act, episodes, seed):
+def run_episodes(venv, act, episodes, seed, progress=None):
     """Play `episodes` episodes on a 1-env VecEnv. act(obs) -> np.ndarray of shape (1,)."""
     venv.seed(seed)
     obs = venv.reset()
@@ -53,9 +53,81 @@ def run_episodes(venv, act, episodes, seed):
         tracker.update(infos[0], stopped=not dones[0] and stood_still(raw, new))
         raw = new
         if dones[0]:
-            results.append(tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False)))
+            m = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
+            results.append(m)
+            if progress is not None:
+                print(progress.update(1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']}"), flush=True)
             tracker = EpisodeTracker(reset_info(venv))
     return results
+
+
+def run_episodes_with_recording(venv, model, cfg, episodes, seed, deterministic, progress=None):
+    """Play `episodes` episodes with single-pass policy+telemetry recording so a verified replay can be saved
+    without re-evaluating the suite. Returns (metrics_list, recorded_episodes_list)."""
+    from skillforge import replay as replay_mod
+    from skillforge.skills.hybrid_env import find_hybrid
+    mode = mask_mode(cfg)
+    model.policy.set_training_mode(False)
+    inner = venv
+    while isinstance(inner, VecEnvWrapper):
+        inner = inner.venv
+    env = inner.envs[0]
+    hybrid_env = find_hybrid(env)
+    hybrid = hybrid_env is not None
+    multi = hybrid and config_mod.option_steps(cfg) > 1
+    venv.seed(seed)
+    obs = venv.reset()
+    results, recorded = [], []
+    while len(results) < episodes:
+        info0 = reset_info(venv)
+        tracker = EpisodeTracker(info0)
+        ep = {"noop_start": int(info0["noop_start"]), "actions": [], "telemetry": {"action_probs": [], "value": []}}
+        if mode != "none":
+            ep["telemetry"]["action_mask"] = []
+        if hybrid:
+            ep["telemetry"]["decisions"] = []
+        if multi:
+            ep["telemetry"]["option_step"] = []
+            ep["telemetry"]["option_end"] = []
+        raw = raw_observation(env)
+        while True:
+            action, probs, value, mask = replay_mod.policy_step_with_telemetry(model, obs, mode, venv, deterministic)
+            ep["telemetry"]["action_probs"].append([round(float(p), 4) for p in probs])
+            ep["telemetry"]["value"].append(round(float(value), 4))
+            if mask is not None:
+                ep["telemetry"]["action_mask"].append(replay_mod.mask_bits(mask[0]))
+            executed = int(action[0])
+            if hybrid:
+                ep["telemetry"]["decisions"].append(executed)
+                executed = int(hybrid_env._resolution.resolve(executed).primitive_action)
+            obs, _, dones, infos = venv.step(action)
+            new = raw_observation(env)
+            tracker.update(infos[0], stopped=not dones[0] and stood_still(raw, new))
+            if hybrid and int(infos[0]["primitive_action"]) != executed:
+                raise RuntimeError(f"hybrid step {len(ep['actions'])}: resolved primitive {executed}, environment executed {infos[0]['primitive_action']}")
+            ep["actions"].append(executed)
+            if multi:
+                steps = [int(a) for a in infos[0]["option_actions"]]
+                tel = ep["telemetry"]
+                for j, a in enumerate(steps):
+                    if j:
+                        ep["actions"].append(a)
+                        for name in ("action_probs", "value", "action_mask", "decisions"):
+                            if name in tel:
+                                tel[name].append(tel[name][-1])
+                    tel["option_step"].append(j)
+                    last_of_skill = j == len(steps) - 1 and infos[0].get("hybrid_kind") == "skill"
+                    tel["option_end"].append((infos[0].get("option_reason") or "") if last_of_skill else "")
+            raw = new
+            if dones[0]:
+                m = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
+                ep["metrics"] = m
+                results.append(m)
+                recorded.append(ep)
+                if progress is not None:
+                    print(progress.update(1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']}"), flush=True)
+                break
+    return results, recorded
 
 
 @contextlib.contextmanager
@@ -113,10 +185,12 @@ def reference_act(policy, venv, seed):
     raise ValueError(policy)
 
 
-def record(cfg, policy, results, label=None, timesteps=None):
+def record(cfg, policy, results, label=None, timesteps=None, lineage=None):
     return {"policy": policy, "label": label, "timesteps": timesteps, "action_mask": mask_mode(cfg) if policy == "ppo" else None,
             "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
-            "eval_protocol": {k: v for k, v in cfg["eval"].items() if k != "freq"}, "suites": results}
+            "eval_protocol": {k: v for k, v in cfg["eval"].items() if k != "freq"},
+            **({"lineage": lineage} if lineage is not None else {}),
+            "suites": results}
 
 
 def history_header(cfg):
@@ -225,17 +299,51 @@ def verify_run_manifest(run_dir, cfg=None):
     return loaded
 
 
-def evaluate_run(run_dir, checkpoint=None):
-    """Evaluate a run's final model or checkpoint with the run's own evaluation protocol. Returns the record."""
+def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, replay_select="auto"):
+    """Evaluate a run's final model or checkpoint with the run's own evaluation protocol. Returns the record.
+    When `record_replay` is a directory path, records one verified replay per suite inline during evaluation
+    without re-evaluating the suite."""
+    from skillforge.progress import ProgressReporter
     cfg = run_config(run_dir)
     verify_run_manifest(run_dir, cfg)
     model = load_model(run_dir, checkpoint)
     envs = make_eval_envs(cfg)
+    recorded_paths = {}
     try:
-        results = evaluate_model(model, cfg, envs)
+        ev = cfg["eval"]
+        total_eps = sum(int(s["episodes"]) for s in ev["suites"])
+        reporter = ProgressReporter(total_eps, label="evaluate", unit="episodes") if progress else None
+        results = {}
+        for s in ev["suites"]:
+            venv = envs[s["name"]]
+            with isolated_rng(ev["seed"]):
+                if record_replay:
+                    eps, rec_eps = run_episodes_with_recording(venv, model, cfg, s["episodes"], ev["seed"], bool(s["deterministic"]), progress=reporter)
+                else:
+                    eps = run_episodes(venv, policy_act(model, cfg, venv, s["deterministic"]), s["episodes"], ev["seed"], progress=reporter)
+                    rec_eps = None
+            results[s["name"]] = {"summary": summarize(eps), "episodes": eps}
+            if record_replay and rec_eps:
+                from skillforge import replay as replay_mod
+                idx = replay_mod.select(eps, replay_select)
+                how_label = replay_mod.selection_label(replay_select, eps, idx)
+                rep = replay_mod.replay_from_episode(
+                    run_dir, cfg, rec_eps[idx], idx, int(model.num_timesteps), s["name"], how_label, checkpoint=checkpoint, title=""
+                )
+                rep["title"] = replay_mod.auto_title(rep)
+                src = rep["source"]
+                out_file = replay_mod.unique_path(os.path.join(record_replay, f"{src['run']}_{src['checkpoint']}_{s['name']}_{idx}.json"))
+                replay_mod.write_verified_replay(rep, out_file, index_if_web=True)
+                recorded_paths[s["name"]] = out_file
     finally:
         close_all(envs)
-    return record(cfg, "ppo", results, label="final" if checkpoint is None else str(checkpoint), timesteps=int(model.num_timesteps))
+    from skillforge import lineage as lineage_mod
+    lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(model.num_timesteps))
+    rec = record(cfg, "ppo", results, label="final" if checkpoint is None else str(checkpoint),
+                 timesteps=int(model.num_timesteps), lineage=lin)
+    if recorded_paths:
+        rec["recorded_replays"] = recorded_paths
+    return rec
 
 
 def evaluate_reference(policy, cfg):
@@ -255,18 +363,27 @@ def main(argv=None):
     p.add_argument("--config", help="config for --reference (default configs/default.toml)")
     p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE", help="config override for --reference")
     p.add_argument("--no-save", action="store_true", help="print results without writing them")
+    p.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster eval)")
+    p.add_argument("--progress", action="store_true", help="print per-episode progress with elapsed time and ETA")
+    p.add_argument("--record-replay", metavar="DIR", default=None, help="record verified replays inline during evaluation (no re-evaluation)")
+    p.add_argument("--replay-select", default="auto", help="episode selection when --record-replay is set (auto | cleared | max_pellets | max_score | index:<i>)")
     a = p.parse_args(argv)
     if bool(a.run) == bool(a.reference):
         p.error("give a run directory or --reference")
+    if a.torch_threads is not None:
+        import torch
+        torch.set_num_threads(int(a.torch_threads))
     if a.reference:
         cfg = config_mod.load_config(a.config, a.sets)
         rec = evaluate_reference(a.reference, cfg)
         path = os.path.join(ROOT, "runs", "references", rec["eval_hash"], f"{a.reference}.json")
         label = a.reference
     else:
-        rec = evaluate_run(a.run, a.checkpoint)
+        rec = evaluate_run(a.run, a.checkpoint, progress=a.progress, record_replay=a.record_replay, replay_select=a.replay_select)
         path = os.path.join(a.run, f"eval_{rec['label']}.json")
         label = rec["label"]
+        for sname, rpath in (rec.get("recorded_replays") or {}).items():
+            print(f"recorded replay ({sname}): {rpath}", flush=True)
     print_results(label, rec["suites"])
     if not a.no_save:
         write_new(path, rec)

@@ -1,0 +1,25 @@
+{
+  "format": "skillforge-run-config/1",
+  "objective": "profile_combined",
+  "timesteps": 200000,
+  "seed": 1,
+  "sets": [
+    "mask.mode=\"stationary\"",
+    "normalize.reward=true",
+    "ppo.learning_rate=0.00005",
+    "ppo.n_steps=256",
+    "ppo.batch_size=512",
+    "ppo.n_epochs=4",
+    "ppo.clip_range=0.1",
+    "ppo.ent_coef=0.005",
+    "train.n_envs=8",
+    "train.checkpoint_freq=50000",
+    "train.init_model=\"runs/scratch/bcft_exp001_h60_to_8act_bias5p5/model.zip\"",
+    "eval.freq=250000",
+    "hybrid.manifest=\"runs/scratch/exp001_h60_abstain_escape_h40_mixed/mixed_manifest.json\"",
+    "hybrid.library=\"runs/scratch/exp001_h60_abstain_escape_h40_mixed\"",
+    "hybrid.allow_non_production=true",
+    "hybrid.allow_experimental=true",
+    "features.timers=false"
+  ]
+}
