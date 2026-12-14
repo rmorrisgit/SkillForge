@@ -6,7 +6,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { loadPacman } from "./pacman_wasm.js";
 import { createPlayer } from "./replay.mjs";
-import { analyzeReplay, feedEntries, visibleCount, summaryAt, moveSummary, MOVE_EVENTS, SKILL_STREAK_KEY_MIN, NO_PELLET_STEPS } from "./activity.mjs";
+import { analyzeReplay, feedEntries, visibleCount, summaryAt, moveSummary, MOVE_EVENTS, SKILL_STREAK_KEY_MIN, NO_PELLET_STEPS,
+         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode } from "./activity.mjs";
 
 const here = new URL(".", import.meta.url);
 const game = await loadPacman(readFileSync(new URL("pacman_core.wasm", here)));
@@ -257,6 +258,55 @@ function hybridFixture(stepsPerSelection = 1) {
     for (const m of ["moments", "skills"]) check(`multi-step fixture: ${m} feed ordered, nothing from the future`, orderOk(feedEntries(A, m)) && !noFuture(A, m), noFuture(A, m));
     const bad = clone(r); bad.telemetry.option_step = optionStep.slice(1);
     check("multi-step fixture: an option_step series of the wrong length is ignored with a note", analyzeReplay(game, bad).notes.some((x) => x.includes("option_step")));
+}
+
+// ---- replay timing (engine tick rate + frame_skip) and clock formatting ---------------------------------------------------
+{
+    check("formatClock: MM:SS under one hour", formatClock(0) === "00:00" && formatClock(65.9) === "01:05" && formatClock(752.13) === "12:32");
+    check("formatClock: HH:MM:SS at/over one hour and forceHours", formatClock(3600) === "01:00:00" && formatClock(3661) === "01:01:01" && formatClock(65, true) === "00:01:05");
+    const t4 = replayTiming({ engine: { frame_skip: 4 } });
+    const t8 = replayTiming({ engine: { frame_skip: 8 } });
+    const t30 = replayTiming({ engine: { frame_skip: 3, ticks_per_second: 30 } });
+    check("replayTiming: derives stepsPerSecond and stepMs from frame_skip and ticks_per_second",
+        t4.stepsPerSecond === 15 && t8.stepsPerSecond === 7.5 && Math.abs(t8.stepMs - 1000 / 7.5) < 1e-9 && t30.stepsPerSecond === 10);
+    const A = analyzeReplay(game, baseReplay);
+    check("elapsedSecondsAt: starts at 0, increases monotonically, matches total at end",
+        elapsedSecondsAt(baseReplay, A, 0) === 0 &&
+        elapsedSecondsAt(baseReplay, A, Math.floor(A.n / 2)) > 0 &&
+        elapsedSecondsAt(baseReplay, A, A.n) === totalDurationSeconds(baseReplay, A) &&
+        A.stepTicks.length === A.n + 1);
+    const noAnalysis = { engine: { frame_skip: 8 }, actions: new Array(150).fill(0), noop_start: 0 };
+    check("elapsedSecondsAt: fallback without analysis uses frame_skip metadata",
+        Math.abs(elapsedSecondsAt(noAnalysis, null, 75) - 10) < 1e-9 && Math.abs(totalDurationSeconds(noAnalysis, null) - 20) < 1e-9);
+}
+
+// ---- training lineage extraction (verified, scratch, incomplete/unknown, legacy) ------------------------------------------
+{
+    const fin = replayLineage({
+        source: { timesteps: 200704, training: { timesteps: 200704, inherited_ppo_steps: 800704, cumulative_ppo_steps: 1001408, lineage_status: "complete" } },
+        experiment: { lineage: { status: "complete", current_ppo_steps: 200704, inherited_ppo_steps: 800704, cumulative_ppo_steps: 1001408,
+            behaviour_cloning: { stages: 2, total_samples: 82876 } } },
+    });
+    check("replayLineage: verified fine-tune distinguishes cumulative PPO from current run",
+        fin.verified && fin.hasInherited && fin.cumulative === 1001408 && fin.current === 200704 && fin.inherited === 800704 && fin.bcSamples === 82876);
+    const scratch = replayLineage({
+        source: { timesteps: 100352, training: { timesteps: 100352, inherited_ppo_steps: 0, cumulative_ppo_steps: 100352, lineage_status: "complete" } },
+    });
+    check("replayLineage: verified from-scratch run reports cumulative equal to current",
+        scratch.verified && !scratch.hasInherited && scratch.cumulative === 100352 && scratch.current === 100352);
+    const partial = replayLineage({
+        source: { timesteps: 200704, training: { timesteps: 200704, inherited_ppo_steps: null, cumulative_ppo_steps: null, lineage_status: "partial" } },
+        experiment: { lineage: { status: "partial", current_ppo_steps: 200704, inherited_ppo_steps: null, cumulative_ppo_steps: null, unknown_reasons: ["missing parent"] } },
+    });
+    check("replayLineage: incomplete lineage is marked unverified without guessing cumulative",
+        !partial.verified && partial.incomplete && partial.cumulative === null && partial.current === 200704 && partial.reasons[0] === "missing parent");
+    const legacy = replayLineage({ source: { timesteps: 1001472, training: { timesteps: 1001472 } } });
+    check("replayLineage: older recording without lineage keeps current steps and does not invent cumulative",
+        !legacy.verified && !legacy.incomplete && legacy.cumulative === null && legacy.status === null && legacy.current === 1001472);
+    check("replayEngineMode: distinguishes legacy default from strict collision mode",
+        replayEngineMode({ engine: { frame_skip: 4 } }) === "legacy" &&
+        replayEngineMode({ engine: { frame_skip: 4, collision_mode: "strict" } }) === "strict" &&
+        replayEngineMode({ experiment: { config: { env: { collision_mode: "strict" } } } }) === "strict");
 }
 
 console.log(`${failed ? "FAIL" : "PASS"}: ${passed} checks passed, ${failed} failed (${baseName} used for fixtures)`);

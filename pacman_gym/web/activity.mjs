@@ -37,6 +37,44 @@ export function formatTicks(ticks) {
     return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 }
 
+// Engine timing for a replay: derived from the recording's own tick rate and frame_skip metadata (never hardcoded to a playback speed).
+export function replayTiming(replay) {
+    const eng = replay?.engine ?? {};
+    const tps = Number.isFinite(eng.ticks_per_second) && eng.ticks_per_second > 0 ? eng.ticks_per_second
+        : Number.isFinite(eng.hz) && eng.hz > 0 ? eng.hz : TICKS_PER_SECOND;
+    const frameSkip = Number.isFinite(eng.frame_skip) && eng.frame_skip > 0 ? eng.frame_skip : 4;
+    const stepsPerSecond = tps / frameSkip;
+    return { ticksPerSecond: tps, frameSkip, stepsPerSecond, stepMs: 1000 / stepsPerSecond };
+}
+
+// Game time (seconds) elapsed from replay start (step 0) to step k. Uses actual engine ticks recorded during analysis when available,
+// falling back to frame_skip * k / ticksPerSecond. Always independent of playback speed.
+export function elapsedSecondsAt(replay, analysis, k) {
+    const n = replay?.actions?.length ?? 0;
+    const pos = Math.max(0, Math.min(n, Math.round(Number(k) || 0)));
+    const { ticksPerSecond, frameSkip } = replayTiming(replay);
+    if (analysis?.stepTicks && analysis.stepTicks.length > pos) {
+        return Math.max(0, (analysis.stepTicks[pos] - analysis.stepTicks[0]) / ticksPerSecond);
+    }
+    if (pos === n && Number.isFinite(replay?.outcome?.game_ticks)) {
+        const startTicks = (Number.isInteger(replay?.noop_start) ? replay.noop_start : 0) * frameSkip;
+        return Math.max(0, (replay.outcome.game_ticks - startTicks) / ticksPerSecond);
+    }
+    return (pos * frameSkip) / ticksPerSecond;
+}
+
+export function totalDurationSeconds(replay, analysis) {
+    return elapsedSecondsAt(replay, analysis, replay?.actions?.length ?? 0);
+}
+
+// Formats a duration in seconds as MM:SS, or HH:MM:SS when >= 1 hour (or when forceHours is true so elapsed matches total).
+export function formatClock(seconds, forceHours = false) {
+    const sec = Math.max(0, Number.isFinite(seconds) ? Math.floor(seconds) : 0);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    const pad = (x) => String(x).padStart(2, "0");
+    return forceHours || h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 // The optional telemetry of a replay, checked for consistency. Series that do not fit the recorded actions are dropped
 // (with a note) instead of being shown.
 export function readTelemetry(replay) {
@@ -120,6 +158,8 @@ export function analyzeReplay(game, replay) {
     const cum = (key) => (A.cum[key] = new Int32Array(n + 1));
     A.cum = {};
     for (const key of ["pellets", "lives_lost", "power", "ghosts", "primitive", "skill", "skillSteps"]) cum(key);
+    A.stepTicks = new Int32Array(n + 1);
+    A.stepTicks[0] = p.obs.ticks;
     let seq = 0, sinceTick = 0, gap = 0;
     const addEvent = (k, type, text, source, extra = {}) => {
         const ev = { id: `e${seq}`, seq: seq++, kind: "event", k, type, label: EVENT_LABELS[type], text, source, ...extra };
@@ -182,6 +222,7 @@ export function analyzeReplay(game, replay) {
         c.power[k] = c.power[k - 1] + power; c.ghosts[k] = c.ghosts[k - 1] + ghostsEaten.length;
         c.primitive[k] = c.primitive[k - 1] + (skill ? 0 : 1); c.skill[k] = c.skill[k - 1] + (skill ? 1 : 0);
         c.skillSteps[k] = c.skillSteps[k - 1] + (skill ? stepsPerSelection : 0);
+        A.stepTicks[k] = after.ticks;
     }
     // the end of the episode, from the recorded outcome
     const o = replay.outcome ?? {};
@@ -360,4 +401,40 @@ export function replayVariant(replay) {
     return { variant, label: `${POLICY_VARIANTS[variant]} ${family}`, inferred, observesCapabilities: level !== "none", observationLevel: level,
              executesCapabilities: variant.startsWith("hybrid"), maxOptionSteps: variant.startsWith("hybrid") ? steps : null,
              manifest: hy.manifest ?? null };
+}
+
+// ---- training lineage of a replay -----------------------------------------------------------------------------------------
+// Extracts verified cumulative PPO steps, inherited PPO steps and current-run steps without guessing.
+// Older recordings without lineage metadata keep status = null and cumulative = null; incomplete/unknown lineage keeps verified = false.
+export function replayLineage(replay) {
+    const s = replay?.source ?? {};
+    const st = s.training ?? {};
+    const et = replay?.experiment?.training ?? {};
+    const lin = replay?.experiment?.lineage ?? replay?.experiment?.extensions?.lineage ?? null;
+    const isNum = (x) => typeof x === "number" && Number.isFinite(x);
+    const current = isNum(lin?.current_ppo_steps) ? lin.current_ppo_steps
+        : isNum(st.timesteps) ? st.timesteps
+        : isNum(s.timesteps) ? s.timesteps
+        : isNum(et.checkpoint_timesteps) ? et.checkpoint_timesteps
+        : isNum(et.trained_timesteps) ? et.trained_timesteps : null;
+    const status = lin?.status ?? st.lineage_status ?? et.lineage_status ?? null;
+    const inherited = isNum(lin?.inherited_ppo_steps) ? lin.inherited_ppo_steps
+        : isNum(st.inherited_ppo_steps) ? st.inherited_ppo_steps
+        : isNum(et.inherited_ppo_steps) ? et.inherited_ppo_steps : null;
+    const cumulative = isNum(lin?.cumulative_ppo_steps) ? lin.cumulative_ppo_steps
+        : isNum(st.cumulative_ppo_steps) ? st.cumulative_ppo_steps
+        : isNum(et.cumulative_ppo_steps) ? et.cumulative_ppo_steps : null;
+    const verified = status === "complete" && isNum(cumulative) && isNum(inherited);
+    const hasInherited = verified && inherited > 0;
+    const incomplete = status != null && status !== "complete";
+    const reasons = Array.isArray(lin?.unknown_reasons) ? lin.unknown_reasons : [];
+    const bcStages = lin?.behaviour_cloning?.stages || 0;
+    const bcSamples = isNum(lin?.behaviour_cloning?.total_samples) ? lin.behaviour_cloning.total_samples : null;
+    return { current, inherited, cumulative, status, verified, hasInherited, incomplete, reasons, bcStages, bcSamples };
+}
+
+// Engine collision mode recorded in a replay ("strict" or "legacy"; older recordings omit collision_mode and use the legacy engine).
+export function replayEngineMode(replay) {
+    const cm = replay?.engine?.collision_mode ?? replay?.experiment?.engine?.collision_mode ?? replay?.experiment?.config?.env?.collision_mode;
+    return cm === "strict" ? "strict" : "legacy";
 }

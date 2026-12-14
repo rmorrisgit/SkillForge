@@ -1,0 +1,12 @@
+{
+ "name": "safe_pellet_collection",
+ "description": "Collect pellets sooner and keep lives. Judged against trained PPO by the discounted value of an EXPLORATORY evaluation reward: speedrun weights (pellet 10, level_clear 1000, step -0.5) plus life_loss -10 per life lost and pellet_progress 0.2 (gamma x Phi(s') - Phi(s), Phi = minus the maze-path distance to the nearest remaining pellet). Game score has weight 0.",
+ "weakness": "Speedrun PPO collects 83-95% of level-1 pellets but loses all three lives in every evaluation game and completes level 1 in 0-3% of games (runs/stage1_standard_s1, runs/speedrun_1M_maskstationary_seed2).",
+ "situation": "any",
+ "metric": "cluster_pellet_gain",
+ "min_effect": 1.0,
+ "min_coverage": 0.3,
+ "rationale": "Human objective statement: what to achieve, not how. The development metric (pellets eaten minus 30 x lives lost over option-executed futures) and the evaluation reward both count pellets and lost lives.",
+ "catalogue": {"id": "RA-1", "title": "safe pellet collection", "sources": ["docs/REWARD_PROFILES.md", "runs/stage1_standard_s1/stage1_eval.json"],
+               "statement": "objective only: what to achieve, not how", "evaluation_reward": {"life_loss": -10, "pellet_progress": 0.2}}
+}

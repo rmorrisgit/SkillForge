@@ -45,10 +45,10 @@ def scatter_chase_phase(round_ticks):
 class StateHost:
     """Host-side data attached to a state Rec (not readable from skills): the maze graph for the helpers and, for predictive
     capabilities only, the simulation context of this decision (skillforge.predictive.simulator.SimContext; None otherwise)."""
-    __slots__ = ("graph", "sim")
+    __slots__ = ("graph", "sim", "_danger_bfs")
 
     def __init__(self, graph, sim=None):
-        self.graph, self.sim = graph, sim
+        self.graph, self.sim, self._danger_bfs = graph, sim, None
 
 
 def _tile_of(px, py):

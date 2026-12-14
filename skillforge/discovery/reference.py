@@ -14,6 +14,7 @@ play on after the skill. This module holds the three pieces that need the traine
 
 Nothing here changes training, masking, observations or rewards. Checkpoints are only read."""
 import hashlib
+import json
 import os
 
 import numpy as np
@@ -24,10 +25,11 @@ from skillforge.config import mask_mode
 from skillforge.discovery import selective as sel
 from skillforge.discovery.scenarios import state_key
 from skillforge.envs import make_env, raw_observation
-from skillforge.evaluate import load_model, model_path, run_config
+from skillforge.evaluate import load_model, model_path, run_config, verify_run_manifest
 from skillforge.masking import action_mask
 from skillforge.predictive.simulator import _isolated
 from skillforge.skills.api import build_state
+from skillforge.skills.hybrid_env import find_hybrid
 from skillforge.skills.options import OptionExecution
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -73,10 +75,37 @@ def provenance(spec):
     sha = _sha256(path)
     if spec.get("sha256") and spec["sha256"] != sha:
         raise ReferenceError(f"reference {spec['name']!r}: model file hash {sha} differs from the pinned {spec['sha256']} (the checkpoint changed)")
-    return {"name": spec["name"], "run": spec["run"], "checkpoint": spec.get("checkpoint"), "model_sha256": sha, "config_sha256": _sha256(cfg_path),
-            "algorithm": "PPO" if mask_mode(cfg) == "none" else "MaskablePPO", "mask_mode": mask_mode(cfg),
-            "reward_objective": cfg.get("reward", {}).get("objective"), "training_hash": _safe(config_mod.training_hash, cfg), "eval_hash": _safe(config_mod.eval_hash, cfg),
-            "seed": cfg.get("train", {}).get("seed"), "total_timesteps": cfg.get("train", {}).get("total_timesteps")}
+    out = {"name": spec["name"], "run": spec["run"], "checkpoint": spec.get("checkpoint"), "model_sha256": sha, "config_sha256": _sha256(cfg_path),
+           "algorithm": "PPO" if mask_mode(cfg) == "none" else "MaskablePPO", "mask_mode": mask_mode(cfg),
+           "reward_objective": cfg.get("reward", {}).get("objective"), "training_hash": _safe(config_mod.training_hash, cfg), "eval_hash": _safe(config_mod.eval_hash, cfg),
+           "seed": cfg.get("train", {}).get("seed"), "total_timesteps": cfg.get("train", {}).get("total_timesteps")}
+    hy = cfg.get("hybrid") or {}
+    if spec.get("hybrid"):
+        out["hybrid"] = hybrid_identity(d, cfg)
+    elif hy.get("manifest") and not hy.get("availability_only"):
+        raise ReferenceError(f"reference {spec['name']!r} is a hybrid run (capability actions): set `hybrid = true` on the reference to opt in to hybrid evidence")
+    return out
+
+
+def hybrid_identity(run_dir, cfg):
+    """Identity of a single-step hybrid reference's capability manifest (opt-in: reference spec `hybrid = true`). Checks the manifest the run's config names
+    against the hash training recorded (evaluate.verify_run_manifest) and returns what a reader needs to know which capabilities the policy could select."""
+    h = cfg.get("hybrid") or {}
+    if not h.get("manifest"):
+        raise ReferenceError(f"{run_dir}: the reference is marked hybrid but its run config names no hybrid.manifest")
+    if h.get("availability_only"):
+        raise ReferenceError(f"{run_dir}: an availability-only run has no capability actions (5 primitive actions); use it as a primitive reference")
+    if int(h.get("max_option_steps", 1)) > 1:
+        raise ReferenceError(f"{run_dir}: multi-step hybrid (max_option_steps={h['max_option_steps']}) is not supported by this evidence pipeline; only single-step hybrid models")
+    manifest_hash = verify_run_manifest(run_dir, cfg)
+    meta = {}
+    mp = os.path.join(run_dir, "meta.json")
+    if os.path.exists(mp):
+        with open(mp, encoding="utf-8") as f:
+            meta = json.load(f).get("hybrid") or {}
+    return {"manifest": h["manifest"], "manifest_hash": manifest_hash, "tier": meta.get("tier"), "action_space_size": meta.get("action_space_size"),
+            "action_map": meta.get("action_map"), "skills": meta.get("skills"), "steps_per_selection": 1,
+            "api_version": meta.get("api_version")}
 
 
 def describe_all(specs):
@@ -93,7 +122,8 @@ class ReferenceRunner:
     """One frozen checkpoint, its environment, and branch replay. `spec` = the ppo_relative settings (horizon, checkpoints, commit, seeds)."""
 
     def __init__(self, ref_spec, spec, step_budget=20000, eval_mask_mode="stationary"):
-        self.prov = provenance(ref_spec)
+        self.ref_spec = ref_spec
+        self.prov = provenance(ref_spec)                   # also verifies a hybrid reference's manifest against the one it was trained with
         self.name = ref_spec["name"]
         d = run_dir_of(ref_spec)
         self.cfg = run_config(d)
@@ -102,6 +132,22 @@ class ReferenceRunner:
         self.spec, self.step_budget, self.eval_mask_mode = spec, step_budget, eval_mask_mode
         self.env = make_env(self.cfg, noop_max=0)          # explicit no-op starts are recorded in the action prefix instead
         self.pe = self.env.unwrapped
+        # Single-step hybrid reference (opt-in, reference spec hybrid = true): the policy's actions are 5 primitives + N capabilities. Its env is the run's own
+        # (HybridActions keeps every capability available and recomputes it after each step, restore and replay); `act` uses the extended mask, and traces/points
+        # record the primitive action the engine executed next to the index the policy selected.
+        self.hybrid = find_hybrid(self.env) if ref_spec.get("hybrid") else None
+        if ref_spec.get("hybrid") and self.hybrid is None:
+            raise ReferenceError(f"reference {self.name!r}: the environment of {d} has no HybridActions wrapper")
+        if self.hybrid is not None and self.model.action_space.n != self.hybrid.space.size:
+            raise ReferenceError(f"reference {self.name!r}: the checkpoint has {self.model.action_space.n} actions but its manifest defines {self.hybrid.space.size}")
+        self._noop_start = None
+        if self.hybrid is not None:                        # hybrid starting no-ops go through this wrapper (see _start)
+            from skillforge.envs import NoopStart
+            w = self.env
+            while not isinstance(w, NoopStart):
+                w = w.env
+            self._noop_start = w
+        self.masked_substitutions = 0                      # interventions whose primitive action was masked (hybrid only): the policy's own action was used instead
         self.checkpoints = tuple(sorted(spec["checkpoints"]))
         self.horizon = int(spec["horizon"])
         self.restore_mode = "replay"                       # "replay" (the frozen protocols) or "snapshot" (opt-in, see use_snapshot_restore)
@@ -141,9 +187,23 @@ class ReferenceRunner:
 
     # -- the policy
     def act(self, obs, raw):
+        if self.hybrid is not None:                        # 5 + N mask of the CURRENT state (capabilities included)
+            return int(self.model.predict(obs, deterministic=True, action_masks=self.hybrid.action_masks())[0])
         if self.mode == "none":
             return int(self.model.predict(obs, deterministic=True)[0])
         return int(self.model.predict(obs, deterministic=True, action_masks=action_mask(raw, self.mode))[0])
+
+    def executed(self, a):
+        """The primitive action the engine runs for the policy's selection `a` in the current state (equal to `a` for a primitive reference or a primitive selection)."""
+        return int(a) if self.hybrid is None else int(self.hybrid._resolution.resolve(a).primitive_action)
+
+    def _allowed(self, a):
+        """An intervention's primitive action, or None when a hybrid environment masks it in this state (then the caller lets the policy act and the substitution
+        is counted); primitive references never mask here, as before."""
+        if self.hybrid is None or bool(self.hybrid._resolution.mask[int(a)]):
+            return int(a)
+        self.masked_substitutions += 1
+        return None
 
     # -- games and branch points
     def collect_points(self, seed, n_states, exclude=frozenset(), capture_snapshots=False, capture_native=False):
@@ -154,12 +214,9 @@ class ReferenceRunner:
         spec, rng = self.spec, np.random.default_rng(seed)
         points, seen, game = [], set(exclude), 0
         while len(points) < n_states and game < spec["max_games"]:
-            obs, info = self.env.reset()
             actions = []
-            term = trunc = False
-            for _ in range(int(rng.integers(0, spec["noop_max"] + 1))):
-                obs, _, term, trunc, info = self.env.step(0)
-                actions.append(0)
+            noops = int(rng.integers(0, spec["noop_max"] + 1))
+            obs, info, term, trunc = self._start(noops, actions)
             obs, info, term, trunc = self._random_start(obs, info, term, trunc, rng, actions)
             pending, steps = [], 0
             while not (term or trunc) and steps < spec["max_steps_per_game"] and len(points) + len(pending) < n_states:
@@ -169,22 +226,42 @@ class ReferenceRunner:
                     key = state_key(raw)
                     if key not in seen:
                         seen.add(key)
-                        pending.append((len(actions), {k: np.array(v, copy=True) for k, v in raw.items()}, int(info["ticks"]), self.pe.timers(), a,
+                        pending.append((len(actions), {k: np.array(v, copy=True) for k, v in raw.items()}, int(info["ticks"]), self.pe.timers(), self.executed(a),
                                         int(self.pe.baseline_action()), snaps.capture(self.env) if capture_snapshots else None,
-                                        self.pe.save_state() if capture_native else None))
+                                        self.pe.save_state() if capture_native else None, a,
+                                        self.hybrid.action_masks().copy() if self.hybrid is not None else None))
                 obs, _, term, trunc, info = self.env.step(a)
                 actions.append(a)
                 steps += 1
             arr = np.asarray(actions, dtype=np.int8)
-            for n, raw, ticks, timers, a, base, snap, native in pending:
+            for n, raw, ticks, timers, a, base, snap, native, selected, hmask in pending:
                 points.append({"index": len(points), "episode": game, "prefix": arr[:n], "raw": raw, "ticks": ticks, "timers": timers,
-                               "policy_action": a, "controller_action": base})
+                               "policy_action": a, "controller_action": base})        # policy_action = the primitive action executed; prefix = the selections made
+                if self.hybrid is not None:
+                    points[-1].update(noop_start=noops, policy_selected=int(selected), policy_capability=bool(selected >= 5), level=int(raw["stats"][2]), hybrid_mask=hmask)
                 if snap is not None:
                     points[-1]["snapshot"] = snap
                 if native is not None:
                     points[-1]["native_snapshot"] = native
             game += 1
         return points
+
+    def _start(self, noops, actions=None):
+        """Reset and take exactly `noops` starting no-ops. Primitive references step no-op 0 through the whole wrapper stack and record them in `actions`
+        (the original behaviour; the no-ops are part of the replay prefix). A hybrid reference cannot do that: its HybridActions wrapper rejects a masked
+        no-op (the stationary mask), so the no-ops are taken by the env's own NoopStart wrapper inside the reset, below the hybrid wrapper, as in training;
+        they are then NOT in `actions` (points store them as noop_start), and the capability mask is resolved in the state they reach."""
+        if self.hybrid is not None:
+            self._noop_start.next_noops = int(noops)
+            obs, info = self.env.reset()
+            return obs, info, False, False
+        obs, info = self.env.reset()
+        term = trunc = False
+        for _ in range(int(noops)):
+            obs, _, term, trunc, info = self.env.step(0)
+            if actions is not None:
+                actions.append(0)
+        return obs, info, term, trunc
 
     def _random_start(self, obs, info, term, trunc, rng, actions=None):
         """Protocol-3 option start_random_steps: k seeded random legal primitive actions (k in 0..start_random_steps) after the no-op prefix, so that games differ
@@ -204,32 +281,42 @@ class ReferenceRunner:
 
     def play_game(self, policy, seed_rng, max_steps=6000):
         """One whole game with `policy(obs, raw, pe) -> action`; returns the per-step trace used by weakness.analyse."""
-        obs, info = self.env.reset()
-        term = trunc = False
         noops = int(seed_rng.integers(0, self.spec["noop_max"] + 1))
-        for _ in range(noops):
-            obs, _, term, trunc, info = self.env.step(0)
+        obs, info, term, trunc = self._start(noops)
         obs, info, term, trunc = self._random_start(obs, info, term, trunc, seed_rng)
-        trace = []
+        trace, selected = [], []
         while not (term or trunc) and len(trace) < max_steps:
             raw = raw_observation(self.env)
             base = int(self.pe.baseline_action())
             a = int(policy(obs, raw, self.pe))
+            if self.hybrid is not None:                    # the trace holds what the engine executed; `selected` what the policy chose (a controller game selects primitives)
+                if a < 5 and self._allowed(a) is None:
+                    a = self.act(obs, raw)
+                selected.append(a)
+                a_exec, a = self.executed(a), a
+            else:
+                a_exec = a
             t = raw["tiles"]
             trace.append((int(raw["stats"][1]), int(raw["stats"][2]), int(raw["stats"][0]), tuple(int(v) for v in raw["pacman"]),
-                          tuple(tuple(int(v) for v in g) for g in raw["ghosts"]), 0, a, base, int(((t == 2) | (t == 3)).sum()), int((t == 3).sum())))
+                          tuple(tuple(int(v) for v in g) for g in raw["ghosts"]), 0, a_exec, base, int(((t == 2) | (t == 3)).sum()), int((t == 3).sum())))
             obs, _, term, trunc, info = self.env.step(a)
-        return {"trace": trace, "noop_start": noops, "terminated": bool(term)}
+        out = {"trace": trace, "noop_start": noops, "terminated": bool(term)}
+        if self.hybrid is not None:
+            out["selected"] = selected
+        return out
 
     # -- branches
     def replay(self, point):
         if self.restore_mode == "snapshot" and point.get("snapshot") is not None:
             obs, info = snaps.restore(self.env, point["snapshot"])
-            return obs, info, state_key(raw_observation(self.env)) == state_key(point["raw"])
-        obs, info = self.env.reset()
-        for a in point["prefix"]:
-            obs, _, _, _, info = self.env.step(int(a))
-        return obs, info, state_key(raw_observation(self.env)) == state_key(point["raw"])
+        else:
+            obs, info, _, _ = self._start(int(point.get("noop_start", 0)))     # primitive points: noop_start absent, the no-ops are in the prefix
+            for a in point["prefix"]:
+                obs, _, _, _, info = self.env.step(int(a))
+        same = state_key(raw_observation(self.env)) == state_key(point["raw"])
+        if self.hybrid is not None and point.get("hybrid_mask") is not None:       # the capabilities must be exactly as available as when the point was collected
+            same = same and bool(np.array_equal(self.hybrid.action_masks(), point["hybrid_mask"]))
+        return obs, info, same
 
     def play(self, point, skill=None, mode=None, commit=20, execution="commit", stop_at_death=True):
         """One branch from `point`: PPO plays throughout, except the first `commit` steps when an intervention acts: `skill` (while it is
@@ -281,9 +368,14 @@ class ReferenceRunner:
                     act = int(legal[int(rng.integers(0, len(legal)))])
                 elif mode == "controller":
                     act = int(self.pe.baseline_action())
+            if act is not None and self.hybrid is not None and option is None:
+                act = self._allowed(act)                   # a masked intervention action is replaced by the policy's own (counted)
             by_option = act is not None and option is not None
             if act is None:
                 act = self.act(obs, raw)
+                if self.hybrid is not None:
+                    out["policy_steps"] = out.get("policy_steps", 0) + 1
+                    out["policy_capability_steps"] = out.get("policy_capability_steps", 0) + int(act >= 5)
             obs, reward, term, trunc, info = self.env.step(int(act))
             out["reward"] += float(reward)
             out["discounted_return"] += (gamma ** t) * float(reward)

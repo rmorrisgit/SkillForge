@@ -651,9 +651,9 @@ class CompareIntegration(Base):
 
 
 class Pages(unittest.TestCase):
-    PAGES = ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "capabilities.html", "compare.html", "runs.html", "replay.html")
-    # the sidebar: Workspace (Overview, Model Library, Skill Library), Development (Discovery, Capabilities, Training), Analysis (Runs, Compare, Replay)
-    ORDER = ["Overview", "Model Library", "Skill Library", "Discovery", "Capabilities", "Training", "Runs", "Compare", "Replay"]
+    PAGES = ("overview.html", "experiments.html", "discovery.html", "library.html", "skills.html", "evaluation.html", "compare.html", "runs.html", "replay.html")
+    # the sidebar: Workspace (Overview, Model Library, Skill Library), Development (Discovery, Training), Analysis (Runs, Evaluation, Compare, Replay)
+    ORDER = ["Overview", "Model Library", "Skill Library", "Discovery", "Training", "Runs", "Evaluation", "Compare", "Replay"]
     GROUPS = ["Workspace", "Development", "Analysis"]
 
     def read(self, name):
@@ -670,7 +670,7 @@ class Pages(unittest.TestCase):
             self.assertNotIn('expert-mode', html, page)                          # one interface: no Standard/Expert display modes
             self.assertIn('<script src="shell.js"></script>', html, page)
         for page, active in (("overview.html", "Overview"), ("experiments.html", "Training"), ("discovery.html", "Discovery"), ("compare.html", "Compare"), ("runs.html", "Runs"),
-                             ("library.html", "Model Library"), ("skills.html", "Skill Library"), ("capabilities.html", "Capabilities"), ("replay.html", "Replay")):
+                             ("library.html", "Model Library"), ("skills.html", "Skill Library"), ("evaluation.html", "Evaluation"), ("replay.html", "Replay")):
             nav = re.search(r"<nav>(.*?)</nav>", self.read(page), re.S).group(1)
             self.assertEqual(re.findall(r'class="active"[^>]*>([^<]+)<', nav), [active], page)
 
@@ -731,12 +731,31 @@ class Pages(unittest.TestCase):
             self.assertNotIn("loadPacman", page)                      # no second copy of the viewer in either page
             self.assertNotIn("<canvas", page)
         self.assertIn('data-default-mode="replay"', lab)
-        self.assertNotIn("data-default-mode", standalone)             # the standalone page still opens on the pathfinding baseline
+        self.assertNotIn("data-default-mode", standalone)             # the standalone page opens on the SkillForge landing screen
         self.assertIn('href="/?mode=replay"', lab)                    # the standalone page is the site root, linked from the Replay page
+        viewer_js = web("viewer.mjs")
+        console_js = self.read("console.js")
+        # SkillForge logos: the bold block-letter logo on the terminal's credits screen, the compact pixel logo on the landing page
+        self.assertIn("███████║██║  ██╗██║███████╗███████╗██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗", console_js)
+        self.assertIn("▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀", viewer_js)
+        self.assertIn('id="landing-screen"', viewer_js)
+        self.assertIn('id="enter-prompt"', viewer_js)
+        self.assertIn("CLICK ANYWHERE OR PRESS ENTER", viewer_js)
+        self.assertIn("sessionStorage", viewer_js)
+        self.assertNotIn('id="replay-file"', viewer_js)               # file upload control removed from the replay sidebar
+        self.assertNotIn('id="mode-baseline"', viewer_js)             # pathfinding baseline removed from primary visitor nav
 
     def test_home_page_and_lab_link_each_other(self):
         standalone = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()
-        self.assertIn('id="to-workspace" class="workspace-link" href="experiments.html"', standalone)
+        nav = open(os.path.join(ROOT, "pacman_gym", "web", "public", "nav.mjs"), encoding="utf-8").read()
+        # the shared public navigation: the home page carries it statically (first paint) and public/nav.mjs renders the same links
+        self.assertIn('id="to-workspace" class="sf-workspace-btn workspace-link" href="/experiments.html" hidden', standalone)
+        self.assertIn('id="brand-splash" class="sf-brand sfv-logo" href="/"', standalone)
+        self.assertIn('mountPublicNav(document.getElementById("public-nav"), { active: "replays" })', standalone)
+        self.assertIn('ws.href = "/experiments.html"', nav)
+        for key, href in (("replays", "/?mode=replay"), ("models", "/models.html"), ("discoveries", "/discoveries.html")):
+            self.assertIn(f'href="{href}" data-nav-key="{key}"', standalone)
+            self.assertIn(f'href: "{href}"', nav)
         for page in self.PAGES:
             html = self.read(page)
             self.assertIn('<a class="brand" href="/"', html, page)

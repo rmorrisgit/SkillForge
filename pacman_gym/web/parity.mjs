@@ -6,7 +6,13 @@ import { createHash } from "node:crypto";
 import { loadPacman } from "./pacman_wasm.js";
 
 const trace = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const game = await loadPacman(readFileSync(new URL("./pacman_core.wasm", import.meta.url)));
+const mode = trace.collision_mode === "strict" ? "strict" : "legacy";
+const wasmFile = mode === "strict" ? "./pacman_core_strict.wasm" : "./pacman_core.wasm";
+const game = await loadPacman(readFileSync(new URL(wasmFile, import.meta.url)));
+if (game.collisionMode() !== mode) {
+    console.error(`WASM collision_mode mismatch: got ${game.collisionMode()}, expected ${mode}`);
+    process.exit(1);
+}
 const sha = (b) => createHash("sha1").update(b).digest("hex").slice(0, 16);
 let obsMismatch = 0, baselineMismatch = 0, doneMismatch = 0, first = null, resets = 0, steps = 0;
 const t0 = performance.now();

@@ -1,0 +1,38 @@
+{
+ "acceptance": {
+  "evidence_level": "none",
+  "mode": "human_reference"
+ },
+ "api_version": "2",
+ "capability_kind": "predictive",
+ "description": "LLM-derived safe looping capability with manually extended prediction horizon.",
+ "identity": {
+  "library_id": "lib-3ffd30c20d024828",
+  "ref": "lib-3ffd30c20d024828/pred_001@v1"
+ },
+ "language": "skillforge-restricted-python-1",
+ "lineage": {
+  "derivation": "new",
+  "parent": null
+ },
+ "name": "safe_looping_h60",
+ "origin": "human_reference",
+ "origin_class": "human_reference",
+ "provenance": {
+  "derived_from": "runs/pgd3/disc_predictive_c4_safe_looping/skills/pred_001/v1/skill.py",
+  "human_written": true,
+  "modification": "HORIZON changed from 20 to 60",
+  "note": "human-informed reference capability; not discovered by an LLM",
+  "original_sha256": "8a1a8434c996e09c7bd3dfedfab8308557c3ef82c9efea8f192f3b576003f801"
+ },
+ "schema": 1,
+ "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+ "simulation": {
+  "continuation": "controller",
+  "horizon": 60
+ },
+ "skill_id": "pred_001",
+ "status": "experimental",
+ "tier": "predictive",
+ "version": 1
+}

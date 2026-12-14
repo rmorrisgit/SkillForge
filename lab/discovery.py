@@ -69,6 +69,8 @@ KNOWLEDGE_INFO = {
     "KP3R": ("predictive", True, "KP3 plus human gameplay research and the full outcome table (research-guided input)."),
     "KP4": ("predictive", False, "KP3 plus the reliability facts (fields vs metrics, None and empty collections, cost limits, ties); no strategy."),
     "KP4R": ("predictive", True, "KP3R plus the reliability facts (research-guided input)."),
+    "KP5": ("predictive", False, "Compact predictive knowledge (predictive-compact-v1): predictive-only roles, evaluation guide, format with one tie rule, "
+                                 "reliability facts, the mechanics that bear on simulated futures and a predictive API copy; no reactive text, no strategy."),
     "KP4C": ("predictive", False, "Concise: the predictive format, the reliability facts, the evaluation guide and the API, without mechanics or research."),
 }
 # configuration files: what each one is for (the first comment line of the reactive presets is the same template line)
@@ -130,6 +132,10 @@ BUDGET_FIELDS = [
      "group": "exploration", "help": "failure-driven: the curriculum may choose among this many top-ranked, not yet exhausted weaknesses"},
     {"key": "static_check", "path": "discovery.static_check", "label": "static check", "kind": "choice", "choices": ["off", "report", "repair"], "applies": "all",
      "group": "repair", "help": "API check before evaluation (static-check-v1): report records it; repair asks for a targeted fix inside the candidate budget"},
+    {"key": "tie_policy", "path": "discovery.tie_policy", "label": "tie policy", "kind": "choice", "choices": ["lowest_id", "abstain", "abstain_v2"], "applies": "all",
+     "group": "generation", "help": "predictive capabilities: lowest_id plays the lower action id when scores tie (NOOP first); abstain returns None so the "
+                                    "policy keeps control (tie-abstain-v1); abstain_v2 abstains only between different simulated futures, counting inputs "
+                                    "with verified identical futures as one (tie-abstain-v2). Recorded per candidate; the knowledge bundle's tie text follows it"},
     {"key": "max_tokens", "path": "llm.max_tokens", "label": "reply token limit", "minimum": -2, "kind": "int", "applies": "all",
      "group": "generation", "help": "output tokens per reply (Ollama num_predict; -1 = no limit)"},
     {"key": "num_ctx", "path": "llm.num_ctx", "label": "context length", "minimum": 1, "kind": "int", "applies": "all",
@@ -370,9 +376,14 @@ def evidence_files():
     for f in _json_files(["runs/evidence*.json", "runs/*/evidence*.json", "runs/_lab/evidence/*.json"]):
         d = L.cached(os.path.join(ROOT, f), L.read_json) or {}
         refs = d.get("references") if isinstance(d.get("references"), list) else []
+        # additive: the evidence source policy (the first reference: the run folder name and checkpoint), so the Model Library can list a model's evidence
+        r0 = next((r for r in refs if isinstance(r, dict)), {})
+        src_run = str(r0.get("run") or "").replace("\\", "/")
         rows.append({"file": f, "primary": d.get("primary"), "games": d.get("games"), "seed": d.get("seed"),
                      "references": [r.get("run") or r.get("name") for r in refs if isinstance(r, dict)],
-                     "ranked": bool(d.get("objective_candidates"))})
+                     "ranked": bool(d.get("objective_candidates")),
+                     "source": {"run": src_run[len("runs/"):] if src_run.startswith("runs/") else src_run or None,
+                                "checkpoint": r0.get("checkpoint")} if r0 else None})
     return rows
 
 
@@ -540,7 +551,7 @@ def protocol_info(cfg):
 
 REFERENCE_PROTOCOLS = ("ppo_relative", "predictive_ppo_single_step", "predictive_ppo_option", "predictive_option_nav")
 PREREQ_LINKS = {"train": ["Train a PPO model", "/experiments.html"], "runs": ["Trained runs", "/runs.html"], "models": ["Model Library", "/library.html"],
-                "evidence": ["Build failure evidence (Target library tab, Library tools)", "/discovery.html#library"],
+                "evidence": ["Generate failure evidence (Model Library: select a trained model, Analyze weaknesses)", "/library.html"],
                 "research": ["configs/research_findings.example.json (the format)", "/discovery.html#evidence"]}
 HOW_REFERENCE = ("This configuration compares every candidate with trained PPO reference policies, pinned by path{pinned}. Train the policy first "
                  "(Training), or import the model package it came from with its weights (Model Library). To use your own models instead, create a "
@@ -938,7 +949,7 @@ def build(spec):
                 warnings.append("strategic protocol: the curriculum agent receives the failure evidence but is not restricted to its ranked objectives "
                                 "(the ranking covers the original one-step metrics only)")
         except DiscoveryError as e:
-            errors.append(str(e) + " (build one from a trained PPO run first)")
+            errors.append(str(e) + " (generate one with Analyze weaknesses in the Model Library)")
     if mode == "knowledge" or (mode == "combined" and research):
         try:
             r_rel, _ = repo_file(research, "research-findings file")
@@ -1247,6 +1258,7 @@ def candidate_rows(run_dir, runs_dir=None, limit=400):
                      "runtime_errors": [{"error": e.get("error"), "count": e.get("count")} for e in (scr.get("error_counts") or [])][:3],
                      "mean_steps": scr.get("mean_steps"), "problems": (c.get("problems") or [])[:3],
                      "normalized": bool(c.get("source_normalization")),
+                     "tie_policy": (c.get("tie_policy") or {}).get("policy"),
                      "runtime_problem": any(("execution" in f or "runtime" in f or "error" in f) for f in failed),
                      "objective_index": c.get("objective_index"), "proposal": c.get("proposal"), "revision": c.get("revision"),
                      "base": c.get("base_candidate"), "duplicate_of": c.get("duplicate_of") or c.get("behaviour_duplicate_of"),

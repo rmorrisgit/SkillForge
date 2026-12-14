@@ -17,7 +17,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, sys, time
 
-from skillforge import config as config_mod, experiment_meta
+from skillforge import config as config_mod, curriculum, experiment_meta, lineage as lineage_mod
 from skillforge.envs import make_training_env
 from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
@@ -33,8 +33,9 @@ def _version(package):
 
 def run_metadata(cfg):
     import gymnasium, numpy, stable_baselines3, torch
-    from pacman_gym.build import LIB
-    with open(LIB, "rb") as f:
+    from pacman_gym.env import lib_path_for
+    cm = config_mod.collision_mode(cfg)
+    with open(lib_path_for(cm), "rb") as f:
         lib_hash = hashlib.sha256(f.read()).hexdigest()
     # general fields (experiment_type, author, started, git_commit, git_dirty, python, platform, cpu_count) are shared with discovery
     # run.json (skillforge.experiment_meta.general, docs/lab-interface.md, Metadata contract); experiment_type, author and cpu_count are absent in older runs
@@ -42,17 +43,25 @@ def run_metadata(cfg):
         **experiment_meta.general(experiment_meta.experiment_type(cfg)),
         "torch": torch.__version__, "torch_threads": torch.get_num_threads(),
         "stable_baselines3": stable_baselines3.__version__, "gymnasium": gymnasium.__version__, "numpy": numpy.__version__,
-        "native_library_sha256": lib_hash, "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
+        "native_library_sha256": lib_hash,
+        **({"collision_mode": cm} if cm != "legacy" else {}),
+        "seed": cfg["train"]["seed"], "objective": cfg["reward"]["objective"],
         "action_mask": config_mod.mask_mode(cfg), "algorithm": algorithm(cfg).__name__,
         "sb3_contrib": _version("sb3_contrib") if config_mod.mask_mode(cfg) != "none" else None,
         "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
+        # the reward this run optimised: preset, customised terms, optional terms and their definitions (skillforge/rewards.py); not hashed
+        "reward_configuration": config_mod.reward_record(cfg),
+        **({"init_model": {"path": cfg["train"]["init_model"], "sha256": config_mod.file_sha256(cfg["train"]["init_model"])}}
+           if cfg["train"].get("init_model") else {}),
+        # curriculum runs only (skillforge/curriculum.py): the training start states' composition; evaluation is unaffected
+        **({"curriculum": curriculum.summary(cfg["curriculum"], cfg["env"]["frame_skip"], collision_mode=cm)} if cfg.get("curriculum") else {}),
     }
 
 
 def training_level_clears(run_dir, n_envs):
     """Training episodes from the Monitor logs. Vector envs step in lockstep, so an episode that ends after an
     env's k-th step ends at training timestep k * n_envs."""
-    episodes, clears = 0, []
+    episodes, clears, by_start = 0, [], {}
     for path in sorted(glob.glob(os.path.join(run_dir, "monitor", "*.monitor.csv"))):
         with open(path) as f:
             next(f)                                     # '#{"t_start": ..., "env_id": ...}'
@@ -60,11 +69,19 @@ def training_level_clears(run_dir, n_envs):
             for row in csv.DictReader(f):
                 steps += int(row["l"])
                 episodes += 1
-                if int(float(row["level"])) > 0:
-                    clears.append({"timesteps": steps * n_envs, "levels_cleared": int(float(row["level"])),
-                                   "score": int(float(row["score"]))})
-    return {"episodes": episodes, "episodes_clearing_a_level": len(clears),
-            "level_clears": sorted(clears, key=lambda c: c["timesteps"])}
+                start = int(float(row.get("start_level") or 0))          # curriculum runs: the level the episode started on
+                cleared = int(float(row["level"])) - start
+                if "curriculum_start" in row:
+                    b = by_start.setdefault(row["curriculum_start"], {"episodes": 0, "episodes_clearing_a_level": 0, "levels_cleared": 0})
+                    b["episodes"] += 1
+                    b["episodes_clearing_a_level"] += cleared > 0
+                    b["levels_cleared"] += cleared
+                if cleared > 0:
+                    clears.append({"timesteps": steps * n_envs, "levels_cleared": cleared, "score": int(float(row["score"]))})
+    out = {"episodes": episodes, "episodes_clearing_a_level": len(clears), "level_clears": sorted(clears, key=lambda c: c["timesteps"])}
+    if by_start:                                       # curriculum runs only: training episodes reported per start stage
+        out["by_curriculum_start"] = by_start
+    return out
 
 
 def make_evaluator(cfg, run_dir):
@@ -113,8 +130,10 @@ def make_evaluator(cfg, run_dir):
             if any(v is not None for v in tele.values()):         # hybrid run: what the policy selected, what was available, how long it kept a skill
                 with open(os.path.join(run_dir, "hybrid_eval.jsonl"), "a") as f:
                     f.write(json.dumps({"label": label, "timesteps": self.num_timesteps, "suites": tele}) + "\n")
+            eval_lin = lineage_mod.for_run(run_dir, checkpoint=None if label == "final" else int(self.num_timesteps),
+                                           current_steps=int(self.num_timesteps))
             with open(os.path.join(run_dir, "evals.jsonl"), "a") as f:
-                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps)) + "\n")
+                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps, lineage=eval_lin)) + "\n")
             with open(os.path.join(run_dir, "eval_history.csv"), "a", newline="") as f:
                 csv.writer(f).writerow(history_row(cfg, label, self.num_timesteps, round(time.perf_counter() - self.t0, 1), results))
             for name, r in results.items():
@@ -209,6 +228,10 @@ def train(cfg, run_dir, live_hz=None):
     model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
                            policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
     model.set_logger(configure(run_dir, ["csv"]))
+    if t.get("init_model"):                       # warm start (e.g. a planner-cloned policy, diagnostics/planner_bc.py): policy and value weights only
+        src = algorithm(cfg).load(t["init_model"], device="cpu")
+        model.policy.load_state_dict(src.policy.state_dict())
+        del src
     from skillforge.skills.hybrid_env import collect_telemetry, hybrid_wrappers
     hybrids = hybrid_wrappers(venv)
     if hybrids:                                   # hybrid run: tie the checkpoint to the exact skills and action mapping it trains with
@@ -233,6 +256,12 @@ def train(cfg, run_dir, live_hz=None):
             from skillforge.skills.hybrid_env import build_space
             meta["skill_obs"] = _skill_obs_meta(build_space(cfg), cfg)
         json.dump(meta, open(meta_path, "w"), indent=2)
+    meta_path = os.path.join(run_dir, "meta.json")
+    with open(meta_path, encoding="utf-8") as f:
+        meta_cur = json.load(f)
+    meta_cur["lineage"] = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=None, meta=meta_cur)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta_cur, f, indent=2)
     if config_mod.option_steps(cfg) > 1:          # decisions are not environment steps: checkpoint by environment steps
         checkpoints = StepCheckpoint(t["checkpoint_freq"], os.path.join(run_dir, "checkpoints"))
     else:
@@ -253,6 +282,15 @@ def train(cfg, run_dir, live_hz=None):
     venv.close()
 
     steps = int(model.num_timesteps)
+    if hybrid_training is not None:
+        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
+            json.dump(hybrid_training, f, indent=2)
+    with open(meta_path, encoding="utf-8") as f:
+        meta_final = json.load(f)
+    final_lineage = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=steps, meta=meta_final)
+    meta_final["lineage"] = final_lineage
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta_final, f, indent=2)
     summary = {
         "total_timesteps": steps, "wall_seconds": round(wall, 1), "steps_per_second": round(steps / wall, 1),
         "steps_per_second_excluding_eval": round(steps / max(wall - evaluator.eval_seconds, 1e-9), 1),
@@ -262,10 +300,8 @@ def train(cfg, run_dir, live_hz=None):
         "training_episodes": training_level_clears(run_dir, t["n_envs"]),
         "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
         "hybrid_training": hybrid_training,        # None for a standard run
+        "lineage": final_lineage,
     }
-    if hybrid_training is not None:
-        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
-            json.dump(hybrid_training, f, indent=2)
     with open(os.path.join(run_dir, "train_summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
     print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
@@ -292,6 +328,9 @@ def main(argv=None):
     run_dir = a.run_dir or os.path.join(ROOT, "runs", a.name or default_name(cfg))
     if a.live and not a.live_hz > 0:
         p.error("--live-hz must be > 0")
+    if a.torch_threads is not None:
+        import torch
+        torch.set_num_threads(int(a.torch_threads))
     train(cfg, run_dir, live_hz=a.live_hz if a.live else None)
     return 0
 
@@ -313,6 +352,7 @@ def arg_parser():
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
     p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")
     p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
+    p.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (recorded in meta.json; e.g. 1 speeds up hybrid rollouts)")
     return p
 
 

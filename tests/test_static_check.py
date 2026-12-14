@@ -107,6 +107,32 @@ class RegressionTests(unittest.TestCase):
         self.assertIn("helper_arity", codes(r, "errors"))
         self.assertTrue(any("Helpers are plain functions" in e["message"] for e in r["errors"]))
 
+    def test_number_fields_used_as_containers_are_errors(self):
+        # static-check-v2. The applies() line of discovery run 20261212-221538-177b75 (corridor_traversal): it failed with the same runtime error in every
+        # development state on all three repair attempts, because the static check had no rule for it and the repair request carried only the raw error
+        bad = ("CAPABILITY_KIND = \"predictive\"\ndef applies(state):\n"
+               "    return state.player.tile in state.maze.rows and len(state.maze.rows) == 2 and len(state.maze.cols) == 28 and state.player.direction in (1, 2, 3, 4)\n"
+               "def score(state, outcome):\n    for r in state.pellets_remaining:\n        pass\n    return outcome.steps[0]\n")
+        r = S.check(bad, (), predictive=True)
+        found = [(e["code"], e["expression"]) for e in r["errors"]]
+        for expr in ("state.maze.rows", "state.maze.cols", "state.pellets_remaining", "outcome.steps"):
+            self.assertIn(("scalar_container", expr), found, expr)
+        self.assertFalse(r["passed"])
+        self.assertIn("state.tiles[y][x]", next(e["message"] for e in r["errors"] if e["expression"] == "state.maze.rows"))
+        self.assertEqual(S.VERSION, "static-check-v2")
+        # containers are fine: tiles, tuples of tiles, legal actions, ghost lists, tunnel rows; a number compared or used in arithmetic is fine
+        ok = ("CAPABILITY_KIND = \"predictive\"\ndef applies(state):\n"
+              "    x, y = state.player.tile\n    return state.tiles[y][x] != WALL and 3 in state.legal_actions and y in state.maze.tunnel_rows "
+              "and len(state.power_pellets) > 0 and len(state.ghosts) == 4 and x < state.maze.cols and state.player.tile in state.power_pellets\n"
+              "def score(state, outcome):\n    return outcome.pellets_eaten - outcome.steps\n")
+        self.assertEqual(codes(S.check(ok, (), predictive=True), "errors"), set())
+        # and each flagged use really fails at runtime (so the static error rejects nothing that could have run)
+        from skillforge.skills.lang import SkillRuntimeError
+        from tests.test_skill_language import value
+        for expr in ("len(state.maze.rows)", "(1, 1) in state.maze.rows", "state.maze.cols[0]", "[r for r in state.maze.rows]"):
+            with self.assertRaises(SkillRuntimeError, msg=expr):
+                value(expr)
+
 
 class LocatedRuntimeErrorTests(unittest.TestCase):
     def test_runtime_errors_name_the_failing_expression_and_keep_their_kind(self):

@@ -14,9 +14,27 @@ import copy, functools, hashlib, inspect, json, os, tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT = os.path.join(ROOT, "configs", "default.toml")
-OBJECTIVES = ("score", "speedrun", "balanced", "safe_speedrun", "survival")   # the last two: untested candidate profiles (docs/REWARD_PROFILES.md)
-REWARD_TERMS = ("score", "pellet", "level_clear", "step", "life_loss")
+BUILTIN_OBJECTIVES = ("score", "speedrun", "balanced", "safe_speedrun", "survival")   # the last two: untested candidate profiles (docs/REWARD_PROFILES.md)
+
+
+def _profile_objectives():
+    """Reward profiles = the [reward.presets.<name>] tables of configs/default.toml: the built-in five, then any other preset in file order, so a
+    profile is added, changed or removed by editing that file (or saved as a Lab configuration), with no code change."""
+    try:
+        with open(DEFAULT, "rb") as f:
+            presets = list(tomllib.load(f)["reward"]["presets"])
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        presets = []
+    return BUILTIN_OBJECTIVES + tuple(p for p in presets if p not in BUILTIN_OBJECTIVES)
+
+
+OBJECTIVES = _profile_objectives()
+from skillforge import rewards as _rewards                # noqa: E402  (reward term definitions; numpy only)
+REWARD_TERMS = _rewards.CORE_TERMS                      # ("score", "pellet", "level_clear", "step", "life_loss"): recorded by every resolved config
+OPTIONAL_REWARD_TERMS = _rewards.OPTIONAL_TERMS        # ghost, fruit, power_pellet, pellet_progress: recorded only when non-zero
+ALL_REWARD_TERMS = _rewards.ALL_TERMS
 MASK_MODES = ("none", "stationary")                # skillforge.masking.MODES
+COLLISION_MODES = ("legacy", "strict")             # pacman_gym.env.COLLISION_MODES ("legacy" = unmodified floooh/pacman.c; "strict" = post-pacman + post-ghost unconditional collision checks)
 SECTIONS = {
     "env": {"frame_skip", "max_episode_steps", "noop_max"},
     "reward": {"objective", "presets"},
@@ -30,15 +48,23 @@ SECTIONS = {
     "features": {"timers"},                                      # optional: timers = true adds the engine timing facts to the observation (information control)
 }
 # Keys a config may omit (and that are not added to saved configs), so every earlier config.json and training hash is unchanged.
-OPTIONAL_KEYS = {"hybrid": {"allow_experimental", "availability_only",     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
+OPTIONAL_KEYS = {"env": {"collision_mode"},        # "legacy" (default, omitted from saved configs so earlier hashes are unchanged) or "strict" (separately versioned strict-collision engine)
+                 "hybrid": {"allow_experimental", "availability_only",     # capability_v1 tier gate; availability_only = skills observed, not selectable (information control)
                             # skill_obs = each skill's availability and recommended primitive action as an observation key (skills/hybrid_env.py SKILL_OBS_*);
                             # skill_obs_outcomes = plus 4 simulated-outcome numbers of that action from the skill's own predictive cache (needs skill_obs)
                             "skill_obs", "skill_obs_outcomes",
                             # max_option_steps = K > 1: multi-step hybrid PPO, a selected capability runs as an option for up to K primitive steps
                             # (skills/hybrid_env.py, skills/options.py, trained by skills/option_ppo.py); 1 (or absent) = single-step hybrid PPO
                             "max_option_steps"},
+                 # init_model = a model.zip whose policy (and value) weights warm-start training (diagnostics/planner_bc.py); hashed by file content
+                 "train": {"init_model"},
                  }
 MAX_OPTION_STEPS_LIMIT = 200
+
+
+def file_sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 # Sections a config file may leave out, with the values they take then. A config saved before a section existed (every run before masking,
 # hybrid PPO or timer features) means exactly these defaults, so readers that compare configurations use with_optional_sections().
 OPTIONAL_SECTIONS = {"mask": {"mode": "none"}, "hybrid": {"manifest": "", "library": "", "allow_non_production": False}, "features": {"timers": False}}
@@ -99,6 +125,12 @@ def is_hybrid(cfg, meta=None):
 def resolve(raw):
     """Validate a raw config dict and return the resolved config (a new dict)."""
     cfg = with_optional_sections(raw)
+    # [curriculum] (skillforge/curriculum.py): training-only starts, kept only when enabled, so every other config and hash is unchanged
+    from skillforge import curriculum as _curriculum
+    try:
+        cur = _curriculum.resolve(cfg.pop("curriculum", None))
+    except _curriculum.CurriculumError as e:
+        raise ConfigError(str(e))
     unknown, missing = set(cfg) - set(SECTIONS), set(SECTIONS) - set(cfg)
     if unknown or missing:
         raise ConfigError(f"unknown sections {sorted(unknown)}, missing sections {sorted(missing)}")
@@ -110,12 +142,16 @@ def resolve(raw):
         if keys is not None and keys - got:
             raise ConfigError(f"[{section}] missing keys {sorted(keys - got)}")
     r = cfg["reward"]
-    if r["objective"] not in OBJECTIVES or r["objective"] not in r["presets"]:
-        raise ConfigError(f"reward.objective must be one of {OBJECTIVES} with a [reward.presets.<name>] table, got {r['objective']!r}")
+    if not isinstance(r["objective"], str) or r["objective"] not in r["presets"]:     # any profile with a [reward.presets.<name>] table
+        raise ConfigError(f"reward.objective must name a [reward.presets.<name>] table ({sorted(r['presets'])}), got {r['objective']!r}")
     weights = r["presets"][r["objective"]]
-    if set(weights) - set(REWARD_TERMS):
-        raise ConfigError(f"reward weights: unknown terms {sorted(set(weights) - set(REWARD_TERMS))} (terms: {REWARD_TERMS})")
-    cfg["reward"] = {"objective": r["objective"], "weights": {t: float(weights.get(t, 0.0)) for t in REWARD_TERMS}}
+    if set(weights) - set(ALL_REWARD_TERMS):
+        raise ConfigError(f"reward weights: unknown terms {sorted(set(weights) - set(ALL_REWARD_TERMS))} (terms: {ALL_REWARD_TERMS})")
+    for t, v in weights.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+            raise ConfigError(f"reward weight {t!r} must be a finite number, got {v!r}")
+    # the five core terms always; an optional term (skillforge/rewards.py) only when non-zero, so earlier configs and training hashes are unchanged
+    cfg["reward"] = {"objective": r["objective"], "weights": _rewards.resolved_weights(weights)}
     if cfg["mask"]["mode"] not in MASK_MODES:
         raise ConfigError(f"mask.mode must be one of {MASK_MODES}, got {cfg['mask']['mode']!r}")
     if cfg["hybrid"]["manifest"] and (cfg["mask"]["mode"] == "none" or not cfg["hybrid"]["library"]):
@@ -135,6 +171,12 @@ def resolve(raw):
             raise ConfigError("hybrid.max_option_steps > 1 needs selectable capabilities (hybrid.manifest, not availability_only)")
     if cfg["env"]["noop_max"] < 0 or cfg["train"]["total_timesteps"] < 1 or cfg["train"]["n_envs"] < 1:
         raise ConfigError("env.noop_max must be >= 0, train.total_timesteps and train.n_envs >= 1")
+    if "collision_mode" in cfg["env"]:
+        cm = cfg["env"]["collision_mode"]
+        if cm not in COLLISION_MODES:
+            raise ConfigError(f"env.collision_mode must be one of {COLLISION_MODES}, got {cm!r}")
+        if cm == "legacy":                         # default omitted so legacy configs & training/eval hashes stay bit-identical
+            cfg["env"].pop("collision_mode")
     suites = cfg["eval"]["suites"]
     names = [s.get("name") for s in suites]
     if not suites or len(set(names)) != len(names):
@@ -142,6 +184,8 @@ def resolve(raw):
     for s in suites:
         if set(s) != SUITE_KEYS or s["episodes"] < 1 or s["noop_max"] < 0:
             raise ConfigError(f"eval suite {s.get('name')!r} needs exactly {sorted(SUITE_KEYS)}, episodes >= 1, noop_max >= 0")
+    if cur is not None:
+        cfg["curriculum"] = cur
     return cfg
 
 
@@ -159,7 +203,24 @@ def cli_sets(sets=(), objective=None, timesteps=None, seed=None, noop_max=None, 
 def load_config(path=None, sets=()):
     with open(path or DEFAULT, "rb") as f:
         raw = tomllib.load(f)
+    raw.setdefault("curriculum", {})                                  # so --set curriculum.* works; dropped by resolve() unless enabled
     return resolve(apply_sets(with_optional_sections(raw), sets))     # optional sections exist before --set reaches for them
+
+
+def reward_record(cfg, defaults_path=None):
+    """The training reward of a resolved config for meta.json: the objective, the effective weights, the preset they started from (configs/default.toml),
+    which terms were customised, and what each recorded term means. Read only; nothing here is hashed (the training hash covers cfg["reward"])."""
+    with open(defaults_path or DEFAULT, "rb") as f:
+        presets = tomllib.load(f)["reward"]["presets"]
+    objective, weights = cfg["reward"]["objective"], cfg["reward"]["weights"]
+    preset = _rewards.resolved_weights(presets.get(objective) or {})
+    changed = {t: {"preset": preset.get(t, 0.0), "value": weights.get(t, 0.0)} for t in ALL_REWARD_TERMS
+               if float(weights.get(t, 0.0)) != float(preset.get(t, 0.0))}
+    optional = list(_rewards.active_optional(weights))
+    return {"objective": objective, "weights": dict(weights), "preset_weights": preset, "custom": bool(changed), "customized_terms": changed,
+            "optional_terms": optional, "terms_version": _rewards.terms_version(weights),
+            "definitions": {t: _rewards.DESCRIPTIONS[t] for t in weights},
+            "per": "primitive environment step (every PPO variant; a capability option sums its primitive steps' rewards)"}
 
 
 def _digest(obj):
@@ -177,8 +238,15 @@ def mask_mode(cfg):
     return cfg.get("mask", {}).get("mode", "none")
 
 
+def collision_mode(cfg):
+    """Engine collision mode ('legacy' default, or 'strict' when explicitly configured in env.collision_mode)."""
+    return (cfg or {}).get("env", {}).get("collision_mode", "legacy")
+
+
 def training_hash(cfg):
     train = {k: v for k, v in cfg["train"].items() if k not in ("seed", "checkpoint_freq")}
+    if train.get("init_model"):                                       # a warm start is identified by the weights' content, not their path
+        train["init_model"] = file_sha256(train["init_model"])[:16]
     parts = {"env": cfg["env"], "reward": cfg["reward"], "ppo": cfg["ppo"], "policy": cfg["policy"],
              "normalize": cfg["normalize"], "train": train}
     if mask_mode(cfg) != "none":
@@ -194,9 +262,14 @@ def training_hash(cfg):
             parts["hybrid"]["max_option_steps"] = option_steps(cfg)
     if cfg.get("features", {}).get("timers"):
         parts["features"] = cfg["features"]
+    if cfg.get("curriculum"):                                          # present only when enabled (skillforge/curriculum.py)
+        parts["curriculum"] = cfg["curriculum"]
     return _digest(parts)
 
 
 def eval_hash(cfg):
     ev = {k: v for k, v in cfg["eval"].items() if k != "freq"}
-    return _digest({"eval": ev, "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"]})
+    body = {"eval": ev, "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"]}
+    if collision_mode(cfg) != "legacy":
+        body["collision_mode"] = collision_mode(cfg)
+    return _digest(body)

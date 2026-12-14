@@ -310,6 +310,9 @@ class UserFunction:
         self.name, self.params, self.body, self.closure, self.is_lambda = name, params, body, closure, is_lambda
 
 
+_MISSING = object()
+
+
 class _Scope:
     __slots__ = ("vars", "parent")
 
@@ -319,10 +322,20 @@ class _Scope:
     def lookup(self, name):
         s = self
         while s is not None:
-            if name in s.vars:
-                return s.vars[name]
+            v = s.vars.get(name, _MISSING)
+            if v is not _MISSING:
+                return v
             s = s.parent
         raise KeyError(name)
+
+    def lookup_or_missing(self, name):
+        s = self
+        while s is not None:
+            v = s.vars.get(name, _MISSING)
+            if v is not _MISSING:
+                return v
+            s = s.parent
+        return _MISSING
 
 
 _NUM = (int, float)
@@ -350,7 +363,6 @@ class Interpreter:
         self.program, self.builtins = program, builtins
         self.budget, self.steps, self.alloc, self.depth = int(step_budget), 0, 0, 0
         self.deadline = time.perf_counter() + wall_seconds
-        self._dispatch = {}
 
     # -- accounting
     def charge(self, n=1):
@@ -405,9 +417,10 @@ class Interpreter:
 
     # -- statements
     def run_block(self, body, scope):
+        dispatch = _STMT_DISPATCH
         for stmt in body:
             self.charge()
-            getattr(self, "s_" + type(stmt).__name__)(stmt, scope)
+            dispatch[type(stmt)](self, stmt, scope)
 
     def s_Pass(self, n, sc):
         pass
@@ -492,13 +505,12 @@ class Interpreter:
     # -- expressions
     def ev(self, n, sc):
         self.charge()
-        f = self._dispatch.get(type(n))
-        if f is None:
-            f = self._dispatch[type(n)] = getattr(self, "e_" + type(n).__name__)
-        if type(n) not in _LOCATED_NODES:
-            return f(n, sc)
+        t = type(n)
+        f = _EXPR_DISPATCH[t]
+        if t not in _LOCATED_NODES:
+            return f(self, n, sc)
         try:
-            return f(n, sc)
+            return f(self, n, sc)
         except SkillRuntimeError as e:
             if e.located or e.kind in _UNLOCATED_KINDS:
                 raise
@@ -511,15 +523,17 @@ class Interpreter:
         return n.value
 
     def e_Name(self, n, sc):
-        try:
-            return sc.lookup(n.id)
-        except KeyError:
-            pass
-        if n.id in self.program.globals:
-            return self.program.globals[n.id]
-        if n.id in self.builtins:
-            return self.builtins[n.id]
-        raise SkillRuntimeError("name", f"undefined name {n.id!r}")
+        name = n.id
+        v = sc.lookup_or_missing(name)
+        if v is not _MISSING:
+            return v
+        v = self.program.globals.get(name, _MISSING)
+        if v is not _MISSING:
+            return v
+        v = self.builtins.get(name, _MISSING)
+        if v is not _MISSING:
+            return v
+        raise SkillRuntimeError("name", f"undefined name {name!r}")
 
     def e_Tuple(self, n, sc):
         out = tuple(self.ev(e, sc) for e in n.elts)
@@ -777,6 +791,16 @@ class Interpreter:
             return seq.index(v)
         except ValueError:
             raise SkillRuntimeError("bad_argument", "value not in sequence")
+
+
+_STMT_DISPATCH = {
+    getattr(ast, name[2:]): getattr(Interpreter, name)
+    for name in dir(Interpreter) if name.startswith("s_") and hasattr(ast, name[2:])
+}
+_EXPR_DISPATCH = {
+    getattr(ast, name[2:]): getattr(Interpreter, name)
+    for name in dir(Interpreter) if name.startswith("e_") and hasattr(ast, name[2:])
+}
 
 
 class Program:

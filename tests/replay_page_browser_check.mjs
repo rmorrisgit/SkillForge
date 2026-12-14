@@ -19,7 +19,7 @@ const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0, passed = 0;
 const kill = () => { if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" }); else proc.kill(); };
-setTimeout(() => { console.log("TIMEOUT: the browser check did not finish in 6 minutes"); kill(); process.exit(2); }, 360000).unref();
+setTimeout(() => { console.log("TIMEOUT: the browser check did not finish in 15 minutes"); kill(); process.exit(2); }, 900000).unref();
 const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`); if (ok) passed++; else failed++; };
 
 // the replay to open: the 5th argument, else the research checkout's bundled replay, else the first replay in pacman_gym/web/replays/
@@ -32,16 +32,27 @@ if (!BUNDLED) {
     console.log("NEEDS: a replay in pacman_gym/web/replays/ (record one from a trained model: python -m skillforge.replay record runs/<run>, or Record replay in the Lab); nothing was checked");
     kill(); process.exit(3);
 }
-const IDS = ["tabs", "mode-baseline", "mode-replay", "hud", "c", "baseline-panel", "fast", "replay-panel", "replay-select", "replay-file", "replay-meta", "play", "restart",
-    "speed", "timeline", "heat-row", "heat-on", "heat-layer", "heat-file", "heat-legend", "heat-note", "replay-action", "replay-skill", "probs", "replay-extra",
+const IDS = ["landing-screen", "landing-banner", "enter-prompt", "viewer-shell", "hud", "c", "baseline-panel", "fast",
+    "replay-panel", "replay-select", "replay-meta", "play", "restart", "speed", "speed-note",
+    "timeline-box", "time-elapsed", "time-total", "timeline-step", "timeline-tip", "timeline",
+    "heat-row", "heat-on", "heat-layer", "heat-file", "heat-legend", "heat-note", "replay-action", "replay-skill", "probs", "replay-extra",
     "replay-verify", "replay-result", "activity", "act-toggle", "act-info-line", "act-info", "act-summary", "act-modes", "act-mode-moves", "act-mode-moments",
     "act-mode-skills", "act-note", "act-feed", "act-earlier", "act-rows", "act-empty", "act-latest"];
-// a replay that carries skill telemetry (hybrid), if this checkout has one
+// a replay that carries skill telemetry (hybrid) and/or verified training lineage, if this checkout has one
 const webReplays = join(ROOT, "pacman_gym", "web", "replays");
-let hybridReplay = null;
+let hybridReplay = null, lineageReplay = null, lineageMeta = null;
 for (const f of readdirSync(webReplays).filter((n) => n.endsWith(".json") && !n.startsWith("index"))) {
-    try { const j = JSON.parse(readFileSync(join(webReplays, f), "utf8")); if (j.hybrid || j.telemetry?.hybrid || j.telemetry?.decisions) { hybridReplay = f; break; } } catch { /* ignore */ }
+    try {
+        const j = JSON.parse(readFileSync(join(webReplays, f), "utf8"));
+        if (!hybridReplay && (j.hybrid || j.telemetry?.hybrid || j.telemetry?.decisions)) hybridReplay = f;
+        const st = j.source?.training;
+        if (!lineageReplay && st?.lineage_status === "complete" && st?.inherited_ppo_steps > 0 && st?.cumulative_ppo_steps != null) {
+            lineageReplay = f;
+            lineageMeta = { cum: st.cumulative_ppo_steps, cur: st.timesteps, inh: st.inherited_ppo_steps };
+        }
+    } catch { /* ignore */ }
 }
+const EXPECTED_BANNER = ["█▀▀ █▄▀ █ █   █   █▀▀ █▀█ █▀█ █▀▀ █▀▀", "▀▀█ █▀▄ █ █   █   █▀  █ █ █▀▄ █ █ █▀▀", "▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀"].join("\n");
 
 try {
     let targets = null;
@@ -80,18 +91,35 @@ try {
 
     for (const P of pages) {
         const L = P.label;
-        // ---- opening a bundled replay by direct link -----------------------------------------------------------------------
-        const q = P.key === "lab" ? `?replay=${BUNDLED}` : `?mode=replay&replay=${BUNDLED}`;
+        // ---- opening a bundled replay by direct link (bypasses landing screen even without ?mode=replay) -------------------
+        const q = `?replay=${BUNDLED}`;
         const ok = await open(P.url(q), "document.body.dataset.replayVerified");
-        check(`${L}: a direct replay link opens and verifies in WASM`, ok && (await ds("replayVerified")) === "ok", String(await ds("replayVerified")));
+        check(`${L}: a direct replay link bypasses landing, opens and verifies in WASM`, ok && (await ds("replayVerified")) === "ok" && (await ds("viewerMode")) === "replay", String(await ds("replayVerified")));
         check(`${L}: the activity log was built`, await waitFor("document.body.dataset.activity === 'ok' || document.body.dataset.activity === 'hybrid'", 15000), String(await ds("activity")));
-        check(`${L}: opens on the replay tab`, (await js("!document.getElementById('replay-panel').hidden && document.getElementById('baseline-panel').hidden")) === true);
+        check(`${L}: opens directly on the replay viewer (landing and baseline hidden)`, (await js("!document.getElementById('replay-panel').hidden && document.getElementById('baseline-panel').hidden && document.getElementById('landing-screen').hidden")) === true);
         check(`${L}: the replay in the URL is the one selected`, (await js("document.getElementById('replay-select').value")) === BUNDLED);
         check(`${L}: every viewer element is present`, (await js(`${JSON.stringify(IDS)}.filter((i) => !document.getElementById(i))`)).length === 0,
             JSON.stringify(await js(`${JSON.stringify(IDS)}.filter((i) => !document.getElementById(i))`)));
+        check(`${L}: file upload control and baseline tab are removed from primary UI`,
+            (await js("!document.getElementById('replay-file') && !document.getElementById('mode-baseline') && !document.getElementById('replays').textContent.toLowerCase().includes('open a replay file')")) === true);
         const options = await js("document.getElementById('replay-select').options.length");
         check(`${L}: the replay list is loaded`, options >= Math.min(5, replayFiles.length), String(options));
         check(`${L}: metadata, training line, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .training') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('replay-action').textContent.startsWith('next action'))()`)) === true);
+        check(`${L}: Next Action box has label, description, uses "no option" instead of "noop", and keeps stable height`,
+            (await js(`(() => {
+                const lbl = document.querySelector('#probs-box .probs-label')?.textContent?.trim();
+                const desc = document.querySelector('#probs-box .probs-desc')?.textContent?.trim();
+                const names = [...document.querySelectorAll('#probs .p-name')].map((e) => e.textContent);
+                return lbl === 'Next Action' && !!desc && names[0] === 'no option' && !names.includes('noop');
+            })()`)) === true);
+        const probsH0 = await js("document.getElementById('probs-box').offsetHeight");
+        if (!P.inLab) {
+            const logoPos = JSON.parse(await js("JSON.stringify((() => { const el = document.getElementById('brand-splash'), r = el.getBoundingClientRect(); return { tag: el.tagName, href: el.getAttribute('href'), text: el.textContent.trim(), left: Math.round(r.left), top: Math.round(r.top) }; })())"));
+            check(`${L}: top-left SkillForge logo links to / in Lab logo position without "Lab"`, logoPos.tag === "A" && logoPos.href === "/" && logoPos.text === "SkillForge" && logoPos.left <= 24 && logoPos.top <= 20, JSON.stringify(logoPos));
+        }
+        check(`${L}: timeline shows 00:00 elapsed, MM:SS total duration, and Step 0 / N`,
+            (await text("time-elapsed")) === "00:00" && /^\d{2}:\d{2}(:\d{2})?$/.test(await text("time-total")) && (await text("time-total")) !== "00:00" && /^Step 0 \/ [\d,]+$/.test(await text("timeline-step")),
+            `${await text("time-elapsed")} / ${await text("time-total")} | ${await text("timeline-step")}`);
         check(`${L}: the verification line says the recording verifies`, (await text("replay-verify")).startsWith("Recording verified in WASM"));
         const heatVisible = await js("!document.getElementById('heat-row').hidden");
         check(`${L}: heatmap overlay controls ${P.heat ? "are offered (served by the Lab)" : "stay hidden (no Lab behind this page)"}`, P.heat ? heatVisible === true : heatVisible === false, String(heatVisible));
@@ -103,7 +131,7 @@ try {
               header: !!document.querySelector('header.top nav a.active'), active: document.querySelector('header.top nav a.active')?.textContent ?? null,
               actVisible: !document.getElementById('activity').hidden, scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }); })()`);
         const l = JSON.parse(lay);
-        check(`${L}: the board is drawn full size (448 px) with the Activity panel beside it`, l.canvas[0] === 448 && l.actVisible && l.actLeft >= l.canvasRight, lay);
+        check(`${L}: the board is drawn at least full size (>= 448 px) with the Activity panel beside it`, l.canvas[0] >= 448 && l.actVisible && l.actLeft >= l.canvasRight, lay);
         check(`${L}: controls keep the viewer's own compact look (Lab form styling does not stretch them)`, l.speedW < 120 && /monospace|Consolas|Courier/i.test(l.font), `speed select ${l.speedW}px, ${l.font}`);
         check(`${L}: no horizontal overflow`, l.scrollW <= l.innerW + 1, `${l.scrollW} > ${l.innerW}`);
         if (P.inLab) check(`${L}: Lab header with Replay highlighted in the navigation`, l.header && l.active === "Replay", String(l.active));
@@ -116,15 +144,64 @@ try {
         const n = Number(await js("document.getElementById('timeline').max"));
         const endHud = await text("hud");
         check(`${L}: the HUD shows the end of the game`, /END$/.test(endHud), endHud);
+        check(`${L}: at the end of playback elapsed time equals total duration`, (await text("time-elapsed")) === (await text("time-total")) && (await text("timeline-step")).includes(n.toLocaleString("en-US")),
+            `${await text("time-elapsed")} vs ${await text("time-total")} | ${await text("timeline-step")}`);
         check(`${L}: the result line reports the recorded outcome`, (await text("replay-result")).startsWith("Playback end matches the recording"));
         check(`${L}: Activity shows every key moment at the end`, await js(`document.body.dataset.activityShown === document.body.dataset.activityTotal`));
 
-        // ---- timeline, probabilities, activity panel modes -----------------------------------------------------------------
-        await seek(Math.floor(n / 2));
+        // ---- timeline, hover preview, speed-independence, probabilities, activity panel modes ------------------------------
+        const midStep = Math.floor(n / 2);
+        await seek(midStep);
         const mid = await text("hud"); const act = await text("replay-action");
-        check(`${L}: seeking updates the HUD and the chosen action`, /^step \d+\/\d+/.test(mid) && /^step \d+: /.test(act), `${mid} | ${act}`);
+        const midTime = await text("time-elapsed");
+        const midStepTxt = await text("timeline-step");
+        check(`${L}: seeking updates the HUD, elapsed game time, step counter and chosen action`,
+            /^step \d+\/\d+/.test(mid) && /^step \d+: /.test(act) && /^\d{2}:\d{2}(:\d{2})?$/.test(midTime) && midTime !== "00:00" && midStepTxt.startsWith(`Step ${midStep.toLocaleString("en-US")} /`),
+            `${midTime} | ${midStepTxt}`);
+        const probsHMid = await js("document.getElementById('probs-box').offsetHeight");
+        check(`${L}: Next Action box height stays stable between step 0 and playback`, probsHMid === probsH0, `${probsH0}px -> ${probsHMid}px`);
+        // hover tooltip on seek bar
+        const hoverTip = await js(`(() => {
+            const tl = document.getElementById('timeline'), r = tl.getBoundingClientRect();
+            tl.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width * 0.25, clientY: r.top + r.height / 2, bubbles: true }));
+            const tip = document.getElementById('timeline-tip');
+            const shown = !tip.hidden, txt = tip.textContent;
+            tl.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+            return JSON.stringify({ shown, txt, hiddenAfter: tip.hidden });
+        })()`);
+        const ht = JSON.parse(hoverTip);
+        check(`${L}: hovering the seek bar previews timestamp and step, and hides on leave`,
+            ht.shown && /^\d{2}:\d{2}(:\d{2})? · Step [\d,]+$/.test(ht.txt) && ht.hiddenAfter, hoverTip);
+        // elapsed game time is independent of playback speed
+        await speed("0.25"); const tSlow = await text("time-elapsed");
+        await speed("20"); const tFast = await text("time-elapsed");
+        check(`${L}: elapsed game time is independent of playback speed`, tSlow === midTime && tFast === midTime, `${tSlow} / ${tFast} vs ${midTime}`);
+        // single-step controls (-1 / +1) and timeline event markers
+        await click("step-fwd");
+        const afterFwd = await js("Number(document.getElementById('timeline').value)");
+        await click("step-back");
+        const afterBack = await js("Number(document.getElementById('timeline').value)");
+        check(`${L}: +1 and -1 single-step buttons advance and step back cleanly`, afterFwd === midStep + 1 && afterBack === midStep, `${midStep} -> ${afterFwd} -> ${afterBack}`);
+        check(`${L}: timeline event markers are rendered for key moments`, (await js("document.querySelectorAll('#timeline-markers .tl-mark').length")) > 0);
         check(`${L}: the policy's probabilities are drawn with one chosen bar`, (await js("document.querySelectorAll('#probs .bar').length === 5 && document.querySelectorAll('#probs .bar.chosen').length === 1")) === true);
-        check(`${L}: summary cells are shown`, (await js("document.querySelectorAll('#act-summary > div').length")) >= 3);
+        check(`${L}: summary cells are shown in compact terminal style without individual card boxes`,
+            (await js(`(() => {
+                const rows = [...document.querySelectorAll('#act-summary > div')];
+                if (rows.length < 3) return false;
+                const cs = getComputedStyle(rows[0]);
+                return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.borderTopWidth === '0px' && cs.borderLeftWidth === '0px';
+            })()`)) === true);
+        if (P.heat) {
+            const rightOrder = await js(`(() => {
+                const rc = document.getElementById('right-col');
+                const hr = document.getElementById('heat-row');
+                const ac = document.getElementById('activity');
+                if (!rc || hr.hidden || ac.hidden) return false;
+                const hb = hr.getBoundingClientRect(), ab = ac.getBoundingClientRect();
+                return rc.contains(hr) && rc.contains(ac) && hb.bottom <= ab.top + 2;
+            })()`);
+            check(`${L}: Heatmap panel sits in the right sidebar directly above Activity`, rightOrder === true);
+        }
         observed[`${P.key}.mid`] = JSON.stringify({ hud: mid, act, probs: await js("[...document.querySelectorAll('#probs span')].map((e) => e.textContent).join(',')"),
             summary: await js("[...document.querySelectorAll('#act-summary > div')].map((e) => e.textContent).join('|')"), meta: await text("replay-meta"),
             rows: await js("document.querySelectorAll('#act-rows .arow').length"), verify: await text("replay-verify") });
@@ -141,57 +218,76 @@ try {
         await click("act-toggle");
         check(`${L}: and expands again`, (await js("getComputedStyle(document.getElementById('act-body')).display !== 'none'")) === true);
 
-        // ---- restart, speed, a different bundled replay, opening a file -------------------------------------------------------
+        // ---- restart, speed, pausing, and selecting another listed replay --------------------------------------------------
         await click("restart");
         check(`${L}: Restart plays from the start`, await waitFor("Number(document.getElementById('timeline').value) < 40 && document.getElementById('play').textContent === 'Pause'", 5000));
         await click("play");
+        const pausedStep = await js("Number(document.getElementById('timeline').value)");
+        const pausedTime = await text("time-elapsed");
+        await sleep(300);
+        check(`${L}: pausing freezes elapsed game time and step`, (await js("Number(document.getElementById('timeline').value)")) === pausedStep && (await text("time-elapsed")) === pausedTime);
+        await seek(0);
+        check(`${L}: seeking to 0 resets elapsed time to 00:00 and step to 0`, (await text("time-elapsed")) === "00:00" && (await text("timeline-step")).startsWith("Step 0 /"));
         const other = await js("[...document.getElementById('replay-select').options].map((o) => o.value).find((v) => v !== " + JSON.stringify(BUNDLED) + ")");
-        await js(`(() => { const s = document.getElementById('replay-select'); s.value = ${JSON.stringify(other)}; s.dispatchEvent(new Event('change')); })()`);
-        check(`${L}: another listed replay loads and verifies`, await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(other)} && document.body.dataset.replayVerified === 'ok'`, 20000), other);
-        const bundledText = await js(`fetch(${JSON.stringify(P.replays + BUNDLED)}).then((r) => r.text())`);
-        await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(bundledText)}], "opened_from_disk.json", { type: "application/json" }));
-            const i = document.getElementById('replay-file'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()`);
-        check(`${L}: opening a replay file from disk works`, await waitFor("document.body.dataset.replayFile === 'opened_from_disk.json' && document.body.dataset.replayVerified === 'ok'", 20000));
-        await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File(["{\\"format\\": \\"nope\\"}"], "bad.json")); const i = document.getElementById('replay-file'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()`);
-        check(`${L}: a malformed file is reported and the loaded replay stays`, await waitFor("document.body.dataset.replayError && document.body.dataset.replayError.includes('cannot open replay')", 5000) && (await text("replay-verify")).includes("previously loaded replay"));
+        if (other) {
+            await js(`(() => { const s = document.getElementById('replay-select'); s.value = ${JSON.stringify(other)}; s.dispatchEvent(new Event('change')); })()`);
+            check(`${L}: another listed replay loads and verifies`, await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(other)} && document.body.dataset.replayVerified === 'ok'`, 20000), other);
+        }
 
-        // ---- pathfinding baseline and its 10x switch -----------------------------------------------------------------------
-        await click("mode-baseline");
-        check(`${L}: the pathfinding baseline mode plays`, await waitFor("/^game \\d+ +score \\d+/.test(document.getElementById('hud').textContent) && !document.getElementById('baseline-panel').hidden && document.getElementById('replay-panel').hidden && document.getElementById('activity').hidden", 5000));
+        // ---- preserved pathfinding baseline via ?mode=baseline (research/diagnostics/testing) ------------------------------
+        await open(P.url("?mode=baseline"), "/^game \\d+ +score \\d+/.test(document.getElementById('hud').textContent)");
+        check(`${L}: ?mode=baseline preserves the pathfinding baseline`,
+            (await js("!document.getElementById('baseline-panel').hidden && document.getElementById('replay-panel').hidden && document.getElementById('activity').hidden && document.getElementById('landing-screen').hidden")) === true);
         const s1 = await js("Number(document.getElementById('hud').textContent.match(/score (\\d+)/)[1])"); await click("fast"); await sleep(2500);
         const s2 = await js("Number(document.getElementById('hud').textContent.match(/score (\\d+)/)[1])");
-        check(`${L}: the baseline advances (10x speed ticked)`, s2 > s1, `${s1} -> ${s2}`);
+        check(`${L}: the preserved baseline advances (10x speed ticked)`, s2 > s1, `${s1} -> ${s2}`);
         await shot(`replay_${P.key}_baseline.png`);
-        await click("mode-replay");
-        check(`${L}: back to Replays`, (await js("!document.getElementById('replay-panel').hidden && !document.getElementById('activity').hidden")) === true);
+
+        // ---- verified training lineage display in sidebar and metadata (when a fine-tuned replay exists) ------------------
+        if (lineageReplay) {
+            await open(P.url(`?replay=${lineageReplay}`), "document.body.dataset.replayVerified");
+            const cumStr = lineageMeta.cum.toLocaleString("en-US"), curStr = lineageMeta.cur.toLocaleString("en-US");
+            const rowTxt = await js(`document.querySelector('.rrow[data-file=${JSON.stringify(lineageReplay)}]')?.textContent ?? ""`);
+            const metaTxt = await text("replay-meta");
+            check(`${L}: replay sidebar distinguishes Cumulative PPO from Current run`,
+                rowTxt.includes(`Cumulative PPO: ${cumStr} steps`) && rowTxt.includes(`Current run: ${curStr} steps`), rowTxt.slice(0, 140));
+            check(`${L}: replay metadata shows Cumulative PPO and Current run`,
+                metaTxt.includes(`Cumulative PPO: ${cumStr} steps`) && metaTxt.includes(`Current run: ${curStr} steps`), metaTxt.slice(0, 160));
+        }
 
         // ---- a skill (hybrid) replay, when this checkout has one -------------------------------------------------------------
         if (hybridReplay) {
-            await open(P.url(P.key === "lab" ? `?replay=${hybridReplay}` : `?mode=replay&replay=${hybridReplay}`), "document.body.dataset.replayVerified");
+            await open(P.url(`?replay=${hybridReplay}`), "document.body.dataset.replayVerified");
             check(`${L}: the skill replay verifies and its Skills view is enabled`, (await ds("replayVerified")) === "ok" && (await waitFor("document.body.dataset.activity === 'hybrid'", 15000)) &&
                 (await js("document.getElementById('act-mode-skills').disabled")) === false, hybridReplay);
             await seek(40); await click("act-mode-skills");
             check(`${L}: the Skills view lists skill selections and availability is shown`, (await js("document.body.dataset.activityMode")) === "skills" && (await text("replay-skill")).includes("skills available at this step"));
+            check(`${L}: Hybrid replay dynamically adds skill summary metrics`,
+                (await js("document.querySelectorAll('#act-summary > div').length")) >= 6 &&
+                /skill % decisions/.test(await text("act-summary")) &&
+                /skill % env steps/.test(await text("act-summary")));
             await shot(`replay_${P.key}_skills.png`);
         } else console.log("SKIP  no hybrid/skill replay in pacman_gym/web/replays to check the Skills view");
 
         // ---- replay_url: only Library API replays are accepted ----------------------------------------------------------------
         if (P.heat) {
-            await open(P.url(P.key === "lab" ? `?replay_url=${encodeURIComponent("http://evil.example/x.json")}` : `?mode=replay&replay_url=${encodeURIComponent("http://evil.example/x.json")}`), "document.body.dataset.replayList");
+            await open(P.url(`?replay_url=${encodeURIComponent("http://evil.example/x.json")}`), "document.body.dataset.replayList");
             await sleep(800);
-            check(`${L}: a replay_url outside /api/library/replay/ is ignored`, (await ds("replayError")) === "" && !bad.some((b) => b.includes("evil.example")));
+            // rejected before any request: the viewer names the unsupported URL instead of silently ignoring it, and never fetches it
+            check(`${L}: a replay_url outside the Lab's replay APIs is rejected and never fetched`,
+                (await ds("replayError")).includes("unsupported replay URL") && !bad.some((b) => b.includes("evil.example")), await ds("replayError"));
             const imported = (await (await fetch(labBase + "/api/library")).json()).entries.find((e) => e.source === "imported" && e.replays.length);
             if (imported) {
                 const u = imported.replays[0].url;
                 check(`${L}: Library links point to the integrated Replay page`, u.startsWith("/replay.html?replay_url="), u);
                 const m = u.match(/replay_url=(.*)$/)[1];
-                await open(P.url(P.key === "lab" ? `?replay_url=${m}` : `?mode=replay&replay_url=${m}`), "document.body.dataset.replayVerified");
+                await open(P.url(`?replay_url=${m}`), "document.body.dataset.replayVerified");
                 check(`${L}: an imported experiment's replay opens via replay_url`, (await ds("replayVerified")) === "ok");
             }
         }
         // ---- heatmap overlay, when the Lab has heatmaps -----------------------------------------------------------------------------
         if (P.heat) {
-            await open(P.url(P.key === "lab" ? `?replay=${BUNDLED}` : `?mode=replay&replay=${BUNDLED}`), "document.body.dataset.replayVerified");
+            await open(P.url(`?replay=${BUNDLED}`), "document.body.dataset.replayVerified");
             await sleep(500);
             const files = await js("document.getElementById('heat-file').options.length");
             if (files > 0) {
@@ -209,13 +305,96 @@ try {
     check("Same replay, same step: HUD, action, probabilities, summary, metadata, activity rows and verification are identical on all three pages",
         observed["lab.mid"] === observed["labviewer.mid"] && observed["lab.mid"] === observed["solo.mid"], observed["lab.mid"] === observed["solo.mid"] ? "" : `\n${observed["lab.mid"]}\n${observed["solo.mid"]}`);
 
-    // ---- Lab specifics ------------------------------------------------------------------------------------------------------
+    // ---- Lab specifics and arcade landing page ------------------------------------------------------------------------------
     await open(`${labBase}/replay.html`, "document.body.dataset.replayList");
-    check("Lab Replay page without parameters opens on replays", (await js("!document.getElementById('replay-panel').hidden")) === true);
-    await open(`${labBase}/replay.html?mode=baseline`, "document.getElementById('hud')");
+    check("Lab Replay page without parameters opens on replays (bypasses landing)",
+        (await js("!document.getElementById('replay-panel').hidden && document.getElementById('landing-screen').hidden")) === true);
+    await open(`${labBase}/replay.html?mode=baseline`, "/^game \\d+/.test(document.getElementById('hud').textContent)");
     check("Lab Replay page honours ?mode=baseline", (await js("!document.getElementById('baseline-panel').hidden")) === true);
-    await open(`${labBase}/`, "document.getElementById('hud')");
-    check("The home page / without parameters still opens on the pathfinding baseline", (await js("!document.getElementById('baseline-panel').hidden && document.getElementById('replay-panel').hidden")) === true);
+
+    // Arcade landing page on / (Lab root) — fresh browser session (clear sessionStorage first)
+    await open(`${labBase}/`, "document.body.dataset.viewerMode");
+    await js("sessionStorage.clear()");
+    await open(`${labBase}/`, "document.body.dataset.viewerMode === 'landing'");
+    check("The home page / opens on the arcade splash screen in a fresh session (baseline does not auto-run)",
+        (await js("!document.getElementById('landing-screen').hidden && document.getElementById('viewer-shell').hidden && document.getElementById('baseline-panel').hidden")) === true);
+    check("Splash screen displays the exact compact pixel SkillForge logo and blinking CLICK ANYWHERE OR PRESS ENTER text",
+        (await text("landing-banner")) === EXPECTED_BANNER &&
+        (await text("enter-prompt")).trim() === "CLICK ANYWHERE OR PRESS ENTER" &&
+        (await js("getComputedStyle(document.getElementById('enter-prompt')).animationName")) === "sfv-blink");
+    check("Splash screen keeps Workspace accessible in the top-right corner when served by Lab",
+        await waitFor("!document.getElementById('to-workspace').hidden", 5000) &&
+        (await js("(() => { const r = document.getElementById('to-workspace').getBoundingClientRect(); return r.top < 40 && r.right > window.innerWidth - 40; })()")) === true);
+    await shot("landing_desktop.png");
+    // Small-screen responsive check on landing page
+    for (const width of [480, 360]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+        await sleep(200);
+        const m = JSON.parse(await js(`JSON.stringify((() => {
+            const b = document.getElementById('landing-banner').getBoundingClientRect();
+            const e = document.getElementById('enter-prompt').getBoundingClientRect();
+            const w = document.getElementById('to-workspace').getBoundingClientRect();
+            return { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bw: b.width, bh: b.height, et: e.top, bb: b.bottom, wr: w.right };
+        })())`));
+        check(`Splash screen at ${width}px: banner scales cleanly without overflow and prompt sits below it`,
+            m.sw <= m.cw + 1 && m.bw <= m.cw && m.et >= m.bb && m.wr <= m.cw + 1, JSON.stringify(m));
+        if (width === 360) await shot("landing_mobile_360.png");
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await sleep(150);
+    // Click anywhere on the splash screen (e.g. open background area) enters the replay viewer
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 100, y: 100, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 100, y: 100, button: "left", clickCount: 1 });
+    check("Splash screen: clicking anywhere on the splash opens the replay viewer",
+        await waitFor("document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 20000) &&
+        (await js("document.getElementById('landing-screen').hidden && !document.getElementById('replay-panel').hidden")) === true);
+    // Session persistence: navigating to / in the same session skips the splash screen, while refreshing / shows it again
+    await open(`${labBase}/`, "document.body.dataset.viewerMode === 'replay'");
+    check("Splash screen: navigating to / in the same session opens replay viewer directly",
+        await waitFor("document.body.dataset.replayVerified === 'ok'", 20000) &&
+        (await js("document.getElementById('landing-screen').hidden && !document.getElementById('replay-panel').hidden")) === true);
+    await send("Page.reload");
+    await sleep(500);
+    check("Splash screen: refreshing / shows the splash screen again",
+        await waitFor("document.body.dataset.viewerMode === 'landing'", 10000) &&
+        (await js("!document.getElementById('landing-screen').hidden && document.getElementById('viewer-shell').hidden")) === true);
+    // Keyboard entry: in a fresh session, pressing Enter opens replay viewer
+    await js("sessionStorage.clear()");
+    await open(`${labBase}/`, "document.body.dataset.viewerMode === 'landing'");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    check("Splash screen: pressing Enter opens the replay viewer",
+        await waitFor("document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 20000));
+    // Workspace button on splash navigates independently to Lab, and returning via top-left SkillForge logo bypasses splash
+    await js("sessionStorage.clear()");
+    await open(`${labBase}/`, "document.body.dataset.viewerMode === 'landing'");
+    await waitFor("!document.getElementById('to-workspace').hidden", 5000);
+    await click("to-workspace");
+    check("Splash screen: clicking Workspace navigates independently to the Lab",
+        await waitFor("location.pathname === '/experiments.html'", 10000));
+    // Also verify returning via top-left logo bypasses splash even if the session started directly in the Lab
+    await js("sessionStorage.clear()");
+    await open(`${labBase}/experiments.html`, "document.querySelector('header.top a.brand')");
+    await js("document.querySelector('header.top a.brand').click()");
+    check("Returning from Lab via top-left SkillForge logo opens replay viewer directly without splash",
+        await waitFor("location.pathname === '/' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 60000) &&
+        (await js("document.getElementById('landing-screen').hidden")) === true);
+    // Direct replay link bypasses splash even in a fresh session, and clicking the top-left SkillForge logo goes to top of replays (/) without splash
+    await js("sessionStorage.clear()");
+    await open(`${labBase}/?replay=${BUNDLED}`, "document.body.dataset.replayVerified === 'ok'");
+    check("Direct replay link bypasses splash screen even in a fresh session",
+        (await js("document.body.dataset.viewerMode === 'replay' && document.getElementById('landing-screen').hidden")) === true);
+    await click("brand-splash");
+    check("Clicking the top-left SkillForge logo navigates to / (top page of replays) without showing splash",
+        await waitFor("location.pathname === '/' && location.search === '' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 60000) &&
+        (await js("document.getElementById('landing-screen').hidden")) === true);
+    // Standalone / without Lab opens on splash in a fresh session with Workspace hidden
+    await open(`${soloBase}/`, "document.body.dataset.viewerMode");
+    await js("sessionStorage.clear()");
+    await open(`${soloBase}/`, "document.body.dataset.viewerMode === 'landing'");
+    await sleep(400);
+    check("Standalone / opens on splash screen with Workspace hidden (no Lab)",
+        (await js("!document.getElementById('landing-screen').hidden && document.getElementById('to-workspace').hidden")) === true);
     for (const p of ["/experiments.html", "/discovery.html", "/library.html", "/skills.html", "/compare.html", "/runs.html", "/replay.html"]) {
         await open(labBase + p, "document.querySelector('header nav')");
         check(`Nav ${p}: Replay links to the integrated page in the same tab`, (await js("(() => { const a = [...document.querySelectorAll('header nav a')].find((x) => x.textContent === 'Replay'); return a.getAttribute('href') + '|' + (a.target || ''); })()")) === "/replay.html|");
@@ -224,6 +403,74 @@ try {
     const libLinks = await js("(async () => { const d = await (await fetch('/api/library')).json(); return JSON.stringify(d.entries.flatMap((e) => e.replays.map((r) => r.url)).filter((u) => !u.startsWith('/replay.html?'))); })()");
     check("Library: every replay link points to /replay.html", libLinks === "[]", String(libLinks).slice(0, 200));
     await shot("replay_nav_library.png");
+
+    // ---- full-width leaderboard underneath the entire replay viewer + multi-viewport visual validation -----------------------
+    if (hybridReplay) {
+        await open(`${labBase}/?replay=${hybridReplay}`, "document.body.dataset.replayVerified === 'ok'");
+        // the leaderboard reads the whole Model Library; on a loaded machine with many runs that can take well over 20 s
+        await waitFor("document.getElementById('leaderboard-section').dataset.loaded === '1'", 90000);
+        await seek(40);
+        await click("act-mode-skills");
+        // Verify leaderboard placement: full width underneath #main, NOT inside a sidebar
+        const lbGeo = JSON.parse(await js(`JSON.stringify((() => {
+            const m = document.getElementById('main').getBoundingClientRect();
+            const lb = document.getElementById('leaderboard-section').getBoundingClientRect();
+            const inSide = !!document.getElementById('leaderboard-section').closest('#replays, #activity');
+            return { mBottom: Math.round(m.bottom), lbTop: Math.round(lb.top), mW: Math.round(m.width), lbW: Math.round(lb.width), inSide, rows: document.querySelectorAll('#sfv-lb-table tbody tr').length };
+        })())`));
+        check("Leaderboard sits full-width underneath the entire replay viewer (not in a sidebar)",
+            !lbGeo.inSide && lbGeo.lbTop >= lbGeo.mBottom - 2 && lbGeo.lbW >= lbGeo.mW * 0.9 && lbGeo.rows > 0, JSON.stringify(lbGeo));
+        // Aggregate Evaluations view distinguishes aggregate scope, engine mode, and cumulative PPO vs current run
+        await click("sfv-lb-tab-agg");
+        await sleep(250);
+        const aggTxt = await js("document.getElementById('leaderboard-section').textContent");
+        check("Leaderboard Aggregate view shows AGGREGATE scope, engine badges, and cumulative/current steps",
+            aggTxt.includes("AGGREGATE") && (aggTxt.includes("LEGACY") || aggTxt.includes("STRICT")) && (aggTxt.includes("Cumulative PPO") || aggTxt.includes("current run")));
+        // Inline side-by-side comparison of 2 models
+        const cmpOk = await js(`(() => {
+            const getCbs = () => [...document.querySelectorAll('#sfv-lb-table tbody input[type="checkbox"]')];
+            if (getCbs().length < 2) return false;
+            getCbs()[0].click();
+            getCbs()[1].click();
+            const tray = document.getElementById('sfv-lb-compare');
+            return !tray.hidden && tray.querySelectorAll('.lb-cmp-card').length === 2;
+        })()`);
+        check("Leaderboard allows comparing models side by side inline", cmpOk === true);
+        await js("document.getElementById('leaderboard-section').scrollIntoView()");
+        await sleep(200);
+        await shot("showcase_leaderboard_agg.png");
+        // Switch to Individual Replays view, verify SINGLE GAME scope, and Watch opens replay in viewer
+        await click("sfv-lb-tab-games");
+        await sleep(250);
+        const gameTxt = await js("document.getElementById('leaderboard-section').textContent");
+        check("Leaderboard Individual Replays view clearly distinguishes SINGLE GAME scores from aggregate evaluations",
+            gameTxt.includes("SINGLE GAME") && gameTxt.includes("Replay Score"));
+        await shot("showcase_leaderboard_games.png");
+        // Watch a different replay directly from the leaderboard
+        const watched = await js(`(() => {
+            const btn = [...document.querySelectorAll('#sfv-lb-table .lb-watch-btn')].find((b) => b.textContent.trim() === 'Watch');
+            if (!btn) return false;
+            btn.click();
+            return true;
+        })()`);
+        if (watched) {
+            check("Leaderboard Watch button opens the associated replay directly in the viewer",
+                await waitFor(`document.body.dataset.replayFile !== ${JSON.stringify(hybridReplay)} && document.body.dataset.replayVerified === 'ok'`, 15000));
+        }
+        // Multi-viewport visual & overflow validation (1920, 1440, 1152, 800, 360)
+        await open(`${labBase}/?replay=${hybridReplay}`, "document.body.dataset.replayVerified === 'ok'");
+        await seek(40);
+        await click("act-mode-skills");
+        await waitFor("document.querySelectorAll('#sfv-lb-table tbody tr').length > 0", 15000);
+        for (const [vp, w, h] of [["1920", 1920, 1080], ["1440", 1440, 1000], ["1152", 1152, 900], ["800", 800, 900], ["360", 360, 800]]) {
+            await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w <= 480 });
+            await sleep(250);
+            const m = JSON.parse(await js("JSON.stringify([document.documentElement.scrollWidth, document.documentElement.clientWidth])"));
+            check(`Showcase viewer + leaderboard at ${vp}px: no horizontal overflow`, m[0] <= m[1] + 1, `${m[0]} vs ${m[1]}`);
+            await shot(`showcase_${vp}.png`);
+        }
+        await send("Emulation.clearDeviceMetricsOverride");
+    }
 } catch (e) {
     check("the check ran to completion", false, String(e?.stack ?? e));
 } finally { kill(); }

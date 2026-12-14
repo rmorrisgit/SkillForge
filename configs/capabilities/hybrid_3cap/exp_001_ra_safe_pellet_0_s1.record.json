@@ -1,0 +1,126 @@
+{
+ "acceptance": {
+  "evidence_level": "training_ready_experimental",
+  "mode": "reward-aligned-v1",
+  "profile": null,
+  "protocol_hash": "ada34d2f60c3a510"
+ },
+ "api_version": "2",
+ "description": "KP5 reward-guided safe pellet collection, candidate 0_s1 (development-screened under reward-aligned-v2 exploratory sweep; training-ready only)",
+ "language": "skillforge-restricted-python-1",
+ "name": "ra_safe_pellet_0_s1",
+ "objective": {
+  "name": "safe_pellet_collection"
+ },
+ "origin": "llm_experimental",
+ "provenance": {
+  "candidate": "0_s1",
+  "discovery_outcome": "rejected (dev:coverage 0.073 < 0.3, nav-v1)",
+  "discovery_run": "runs/stage2/lib/ra_safe_pellet_kp5_s21/discovery/20261211-195244-403a04",
+  "input_class": "human_objective_reward_guided",
+  "knowledge": "KP5 compact predictive bundle",
+  "model": "qwen2.5-coder:7b",
+  "note": "v2 sweep: development pool only, one dev seed; evaluation rewards, the reference PPO was trained on speedrun",
+  "prior_acceptance": "none (development-only candidate)",
+  "provider": "ollama",
+  "reward_aligned_v2_sweep_exploratory": {
+   "efficient_nav": {
+    "evidence_level": "development_screened",
+    "failed": [],
+    "return_vs_policy_k20": {
+     "episodes": 29,
+     "hi": 86.4632,
+     "lo": 8.6149,
+     "mean": 44.1017,
+     "n": 79
+    }
+   },
+   "power_pellet": {
+    "evidence_level": "development_screened",
+    "failed": [],
+    "return_vs_policy_k20": {
+     "episodes": 29,
+     "hi": 93.1674,
+     "lo": 10.8628,
+     "mean": 48.3523,
+     "n": 79
+    }
+   },
+   "safe_nav": {
+    "evidence_level": "development_screened",
+    "failed": [],
+    "return_vs_policy_k20": {
+     "episodes": 29,
+     "hi": 89.8037,
+     "lo": 8.6618,
+     "mean": 45.7099,
+     "n": 79
+    }
+   },
+   "speedrun": {
+    "evidence_level": "development_screened",
+    "failed": [],
+    "return_vs_policy_k20": {
+     "episodes": 29,
+     "hi": 88.6246,
+     "lo": 7.9376,
+     "mean": 44.9892,
+     "n": 79
+    }
+   },
+   "strong_survival": {
+    "evidence_level": "development_screened",
+    "failed": [],
+    "return_vs_policy_k20": {
+     "episodes": 29,
+     "hi": 95.3432,
+     "lo": 9.5451,
+     "mean": 48.5772,
+     "n": 79
+    }
+   }
+  },
+  "tie_policy": "tie-abstain-v1"
+ },
+ "qualification": {
+  "development_screen": {
+   "evidence_level": "training_ready_experimental",
+   "failed": [
+    "safety"
+   ]
+  },
+  "evidence_level": "training_ready_experimental",
+  "failures": [],
+  "qualified": true,
+  "reliability": {
+   "action_hist": [
+    0,
+    8,
+    19,
+    17,
+    21
+   ],
+   "determinism_checked": 65,
+   "determinism_mismatches": 0,
+   "error_kinds": {},
+   "errors": 0,
+   "largest_action_share": 0.323,
+   "masked": 0,
+   "max_steps": 617,
+   "mean_steps": 608.5,
+   "passed": true,
+   "states": 1500,
+   "usable": 65,
+   "usable_rate": 0.0433
+  },
+  "source_sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+  "spec": "reward-aligned-v1",
+  "spec_hash": "ada34d2f60c3a510"
+ },
+ "schema": 1,
+ "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+ "skill_id": "exp_001",
+ "status": "experimental",
+ "tier": "experimental",
+ "version": 1
+}

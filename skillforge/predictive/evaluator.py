@@ -106,6 +106,9 @@ class PredictiveEvaluator(SkillEvaluator):
 
     def close(self):
         super().close()
+        if getattr(self, "_ra", None) is not None:              # the reward-aligned tail's runner (tail = reward_aligned_v2)
+            self._ra[0].close()
+            self._ra = None
         for name in ("sim", "_sim_inner"):
             s = getattr(self, name, None)
             if s is not None:
@@ -138,9 +141,32 @@ class PredictiveEvaluator(SkillEvaluator):
     def _protocol_vocabulary(self):
         return "navigation" if self.nav else "strategic" if self.strategic else "original"
 
+    def _reward_aligned_tail(self, report, skill, reqs):
+        """evaluation.ppo_relative.tail = reward_aligned_v2: the development comparison with the primary PPO reference is reward-aligned-v2
+        (skillforge/discovery/reward_aligned.py, thresholds unchanged), scored with the evaluation reward (the reference run's reward plus
+        evaluation_reward overrides). Development evidence only (screen_only is required by the config)."""
+        from skillforge.discovery import reward_aligned as RA
+        p = self.ev["ppo_relative"]
+        if getattr(self, "_ra", None) is None:
+            spec = dict(p, horizon=RA.V2["settings"]["horizon"], pellet_accounting=RA.V2["settings"]["pellet_accounting"], stride=RA.V2["settings"]["stride"])
+            runner = RA.custom_reward_runner(p["references"][0], spec, p.get("evaluation_reward") or {})
+            self._ra = (runner, runner.collect_points(p["dev_seed"], RA.V2["settings"]["pool_states"], capture_native=True), {}, {})
+        runner, points, pc, rc = self._ra
+        rep, _ = RA.evaluate(skill, runner, points, runner.eval_mask_mode, pc, rc, RA.V2)
+        report["stages"]["dev_reward_aligned"] = {k: rep[k] for k in ("version", "reliability", "branches", "games", "summary", "requirements", "evidence_level")}
+        report["protocol"]["reward_aligned"] = {"version": RA.V2["version"], "spec_hash": RA.spec_hash(RA.V2), "reference": p["references"][0]["name"],
+                                                "evaluation_reward": runner.evaluation_reward, "reference_trained_reward": runner.trained_reward,
+                                                "dev_seed": p["dev_seed"], "pool_states": len(points)}
+        reqs += [_req("dev_ra:" + r["name"], r["passed"], r["value"], "reward-aligned-v2 threshold") for r in rep["requirements"]]
+        if all(r["passed"] for r in reqs):
+            report["screened"] = True
+        return self._finish(report, reqs, "dev_reward_aligned")
+
     def _ppo_single_step_tail(self, report, skill, obj, reqs):
         """dev_pcf (development pools of the pinned PPO references), then every confirmatory pool (heldout_pcf): the reactive PPO-relative
         machinery, with commits = [1] (validated in config), so the capability acts for one step as when a hybrid policy selects it."""
+        if self.ev["ppo_relative"].get("tail", "ppo_relative") == "reward_aligned_v2":
+            return self._reward_aligned_tail(report, skill, reqs)
         p, acc = self.ev["ppo_relative"], self.acc
         obj = self._tail_objective(obj, p, report)
         cf = self._ppo_counterfactual(skill, obj, "dev")
@@ -597,6 +623,10 @@ class PredictiveEvaluator(SkillEvaluator):
                                 "structural")
         reqs = [_req("structural_validation", True, 0, "no issues")]
         report["stages"]["structural"] = {"passed": True, "simulation": getattr(skill, "settings", None)}
+        from skillforge.predictive import ties
+        if isinstance(source, str) and ties.uses_abstain(source):             # additive: only tie-abstain sources carry the key (feedback wording)
+            policy = ties.policy_of(source)                                    # v1 reports are unchanged: {"tie_policy": "abstain", "version": "tie-abstain-v1"}
+            report["skeleton"] = {"tie_policy": policy, "version": ties.VERSIONS[policy]}
         dev = self._measure(skill, obj, self.dev(), "dev", collect_examples=True)
         dev.pop("outputs")
         report["stages"]["dev"] = dev
@@ -675,7 +705,12 @@ def feedback(report):
                          f"against the controller; decisive states {row['decisive_states']}, better in {f(row['success_fraction'])} of them; life-loss rate "
                          f"{f(life['capability'])} (controller {f(life['controller'])}, random {f(life['random'])}).")
     failed = set(report.get("failed_requirements") or [])
-    if "dev:non_degenerate" in failed:
+    if "dev:non_degenerate" in failed and (report.get("skeleton") or {}).get("tie_policy") in ("abstain", "abstain_v2"):
+        # discovery.tie_policy = abstain (skillforge/predictive/ties.py): ties already abstain, so the one action is a unique best score almost everywhere
+        lines.append("Degenerate behaviour: one action was returned in almost every state. Ties already make this capability return None (tie policy: "
+                     "abstain), so score() gives that one action the single highest value in almost every state where it applies. Make score() "
+                     "distinguish the actions' futures, or return None where no action is better.")
+    elif "dev:non_degenerate" in failed:
         lines.append("Degenerate behaviour: one action was returned in almost every state. In a predictive capability the legal action with the highest score is "
                      "played and TIES go to the lowest action id, so NOOP (0, which keeps the current heading while Pac-Man moves) wins whenever score() gives "
                      "the same value to several actions. Make score() distinguish the actions' futures, or return None where no action is better.")

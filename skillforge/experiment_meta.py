@@ -36,6 +36,7 @@ Standard library plus skillforge.config only (no torch), so the Lab can validate
 import hashlib, json, math, os
 
 from skillforge import config as config_mod
+from skillforge import lineage as lineage_mod
 
 SCHEMA = "skillforge-replay-experiment/1"
 MAX_BYTES = 64 * 1024                       # an embedded record is about 6 KB; this only stops runaway extensions
@@ -46,7 +47,7 @@ ACTIONS_PACMAN = ["no-op", "up", "down", "left", "right"]
 
 def unsupported_sections(cfg):
     """Top-level configuration sections skillforge.config does not know (written by a different SkillForge version)."""
-    return sorted(set(cfg) - set(config_mod.SECTIONS))
+    return sorted(set(cfg) - set(config_mod.SECTIONS) - {"curriculum"})     # [curriculum] is optional, present only when enabled
 
 
 def author():
@@ -207,6 +208,7 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
     model = file_ref(os.path.join(run_dir, *model_file.split("/")))
     aggregate, reason = aggregate_for(run_dir, label, suite_name)
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), {})
+    lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(trained))
     exp = {
         "schema": SCHEMA, "environment": environment,
         "config": cfg,
@@ -218,15 +220,20 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
         "engine": {"environment": environment, **(engine or {})},
         "training": {"requested_budget": cfg["train"]["total_timesteps"], "trained_timesteps": int(trained), "checkpoint": label,
                      "checkpoint_timesteps": int(checkpoint_timesteps), "checkpoint_freq": cfg["train"].get("checkpoint_freq"),
-                     "n_envs": cfg["train"].get("n_envs"), "complete": summary is not None},
+                     "n_envs": cfg["train"].get("n_envs"), "complete": summary is not None,
+                     "inherited_ppo_steps": lin.get("inherited_ppo_steps"),
+                     "cumulative_ppo_steps": lin.get("cumulative_ppo_steps"),
+                     "lineage_status": lin.get("status")},
         "policy": describe(cfg),
-        "reward": {"objective": cfg["reward"]["objective"], "weights": cfg["reward"]["weights"]},
+        "reward": {"objective": cfg["reward"]["objective"], "weights": cfg["reward"]["weights"],
+                   **({"configuration": meta["reward_configuration"]} if isinstance(meta.get("reward_configuration"), dict) else {})},
         "evaluation": {"suite": suite_name, "deterministic": suite.get("deterministic"), "aggregate": aggregate,
                        "aggregate_unavailable": reason,
                        "reference": {"records": "evals.jsonl", "history": "eval_history.csv", "label": str(label)}},
         "provenance": {k: meta[k] for k in PROVENANCE_KEYS if k in meta},
         "artifacts": {"run": _rel(run_dir), "files": files,
                       "model": {"file": f"{_rel(run_dir)}/{model_file}", **model} if model else None},
+        "lineage": lin,
         "unavailable": unavailable,
         "extensions": {**hybrid_extensions(run_dir, cfg, meta), **(extensions or {})},
     }
@@ -353,4 +360,14 @@ def validate_experiment(replay):
                     err(f"experiment.extensions.skills.usage_telemetry.series {series!r} is not in the replay's telemetry")
                 if "manifest" not in skills and "manifest_ref" not in skills:
                     warnings.append("experiment.extensions.skills has neither a manifest nor a manifest_ref")
+    lin = exp.get("lineage") if isinstance(exp.get("lineage"), dict) else (ext.get("lineage") if isinstance(ext, dict) else None)
+    if lin is not None:
+        if not isinstance(lin, dict) or lin.get("schema") != lineage_mod.SCHEMA:
+            err(f"experiment.lineage has invalid schema (expected {lineage_mod.SCHEMA})")
+        else:
+            cur_s, inh_s, cum_s = lin.get("current_ppo_steps"), lin.get("inherited_ppo_steps"), lin.get("cumulative_ppo_steps")
+            if isinstance(cur_s, int) and isinstance(inh_s, int) and cum_s != cur_s + inh_s:
+                err("experiment.lineage.cumulative_ppo_steps does not equal current_ppo_steps + inherited_ppo_steps")
+            if lin.get("status") in ("partial", "unknown"):
+                warnings.append("experiment: training lineage is " + str(lin.get("status")))
     return errors, warnings

@@ -343,3 +343,48 @@ budget_tokens = 6400
 include = ["objective.md#goal:{goal}", "evaluation.md#common", "evaluation.md#protocol:{protocol}", "predictive.md#Predictive capabilities, plain outcomes",
            "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
            "reliability.md#Reliability: ties and degenerate behaviour", "api:reference"]
+
+# KP5 = compact PREDICTIVE knowledge (predictive-compact-v1): only what a predictive capability needs, with no reactive instructions. Its own role texts
+# (roles_predictive.md), a predictive evaluation guide and capability format with ONE tie rule (predictive_compact.md; the abstain variant replaces it),
+# the protocol section, the reliability rules that apply, the engine mechanics that bear on simulated futures (no maze map, no research), and a pinned API
+# copy without the reactive preamble, "How a skill is used" and the skill(state) examples. No strategy and no human research: autonomous by content.
+[KP5]
+roles = "roles_predictive.md"
+compact_feedback = true
+api_doc = "knowledge/pacman/control/skill_api_predictive_v1.md"
+
+[KP5.curriculum]
+budget_tokens = 3000
+include = ["objective.md#goal:{goal}", "evaluation.md#curriculum:{protocol}", "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement",
+           "mechanics.md#Ghost movement and speeds", "mechanics.md#Mode changes and timing", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show"]
+
+[KP5.programmer]
+budget_tokens = 8000
+include = ["objective.md#goal:{goal}", "predictive_compact.md#Predictive evaluation", "evaluation.md#protocol:{protocol}", "predictive_compact.md#Predictive capability",
+           "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
+           "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds",
+           "mechanics.md#Mode changes and timing", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "api:full"]
+tail = ["predictive.md#Predictive reply (compact)"]
+
+[KP5.critic]
+budget_tokens = 7400
+include = ["objective.md#goal:{goal}", "predictive_compact.md#Predictive evaluation", "evaluation.md#protocol:{protocol}", "predictive_compact.md#Predictive capability",
+           "reliability.md#Reliability: fields and metrics", "reliability.md#Reliability: None, empty collections and numbers", "reliability.md#Reliability: cost limits",
+           "mechanics.md#Tags", "mechanics.md#Level and scoring", "mechanics.md#Pac-Man movement", "mechanics.md#Ghost movement and speeds",
+           "mechanics.md#Mode changes and timing", "mechanics.md#Time in agent steps", "mechanics.md#What the state does not show", "api:full"]
+
+# VARIANTS: versioned text for a non-default discovery setting. Not bundles (bundle_names() skips this table). A run with the setting loads its
+# bundle with these entries replaced; the bundle keeps its name, and knowledge.json / run.json record the variant and its version (the sections'
+# hashes, and so bundle_sha256, differ). The default setting loads every bundle exactly as before.
+# tie_policy = "abstain" (discovery.tie_policy, skillforge/predictive/ties.py tie-abstain-v1): the predictive skeleton returns None when two or more
+# actions share the best score, so the agents are told that instead of "ties: the lower action id, NOOP first". Every KP bundle includes one of these.
+[variants.tie_policy.abstain]
+version = "tie-abstain-v1"
+replace = { "predictive_compact.md#Predictive capability" = "predictive_compact.md#Predictive capability (tie policy: abstain)", "predictive.md#Predictive capabilities" = "predictive.md#Predictive capabilities (tie policy: abstain)", "predictive.md#Predictive capabilities, plain outcomes" = "predictive.md#Predictive capabilities, plain outcomes (tie policy: abstain)", "predictive.md#Predictive reply" = "predictive.md#Predictive reply (tie policy: abstain)" }
+
+# tie_policy = "abstain_v2" (skillforge/predictive/ties.py tie-abstain-v2): abstain only when two or more DIFFERENT simulated futures share the best score;
+# actions with verified identical futures count as one option. Only the compact predictive bundles (KP5) carry v2 text; a bundle without
+# predictive_compact.md#Predictive capability is refused for this setting (knowledge.py: its agents could not be told the rule).
+[variants.tie_policy.abstain_v2]
+version = "tie-abstain-v2"
+replace = { "predictive_compact.md#Predictive capability" = "predictive_compact.md#Predictive capability (tie policy: abstain v2)" }

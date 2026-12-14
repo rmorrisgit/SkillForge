@@ -36,7 +36,8 @@ async function loadRuns() {
         RUNS = d.entries.map((e) => ({
             name: e.source === "local" ? e.name : e.id, label: e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
             timesteps: e.training_budget, timesteps_done: e.timesteps_done, seed: e.seed, started: e.provenance.started,
-            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, classification: e.classification || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
+            eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, classification: e.classification || null,
+            lineage: e.lineage || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,
         }));
         $("server-status").textContent = "";
     } catch (e) { $("server-status").textContent = "server not reachable"; return; }
@@ -60,7 +61,14 @@ function renderRuns() {
             el("td", {}, el("span", { class: `badge ${r.status === "replay_only" ? "" : r.status}` }, r.status.replace("_", " "))),
             el("td", {}, r.objective || "—"),
             el("td", { class: "hint" }, weightsText(r.weights)),
-            el("td", { class: "num" }, r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`),
+            el("td", { class: "num", title: r.lineage && (r.lineage.inherited_ppo_steps > 0 || r.lineage.status !== "complete")
+                ? `Current run: ${fmt.int(r.timesteps_done)} steps · Inherited PPO: ${r.lineage.inherited_ppo_steps != null ? fmt.int(r.lineage.inherited_ppo_steps) + " steps" : "unknown"} · Cumulative PPO: ${r.lineage.cumulative_ppo_steps != null ? fmt.int(r.lineage.cumulative_ppo_steps) + " steps" : "unknown"}${r.lineage.bc_samples ? ` · BC samples (separate): ${fmt.int(r.lineage.bc_samples)}` : ""}` : "" },
+                r.lineage && r.lineage.status === "complete" && r.lineage.inherited_ppo_steps > 0 && r.lineage.cumulative_ppo_steps != null
+                    ? [el("div", {}, `Cumulative PPO: ${fmt.steps(r.lineage.cumulative_ppo_steps)}${r.lineage.provisional ? " (provisional)" : ""}`),
+                       el("div", { class: "hint" }, `Current run: ${r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`}`)]
+                    : [r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`,
+                       r.lineage && r.lineage.status && r.lineage.status !== "complete"
+                           ? el("div", { class: "hint" }, `Cumulative PPO: unknown (lineage ${r.lineage.status})`) : null]),
             el("td", { class: "num" }, r.seed ?? "—"),
             el("td", {}, r.started ? r.started.replace("T", " ") : "—"),
             el("td", { title: r.hybrid ? `skills: ${r.hybrid.skills.map((s) => s.skill_id).join(", ") || "not recorded"} · evaluation ${r.eval_hash || "not recorded"}` : `evaluation ${r.eval_hash || "not recorded"}` },

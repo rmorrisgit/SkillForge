@@ -332,9 +332,38 @@ class MazeHelperTests(unittest.TestCase):
         self.assertEqual(value("(list(range(3)), tuple([1, 2]), sorted(set([3, 1, 3])), dict([((1, 2), 5)]).get((1, 2)))"), ([0, 1, 2], (1, 2), [1, 3], 5))
         self.assertEqual(value("[_ for _ in range(2)]"), [0, 1])                                      # a bare underscore is an ordinary name
         import skillforge.skills.lang as lang
+        for expr in ("min()", "max([])", "min([], key=lambda v: v)"):                             # no default=: an empty sequence is still an error
+            with self.assertRaises(lang.SkillRuntimeError, msg=expr):
+                value(expr)
         for expr in ("range(10 ** 7)", "list(range(2000000))", "min()", "sum([1, (2,)])", "int('3')", "dict([(1,)])"):
             with self.assertRaises((lang.SkillRuntimeError, lang.SkillValidationError), msg=expr):
                 value(expr)
+
+    def test_min_max_explicit_default_none(self):
+        # regression (builtins-v2): an explicit default=None was taken as "no default", so min()/max() of an empty sequence raised although the
+        # static checker recommends exactly this idiom; every default value, None and other falsy values included, is now returned (Python semantics)
+        from skillforge.skills.helpers import BUILTINS_VERSION
+        self.assertEqual(BUILTINS_VERSION, "builtins-v2")
+        for expr, want in (("min([], default=None)", None), ("max([], default=None)", None), ("max([], key=lambda v: v, default=None)", None),
+                           ("min([], default=0)", 0), ("max([], default=False)", False), ("min([], default=())", ()),
+                           ("min([3, 1], default=None)", 1), ("max([3, 1], key=lambda v: -v, default=None)", 1),
+                           ("min([d for d in (4, 2) if d > 9], default=None) is None", True)):
+            self.assertEqual(value(expr), want, expr)
+        src = '''
+def skill(state):
+    far = [a for a in state.legal_actions if a > 99]
+    best = min(far, default=None)
+    if best is None:
+        return None
+    return best
+'''
+        r = run(src)                                                  # a whole skill: previously a runtime error "min()/max() of an empty sequence"
+        self.assertIsNone(r.error_kind)
+        self.assertIsNone(r.action)
+        # the behaviour version is recorded with every discovery run (run.json generation_pipeline; not part of any hash)
+        from skillforge.discovery import config as dcfg
+        from skillforge.discovery.workflow import _pipeline_record
+        self.assertEqual(_pipeline_record(dcfg.load("configs/discovery.toml", [])["discovery"])["builtins"], "builtins-v2")
 
     def test_maze_graph_directly(self):
         from skillforge.skills.maze import MazeGraph, blocked_bytes, to_index

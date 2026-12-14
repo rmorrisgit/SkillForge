@@ -139,6 +139,9 @@ def replay_playback_problems(r):
     b = line("bundled replays:")
     if b is None or (not bundled and ("list=empty" not in b or "No replays yet" not in b)):
         p.append(f"bundled list: {b}")
+    land = line("landing:") or ""
+    if "ok=true" not in land or "entered=true" not in land:
+        p.append(f"landing screen: {land}")
     lay = line("layout:") or ""
     widths = re.findall(r"(\d+)px: scrollWidth=(\d+) clientWidth=(\d+)", lay)
     if len(widths) != 2 or any(int(sw) > int(cw) for _, sw, cw in widths):
@@ -169,8 +172,8 @@ def replay_playback_problems(r):
 
 
 def make_fixture_site(base):
-    """A copy of the demo page with a replay list holding one test fixture (served on port 8002), and the files the
-    browser check opens through the page's file input. Returns (fixture directory, site directory)."""
+    """A copy of the demo page with a replay list holding test fixtures (served on port 8002).
+    Returns (fixture directory, site directory)."""
     import json
     fixtures = os.path.join(base, "fixtures")
     site = os.path.join(base, "site")
@@ -178,11 +181,21 @@ def make_fixture_site(base):
     if r is None or r.returncode != 0:
         raise RuntimeError("could not write replay fixtures")
     os.makedirs(os.path.join(site, "replays"))
-    for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs"):
+    for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "leaderboard.mjs"):
         shutil.copy2(os.path.join(WEB, f), os.path.join(site, f))
-    shutil.copy2(os.path.join(fixtures, "listed.json"), os.path.join(site, "replays", "listed.json"))
+    strict_wasm = os.path.join(WEB, "pacman_core_strict.wasm")
+    if os.path.exists(strict_wasm):
+        shutil.copy2(strict_wasm, os.path.join(site, "pacman_core_strict.wasm"))
+    fixture_entries = []
+    for fname, title in (("listed.json", "Listed test fixture"), ("upload.json", "Second valid fixture"),
+                         ("tampered.json", "Tampered fixture"), ("invalid.json", "Invalid fixture"),
+                         ("hybrid.json", "Hybrid fixture"), ("plain.json", "No-telemetry fixture")):
+        src = os.path.join(fixtures, fname)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(site, "replays", fname))
+            fixture_entries.append({"file": fname, "title": title})
     with open(os.path.join(site, "replays", "index.json"), "w") as fh:
-        json.dump({"format": "skillforge-replay-index/1", "replays": [{"file": "listed.json", "title": "Listed test fixture"}]}, fh)
+        json.dump({"format": "skillforge-replay-index/1", "replays": fixture_entries}, fh)
     return fixtures, site
 
 
@@ -255,9 +268,9 @@ def web_checks():
     try:
         served = []
         # browsers refuse ES modules not served as JavaScript (http.server's OS-derived types can say text/plain)
-        expected = {"pacman_wasm.js": "javascript", "replay.mjs": "javascript", "activity.mjs": "javascript", "viewer.mjs": "javascript", "viewer.css": "text/css",
-                    "pacman_core.wasm": "application/wasm", "replays/index.json": "json"}
-        for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "replays/index.json"):
+        expected = {"pacman_wasm.js": "javascript", "replay.mjs": "javascript", "activity.mjs": "javascript", "leaderboard.mjs": "javascript",
+                    "viewer.mjs": "javascript", "viewer.css": "text/css", "pacman_core.wasm": "application/wasm", "replays/index.json": "json"}
+        for f in ("index.html", "viewer.mjs", "viewer.css", "pacman_wasm.js", "pacman_core.wasm", "replay.mjs", "activity.mjs", "leaderboard.mjs", "replays/index.json"):
             try:
                 r = urllib.request.urlopen("http://127.0.0.1:8001/" + f, timeout=10)
                 ctype = r.headers.get("Content-Type") or ""
@@ -284,7 +297,7 @@ def web_checks():
             time.sleep(2)
             try:
                 # the browser's own stdio is ignored by browser_check.mjs, so capturing node's output cannot hang
-                r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/", shot,
+                r = sh(["node", os.path.join(HERE, "browser_check.mjs"), browser, "http://127.0.0.1:8001/?mode=baseline", shot,
                         "http://127.0.0.1:8001/?mode=replay", "http://127.0.0.1:8002/?mode=replay", rshot,
                         os.path.join(fixtures, "upload.json"), os.path.join(fixtures, "tampered.json"),
                         os.path.join(fixtures, "invalid.json"), os.path.join(fixtures, "hybrid.json"),

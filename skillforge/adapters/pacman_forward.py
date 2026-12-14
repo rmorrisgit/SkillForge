@@ -71,8 +71,9 @@ class PacmanForward(ForwardModel):
     n_actions = 5
     neutral_action = 0
 
-    def __init__(self, mask_mode="stationary", frame_skip=4):
-        self.sim = PacmanEnv(frame_skip=frame_skip)
+    def __init__(self, mask_mode="stationary", frame_skip=4, collision_mode="legacy"):
+        self.collision_mode = str(collision_mode)
+        self.sim = PacmanEnv(frame_skip=frame_skip, collision_mode=self.collision_mode)
         if not self.sim.snapshots_supported:
             raise RuntimeError("the native library has no snapshot support (see docs/research/PREDICTIVE_HEADROOM.md)")
         self.sim.reset()

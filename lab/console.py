@@ -397,6 +397,7 @@ def candidate_detail(feed, dir_text, cid):
                    "requirements": reqs, "navigation": dev.get("navigation") or (cand.get("screen") or {}).get("navigation"),
                    "screen": {k: (cand.get("screen") or {}).get(k) for k in ("error_counts", "error_examples", "first_failing_state", "mean_steps", "max_steps")},
                    "static_check": cand.get("static_check"), "normalization": cand.get("source_normalization"), "problems": cand.get("problems"),
+                   "tie_policy": cand.get("tie_policy"),
                    "source": read("skill.py"), "responses": [{"file": n, "text": read(n, 20000)} for n in responses[:6]],
                    "critique": rj("critique.json"), "feedback": ev.get("feedback"), "protocol": (ev.get("protocol") or {}).get("mode")})
 

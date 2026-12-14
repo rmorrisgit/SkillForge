@@ -88,12 +88,34 @@ def predict(it, state, horizon, continuation):
     return tuple(OutcomeRec(o) for o in outs)
 
 
+@builtin
+def future_groups(it, state, horizon, continuation):
+    """tie-abstain-v2 skeleton only (skillforge/predictive/ties.py): for each primitive action id 0..4, the lowest legal action id whose simulated
+    future is VERIFIED identical to that action's (SimContext.future_groups), or None for an action that is not legal. Charges PREDICT_STEP_COST
+    per replayed step (min(horizon, VERIFY_STEPS) x legal actions)."""
+    if not isinstance(state, Rec) or not isinstance(state._host, StateHost):
+        raise SkillRuntimeError("bad_argument", "future_groups(): first argument must be the state")
+    ctx = state._host.sim
+    if ctx is None:
+        raise SkillRuntimeError("no_simulator", "future_groups(): this state has no simulator attached")
+    if type(horizon) is not int or not 1 <= horizon <= ctx.simulator.max_horizon:
+        raise SkillRuntimeError("bad_argument", f"future_groups(): horizon must be an int in 1..{ctx.simulator.max_horizon}, got {horizon!r}")
+    if continuation not in sim_mod.CONTINUATIONS:
+        raise SkillRuntimeError("bad_argument", f"future_groups(): continuation must be one of {sim_mod.CONTINUATIONS}, got {continuation!r}")
+    it.charge(PREDICT_STEP_COST * min(horizon, sim_mod.VERIFY_STEPS) * len(state.get("legal_actions")))
+    try:
+        groups = ctx.future_groups(horizon, continuation)
+    except sim_mod.SimulationBudgetExceeded as e:
+        raise SkillRuntimeError("budget", f"future_groups(): {e}")
+    return tuple(groups.get(a) for a in range(5))
+
+
 class OutcomeRec(Rec):
     """An outcome record: readable in full, but a 'no field' error lists only the fields of the plain outcome table."""
     UNLISTED = UNDOCUMENTED_OUTCOME_FIELDS
 
 
-PREDICTIVE_BUILTINS = {**BUILTINS, "predict": predict}
+PREDICTIVE_BUILTINS = {**BUILTINS, "predict": predict, "future_groups": future_groups}
 PREDICTIVE_KNOWN = frozenset(PREDICTIVE_BUILTINS)
 
 

@@ -255,9 +255,30 @@ def danger_distance(it, state, tile):
     sources = _dangerous_tiles(state)
     if not sources:
         return None
-    dist, visited = g.bfs([to_index(s) for s in sources])
+    host = state._host
+    t_idx = to_index(t)
+    # Fast exact path when a predictive SimContext is attached (distance_table is already cached for this maze layout):
+    # avoids running a full 300-node Python BFS on every step while preserving exact distances and exact BFS step charge.
+    if host.sim is not None:
+        from skillforge.predictive.simulator import distance_table
+        src_idx = [to_index(s) for s in sources]
+        visited = g.bfs_visited(src_idx)
+        it.charge(visited + 1)
+        table = distance_table(g.blocked)
+        best = -1
+        for s in src_idx:
+            if not g.blocked[s]:
+                d = int(table[s, t_idx])
+                if d >= 0 and (best < 0 or d < best):
+                    best = d
+        return None if best < 0 else best
+    cached = host._danger_bfs
+    if cached is None:
+        cached = g.bfs([to_index(s) for s in sources])
+        host._danger_bfs = cached
+    dist, visited = cached
     it.charge(visited + 1)
-    d = dist[to_index(t)]
+    d = dist[t_idx]
     return None if d < 0 else d
 
 
@@ -286,11 +307,18 @@ def _abs(it, x):
     return abs(x)
 
 
+# Version of the built-in functions' behaviour, recorded in run.json (generation_pipeline.builtins); it is not part of any hash.
+#   builtins-v1  min()/max() of an empty sequence raised even with an explicit default=None (the default was taken as absent)
+#   builtins-v2  an explicit default= is returned for an empty sequence whatever its value, None included (Python semantics)
+BUILTINS_VERSION = "builtins-v2"
+_NO_DEFAULT = object()        # min()/max() called without default=
+
+
 def _extreme(it, args, key, default, want_less):
     items = _items(it, args)
     it.charge(len(items))
     if not items:
-        if default is not None or False:
+        if default is not _NO_DEFAULT:
             return default
         raise SkillRuntimeError("bad_argument", "min()/max() of an empty sequence (pass default=...)")
     keys = [it.call(key, [x]) for x in items] if key is not None else items
@@ -302,12 +330,12 @@ def _extreme(it, args, key, default, want_less):
 
 
 @builtin
-def _min(it, *args, key=None, default=None):
+def _min(it, *args, key=None, default=_NO_DEFAULT):
     return _extreme(it, args, key, default, True)
 
 
 @builtin
-def _max(it, *args, key=None, default=None):
+def _max(it, *args, key=None, default=_NO_DEFAULT):
     return _extreme(it, args, key, default, False)
 
 

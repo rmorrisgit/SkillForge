@@ -1,7 +1,7 @@
-"""Native vs WASM parity: python -m pacman_gym.parity  (run from the repository root).
+"""Native vs WASM parity: python -m pacman_gym.parity [--strict]  (run from the repository root).
 Records a native trace through the Gymnasium env's ctypes core (random actions with varied frame_skip,
-plus full pathfinding-baseline games), then replays it in pacman_core.wasm under Node."""
-import hashlib, json, os, subprocess
+plus full pathfinding-baseline games), then replays it in pacman_core[_strict].wasm under Node."""
+import hashlib, json, os, subprocess, sys
 import numpy as np
 from pacman_gym import PacmanEnv
 
@@ -34,15 +34,18 @@ def record(env, policy, num_steps=None, num_games=None):
 
 
 if __name__ == "__main__":
-    env = PacmanEnv()
+    strict = "--strict" in sys.argv
+    cm = "strict" if strict else "legacy"
+    env = PacmanEnv(collision_mode=cm)
     rng = np.random.default_rng(0)
     rand, _ = record(env, lambda: (int(rng.integers(0, 5)), int(rng.integers(1, 9))), num_steps=30000)
     base, info = record(env, lambda: (env.baseline_action(), 4), num_games=3)
     path = os.path.join(WEB, "trace.json")
     with open(path, "w") as f:
-        json.dump({"entries": rand + base}, f)
-    print(f"native trace: {len(rand)} random-action entries, {len(base)} baseline entries "
+        json.dump({"collision_mode": cm, "entries": rand + base}, f)
+    print(f"native trace ({cm}): {len(rand)} random-action entries, {len(base)} baseline entries "
           f"(3 games, last score {info['score']}, level {info['level'] + 1})")
     r = subprocess.run(["node", os.path.join(WEB, "parity.mjs"), path], capture_output=True, text=True)
     print(r.stdout.strip(), r.stderr.strip()[-2000:])
     print("PARITY:", "identical" if r.returncode == 0 else "MISMATCH")
+    sys.exit(r.returncode)

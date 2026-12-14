@@ -1,4 +1,4 @@
-"""Static checks of capability code against the documented skill API (static-check-v1). No code is run; nothing is rewritten.
+"""Static checks of capability code against the documented skill API (static-check-v2; VERSION below). No code is run; nothing is rewritten.
 
 compile_skill (skills/lang.py) already rejects what the restricted LANGUAGE forbids. This module checks what the API itself makes impossible or risky,
 using the record schemas below (the authoritative copy of what docs/SKILL_API.md and knowledge/pacman/predictive.md document; tests/test_static_check.py
@@ -17,7 +17,9 @@ import ast
 import difflib
 import inspect
 
-VERSION = "static-check-v1"
+# static-check-v1; static-check-v2 adds the scalar_container error (a number field such as state.maze.rows indexed, iterated, searched with `in` or
+# measured with len(), which fails at runtime in every state) and names one nearest()/distance_map() search in the repeated_search risk
+VERSION = "static-check-v2"
 
 # ---- record schemas (field -> type tag). Types: "tile", "tiles", "tile?" (tile or None), a record name, or a scalar tag.
 RECORDS = {
@@ -41,6 +43,7 @@ NULLABLE_FIELDS = {("outcome", "end_tile"): "is None when the simulation stopped
 # helpers that can return None (docs/SKILL_API.md "Helper functions")
 NONE_HELPERS = ("step", "action_between", "maze_distance", "shortest_path", "first_action", "nearest", "danger_distance")
 SEARCH_HELPERS = ("distance_map", "maze_distance", "shortest_path", "first_action", "nearest", "danger_distance")   # charge one step per maze node visited
+SCALAR_TAGS = ("int", "num", "bool")      # record fields that are one value: indexing, iterating, `in` or len() on them always fails (static-check-v2)
 MAYBE_EMPTY = {("state", "power_pellets"): "no power pellet remains", ("state", "ghosts"): None}
 MAYBE_EMPTY_CALLS = {"find_tiles": "no tile has that code", "danger_tiles": "no dangerous ghost is near"}
 ENTRY_TYPES = {("score", 0): "state", ("score", 1): "outcome", ("applies", 0): "state", ("skill", 0): "state"}
@@ -152,6 +155,17 @@ class Checker:
             self._walk(child, fx, defs, in_score, depth)
 
     def _visit(self, n, fx, defs, in_score, loop_depth):
+        # a number field used as a container (state.maze.rows is 31, not a list of rows): a runtime error in every state where the line runs
+        if isinstance(n, ast.Subscript):
+            self._scalar_container(n.value, fx, "indexed")
+        elif isinstance(n, (ast.For, ast.comprehension)):
+            self._scalar_container(n.iter, fx, "iterated over")
+        elif isinstance(n, ast.Compare):
+            for op, right in zip(n.ops, n.comparators):
+                if isinstance(op, (ast.In, ast.NotIn)):
+                    self._scalar_container(right, fx, "searched with `in`")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "len" and "len" not in defs and len(n.args) == 1:
+            self._scalar_container(n.args[0], fx, "measured with len()")
         if isinstance(n, ast.Attribute):
             base = self._type(n.value, fx)
             rec = RECORDS.get(base)
@@ -181,6 +195,19 @@ class Checker:
                 if (helper in NONE_HELPERS or name in fx.maybe_none) and _snippet(side) not in fx.tested:
                     self._add(self.risks, "none_arithmetic", side, f"`{_snippet(side)}` can be None (unreachable target or no path), and arithmetic on None is a "
                               f"runtime error: test `is None` before `{_snippet(n)}`")
+
+    def _scalar_container(self, node, fx, use):
+        """A documented record field whose type is a number or bool (for example state.maze.rows, state.pellets_remaining) used as a container."""
+        if not isinstance(node, ast.Attribute):
+            return
+        base = self._type(node.value, fx)
+        tag = (RECORDS.get(base) or {}).get(node.attr)
+        if tag not in SCALAR_TAGS or node.attr in self.hidden:
+            return
+        hint = (" The maze is read through state.tiles[y][x] (31 rows of 28 tile codes, row first) or helpers such as is_walkable(state, tile); "
+                "valid tiles have 0 <= x < 28 and 0 <= y < 31.") if base == "maze" else ""
+        self._add(self.errors, "scalar_container", node, f"`{_snippet(node)}` is a single {'number' if tag != 'bool' else 'bool'} ({base} field "
+                  f"{node.attr!r}), not a list, tuple or set, so it cannot be {use}; that is a runtime error in every state where this line runs.{hint}")
 
     def _nullable_use(self, n, fx):
         for p in ast.walk(fx.fn):
@@ -231,7 +258,8 @@ class Checker:
         if name in SEARCH_HELPERS and (in_score or loop_depth):
             where = "inside score(), which runs once per legal action (up to 5 times per decision)" if in_score else "inside a loop"
             self._add(self.risks, "repeated_search", n, f"`{_snippet(n)}` searches the maze (one interpreter step per tile visited) {where}; the mean "
-                      "cost per decision must stay at most 8000 interpreter steps and every decision at most 20000; compute it once per decision or bound the loop")
+                      "cost per decision must stay at most 8000 interpreter steps and every decision at most 20000; compute it once per decision or bound the loop"
+                      " (one nearest(state, source, targets) or one distance_map(state, sources) searches once for many targets)")
 
     def _maybe_empty(self, arg, fx):
         if isinstance(arg, (ast.ListComp, ast.GeneratorExp)):

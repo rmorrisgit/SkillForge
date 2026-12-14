@@ -14,11 +14,12 @@ header.top .side-term .label { flex: 1; }
 header.top .side-term kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); opacity: .7; border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 4px; }
 header.top .side-term .side-badge { min-width: 16px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: #1a0705; font-size: 10px; line-height: 16px; text-align: center; font-weight: 700; }
 header.top .side-term .side-badge:empty { display: none; }
-@media (max-width: 900px) { header.top .side-term { width: auto; margin: 0; } header.top .side-term kbd { display: none; } #sf-console { left: 0; } }
+@media (max-width: 900px) { header.top .side-term { width: auto; margin: 0; } header.top .side-term kbd { display: none; } }
 
 #sf-console { position: fixed; left: var(--side-w); right: 0; bottom: var(--statusbar-h); height: var(--console-h); z-index: 40; display: flex; flex-direction: column;
               background: var(--code-bg); border-top: 1px solid var(--line-strong); box-shadow: 0 -8px 22px rgba(0, 0, 0, .35); color: var(--code-ink);
               font-family: var(--mono); font-size: 12px; }
+@media (max-width: 900px) { #sf-console { left: 0; } }
 #sf-console[hidden] { display: none; }
 #sf-console .cs-grip { height: 5px; cursor: ns-resize; flex: none; margin-top: -3px; }
 #sf-console .cs-grip:hover, #sf-console.dragging .cs-grip { background: var(--accent); }
@@ -53,9 +54,10 @@ header.top .side-term .side-badge:empty { display: none; }
 #sf-console .cs-row.lv-cmd .tx::before { content: "$ "; color: #66708a; }
 #sf-console .cs-row.lv-input .tx { color: var(--ink); font-weight: 600; }
 #sf-console .cs-row.lv-input .tx::before { content: "skillforge> "; color: var(--accent); font-weight: 400; }
-/* the `credits` screen: monospace, whitespace preserved, logo in the accent blue */
+/* the `credits` screen: monospace, whitespace preserved (never wrapped; scrolls sideways in a very narrow drawer), logo in the accent blue */
 #sf-console .cs-credits { white-space: pre; overflow-wrap: normal; overflow-x: auto; line-height: 1.25; margin: 4px 0; }
-#sf-console .cs-credits .logo { color: var(--accent); font-weight: 700; }
+/* line-height 1 joins the box-drawing strokes between rows; no letter-spacing keeps the 77 columns on the monospace grid */
+#sf-console .cs-credits .logo { color: var(--accent); font-weight: 400; line-height: 1; letter-spacing: 0; }
 #sf-console .cs-credits .by { color: var(--muted); }
 #sf-console .cs-credits .done { color: #fff; font-weight: 700; }
 #sf-console .cs-row.has-detail .tx { cursor: pointer; }

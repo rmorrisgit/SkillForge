@@ -46,6 +46,7 @@ INDEX_FORMAT = "skillforge-replay-index/1"
 REPLAY_DIR = os.path.join(ROOT, "pacman_gym", "web", "replays")
 OBS_DATA_BYTES = 942                       # pm_obs_t without trailing padding (as in pacman_gym/parity.py)
 ENGINE_SOURCES = ["pacman.c/pacman.c", "pacman_gym/pacman_core.c", "pacman_gym/pacman_headless.h"]
+STRICT_ENGINE_SOURCES = ENGINE_SOURCES + ["pacman_gym/pacman_core_strict.c"]
 OUTCOME_KEYS = ["score", "levels_cleared", "level_clear_ticks", "pellets_per_level", "deaths", "steps", "game_ticks",
                 "terminated", "truncated", "noop_start"]
 
@@ -86,13 +87,15 @@ def hybrid_info(cfg):
         pass
     skills = []
     for k, ((sid, version), s) in enumerate(zip(space.skill_ids, meta["skills"])):
-        name = None
-        if library is not None:
+        name = s.get("name")
+        if name is None and library is not None:
             try:
                 name = library.get(sid, version)[0].get("name")
             except Exception:
                 name = None
-        skills.append({"index": space.n_primitive + k, "skill_id": sid, "version": version, "name": name, "sha256": s["sha256"]})
+        skills.append({"index": space.n_primitive + k, "skill_id": sid, "version": version, "name": name, "sha256": s["sha256"],
+                       **({"origin": s["origin"]} if s.get("origin") else {}),
+                       **({"tier": s["tier"]} if s.get("tier") else {})})
     out = {"n_primitive": space.n_primitive, "steps_per_selection": meta["steps_per_selection"],
            "manifest_hash": meta["manifest_hash"], "action_map": meta["action_map"], "skills": skills}
     if config_mod.option_steps(cfg) > 1:                 # multi-step hybrid: telemetry.option_step / option_end describe each execution
@@ -106,30 +109,54 @@ def obs_digest(pacman_env):
     return hashlib.sha1(bytes(pacman_env.unwrapped._obs)[:OBS_DATA_BYTES]).hexdigest()[:16]
 
 
-def engine_source_sha256():
+def engine_source_sha256(collision_mode="legacy"):
     h = hashlib.sha256()
-    for rel in ENGINE_SOURCES:
+    sources = STRICT_ENGINE_SOURCES if collision_mode == "strict" else ENGINE_SOURCES
+    for rel in sources:
         with open(os.path.join(ROOT, rel), "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))      # line endings differ between checkouts (autocrlf)
     return h.hexdigest()
 
 
-def play(run_dir, checkpoint, suite_name):
+def policy_step_with_telemetry(model, obs, mode, venv, deterministic):
+    """Single forward pass returning (action_array, probs_1d, value_scalar, mask_or_None).
+
+    Computes the masked action distribution, value estimate, and sampled/argmax action in one pass
+    (instead of running the network twice), preserving exact RNG parity with model.predict()."""
+    import torch
+    with torch.no_grad():
+        t, _ = model.policy.obs_to_tensor(obs)
+        if mode == "none":
+            mask = None
+            dist = model.policy.get_distribution(t)
+        else:
+            mask = vec_action_masks(venv, mode)
+            dist = model.policy.get_distribution(t, mask)
+        probs = dist.distribution.probs[0]
+        value = model.policy.predict_values(t)[0, 0]
+        action = dist.get_actions(deterministic=deterministic).cpu().numpy()
+    return action, probs, value, mask
+
+
+def play(run_dir, checkpoint, suite_name, progress=False):
     """Play a suite of a run exactly as evaluation does, with telemetry. Returns (episodes, model, cfg); each
     episode is {noop_start, actions, metrics, telemetry}."""
-    import torch
+    from skillforge.progress import ProgressReporter
     cfg = run_config(run_dir)
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), None)
     if suite is None:
         raise ValueError(f"no suite {suite_name!r}; suites: {[s['name'] for s in cfg['eval']['suites']]}")
     verify_run_manifest(run_dir, cfg)                  # a hybrid replay uses exactly the manifest recorded at training
     model = load_model(run_dir, checkpoint)
+    model.policy.set_training_mode(False)
     mode = config_mod.mask_mode(cfg)
     envs = make_eval_envs(cfg)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
     hybrid_env = find_hybrid(venv.envs[0])
     hybrid = hybrid_env is not None
     multi = hybrid and config_mod.option_steps(cfg) > 1
+    det = bool(suite["deterministic"])
+    reporter = ProgressReporter(suite["episodes"], label=f"replay:{suite_name}", unit="episodes") if progress else None
     out = []
     try:
         with isolated_rng(seed):
@@ -148,25 +175,13 @@ def play(run_dir, checkpoint, suite_name):
                 if multi:                               # multi-step hybrid: which primitive steps a running capability executed (0 = a policy decision)
                     ep["telemetry"]["option_step"] = []
                     ep["telemetry"]["option_end"] = []
-                act = policy_act(model, cfg, venv, suite["deterministic"])
                 while True:
-                    # Everything below only reads: the mask is the one the action is drawn from, the distribution is computed
-                    # without sampling, and a hybrid selection is resolved from the evaluation the environment already made.
-                    with torch.no_grad():
-                        t, _ = model.policy.obs_to_tensor(obs)
-                        if mode == "none":
-                            mask = None
-                            dist = model.policy.get_distribution(t)
-                        else:                           # the masked distribution the action is drawn from
-                            mask = vec_action_masks(venv, mode)
-                            dist = model.policy.get_distribution(t, mask)
-                        probs = dist.distribution.probs[0]
-                        value = model.policy.predict_values(t)[0, 0]
+                    # Single forward pass: distribution, value estimate, and sampled/argmax action all come from one evaluation.
+                    action, probs, value, mask = policy_step_with_telemetry(model, obs, mode, venv, det)
                     ep["telemetry"]["action_probs"].append([round(float(p), 4) for p in probs])
                     ep["telemetry"]["value"].append(round(float(value), 4))
                     if mask is not None:
                         ep["telemetry"]["action_mask"].append(mask_bits(mask[0]))
-                    action = act(obs)
                     executed = int(action[0])
                     if hybrid:                          # the policy's index is a hybrid action; the engine runs one primitive
                         env0 = find_hybrid(venv.envs[0])
@@ -197,16 +212,19 @@ def play(run_dir, checkpoint, suite_name):
                     if dones[0]:
                         ep["metrics"] = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
                         out.append(ep)
+                        if reporter is not None:
+                            m = ep["metrics"]
+                            print(reporter.update(1, detail=f"ep {len(out)-1}: score={m['score']} levels={m['levels_cleared']} steps={m['steps']}"), flush=True)
                         break
     finally:
         close_all(envs)
     return out, model, cfg
 
 
-def simulate(noop_start, actions, frame_skip=4):
+def simulate(noop_start, actions, frame_skip=4, collision_mode="legacy"):
     """Re-simulate on a bare PacmanEnv: noop_start no-op steps, then the actions. Returns (metrics, final digest)."""
     from pacman_gym import PacmanEnv
-    env = PacmanEnv(frame_skip=frame_skip)
+    env = PacmanEnv(frame_skip=frame_skip, collision_mode=collision_mode)
     try:
         obs, info = env.reset()
         for _ in range(noop_start):
@@ -225,6 +243,172 @@ def simulate(noop_start, actions, frame_skip=4):
         return tracker.finish(info, truncated=not term), obs_digest(env)
     finally:
         env.close()
+
+
+def _clean_float(x):
+    v = round(float(x), 6)
+    return 0.0 if v == 0.0 else v
+
+
+def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, frame_skip=4, collision_mode="legacy", objective=None):
+    """Replay (noop_start, actions) through the exact PacmanEnv + RewardObjective to capture raw per-step
+    rewards and individual weighted component contributions.
+
+    Returns a compact dict suitable for `telemetry.rewards`:
+      {
+        "objective": str | None,
+        "scale": "raw",          # raw environment reward (distinct from VecNormalize training reward and game score)
+        "gamma": float,
+        "weights": {comp: weight, ...},
+        "components": [comp, ...],
+        "step_total": [float, ...],
+        "step_components": {comp: [float, ...], ...},
+      }
+    """
+    import gymnasium as gym
+    import math
+    from pacman_gym import PacmanEnv
+    from skillforge import rewards as rewards_mod
+    from skillforge.envs import RewardObjective
+
+    if not isinstance(reward_weights, dict) or not reward_weights:
+        raise ValueError("reward_weights must be a non-empty mapping")
+    parsed_weights = {}
+    for k, v in reward_weights.items():
+        if k not in rewards_mod.ALL_TERMS:
+            continue
+        fv = float(v)
+        if not math.isfinite(fv):
+            raise ValueError(f"reward weight {k!r} is not finite")
+        parsed_weights[k] = fv
+    resolved = rewards_mod.resolved_weights(parsed_weights)
+    active = [t for t in rewards_mod.ALL_TERMS if resolved.get(t, 0.0) != 0.0]
+
+    class _FixedNoopStart(gym.Wrapper):
+        def __init__(self, inner, k):
+            super().__init__(inner)
+            self._k = int(k)
+
+        def reset(self, **kwargs):
+            obs, info = self.env.reset(**kwargs)
+            for _ in range(self._k):
+                obs, _, term, _, info = self.env.step(0)
+                if term:
+                    raise ValueError("episode ended during the no-op start")
+            info["noop_start"] = self._k
+            return obs, info
+
+    base = PacmanEnv(frame_skip=int(frame_skip), collision_mode=collision_mode)
+    env = RewardObjective(_FixedNoopStart(base, noop_start), resolved, gamma=float(gamma))
+    step_total = []
+    step_components = {c: [] for c in active}
+    try:
+        env.reset()
+        term = False
+        for i, a in enumerate(actions):
+            if term:
+                raise ValueError(f"game over before action {i} of {len(actions)}")
+            _, _, term, _, info = env.step(int(a))
+            terms = info.get("reward_terms") or {}
+            total = 0.0
+            for c in active:
+                contrib = _clean_float(resolved[c] * float(terms.get(c, 0.0)))
+                step_components[c].append(contrib)
+                total += contrib
+            step_total.append(_clean_float(total))
+    finally:
+        env.close()
+
+    return {
+        "objective": objective,
+        "scale": "raw",
+        "gamma": float(gamma),
+        "weights": {c: resolved[c] for c in active},
+        "components": active,
+        "step_total": step_total,
+        "step_components": step_components,
+    }
+
+
+def recorded_terms_version(replay_obj):
+    """The reward-terms version the recorded model trained with (meta.json reward_configuration.terms_version, embedded in the replay's
+    experiment record), or None when the recording does not carry it."""
+    def find(node, depth=0):
+        if depth > 6 or not isinstance(node, (dict, list)):
+            return None
+        if isinstance(node, dict):
+            if isinstance(node.get("terms_version"), str) and node["terms_version"]:
+                return node["terms_version"]
+            items = node.values()
+        else:
+            items = node
+        for v in items:
+            got = find(v, depth + 1)
+            if got:
+                return got
+        return None
+    return find(replay_obj.get("experiment")) or find((replay_obj.get("source") or {}).get("training"))
+
+
+def reward_version_check(replay_obj, weights):
+    """Whether rewards reconstructed by this code are exactly the training reward of the recording: ("exact" | "unverified" | "mismatch", note).
+    exact: the recorded terms version equals the version this code assigns to these weights, or only the unversioned core terms are active.
+    unverified: shaped terms are active and the recording does not say which version trained. mismatch: the recorded version differs."""
+    from skillforge import rewards as rewards_mod
+    parsed = {k: float(v) for k, v in weights.items() if k in rewards_mod.ALL_TERMS and isinstance(v, (int, float)) and not isinstance(v, bool)}
+    current = rewards_mod.terms_version(parsed)
+    recorded = recorded_terms_version(replay_obj)
+    if recorded:
+        if recorded == current:
+            return "exact", f"Reconstructed with the reward terms version the model trained with ({recorded})."
+        return "mismatch", (f"This model trained with reward terms version {recorded}, but this SkillForge computes {current} for its "
+                            "reward settings, so reconstructed values would not be the training reward.")
+    if current == "core":
+        return "exact", "Reconstructed from the core reward terms, which are not versioned."
+    return "unverified", ("The recording does not say which reward terms version the model trained with; these values are reconstructed "
+                          f"with the current implementation ({current}) and may differ from the training reward.")
+
+
+def reconstruct_rewards_from_replay(replay_obj):
+    """Return recorded or accurately reconstructed raw reward telemetry for a replay dict.
+    Never fabricates missing configuration; returns `{available: False, reason: ...}` when insufficient."""
+    if not isinstance(replay_obj, dict) or replay_obj.get("format") != FORMAT:
+        return {"available": False, "reason": "Unsupported replay format."}
+    tel = replay_obj.get("telemetry") if isinstance(replay_obj.get("telemetry"), dict) else {}
+    rec = tel.get("rewards")
+    n = len(replay_obj.get("actions") or [])
+    if isinstance(rec, dict) and isinstance(rec.get("step_total"), list) and len(rec["step_total"]) == n:
+        return {"available": True, "source": "recorded", "rewards": rec, "exact": True, "note": "Recorded while the game was played."}
+
+    src = replay_obj.get("source") if isinstance(replay_obj.get("source"), dict) else {}
+    trn = src.get("training") if isinstance(src.get("training"), dict) else {}
+    exp_cfg = ((replay_obj.get("experiment") or {}).get("config") or {}) if isinstance(replay_obj.get("experiment"), dict) else {}
+    weights = trn.get("reward_weights")
+    if not isinstance(weights, dict) or not weights:
+        weights = (exp_cfg.get("reward") or {}).get("weights")
+    objective = trn.get("objective") or src.get("objective") or (exp_cfg.get("reward") or {}).get("objective")
+    if not isinstance(weights, dict) or not weights:
+        return {"available": False, "objective": objective,
+                "reason": "This recording does not include reward weights or per-step reward telemetry."}
+
+    check, note = reward_version_check(replay_obj, weights)
+    if check == "mismatch":                       # never present values from a different reward implementation
+        return {"available": False, "objective": objective, "reason": note}
+
+    gamma = trn.get("gamma")
+    if gamma is None:
+        gamma = (exp_cfg.get("ppo") or {}).get("gamma", 0.99)
+    eng = replay_obj.get("engine") if isinstance(replay_obj.get("engine"), dict) else {}
+    frame_skip = int(eng.get("frame_skip", 4))
+    cm = eng.get("collision_mode", "legacy")
+    try:
+        rewards = reconstruct_rewards(
+            int(replay_obj["noop_start"]), replay_obj["actions"], weights,
+            gamma=float(gamma), frame_skip=frame_skip, collision_mode=cm, objective=objective,
+        )
+    except Exception as e:
+        return {"available": False, "objective": objective, "reason": f"Reward reconstruction failed: {e}"}
+    return {"available": True, "source": "reconstructed", "rewards": rewards, "exact": check == "exact", "note": note}
 
 
 def select(episodes, how):
@@ -282,19 +466,24 @@ def unique_path(path):
 def training_params(run_dir, checkpoint=None, timesteps=None):
     """The training settings of the recorded model, read from the run's own config.json and meta.json (optional
     source.training field; files without it remain valid)."""
+    from skillforge import lineage as lineage_mod
     cfg = run_config(run_dir)
     meta_path = os.path.join(run_dir, "meta.json")
     meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
     w = cfg["reward"]["weights"]
+    lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=timesteps)
     return {"from": os.path.relpath(os.path.join(run_dir, "config.json"), ROOT).replace(os.sep, "/"),
             "objective": cfg["reward"]["objective"], "reward_weights": w, "life_loss": w["life_loss"],
             "ent_coef": cfg["ppo"]["ent_coef"], "gamma": cfg["ppo"]["gamma"], "learning_rate": cfg["ppo"]["learning_rate"],
             "action_mask": config_mod.mask_mode(cfg), "seed": cfg["train"]["seed"],
             "checkpoint": checkpoint if checkpoint is not None else "final", "timesteps": timesteps,
+            "inherited_ppo_steps": lin.get("inherited_ppo_steps"),
+            "cumulative_ppo_steps": lin.get("cumulative_ppo_steps"),
+            "lineage_status": lin.get("status"),
             "training_hash": meta.get("training_hash")}
 
 
-def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extensions=None, extra_telemetry=None):
+def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extensions=None, extra_telemetry=None, progress=False):
     """Build a verified replay dict for one evaluation episode of a run. Besides the episode it embeds the run's complete
     configuration, provenance, hashes, budgets and checkpoint identity (replay["experiment"], see skillforge.experiment_meta),
     all read from the run's own config.json / meta.json / train_summary.json / evals.jsonl; nothing is re-evaluated.
@@ -304,11 +493,30 @@ def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extens
     if unsupported:
         raise ValueError(f"{run_dir} uses configuration sections ({', '.join(unsupported)}) that skillforge.config does not know; "
                          "it was trained by a different version of SkillForge and cannot be replayed by this one")
-    eps, model, cfg = play(run_dir, checkpoint, suite_name)
+    eps, model, cfg = play(run_dir, checkpoint, suite_name, progress=progress)
     metrics = [e["metrics"] for e in eps]
     index = select(metrics, how)
     return replay_from_episode(run_dir, cfg, eps[index], index, int(model.num_timesteps), suite_name,
                                selection_label(how, metrics, index), checkpoint, title, extensions, extra_telemetry)
+
+
+def write_verified_replay(replay_obj, out_path, index_if_web=False):
+    """Write a replay dict to `out_path` (never overwriting), verify the written JSON, and remove it on failure.
+    Returns `out_path` on success or raises RuntimeError if verification fails."""
+    if os.path.exists(out_path):
+        raise FileExistsError(f"{out_path} exists; replays are never overwritten")
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(replay_obj, f, separators=(",", ":"))
+    with open(out_path, encoding="utf-8") as f:
+        written = json.load(f)
+    bad = hard_problems(verify(written))
+    if bad:
+        os.remove(out_path)
+        raise RuntimeError(f"written replay failed verification ({out_path}): {'; '.join(bad)}")
+    if index_if_web and os.path.abspath(os.path.dirname(out_path)) == os.path.abspath(REPLAY_DIR):
+        add_to_index(REPLAY_DIR, os.path.basename(out_path), replay_obj.get("title", ""), LOCAL_INDEX)
+    return out_path
 
 
 def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, how, checkpoint=None, title="", extensions=None,
@@ -333,13 +541,23 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
         if name in telemetry or len(series) != len(ep["actions"]):
             raise ValueError(f"extra telemetry {name!r} must be new and have one value per action ({len(ep['actions'])})")
         telemetry[name] = list(series)
+    cm = config_mod.collision_mode(cfg)
+    if "rewards" not in telemetry and isinstance((cfg.get("reward") or {}).get("weights"), dict):
+        telemetry["rewards"] = reconstruct_rewards(
+            ep["noop_start"], ep["actions"], cfg["reward"]["weights"],
+            gamma=cfg.get("ppo", {}).get("gamma", 0.99),
+            frame_skip=cfg["env"]["frame_skip"],
+            collision_mode=cm,
+            objective=cfg["reward"].get("objective"),
+        )
     engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
-              "engine_source_sha256": engine_source_sha256(), "native_library_sha256": meta.get("native_library_sha256")}
+              "engine_source_sha256": engine_source_sha256(cm), "native_library_sha256": meta.get("native_library_sha256"),
+              **({"collision_mode": cm} if cm != "legacy" else {})}
     experiment = experiment_meta.build_experiment(run_dir, cfg, checkpoint=checkpoint, checkpoint_timesteps=model_timesteps,
                                                   suite_name=suite_name, extensions=extensions, engine=engine)
     replay = build(ep["noop_start"], ep["actions"], source, title=title, telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
                    max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
-                   expect=ep["metrics"], experiment=experiment, hybrid=ep.get("hybrid"))
+                   expect=ep["metrics"], experiment=experiment, hybrid=ep.get("hybrid"), collision_mode=cm)
     errors, _ = experiment_meta.validate_experiment(replay)
     if errors:
         raise ValueError("the replay's experiment metadata is inconsistent: " + "; ".join(errors))
@@ -347,16 +565,17 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
 
 
 def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, max_episode_steps=10000,
-          native_library_sha256=None, expect=None, experiment=None, hybrid=None):
+          native_library_sha256=None, expect=None, experiment=None, hybrid=None, collision_mode="legacy"):
     """A replay dict for an episode given by its no-op start and actions, with the outcome from a bare-engine
     re-simulation. expect: episode metrics the re-simulation must reproduce (RuntimeError otherwise)."""
-    metrics, digest = simulate(noop_start, actions, frame_skip)
+    metrics, digest = simulate(noop_start, actions, frame_skip, collision_mode=collision_mode)
     if expect is not None and any(metrics[k] != expect[k] for k in OUTCOME_KEYS):
         raise RuntimeError("bare-engine re-simulation differs from the evaluation episode")
     replay = {
         "format": FORMAT,
-        "engine": {"engine_source_sha256": engine_source_sha256(), "native_library_sha256": native_library_sha256,
-                   "frame_skip": frame_skip, "max_episode_steps": max_episode_steps},
+        "engine": {"engine_source_sha256": engine_source_sha256(collision_mode), "native_library_sha256": native_library_sha256,
+                   "frame_skip": frame_skip, "max_episode_steps": max_episode_steps,
+                   **({"collision_mode": collision_mode} if collision_mode != "legacy" else {})},
         "source": source,
         **({"experiment": experiment} if experiment is not None else {}),     # optional; absent in older replays
         "title": title,
@@ -374,10 +593,11 @@ def verify(replay):
     if replay.get("format") != FORMAT:
         return [f"unsupported format {replay.get('format')!r} (expected {FORMAT})"]
     problems = []
-    if replay["engine"].get("engine_source_sha256") != engine_source_sha256():
+    cm = replay["engine"].get("collision_mode", "legacy")
+    if replay["engine"].get("engine_source_sha256") != engine_source_sha256(cm):
         problems.append("engine sources differ from the recording (outcome checked anyway)")
     try:
-        metrics, digest = simulate(replay["noop_start"], replay["actions"], replay["engine"]["frame_skip"])
+        metrics, digest = simulate(replay["noop_start"], replay["actions"], replay["engine"]["frame_skip"], collision_mode=cm)
     except ValueError as e:
         return problems + [str(e)]
     for k in OUTCOME_KEYS:
@@ -389,7 +609,7 @@ def verify(replay):
     problems += legacy_hybrid_problems(replay, n)
     tel = replay.get("telemetry") or {}
     for name, series in tel.items():
-        if name != "hybrid" and series is not None and len(series) != n:
+        if name not in ("hybrid", "rewards") and series is not None and len(series) != n:
             problems.append(f"telemetry {name} has {len(series)} entries for {n} actions")
     problems += telemetry_problems(replay, tel)
     problems += [f"metadata: {e}" for e in experiment_meta.validate_experiment(replay)[0]]
@@ -445,6 +665,21 @@ def telemetry_problems(replay, tel):
             if mask is not None and len(mask) == n and not mask[i] >> d & 1:
                 problems.append(f"decision {d} was masked out at step {i}")
                 break
+    rew = tel.get("rewards")
+    if rew is not None:
+        if not isinstance(rew, dict):
+            problems.append("telemetry rewards must be a JSON object")
+        else:
+            st = rew.get("step_total")
+            if not isinstance(st, list) or len(st) != n:
+                problems.append(f"telemetry rewards.step_total must have {n} entries")
+            sc = rew.get("step_components")
+            if not isinstance(sc, dict):
+                problems.append("telemetry rewards.step_components must be an object")
+            else:
+                for cname, cseries in sc.items():
+                    if not isinstance(cseries, list) or len(cseries) != n:
+                        problems.append(f"telemetry rewards component {cname!r} must have {n} entries")
     return problems
 
 
@@ -486,6 +721,52 @@ def add_to_index(replay_dir, file, title, name="index.json"):
         f.write("\n")
 
 
+def backfill_lineage(replay_obj, run_dir=None, root=None):
+    """Attach reconstructed cumulative lineage metadata to an existing replay dict WITHOUT re-simulating its game.
+
+    Verifies that the referenced local run exists and (when training_hash is present in the replay) matches
+    the local run's meta.json training_hash before updating `source.training`, `experiment.training`, and
+    `experiment.lineage`. Actions, telemetry, outcome, engine, hashes, and extensions are left untouched.
+    Returns `(updated_dict, lineage_dict, error_or_None)`."""
+    from skillforge import lineage as lineage_mod
+    if not isinstance(replay_obj, dict) or replay_obj.get("format") != FORMAT:
+        return None, None, "not a skillforge-replay/1 file"
+    src = replay_obj.get("source") if isinstance(replay_obj.get("source"), dict) else {}
+    run_name = src.get("run")
+    base_root = os.path.abspath(root or ROOT)
+    rdir = os.path.abspath(run_dir) if run_dir else (os.path.join(base_root, "runs", str(run_name)) if run_name else None)
+    if not rdir or not os.path.isdir(rdir):
+        return None, None, f"local run directory not found for source.run={run_name!r}"
+    meta = experiment_meta._json(os.path.join(rdir, "meta.json")) or {}
+    rec_th = src.get("training_hash")
+    run_th = meta.get("training_hash")
+    if rec_th and run_th and rec_th != run_th:
+        return None, None, f"training_hash mismatch: replay has {rec_th}, local run has {run_th}"
+    ckpt_raw = src.get("checkpoint")
+    ckpt = None if ckpt_raw in (None, "final") else int(ckpt_raw)
+    steps = src.get("timesteps")
+    lin = lineage_mod.for_run(rdir, checkpoint=ckpt, current_steps=int(steps) if isinstance(steps, int) else None, root=base_root)
+
+    updated = json.loads(json.dumps(replay_obj))
+    st = (updated.get("source") or {}).get("training")
+    if isinstance(st, dict):
+        st["inherited_ppo_steps"] = lin.get("inherited_ppo_steps")
+        st["cumulative_ppo_steps"] = lin.get("cumulative_ppo_steps")
+        st["lineage_status"] = lin.get("status")
+    exp = updated.get("experiment")
+    if isinstance(exp, dict):
+        tr = exp.get("training")
+        if isinstance(tr, dict):
+            tr["inherited_ppo_steps"] = lin.get("inherited_ppo_steps")
+            tr["cumulative_ppo_steps"] = lin.get("cumulative_ppo_steps")
+            tr["lineage_status"] = lin.get("status")
+        exp["lineage"] = lin
+        errors, _ = experiment_meta.validate_experiment(updated)
+        if errors:
+            return None, lin, "metadata validation failed: " + "; ".join(errors)
+    return updated, lin, None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -498,11 +779,21 @@ def main(argv=None):
     r.add_argument("--checkpoint", type=int, help="timestep of a checkpoint (default: final model)")
     r.add_argument("--title", default="", help="label shown in the browser demo")
     r.add_argument("--out", help=f"output file (default {os.path.relpath(REPLAY_DIR, ROOT)}/<run>_<suite>_<episode>.json)")
+    r.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster batch=1 inference)")
+    r.add_argument("--progress", action="store_true", help="print per-episode elapsed time and ETA while recording")
     v = sub.add_parser("verify", help="re-simulate replay files")
     v.add_argument("files", nargs="+")
+    b = sub.add_parser("backfill-lineage", help="attach verified cumulative lineage metadata to existing replay files without re-simulating games")
+    b.add_argument("files", nargs="+")
+    b.add_argument("--run-dir", default=None, help="explicit run directory (default: runs/<source.run>)")
+    b.add_argument("--dry-run", action="store_true", help="validate and report without writing files")
     a = p.parse_args(argv)
     if a.cmd == "record":
-        replay = record(a.run, a.suite, a.select, a.checkpoint, a.title)
+        if a.torch_threads is not None:
+            import torch
+            torch.set_num_threads(int(a.torch_threads))
+        kwargs = {"progress": True} if a.progress else {}
+        replay = record(a.run, a.suite, a.select, a.checkpoint, a.title, **kwargs)
         s, o = replay["source"], replay["outcome"]
         if a.auto_title and not a.title:
             replay["title"] = a.title = auto_title(replay)
@@ -543,6 +834,27 @@ def main(argv=None):
         else:
             print("library: not listed (written outside pacman_gym/web/replays/, so it is not in the replay index)")
         return 0
+    if a.cmd == "backfill-lineage":
+        bad = 0
+        for path in a.files:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("format") == INDEX_FORMAT:
+                print(f"skip  {path}  (replay index)")
+                continue
+            updated, lin, err = backfill_lineage(data, run_dir=a.run_dir)
+            if err:
+                print(f"SKIP  {path}  ({err})")
+                bad += 1
+                continue
+            if not a.dry_run:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(updated, f, separators=(",", ":"))
+                os.replace(tmp, path)
+            tag = "DRY " if a.dry_run else "OK  "
+            print(f"{tag}  {path}  status={lin['status']} run={lin['current_ppo_steps']} inh={lin['inherited_ppo_steps']} cum={lin['cumulative_ppo_steps']}")
+        return 1 if bad else 0
     bad = 0
     for path in a.files:
         data = json.load(open(path))

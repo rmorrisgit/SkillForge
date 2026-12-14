@@ -7,9 +7,12 @@ let validateSeq = 0;
 
 // ---- form ------------------------------------------------------------------------------------------------------
 
+// every reward term the form edits: the five core terms, then the optional ones of the Advanced reward configuration (skillforge/rewards.py)
+function rewardTerms() { return [...INFO.reward_terms, ...(INFO.optional_reward_terms || [])]; }
+
 function spec() {
     const weights = {}, advanced = {};
-    for (const t of INFO.reward_terms) weights[t] = $(`w-${t}`).value;
+    for (const t of rewardTerms()) weights[t] = $(`w-${t}`).value;
     for (const a of INFO.advanced) advanced[a.key] = $(`adv-${a.key}`).value;
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
@@ -232,19 +235,32 @@ async function saveConfig() {
 
 function fillWeights() {
     const preset = INFO.presets[$("objective").value];
-    for (const t of INFO.reward_terms) {
+    for (const t of rewardTerms()) {
         $(`w-${t}`).value = preset[t];
         $(`wp-${t}`).textContent = `preset ${preset[t]}`;
     }
     markChanged();
 }
 
+// A count term next to the term that already pays for the same event (ghost and fruit: score's points; power_pellet: pellet) rewards it twice.
+// That can be intended, so it is a note, not an error.
+function showRewardOverlaps() {
+    const box = $("reward-overlaps");
+    if (!box) return;
+    const num = (t) => Number($(`w-${t}`)?.value || 0);
+    const notes = Object.entries(INFO.reward_overlaps || {}).filter(([t, other]) => num(t) !== 0 && num(other) !== 0)
+        .map(([t, other]) => `${t} and ${other} both reward the same event (${other} already pays for it)`);
+    box.textContent = notes.length ? "Note: " + notes.join("; ") + "." : "";
+    box.hidden = !notes.length;
+}
+
 function markChanged() {
     const preset = INFO.presets[$("objective").value];
-    for (const t of INFO.reward_terms) {
+    for (const t of rewardTerms()) {
         const v = $(`w-${t}`).value.trim();
         $(`w-${t}`).classList.toggle("changed", !!preset && v !== "" && Number(v) !== preset[t]);     // no preset (loaded unknown objective): nothing to compare with
     }
+    showRewardOverlaps();
     for (const a of INFO.advanced) {
         const inp = $(`adv-${a.key}`);
         inp.classList.toggle("changed", inp.value.trim() !== "" && inp.value.replace(/\s/g, "") !== a.default.replace(/\s/g, ""));
@@ -384,9 +400,17 @@ function buildForm() {
     obj.value = INFO.default_objective;
     const w = $("weights");
     for (const t of INFO.reward_terms) {
-        w.append(el("label", {}, el("span", {}, t, el("em", { id: `wp-${t}` })),
+        w.append(el("label", { title: INFO.reward_term_help?.[t] || "" }, el("span", {}, t, el("em", { id: `wp-${t}` })),
                     el("input", { type: "number", step: "any", id: `w-${t}` })));
     }
+    // Advanced reward configuration: the optional terms (0 in every preset; a non-zero weight is passed as --set and recorded in meta.json)
+    const wa = $("weights-advanced");
+    for (const t of INFO.optional_reward_terms || []) {
+        wa.append(el("label", { title: INFO.reward_term_help?.[t] || "" }, el("span", {}, t, el("em", { id: `wp-${t}` })),
+                     el("input", { type: "number", step: "any", id: `w-${t}` }),
+                     el("small", { class: "hint", style: "display:block" }, INFO.reward_term_help?.[t] || "")));
+    }
+    $("reward-advanced").hidden = !(INFO.optional_reward_terms || []).length;
     for (const a of INFO.advanced) {
         const [where, more] = ADV_PLACE[a.key] || ["adv-grid", false];
         (more ? moreBox(where) : $(where)).append(advField(a));
@@ -494,7 +518,34 @@ function showEffective(plan) {
     }
 }
 
+// Model initialization (General): "Train from scratch" unless the configuration sets train.init_model; then the source weights and,
+// when the artifact's own metadata verifies it, whether they are behaviour-cloned or existing PPO weights (plan.init_model, server-side)
+function showInit(plan) {
+    const val = $("init-val"), detail = $("init-detail"), hint = $("run-init-hint");
+    if (!val || !plan || plan.resolved == null) return;      // settings that do not resolve: keep the last known initialization
+    const init = plan.init_model;
+    if (!init) {
+        val.textContent = "Train from scratch";
+        detail.hidden = true; detail.textContent = "";
+        if (hint) hint.textContent = "new model from scratch";
+        return;
+    }
+    val.textContent = "Initialize from existing weights";
+    const kind = init.kind === "behaviour_cloning" ? "Behaviour-cloned weights" : init.kind === "ppo" ? "Existing PPO weights"
+        : init.kind === "action_expansion" ? "Action-expansion warm-start weights" : null;
+    const bits = [];
+    bits.push(`Source: ${init.path}`);
+    if (kind) bits.push(`${kind}${init.source_run ? ` from ${init.source_run}${init.source_checkpoint && init.source_checkpoint !== "final" ? ` (checkpoint ${fmt.int(init.source_checkpoint)})` : ""}` : ""} (verified from its metadata)`);
+    else bits.push(init.exists === false ? "The file is not on this machine, so its origin cannot be verified" : "Origin not verified: whether these are behaviour-cloned or PPO weights is unknown");
+    if (init.kind === "behaviour_cloning" && init.bc_samples != null) bits.push(`${fmt.int(init.bc_samples)} BC samples (not PPO steps)`);
+    if (init.ppo_steps != null && init.ppo_steps > 0) bits.push(`carries ${fmt.int(init.ppo_steps)} PPO steps`);
+    detail.textContent = bits.join(" · ");
+    detail.hidden = false;
+    if (hint) hint.textContent = "new run from existing weights";
+}
+
 function showValidation(plan) {
+    showInit(plan);
     const box = $("validation");
     box.innerHTML = "";
     document.querySelectorAll("#new-run .has-error").forEach((n) => n.classList.remove("has-error"));
@@ -576,9 +627,9 @@ function jobButtons(job, kind) {
             b.push(el("a", { class: "small btn", href: `/compare.html?runs=${encodeURIComponent(job.name)}` }, "Compare"));
             b.push(el("a", { class: "small btn", href: recordReplayUrl(job.name), title: "Opens Replay › Record replay with this run selected" }, "Record replay"));
             // the trained policy is a research asset: weaknesses for failure-driven discovery, and the policy capabilities are evaluated against
-            b.push(el("a", { class: "small btn", href: `/discovery.html?policy=${encodeURIComponent(job.name)}`,
-                             title: "Measure this policy's weaknesses (failure evidence) and use them for failure-driven discovery" }, "Find weaknesses"));
-            b.push(el("a", { class: "small btn", href: `/capabilities.html?tab=eval&run=${encodeURIComponent(job.name)}`,
+            b.push(el("a", { class: "small btn", href: `/library.html?id=${encodeURIComponent("local:" + job.name)}&analyze=1`,
+                             title: "Model Library: measure this policy's weaknesses (failure evidence) for failure-driven discovery" }, "Analyze weaknesses"));
+            b.push(el("a", { class: "small btn", href: `/evaluation.html?run=${encodeURIComponent(job.name)}`,
                              title: "Evaluate capabilities against this policy (counterfactual, no retraining); for a Hybrid PPO run, analyse its own capability selection" }, "Evaluate capabilities"));
         }
         b.push(el("button", { class: "small", onclick: () => act(job, "remove") }, "Dismiss"));
@@ -682,7 +733,8 @@ function recordReplayUrl(run, checkpoint) {
 
 // ---- loading settings from the experiment library --------------------------------------------------------------
 // Fills the form from a stored experiment configuration. It never queues or starts anything: the user reviews and edits
-// the settings, then presses Add to queue. Retraining always starts a new model from scratch.
+// the settings, then presses Add to queue. Retraining always starts a new run: from scratch, or from the train.init_model weights the
+// stored configuration names (never the loaded model's own final weights).
 
 let loadedCtx = null;       // the /api/library/settings answer the form was last filled from
 
@@ -702,11 +754,12 @@ async function loadSettingsFromLibrary(id, replay, budget) {
 
 function applySpec(s) {
     $("objective").value = s.objective;
-    // an objective the form has no preset for (e.g. profile_combined from a research config) must not stop the rest of the settings
-    // (action masking included) from loading; validation then names the objective as the problem
+    // an objective the form has no preset for (e.g. a research profile this checkout does not offer) must not stop the rest of the settings
+    // (action masking included) from loading; validation then names the objective as the problem. Every term the form edits, the optional
+    // ones of the Advanced reward configuration included (rewardTerms); a term the stored configuration does not record takes the preset's value.
     const pre = INFO.presets[s.objective];
-    for (const t of INFO.reward_terms) {
-        $(`w-${t}`).value = s.weights[t];
+    for (const t of rewardTerms()) {
+        $(`w-${t}`).value = s.weights[t] ?? (pre ? pre[t] : "");
         $(`wp-${t}`).textContent = pre ? `preset ${pre[t]}` : "no preset";
     }
     $("timesteps").value = s.timesteps;
@@ -715,8 +768,18 @@ function applySpec(s) {
     $("extra-sets").value = s.extra_sets || "";
     $("live").checked = s.live !== false;
     const hy = s.hybrid && INFO.manifests.some((m) => m.id === s.hybrid.manifest) ? s.hybrid : null;
-    document.querySelector(`input[name="ppo-type"][value="${hy ? "hybrid_single_step" : "standard"}"]`).checked = true;
+    // a hybrid configuration whose capability manifest cannot be resolved here keeps its hybrid policy type (validation then names the
+    // missing manifest); it never falls back to Standard PPO
+    const unresolved = !hy && (s.hybrid_unresolved || s.hybrid) ? (s.hybrid_unresolved || { manifest: s.hybrid.manifest, variant: "hybrid_single_step" }) : null;
+    const kind = hy ? "hybrid_single_step" : unresolved ? unresolved.variant || "hybrid_single_step" : "standard";
+    const radio = document.querySelector(`input[name="ppo-type"][value="${kind}"]`) || document.querySelector('input[name="ppo-type"][value="hybrid_single_step"]');
+    radio.checked = true;
     if (hy) { $("manifest").value = hy.manifest; $("allow-nonprod").checked = !!hy.allow_non_production; }
+    else if (unresolved) {
+        $("manifest").value = "";
+        toast(unresolved.present ? `Capability manifest ${unresolved.manifest} is not among the listed capability sets; its --set lines keep it`
+                                 : `Capability manifest ${unresolved.manifest} is not available here; this hybrid run cannot be queued until it is present`);
+    }
     for (const [, id] of HY_SWITCHES) $(id).checked = false;
     $("hy-option-steps").value = "1";
     // a loaded mask.mode is the configuration's own choice, never the Lab's automatic Hybrid PPO one: without this, an earlier automatic
@@ -750,7 +813,7 @@ function renderLoaded(plan) {
         el("div", { class: "hint" }, "Nothing is queued. Change any setting you like, then press Add to queue."));
 }
 
-// ?manifest=<id> (from the Capabilities page's "Train with this set"): Hybrid PPO with that capability set; the rest of the form keeps
+// ?manifest=<id> (from the Skill Library's "Configure training"): Hybrid PPO with that capability set; the rest of the form keeps
 // its defaults. Optional: objective, timesteps, seed, allow_non_production=1 and the observation switches (skill_obs=1, ...). Nothing is queued.
 function useManifest(q) {
     history.replaceState(null, "", location.pathname);
@@ -769,7 +832,7 @@ function useManifest(q) {
     if (/^\d+$/.test(q.get("seed") || "")) $("seed").value = q.get("seed");
     showManifest();
     markChanged();
-    setRunKind("New Hybrid PPO run with a capability set (opened from the Skill Library or Capabilities)");
+    setRunKind("New Hybrid PPO run with a capability set (opened from the Skill Library)");
     return Promise.resolve();
 }
 

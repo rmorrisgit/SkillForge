@@ -79,7 +79,7 @@ class Options(unittest.TestCase):
     def test_bundles_carry_their_type_research_flag_and_help(self):
         info = self.o["knowledge_info"]
         self.assertEqual(set(info), set(self.o["knowledge"]))
-        self.assertEqual({k for k, v in info.items() if v["capability_kind"] == "predictive"}, {"KP", "KP3", "KP3R", "KP4", "KP4R", "KP4C"})
+        self.assertEqual({k for k, v in info.items() if v["capability_kind"] == "predictive"}, {"KP", "KP3", "KP3R", "KP4", "KP4R", "KP4C", "KP5"})
         self.assertEqual({k for k, v in info.items() if v["research"]}, {"K3R", "KP3R", "KP4R"})
         self.assertTrue(all(v["help"] for v in info.values()))
 
@@ -90,6 +90,22 @@ class Options(unittest.TestCase):
         flee = next(o for o in self.o["objectives"] if o["file"] == REACTIVE_OBJECTIVE)
         self.assertEqual(flee["vocabulary"], "original")
         self.assertIn(PROTOCOL_FIXTURE, D.options(check_models=False)["protocol_files"])
+
+
+class EvidenceSource(unittest.TestCase):
+    """The evidence list names each file's source policy (run and checkpoint), so the Model Library can list a model's evidence; older files keep working."""
+
+    def test_source_run_and_checkpoint_are_listed(self):
+        rel = f"runs/_lab/evidence/evidence_sourcetest_{os.getpid()}.json"
+        p = os.path.join(ROOT, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"primary": "ppo", "games": 4, "seed": 1, "references": [{"name": "ppo", "run": "runs/some_run_s1", "checkpoint": 200000}]}, f)
+        self.addCleanup(os.remove, p)
+        rows = {r["file"]: r for r in D.evidence_files()}
+        self.assertEqual(rows[rel]["source"], {"run": "some_run_s1", "checkpoint": 200000})
+        self.assertEqual(rows[rel]["references"], ["runs/some_run_s1"])                       # the existing field is unchanged
+        self.assertIsNone(rows[EVIDENCE_FIXTURE]["source"])                                     # a file without references: no source, still listed
 
 
 class Build(unittest.TestCase):
@@ -173,6 +189,44 @@ class FormFieldsExist(unittest.TestCase):
         ids = set(re.findall(r'id="([A-Za-z0-9_-]+)"', html))
         missing = [f["key"] for f in D.BUDGET_FIELDS if not f.get("required") and f["key"] not in ids]
         self.assertEqual(missing, [])
+
+
+class EvidenceWorkflowPages(unittest.TestCase):
+    """Failure evidence is generated in the Model Library (Analyze weaknesses) with the existing Discovery endpoints and queue; Discovery only chooses a file."""
+
+    def read(self, name):
+        with open(os.path.join(ROOT, "lab", "static", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_generation_moved_to_the_model_library(self):
+        disc_html, disc_js, lib = self.read("discovery.html"), self.read("discovery.js"), self.read("library.js")
+        for gone in ('id="ev-run"', 'id="ev-queue"', 'id="evidence-build"'):
+            self.assertNotIn(gone, disc_html)
+        self.assertNotIn("discovery/tool-plan", disc_js)
+        self.assertIn('id="evidence"', disc_html)                                             # the evidence file selector stays
+        self.assertIn('href="/library.html"', disc_html)
+        for needle in ("discovery/tool-plan", 'api("discovery/tool"', "Analyze weaknesses", "Open in Discovery", "/discovery.html?evidence="):
+            self.assertIn(needle, lib)
+        self.assertIn('get("evidence")', disc_js)                                             # ?evidence=<file> selects it
+        self.assertIn("/library.html?id=", disc_js)                                           # old ?policy=<run> links forward to the Model Library
+        for page in ("lab.js", "overview.js"):
+            self.assertNotIn("/discovery.html?policy=", self.read(page), page)
+
+    def test_knowledge_bundle_and_failure_evidence_cards(self):
+        html = self.read("discovery.html")
+        self.assertNotIn("Knowledge and evidence", html)
+        self.assertNotIn("Discovery context", html)
+        kb = html[html.index('id="sec-inputs"'):html.index('id="sec-evidence"')]
+        ev = html[html.index('id="sec-evidence"'):html.index("<!-- ===== Search and agents")]
+        self.assertIn('<section class="exp-sec" data-section="Knowledge bundle" id="sec-inputs">', html)
+        self.assertIn('<select id="knowledge" aria-label="Knowledge bundle">', kb)              # no separate "Bundle" label
+        self.assertIn('<details class="advanced" id="knowledge-box">', kb)                       # Bundle contents: collapsed (no open attribute)
+        self.assertIn('id="research"', kb)
+        # its own card, directly beneath, shown only for failure-driven discovery
+        self.assertRegex(html, r'<section class="exp-sec mode-block" data-mode="failure" data-section="Failure evidence" id="sec-evidence" hidden>')
+        for i in ('id="evidence"', 'id="evidence-missing"', 'id="evidence-view"', 'href="/library.html"'):
+            self.assertIn(i, ev)
+        self.assertNotIn("ev-queue", ev)                                                      # no generation controls on Discovery
 
 
 class BundleWarningsAndNavigation(unittest.TestCase):

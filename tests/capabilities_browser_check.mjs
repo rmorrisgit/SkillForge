@@ -1,4 +1,4 @@
-// Headless browser check of the Capabilities page via the DevTools protocol (Node 22+, no packages).
+// Headless browser check of capability workflows (Skill Library › Libraries and Create capability set, and the Evaluation page) via the DevTools protocol (Node 22+, no packages).
 //   node tests/capabilities_browser_check.mjs <browser.exe> <lab base url> <screenshot dir> [--evaluate]
 // Needs a running Lab server whose runs folder holds at least two capability libraries (one with two versions of different capabilities) and a trained
 // standard masked PPO run. It selects versions, checks that a cross-library combination is refused, freezes a manifest from a combination, checks the
@@ -42,51 +42,50 @@ try {
     await send("Runtime.enable");
     await send("Page.enable");
 
-    // helpers in the page: the row of a version in a library card, and its checkbox / Evaluate button
-    const ROW = (lib, ref) => `[...document.querySelectorAll(".cap-lib")].find((c) => c.querySelector("h3").textContent === "runs/${lib}")` +
-        `?.querySelector("tbody") && [...[...document.querySelectorAll(".cap-lib")].find((c) => c.querySelector("h3").textContent === "runs/${lib}").querySelectorAll("tbody tr")]` +
-        `.find((tr) => tr.children[1].textContent === "${ref}")`;
-
-    await send("Page.navigate", { url: base + "/capabilities.html" });
-    check("page loads libraries", await waitFor(`document.querySelectorAll(".cap-lib").length >= 3`, 20000),
-        await js(`document.querySelectorAll(".cap-lib").length + " libraries"`));
+    // Skill Library › Libraries: every library is a catalogue entry
+    await send("Page.navigate", { url: base + "/skills.html?tab=libraries" });
+    check("Skill Library lists the libraries", await waitFor(`document.querySelectorAll("#lib-grid .lib-item").length >= 3`, 20000),
+        await js(`document.querySelectorAll("#lib-grid .lib-item").length + " libraries"`));
     check("no script errors on load", errors.length === 0, errors.join(" | "));
-    const rows = await js(`[...document.querySelectorAll(".cap-lib tbody tr")].length`);
-    check("every version has a row", rows >= 5, `${rows} rows`);
-    check("identity and lineage columns are shown", await js(`[...document.querySelectorAll(".cap-lib .meta")].some((m) => /lib-[0-9a-f]{16}|no identity yet/.test(m.textContent))`));
-    check("source & evidence links point at the Skill library", await js(`[...document.querySelectorAll('a[href^="/skills.html?id=lib%3A"]')].length >= 5`));
+    await js(`document.querySelector('#lib-grid .lib-item[data-lib="pd_advanced_recovered"]').click()`);
+    await waitFor(`document.querySelectorAll("#sk-m-tabs button").length === 4`);
+    check("identity is shown under the library's technical details", await js(`/lib-[0-9a-f]{16}|no identity yet/.test(document.getElementById("lib-tech").textContent)`));
+    await js(`document.querySelector('#sk-m-tabs [data-tab=capabilities]').click()`);
+    check("capability names link to the Skill library", await js(`[...document.querySelectorAll('#detail a.cap-name[href^="/skills.html?id=lib%3A"]')].length >= 2`));
 
-    // version selection: two capabilities of one library
-    await js(`(${ROW("pd_advanced_recovered", "pred_001@v1")}).querySelector("input").click()`);
-    await js(`(${ROW("pd_advanced_recovered", "pred_002@v1")}).querySelector("input").click()`);
-    check("selection lists the chosen versions", await js(`document.getElementById("selection").textContent.includes("pred_001@v1") && document.getElementById("selection").textContent.includes("pred_002@v1")`),
-        await js(`document.getElementById("selection").textContent`));
-    check("freeze is enabled for one library", await js(`!document.getElementById("m-build").disabled`));
-    // a cross-library combination is refused in the page
-    await js(`(${ROW("predictive_library", "pred_001@v1")}).querySelector("input").click()`);
-    check("a selection across libraries cannot be created", await js(`document.getElementById("m-build").disabled && /more than one library/.test(document.getElementById("selection").textContent)`));
-    await js(`(${ROW("predictive_library", "pred_001@v1")}).querySelector("input").click()`);
+    // Create capability set (the Skill Library's view), prefilled from the selected library: one library, its versions
+    await js(`document.getElementById("lib-create-set").click()`);
+    check("create view opens with the library prefilled", await waitFor(`document.getElementById("cv-lib") && document.getElementById("cv-lib").value === "pd_advanced_recovered"`));
+    const ROW = (ref) => `document.querySelector('#cv-table tr[data-key="pd_advanced_recovered|${ref}"]')`;
+    const rows = await js(`document.querySelectorAll("#cv-table tbody tr").length`);
+    check("every version of the library has a row", rows >= 2, `${rows} rows`);
+    check("only this library's versions are offered (a set comes from one library)", await js(`[...document.querySelectorAll("#cv-table tbody input")].every((b) => b.dataset.lib === "pd_advanced_recovered")`));
+    await js(`(${ROW("pred_001@v1")}).querySelector("input").click()`);
+    await js(`(${ROW("pred_002@v1")}).querySelector("input").click()`);
+    check("selection lists the chosen versions", await js(`document.getElementById("cv-review").textContent.includes("pred_001@v1") && document.getElementById("cv-review").textContent.includes("pred_002@v1")`),
+        await js(`document.getElementById("cv-review").textContent`));
+    if (await js(`document.querySelector("#cv-checks li.bad") !== null && !document.getElementById("cv-non-llm-wrap").hidden`)) await js(`document.getElementById("cv-non-llm").click()`);
+    check("create is enabled for one library", await js(`!document.getElementById("cv-build").disabled`));
     await shot("capabilities_selection.png");
 
-    // freeze the combination
-    await js(`document.getElementById("m-build").click()`);
-    check("manifest frozen from the combination", await waitFor(`/Created .*\\(pred_001@v1, pred_002@v1;/.test(document.getElementById("m-msg").textContent)`, 20000),
-        await js(`document.getElementById("m-msg").textContent`));
-    const frozenHash = await js(`(/([0-9a-f]{64})\\.json/.exec(document.getElementById("m-msg").textContent) || [])[1] || "no hash"`);
-    // after creation: the set in the Skill Library and in Training (nothing is queued; the page has no training controls of its own)
-    check("View capability set in Skill Library links to the new set", await js(`document.getElementById("m-view").getAttribute("href").startsWith("/skills.html?tab=sets&set=") && document.getElementById("m-view").getAttribute("href").includes(${JSON.stringify(frozenHash)})`));
-    check("Open in Training carries the set and the non-production opt-in; no training controls on this page", await js(`(() => { const h = document.getElementById("m-train").getAttribute("href"); return h.startsWith("/experiments.html?manifest=") && h.includes(${JSON.stringify(frozenHash)}) && h.includes("allow_non_production=1") && !document.getElementById("t-queue") && !document.getElementById("t-manifest") && !document.getElementById("train-panel"); })()`));
+    // create: the new set opens in the Skill Library's capability set inspector, which links to Training (nothing is queued)
+    await js(`document.getElementById("cv-build").click()`);
+    check("capability set created and opened in its inspector", await waitFor(`document.querySelectorAll("#sk-m-tabs button").length === 5 && location.search.includes("set=")`, 20000),
+        await js(`document.getElementById("sk-m-title").textContent`));
+    check("Configure training carries the set; no training controls on this page", await waitFor(`!!document.querySelector('#sk-detail a[href^="/experiments.html?manifest="]')`)
+        && await js(`!document.getElementById("t-queue") && !document.getElementById("t-manifest") && !document.getElementById("train-panel")`));
 
-    // individual evaluation against PPO
-    await js(`(${ROW("pd_advanced_recovered", "pred_002@v1")}).querySelector("td:last-child button").click()`);
+    // individual evaluation against PPO: the Evaluation page with the capability preselected (the registered capability's Evaluate link)
+    await send("Page.navigate", { url: base + "/evaluation.html?library=pd_advanced_recovered&ref=pred_002%40v1" });
+    await waitFor(`document.getElementById("e-ver") && document.getElementById("e-ver").value === "pred_002@v1"`, 20000);
     check("evaluate picks the version", await js(`document.getElementById("e-ref").value.endsWith("pred_002@v1") && !document.getElementById("e-queue").disabled`));
     check("a standard PPO run is offered", await js(`document.getElementById("e-run").options.length >= 1`));
     check("no script errors after interaction", errors.length === 0, errors.join(" | "));
     await shot("capabilities_forms.png");
     if (evaluate) {
         await js(`document.getElementById("e-games").value = 2; document.getElementById("e-states").value = 3; document.getElementById("e-queue").click()`);
-        check("evaluation job queued", await waitFor(`/queued job/.test(document.getElementById("e-msg").textContent)`, 15000), await js(`document.getElementById("e-msg").textContent`));
-        const jobId = Number((/queued job (\d+)/.exec(await js(`document.getElementById("e-msg").textContent`)) || [])[1]);
+        check("evaluation job queued", await waitFor(`/queued job/i.test(document.getElementById("e-msg").textContent)`, 15000), await js(`document.getElementById("e-msg").textContent`));
+        const jobId = Number((/queued job (\d+)/i.exec(await js(`document.getElementById("e-msg").textContent`)) || [])[1]);
         let done = false;
         for (let t = 0; t < 480 && !done; t++) {
             const st = await (await fetch(base + "/api/state")).json();
@@ -96,9 +95,8 @@ try {
             else await sleep(1000);
         }
         if (!done) check("evaluation job finished", false, "not finished in 8 minutes");
-        await js(`document.getElementById("refresh").click()`);
         check("its result appears in the evaluations table", await waitFor(`[...document.querySelectorAll("#evals tbody tr")].some((tr) => tr.textContent.includes("pred_002@v1"))`, 20000));
-        await js(`(${ROW("pd_advanced_recovered", "pred_002@v1")}).querySelector("td:last-child button:last-child").click()`);
+        await js(`[...document.querySelectorAll("#e-cap a")].find((a) => a.textContent === "Show its results").click()`);
         check("Results filters to that implementation", await waitFor(`document.getElementById("ev-count").textContent.match(/^[1-9]\d* for /)`, 10000),
             await js(`document.getElementById("ev-count").textContent`));
         await shot("capabilities_evaluation.png");

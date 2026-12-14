@@ -129,6 +129,9 @@
         }
         $("optimize_parameters").checked = !!d.optimize_parameters;
         $("runtime_repair").checked = !!d.runtime_repair;
+        // the tie policy is a rule of the predictive skeleton: shown for predictive capabilities, held at the default for reactive ones
+        $("tie-policy-wrap").hidden = capType() !== "predictive";
+        if (capType() !== "predictive") $("tie_policy").value = "lowest_id";
         $("max_objectives").value = d.max_objectives;
         $("library").value = d.library;
         if (d.model && [...$("model").options].some((o) => o.value === d.model)) $("model").value = d.model;
@@ -183,7 +186,7 @@
             return;
         }
         const t = b.total, o = b.per_objective, n = b.objectives;
-        const keepOpen = !!document.getElementById("budget-details")?.open;          // the breakdown stays open while the form is edited
+        const keepOpen = !!box.querySelector("details.budget-details")?.open;      // the breakdown stays open while the form is edited
         const row = (label, key, unit) => el("tr", {}, el("td", {}, label), el("td", { class: "num" }, String(o[key])),
             el("td", { class: "num" }, el("b", {}, String(t[key]))), el("td", { class: "hint" }, unit || ""));
         const rep = b.repairs;
@@ -202,7 +205,7 @@
                 el("div", { class: "budget-head" }, el("b", {}, "Budget estimate"), el("span", { class: "hint" }, "maximum per run · upper bounds, not expected use")),
                 tile("LLM calls", "llm_calls"), tile("Candidates", "candidates"), tile("Full evaluations", "full_evaluations"),
                 el("div", { class: "budget-shape hint" }, `${shape} · ${n} ${n === 1 ? "objective" : "objectives"}`)),
-            el("details", { class: "advanced", id: "budget-details" }, el("summary", {}, "Budget details"),
+            el("details", { class: "advanced budget-details", id: "budget-details", open: keepOpen || undefined }, el("summary", {}, "Budget details"),
             el("div", { class: "budget-title", style: "margin-top:6px" }, `Budget estimate · ${shape} · ${n} ${n === 1 ? "objective" : "objectives"} (${b.objectives_note})`),
             el("table", { class: "data compact" },
                 el("thead", {}, el("tr", {}, ["", "per objective", "run maximum", ""].map((h) => el("th", {}, h)))),
@@ -213,7 +216,6 @@
                     b.search === "independent" ? row("Optimiser evaluations", "optimizer_evaluations", "development evidence only") : null)),
             el("div", { class: "hint" }, `Repairs: ${repairs}. Replies up to ${b.max_tokens < 0 ? "no token limit" : b.max_tokens + " tokens"} in a ${b.num_ctx}-token context. ` +
                 "All figures are upper bounds computed by the backend from the configuration the run loads; a run stops at its first accepted candidate.")));
-        if (keepOpen) $("budget-details").open = true;
     }
 
     // ---- what the choices mean: methodology inputs, protocol, objective, knowledge, evidence -----------------------------
@@ -230,8 +232,8 @@
             ["Programmer agent receives", a.programmer], ["Critic agent receives", a.critic], ["Not given", a.withheld], ["Next step", NEXT[mode()]]]);
         // concise helper text: who sets the objective in this methodology
         const who = { autonomous: "Chosen by the curriculum agent; nothing to set here.",
-                      failure: "Chosen by the curriculum agent from the policy's measured weaknesses (Knowledge and evidence).",
-                      knowledge: "Chosen by the curriculum agent, informed by the research findings (Knowledge and evidence).",
+                      failure: "Chosen by the curriculum agent from the policy's measured weaknesses (Failure evidence).",
+                      knowledge: "Chosen by the curriculum agent, informed by the research findings (Knowledge bundle).",
                       catalogue: "The catalogue's objective statements, pursued in file order.",
                       human: "Choose an objective or describe your own; the LLM still designs the strategy and writes the capability.",
                       combined: "Choose an objective or describe your own; research from a research bundle reaches the programmer and critic." }[mode()] || "";
@@ -245,10 +247,9 @@
 
     function showProtocol() {
         const p = preset()?.protocol;
-        // Protocol details: a label/value table; the capability type and configuration row (#cap-help, filled by showMode) is always there
-        const capRow = ["Capability type and configuration", " ", "cap-help"];
+        // Protocol details: a label/value table (the capability type and configuration row below it, #cap-help, is static and filled by showMode)
         $("preset-file").textContent = preset()?.file || "";
-        if (!p) { $("protocol-card").replaceChildren(); kvRows($("protocol-info"), [capRow]); $("protocol-unavailable").textContent = ""; return; }
+        if (!p) { $("protocol-card").replaceChildren(); kvRows($("protocol-info"), []); $("protocol-unavailable").textContent = ""; return; }
         const refs = p.references?.length ? el("div", {}, el("ul", { style: "margin:2px 0;padding-left:18px" }, p.references.map((r) =>
             el("li", { class: "mono" }, `${r.name}: ${r.run}${r.checkpoint ? " @" + r.checkpoint : ""}${r.sha256 ? " · sha " + r.sha256.slice(0, 12) : " · not pinned"}`))),
             el("div", { class: "hint" }, p.references_note)) : null;
@@ -280,8 +281,7 @@
                     + "(steps to food, time in cleared areas, corridor progress, oscillation, pellets), against a random option of the same length; no one-step proxy."
                     + (p.screen_only ? " Development screening only: no confirmatory seed is used." : "")
                 : "Original: one-step distance metrics (danger, pellet, frightened-ghost, power-pellet distance)."],
-            ["Configuration file", el("span", { class: "mono" }, preset().file)],
-            capRow]);
+            ["Configuration file", el("span", { class: "mono" }, preset().file)]]);
         // the protocols of the other capability type: explained in the Evaluation protocol's help
         const other = OPT.presets.filter((x) => !x.error && x.capability_kind !== capType());
         $("protocol-unavailable").textContent = other.length ? `Not offered for ${capType()} capabilities: ${other.map((x) => `${x.protocol?.label || x.file} (${x.file.replace(/^configs\//, "")})`).join(", ")}. `
@@ -312,6 +312,13 @@
 
     async function showEvidence() {
         const f = val("evidence");
+        // failure-driven discovery needs an evidence file: say so where it is chosen (the server refuses the run without one, as before)
+        const missing = mode() === "failure" && !f;
+        $("evidence-missing").hidden = !missing;
+        $("evidence-missing").replaceChildren(...(missing ? [el("div", { class: "msg warn" }, OPT.evidence.length
+            ? "Failure-driven discovery needs an evidence file. Choose one above."
+            : ["Failure-driven discovery needs an evidence file, and there is none yet. Generate one with ", el("a", { href: "/library.html" }, "Analyze weaknesses"),
+               " on a trained Standard PPO model in the Model Library."])] : []));
         if (!f || mode() !== "failure") { $("evidence-view").replaceChildren(); return; }
         const d = await cached(`ev:${f}`, `discovery/evidence?file=${encodeURIComponent(f)}`);
         if (val("evidence") !== f) return;
@@ -320,16 +327,31 @@
         const ref = (d.references || [])[0] || {};
         const r2 = (v) => (v === null || v === undefined ? "—" : typeof v === "number" ? (Math.round(v * 100) / 100).toString() : String(v));
         const row = (k, a, b) => el("tr", {}, el("td", { class: "key" }, k), el("td", { class: "num" }, r2(a)), el("td", { class: "num" }, r2(b)));
-        fill($("evidence-view"), el("div", { class: "hint" }, `Policy ${d.primary}: ${ref.run || "?"}${ref.checkpoint ? " @" + ref.checkpoint : ""} · ${ref.reward_objective || "?"} reward · `
-            + `${d.games} matched games, seed ${d.seed}. Role: failure-evidence source.`),
-            el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, el("th", {}, "measure"), el("th", { class: "num" }, d.primary), el("th", { class: "num" }, "controller"))),
-                el("tbody", {}, row("deaths per 1000 steps", prim.deaths_per_1000_steps, ctl.deaths_per_1000_steps), row("pellets per 1000 steps", prim.pellets_per_1000_steps, ctl.pellets_per_1000_steps),
-                    row("ghosts eaten per 1000 steps", prim.ghosts_eaten_per_1000_steps, ctl.ghosts_eaten_per_1000_steps), row("level completion rate", prim.level_completion_rate, ctl.level_completion_rate),
-                    row("median step of first death", prim.first_death_step_median, ctl.first_death_step_median))),
-            d.objective_candidates?.length ? el("details", { class: "advanced" }, el("summary", {}, `Ranked objective pairs (${d.objective_candidates.length}; the curriculum's schedule)`),
-                el("table", { class: "data compact" }, el("tbody", {}, d.objective_candidates.map((o) => el("tr", {}, el("td", {}, `${o.situation} / ${o.metric}`),
-                    el("td", { class: "num" }, r2(o.score)), el("td", { class: "hint" }, o.why || "")))))) : null,
-            el("div", { class: "hint" }, d.note));
+        const src = (ref.run || "").replace(/^runs\//, "");
+        const ck = ref.checkpoint === null || ref.checkpoint === undefined || ref.checkpoint === "" ? "final model" : `checkpoint ${fmt.steps(Number(ref.checkpoint))} (${fmt.int(Number(ref.checkpoint))} steps)`;
+        // who is who: the source policy and its checkpoint (this file), the evaluation baseline (the protocol). The trained policy is in the tooltip.
+        // The details stay as the user left them when the view is redrawn (every form change redraws it); collapsed at first.
+        const prev = document.getElementById("evidence-details");          // made by this function, so it is not in discovery.html
+        const wasOpen = !!prev?.open && prev.dataset.file === f;
+        fill($("evidence-view"),
+            el("div", { class: "kv-small ev-roles" },
+                el("div", {}, "Source policy"),
+                el("div", {}, el("b", {}, src || ref.run || "?"), ref.reward_objective ? ` · ${ref.reward_objective} reward` : "",
+                    src ? [" · ", el("a", { href: `/library.html?id=${encodeURIComponent("local:" + src)}&analyze=1`, title: "this model's weakness analysis and its other evidence files" }, "Model Library")] : null),
+                el("div", {}, "Model checkpoint"), el("div", {}, ck),
+                el("div", {}, "Measured from"), el("div", {}, `${d.games} matched games beside the pathfinding controller, seed ${d.seed}`),
+                el("div", {}, "Evaluation baseline"),
+                el("div", {}, `set by the evaluation protocol (${preset()?.protocol?.label || "Capability and protocol"}), not by this file`)),
+            el("details", { class: "advanced", id: "evidence-details", "data-file": f, open: wasOpen },
+                el("summary", {}, `Policy versus controller${d.objective_candidates?.length ? ` and ranked objective pairs (${d.objective_candidates.length})` : ""}`),
+                el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, el("th", {}, "measure"), el("th", { class: "num" }, d.primary), el("th", { class: "num" }, "controller"))),
+                    el("tbody", {}, row("deaths per 1000 steps", prim.deaths_per_1000_steps, ctl.deaths_per_1000_steps), row("pellets per 1000 steps", prim.pellets_per_1000_steps, ctl.pellets_per_1000_steps),
+                        row("ghosts eaten per 1000 steps", prim.ghosts_eaten_per_1000_steps, ctl.ghosts_eaten_per_1000_steps), row("level completion rate", prim.level_completion_rate, ctl.level_completion_rate),
+                        row("median step of first death", prim.first_death_step_median, ctl.first_death_step_median))),
+                d.objective_candidates?.length ? [el("div", { class: "hint ev-sub" }, "Ranked objective pairs: the curriculum's schedule"),
+                    el("table", { class: "data compact" }, el("tbody", {}, d.objective_candidates.map((o) => el("tr", {}, el("td", {}, `${o.situation} / ${o.metric}`),
+                        el("td", { class: "num" }, r2(o.score)), el("td", { class: "hint" }, o.why || "")))))] : null,
+                el("div", { class: "hint" }, d.note)));
     }
 
     async function showResearch() {
@@ -366,7 +388,7 @@
         const f = val("objective-file");
         const o = OPT.objectives.find((x) => x.file === f);
         const hidden = OPT.objectives.filter((x) => x.vocabulary !== vocab()).length;
-        const wasOpen = !!$("objective-preview")?.open;            // stays open while the form is edited
+        const wasOpen = !!$("objective-view").querySelector("details")?.open;      // the statement preview stays open while the form is edited
         fill($("objective-view"), o ? el("details", { class: "advanced", id: "objective-preview", open: wasOpen || undefined },
                 el("summary", {}, `Objective statement: ${o.name || o.file}`), objectiveStatement(o)) : el("div", { class: "hint" }, "Describe your own objective below."),
             hidden ? el("div", { class: "hint" }, `${hidden} objective statement(s) are not listed: they use the ${vocab() === "strategic" ? "original" : "strategic"} vocabulary, which this protocol cannot measure`
@@ -434,8 +456,8 @@
             mode() === "failure" && val("evidence") ? `evidence ${val("evidence").split("/").pop()}` : null, `library ${val("library")}`].filter(Boolean).join(" · ");
     }
 
-    const NEXT = { failure: "Next: choose the failure evidence (Knowledge and evidence).", knowledge: "Next: choose the research findings (Knowledge and evidence).",
-                   human: "Next: choose or describe the objective (Strategic objective).", combined: "Next: the objective (Strategic objective) and the research (Knowledge and evidence).",
+    const NEXT = { failure: "Next: choose the failure evidence (Failure evidence).", knowledge: "Next: choose the research findings (Knowledge bundle).",
+                   human: "Next: choose or describe the objective (Strategic objective).", combined: "Next: the objective (Strategic objective) and the research (Knowledge bundle).",
                    catalogue: "Next: choose the catalogue (Strategic objective)." };
     // the short summary under the cards: who sets the objective and what the agents get beyond the knowledge bundle (the full lists are in Methodology details)
     const MODE_SHORT = { autonomous: "The curriculum agent chooses the objective; the agents get the knowledge bundle only.",
@@ -514,7 +536,7 @@
 
     function fillInputs() {
         options($("evidence"), OPT.evidence.length ? OPT.evidence.map((e) => [e.file, `${e.file}${e.primary ? " · " + e.primary : ""}${e.games ? " · " + e.games + " games" : ""}`])
-            : [["", "no evidence files yet: build one below"]]);
+            : [["", "no evidence files yet: generate one in the Model Library (Analyze weaknesses)"]]);
         options($("research"), [...(mode() === "combined" ? [["", "none (the research bundle carries the research)"]] : []), ...(OPT.research.length ? OPT.research.map((f) => [f, f]) : [["", "no research files (configs/research*.json)"]])]);
         options($("protocol-file"), [["", "none"], ...(OPT.protocol_files || []).map((f) => [f, f])]);
         fillObjectives();
@@ -531,7 +553,6 @@
         showMode();
         $("disc-form").addEventListener("input", (ev) => {
             const id = ev.target.id || "";
-            if (id.startsWith("ev-")) return;
             if (ev.target.name === "cap-type") fillPresets();
             if (id === "preset") applyPreset();
             if (ev.target.name === "mode") { const keep = val("research"); fillInputs(); if ([...$("research").options].some((o) => o.value === keep)) $("research").value = keep; }
@@ -545,14 +566,8 @@
         $("validate").addEventListener("click", validate);
         $("copy-command").addEventListener("click", () => lastPlan?.command && copyText(lastPlan.command));
         $("add-queue").addEventListener("click", addToQueue);
-        $("ev-run").addEventListener("input", () => { fillCheckpoints(); planTool("ev"); });
-        $("ev-ck").addEventListener("input", () => planTool("ev"));
-        $("ev-games").addEventListener("input", () => planTool("ev"));
-        // the manifest snapshot and human-reference tools are on Capabilities › Library management (libtools.js)
-        for (const p of ["ev"]) {
-            $(`${p}-copy`).addEventListener("click", () => copyText($(`${p}-command`).querySelector("span").textContent));
-            $(`${p}-queue`).addEventListener("click", () => queueTool(p));
-        }
+        // failure evidence is generated in the Model Library (Analyze weaknesses, library.js); the manifest snapshot and human-reference tools are
+        // in the Skill Library (Library actions, a library's Management tab; libraries.js)
         $("pause").addEventListener("change", async () => { await api("discovery/pause", { paused: $("pause").checked }); refreshState(); });
     }
 
@@ -613,62 +628,24 @@
         validate();
     }
 
-    // ---- discovery tools: evidence, reference library, manifest snapshot ------------------------------------------------
+    // ---- failure evidence from the Model Library ----------------------------------------------------------------------
+    // Evidence is generated in the Model Library (Analyze weaknesses). Its "Open in Discovery" links here with ?evidence=<file>, which selects the
+    // failure-driven methodology and that file. Older links (?policy=<run>, "Find weaknesses") now open that model's analysis in the Model Library.
 
-    function toolSpec(p) {
-        return { tool: "evidence", run: val("ev-run"), checkpoint: val("ev-ck"), games: val("ev-games") };
-    }
-
-    const toolTimers = {};
-    function planTool(p) {
-        clearTimeout(toolTimers[p]);
-        toolTimers[p] = setTimeout(async () => {
-            $(`${p}-msg`).replaceChildren();
-            const need = { ev: ["ev-run", "Train a PPO model first (Training): failure evidence is measured from a trained policy."] }[p];
-            if (need && !val(need[0])) {                     // nothing to plan yet (a fresh workspace): say what is missing, do not ask the server
-                $(`${p}-command`).querySelector("span").textContent = "";
-                $(`${p}-msg`).append(el("div", { class: "hint" }, need[1]));
-                $(`${p}-queue`).disabled = true;
-                return;
-            }
-            try {
-                const plan = await api("discovery/tool-plan", toolSpec(p));
-                $(`${p}-command`).querySelector("span").textContent = plan.command;
-                $(`${p}-queue`).disabled = false;
-            } catch (e) {
-                $(`${p}-command`).querySelector("span").textContent = "";
-                $(`${p}-msg`).append(el("div", { class: "msg bad" }, e.message));
-                $(`${p}-queue`).disabled = true;
-            }
-        }, 200);
-    }
-
-    async function queueTool(p) {
-        try { const j = await api("discovery/tool", toolSpec(p)); toast(`Queued ${TOOL_LABEL[j.kind]} job ${j.name}`); }
-        catch (e) { toast(e.message); }
-        refreshState();
-    }
-
-    let PPO = [];
-    async function loadPpoRuns() {
-        // failure evidence is measured from a Standard PPO policy (five actions): the server rejects hybrid and skill-aware runs
-        try { PPO = (await api("runs")).runs.filter((r) => (r.has_model || r.checkpoints?.length) && (r.classification?.policy ?? "standard") === "standard"); } catch { PPO = []; }
-        const want = new URLSearchParams(location.search).get("policy");
-        options($("ev-run"), PPO.length ? PPO.map((r) => [r.name, `${r.name} · ${r.objective || "?"} · ${fmt.steps(r.timesteps_done)}`]) : [["", "no trained PPO runs in runs/"]],
-            PPO.some((r) => r.name === want) ? want : undefined);
-        fillCheckpoints();
-        if (want && PPO.some((r) => r.name === want)) {          // "Find weaknesses" from Training, Overview or Runs: measure this policy
-            $("evidence-build").open = true;
-            $("evidence-build").scrollIntoView({ block: "nearest" });
-        }
-        planTool("ev");
-    }
-
-    function fillCheckpoints() {
-        const r = PPO.find((x) => x.name === val("ev-run"));
-        options($("ev-ck"), r ? [...(r.has_model ? [["", `final model (${fmt.steps(r.timesteps_done)})`]] : []), ...r.checkpoints.map((c) => [String(c), `checkpoint ${fmt.steps(c)}`])] : []);
-        $("ev-policy").textContent = r ? `${r.name}: ${r.objective || "?"} reward, seed ${r.seed ?? "?"}, ${fmt.steps(r.timesteps_done)} of ${fmt.steps(r.timesteps)} steps, ` +
-            `${r.evaluations} evaluation point(s)${r.training_hash ? ", training hash " + r.training_hash : ""}. Evidence from a checkpoint measures that point of training.` : "";
+    function useEvidenceLink() {
+        const q = new URLSearchParams(location.search);
+        const policy = q.get("policy"), file = q.get("evidence");
+        if (policy && !file) { location.replace(`/library.html?id=${encodeURIComponent("local:" + policy)}&analyze=1`); return; }
+        if (!file) return;
+        history.replaceState(null, "", location.pathname);
+        if (!OPT.evidence.some((e) => e.file === file)) { toast(`${file} is not among the evidence files the Lab lists`); return; }
+        const r = document.querySelector('input[name="mode"][value="failure"]');
+        if (r) r.checked = true;
+        fillInputs();
+        $("evidence").value = file;
+        showMode();
+        $("sec-evidence")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        scheduleValidate();
     }
 
     // ---- queue and progress ---------------------------------------------------------------------------------------------
@@ -898,7 +875,8 @@
             return [c.failure_category ? el("span", { class: "tag" }, c.failure_category) : null, " ", reasonText(c),
                 detail ? el("div", { class: "mono", style: "font-size:11px;white-space:normal" }, detail.length > 220 ? detail.slice(0, 217) + "…" : detail) : null,
                 c.repair_attempts ? el("div", {}, `${c.repair_attempts} repair attempt(s)`) : null,
-                c.normalized ? el("div", {}, "normalized (none_guard)") : null];
+                c.normalized ? el("div", {}, "normalized (none_guard)") : null,
+                c.tie_policy === "abstain" || c.tie_policy === "abstain_v2" ? el("div", {}, `tie policy: ${c.tie_policy}`) : null];
         };
         const filterBox = el("select", { "aria-label": "candidate filter" }, ...[["all", "all"], ["rejected", "rejected"], ["accepted", "accepted"], ["runtime", "runtime problems"], ["duplicate", "duplicates"]]
             .map(([v, l]) => el("option", { value: v }, l)));
@@ -955,7 +933,7 @@
             p.imported ? el("div", { class: "msg info" }, "Imported discovery run: the exporter's records, shown for inspection. No candidate was executed, accepted or registered here.") : null,
             p.finished ? el("div", { class: `msg ${p.accepted.length ? "ok" : "warn"}` }, `Status: ${p.status}.`,
                 p.accepted.length ? el("ul", {}, p.accepted.map((a) => el("li", {}, `${a.objective}: accepted as `, el("a", { href: "/skills.html", "data-skill": a.skill_id }, a.skill_id),
-                    " · ", el("a", { href: "/capabilities.html?tab=sets" }, "on Capabilities")))) : null,
+                    " · ", el("a", { href: "/skills.html?tab=libraries" }, "in the Skill Library")))) : null,
                 p.note ? el("div", { class: "hint" }, p.note) : null)
                 : el("div", { class: "msg info" }, `In progress or interrupted (no result.json yet): ${p.stage_label}.`),
             progressBlock(p),
@@ -975,7 +953,7 @@
                 el("ul", {}, p.malformed.map((x) => el("li", {}, `${x.candidate}: ${x.problems.join("; ")}`)))) : null,
             candidatesTable(p),
             costTable(p.llm_calls));
-        // accepted capabilities open as registered versions on Capabilities and in the Skill Library
+        // accepted capabilities open as registered versions in the Skill Library
         for (const a of box.querySelectorAll("a[data-skill]")) a.href = `/skills.html?q=${encodeURIComponent(a.dataset.skill)}`;
         if (!quiet) { loadRuns(); box.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
     }
@@ -1033,7 +1011,7 @@
         catch (e) { $("server-status").textContent = "server not reachable"; $("validation").append(el("div", { class: "msg bad" }, e.message)); return; }
         buildForm();
         setupRunManagement();
-        loadPpoRuns();
+        useEvidenceLink();
         loadRuns();
         validate();
         refreshState();

@@ -44,11 +44,21 @@ SETTINGS = {"pool_states": 1500, "stride": 15, "horizon": 240, "durations": [1, 
 THRESHOLDS = {"min_branches": 60, "min_games": 12, "return_gain_lb": 0.0, "beats_random_lb": 0.0, "max_death_increase_ub": 0.10, "min_distinct_rate": 0.10,
               "min_usable_rate": 0.01, "max_mean_steps": 8000}
 LEVELS = ("not_ready", "training_ready_experimental", "development_screened")
+# v1 (unchanged): safety = upper bound of EXTRA LIVES LOST over the whole horizon (branches run on after a death).
+V1 = {"version": VERSION, "settings": SETTINGS, "thresholds": THRESHOLDS, "safety": "lives_lost"}
+# reward-aligned-v2: the only change in what is decided is the safety measure, which becomes the one the frozen PPO-relative protocols use: the
+# extra probability that the FIRST life is lost within the horizon (outcome "died"). Total lives lost stays as a reported diagnostic. The threshold
+# (0.10) is v1's and the frozen protocols'. Larger pool and branch budget for power. Fixed before any capability was evaluated under it.
+VERSION_V2 = "reward-aligned-v2"
+V2 = {"version": VERSION_V2, "settings": dict(SETTINGS, pool_states=3000, max_branches=300), "thresholds": THRESHOLDS, "safety": "first_life"}
+PROFILES = {VERSION: V1, VERSION_V2: V2}
 
 
-def spec_hash():
-    """Hash of what decides the evidence level (reference-independent): version, sampling, settings, thresholds."""
-    body = {"version": VERSION, "sampling": SAMPLING, "settings": SETTINGS, "thresholds": THRESHOLDS}
+def spec_hash(profile=V1):
+    """Hash of what decides the evidence level (reference-independent): version, sampling, settings, thresholds (and, from v2, the safety measure)."""
+    body = {"version": profile["version"], "sampling": SAMPLING, "settings": profile["settings"], "thresholds": profile["thresholds"]}
+    if profile is not V1:                                  # v1's body (and so its hash) is exactly what it was
+        body["safety"] = profile["safety"]
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -61,10 +71,34 @@ def readiness_qualification(report):
             "development_screen": {"evidence_level": report["evidence_level"], "failed": report["failed"]}, "reliability": rel}
 
 
-def protocol_record(reference, dev_seed):
-    body = {"version": VERSION, "sampling": SAMPLING, "settings": SETTINGS, "thresholds": THRESHOLDS, "dev_seed": dev_seed,
+def protocol_record(reference, dev_seed, profile=V1):
+    body = {"version": profile["version"], "sampling": SAMPLING, "settings": profile["settings"], "thresholds": profile["thresholds"], "dev_seed": dev_seed,
             "reference": {k: reference.get(k) for k in ("name", "run", "sha256")}, "quantity": "discounted training-objective return, option - policy"}
+    if profile is not V1:
+        body["safety"] = profile["safety"]
     return dict(body, protocol_hash=hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16])
+
+
+def custom_reward_runner(reference, spec, overrides):
+    """A ReferenceRunner for `reference` whose branches are SCORED with the reference run's reward plus `overrides` (weights by term, optional terms
+    included). The policy, its observations and the game are unchanged; only the reward that branches accumulate differs. This is an EVALUATION
+    reward: the reference model was trained on its own reward (runner.trained_reward), not on this one. Built outside reference.py, which is frozen."""
+    import copy
+    from skillforge import rewards
+    from skillforge.discovery.reference import ReferenceRunner
+    from skillforge.envs import make_env
+    runner = ReferenceRunner(reference, spec)
+    runner.trained_reward = copy.deepcopy(runner.cfg["reward"])
+    if overrides:
+        cfg = copy.deepcopy(runner.cfg)
+        cfg["reward"]["weights"] = rewards.resolved_weights(dict(cfg["reward"]["weights"], **{k: float(v) for k, v in overrides.items()}))
+        runner.env.close()
+        runner.cfg, runner.env = cfg, make_env(cfg, noop_max=0)
+        runner.pe = runner.env.unwrapped
+    runner.evaluation_reward = {"objective": runner.cfg["reward"]["objective"], "weights": dict(runner.cfg["reward"]["weights"]),
+                                "overrides": {k: float(v) for k, v in (overrides or {}).items()},
+                                "note": "evaluation reward used to score branches; the reference policy was trained on trained_reward"}
+    return runner
 
 
 def _radical_inverse(i):
@@ -159,8 +193,9 @@ def summarize(rows):
     return out
 
 
-def requirements(rel, rows, summary):
-    g = summary.get(str(SETTINGS["gate"])) or {}
+def requirements(rel, rows, summary, profile=V1):
+    g = summary.get(str(profile["settings"]["gate"])) or {}
+    safety_key = "lives_lost_vs_policy" if profile["safety"] == "lives_lost" else "death_vs_policy"
     games = len({r["episode"] for r in rows})
     distinct = (sum(r["first_differs"] for r in rows) / len(rows)) if rows else 0.0
     lb = lambda x: (x or {}).get("lo")
@@ -170,19 +205,22 @@ def requirements(rel, rows, summary):
            ("sample", len(rows) >= T["min_branches"] and games >= T["min_games"], {"branches": len(rows), "games": games}),
            ("return_gain", lb(g.get("return_vs_policy")) is not None and lb(g["return_vs_policy"]) > T["return_gain_lb"], g.get("return_vs_policy")),
            ("beats_random", lb(g.get("return_vs_random")) is not None and lb(g["return_vs_random"]) > T["beats_random_lb"], g.get("return_vs_random")),
-           ("safety", ub(g.get("lives_lost_vs_policy")) is not None and ub(g["lives_lost_vs_policy"]) <= T["max_death_increase_ub"], g.get("lives_lost_vs_policy")),
+           ("safety", ub(g.get(safety_key)) is not None and ub(g[safety_key]) <= T["max_death_increase_ub"],
+            dict(g.get(safety_key) or {}, measure=profile["safety"], total_lives_lost_diagnostic=g.get("lives_lost_vs_policy"))
+            if profile is not V1 else g.get(safety_key)),
            ("distinct", distinct >= T["min_distinct_rate"], round(distinct, 3))]
     return [{"name": n, "passed": bool(ok), "value": v} for n, ok, v in req]
 
 
-def evaluate(skill, runner, points, mask_mode, policy_cache, random_cache):
+def evaluate(skill, runner, points, mask_mode, policy_cache, random_cache, profile=V1):
+    """profile: V1 (default, unchanged) or V2. Durations, horizon, bootstrap and the reliability rule are the same in both."""
     t0 = time.perf_counter()
     rel, usable = reliability(skill, runner, points, mask_mode)
-    chosen = stratified(usable, SETTINGS["max_branches"]) if rel["passed"] else []
+    chosen = stratified(usable, profile["settings"]["max_branches"]) if rel["passed"] else []
     rows = branch_rows(skill, runner, chosen, policy_cache, random_cache)
     summary = summarize(rows) if rows else {}
-    reqs = requirements(rel, rows, summary)
+    reqs = requirements(rel, rows, summary, profile)
     level = "development_screened" if all(r["passed"] for r in reqs) else "training_ready_experimental" if rel["passed"] else "not_ready"
-    return {"version": VERSION, "sha256": skill.sha256, "kind": getattr(skill, "kind", "reactive"), "reliability": rel, "branches": len(rows),
+    return {"version": profile["version"], "sha256": skill.sha256, "kind": getattr(skill, "kind", "reactive"), "reliability": rel, "branches": len(rows),
             "games": len({r["episode"] for r in rows}), "summary": summary, "requirements": reqs,
             "failed": [r["name"] for r in reqs if not r["passed"]], "evidence_level": level, "seconds": round(time.perf_counter() - t0, 1)}, rows

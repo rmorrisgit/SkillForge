@@ -575,6 +575,8 @@ class Library:
 
     def load_sources(self, manifest):
         """[(skill_id, version, source)] for a manifest, verifying each hash against the manifest (and that imported versions were validated)."""
+        if manifest.get("tier") == "mixed":
+            raise RegistrationError("a mixed-tier manifest must be loaded with MixedLibrary")
         verify_manifest(manifest)
         out = []
         for row in manifest["skills"]:
@@ -591,26 +593,162 @@ class Library:
 EXPERIMENTAL_ORIGIN = "llm_experimental"     # capability_v1 skills (skillforge/discovery/capability.py); never in ORIGINS, so Library.register cannot take them
 
 
+def _row_tier(row):
+    """The capability tier recorded on a manifest row (falls back to origin/profile for rows written without an explicit tier)."""
+    if row.get("tier"):
+        return row["tier"]
+    if row.get("origin") == EXPERIMENTAL_ORIGIN:
+        return "experimental"
+    if row.get("profile") == "predictive":
+        return "predictive"
+    return "standard"
+
+
 def make_manifest(rows, tier=None, library_id=None):
     """tier=None: the production/diagnostic manifest, byte-identical to before (no "tier" key, so existing manifest hashes are unchanged).
     tier="experimental": every row must have origin "llm_experimental"; the manifest is never production and says so in its hash.
+    tier="mixed": combines skills from at least two distinct tiers; always non-production (production = false) and says so in its hash.
     library_id: the library the rows come from (manifests written before identities existed have no such key and keep their hashes)."""
-    if tier not in (None, "experimental"):
+    if tier not in (None, "experimental", "mixed"):
         raise RegistrationError(f"unknown manifest tier {tier!r}")
     experimental_rows = [r for r in rows if r["origin"] == EXPERIMENTAL_ORIGIN]
     if tier is None and experimental_rows:
         raise RegistrationError("experimental skills cannot enter an untiered (production or diagnostic) manifest")
     if tier == "experimental" and len(experimental_rows) != len(rows):
         raise RegistrationError("an experimental manifest holds only experimental skills (no mixed tiers)")
+    if tier == "mixed":
+        if len(rows) < 2 or len({_row_tier(r) for r in rows}) < 2:
+            raise RegistrationError("a mixed manifest must combine at least two skills from distinct tiers")
     body = {"schema": SCHEMA, "api_version": API_VERSION, "language": LANGUAGE, "n_primitive": N_PRIMITIVE, "skill_information": SKILL_INFORMATION,
             "primitive_actions": list(ACTION_NAMES), "skills": rows, "action_space_size": N_PRIMITIVE + len(rows),
-            "production": all(r["origin"] == "llm" for r in rows)}
+            "production": False if tier else all(r["origin"] == "llm" for r in rows)}
     if tier:
         body["tier"] = tier
     if library_id:
         body["library_id"] = library_id
     body["manifest_hash"] = hashlib.sha256(canonical_json(body).encode()).hexdigest()
     return body
+
+
+def _open_source_library(root, skill_id=None):
+    """Read-only Library or ExperimentalLibrary for `root`, without altering any library files."""
+    root = os.path.abspath(root)
+    has_exp = os.path.exists(os.path.join(root, "experimental_library.json"))
+    has_std = os.path.exists(os.path.join(root, "library.json"))
+    if has_exp and not has_std:
+        from skillforge.skills.experimental import ExperimentalLibrary
+        return ExperimentalLibrary(root)
+    if has_exp and has_std and skill_id is not None:
+        from skillforge.skills.experimental import ExperimentalLibrary
+        elib = ExperimentalLibrary(root)
+        if any(e["skill_id"] == skill_id for e in elib.skills()):
+            return elib
+    return Library(root)
+
+
+class MixedLibrary:
+    """Read-only loader for tier="mixed" manifests: each row names its source library and tier, so skills stay in their own authoritative
+    libraries with their original acceptance/qualification records untouched."""
+
+    def __init__(self, root=None):
+        self.root = os.path.abspath(root) if root else None
+
+    def _row_library(self, row):
+        lib_ref = row.get("library")
+        if not lib_ref:
+            raise RegistrationError(f"mixed manifest row {row.get('skill_id')}@v{row.get('version')} has no source library")
+        path = resolve_path(lib_ref)
+        if path is None and self.root and not _ABS.match(lib_ref):
+            candidate = os.path.join(self.root, *lib_ref.replace("\\", "/").split("/"))
+            if os.path.exists(candidate):
+                path = candidate
+        if path is None or not os.path.isdir(path):
+            raise RegistrationError(f"source library {lib_ref!r} for {row.get('skill_id')}@v{row.get('version')} does not exist")
+        if row.get("origin") == EXPERIMENTAL_ORIGIN or row.get("tier") == "experimental":
+            from skillforge.skills.experimental import ExperimentalLibrary
+            return ExperimentalLibrary(path)
+        return Library(path)
+
+    def load_sources(self, manifest):
+        if manifest.get("tier") != "mixed":
+            raise RegistrationError("MixedLibrary only loads mixed-tier manifests")
+        verify_manifest(manifest)
+        out = []
+        for row in manifest["skills"]:
+            lib = self._row_library(row)
+            sid, ver = row["skill_id"], row["version"]
+            ok, why = lib.usable(sid, ver)
+            if not ok:
+                raise RegistrationError(why)
+            if row.get("library_id") and lib.library_id() != row["library_id"]:
+                raise RegistrationError(f"{sid} v{ver} library_id mismatch: manifest says {row['library_id']!r}, library says {lib.library_id()!r}")
+            record, source = lib.get(sid, ver)
+            if record.get("origin") != row.get("origin"):
+                raise RegistrationError(f"{sid} v{ver} origin mismatch: manifest says {row.get('origin')!r}, record says {record.get('origin')!r}")
+            rec_tier = record.get("tier") or ("experimental" if record.get("origin") == EXPERIMENTAL_ORIGIN else "standard")
+            if row.get("tier") and rec_tier != row["tier"]:
+                raise RegistrationError(f"{sid} v{ver} tier mismatch: manifest says {row['tier']!r}, record says {rec_tier!r}")
+            if source_hash(source) != row["sha256"]:
+                raise RegistrationError(f"{sid} v{ver} no longer matches the manifest hash")
+            out.append((sid, ver, source))
+        return out
+
+
+def snapshot_mixed(items, out=None):
+    """Freeze capabilities from multiple libraries/tiers into a tier="mixed" manifest, preserving explicit action order and each capability's
+    original provenance without modifying or re-registering anything in the source libraries.
+    items: sequence of (library_root, selection) where selection is 'id', 'id@vN' or (id, N). Action index 5 + i is assigned to items[i].
+    out: optional output path (.json file, or directory where mixed_<hash>.json is written). Returns (manifest, path)."""
+    rows, seen = [], set()
+    for i, (lib_root, item) in enumerate(items):
+        resolved = resolve_path(lib_root) or os.path.abspath(lib_root)
+        if not os.path.isdir(resolved):
+            raise RegistrationError(f"source library {lib_root!r} does not exist")
+        sid, v = parse_selection(item)
+        lib = _open_source_library(resolved, skill_id=sid)
+        entries = {e["skill_id"]: e for e in lib.skills()}
+        if sid not in entries:
+            raise KeyError(f"unknown skill {sid!r} in {lib_root}")
+        v = entries[sid]["latest_version"] if v is None else v
+        if not 1 <= v <= entries[sid]["latest_version"]:
+            raise KeyError(f"{sid} in {lib_root} has no version {v} (versions 1..{entries[sid]['latest_version']})")
+        lib_ref = portable_path(lib.root)
+        key = (lib_ref, sid, v)
+        if key in seen:
+            raise RegistrationError(f"mixed manifest names {lib_ref}:{sid}@v{v} more than once")
+        seen.add(key)
+        ok, why = lib.usable(sid, v)
+        if not ok:
+            raise RegistrationError(why)
+        record, source = lib.get(sid, v)
+        if source_hash(source) != record["sha256"]:
+            raise RegistrationError(f"{sid} v{v} in {lib_root} no longer matches its record hash")
+        acc = record.get("acceptance") or {}
+        lid = (record.get("identity") or {}).get("library_id") or lib.library_id()
+        row_tier = record.get("tier") or ("experimental" if record.get("origin") == EXPERIMENTAL_ORIGIN else "standard")
+        profile = "predictive" if row_tier == "predictive" else acc.get("profile")
+        row = {
+            "action_index": N_PRIMITIVE + i, "skill_id": sid, "version": record["version"], "sha256": record["sha256"],
+            "name": record["name"], "origin": record["origin"], "tier": row_tier,
+            "acceptance_mode": acc.get("mode"), "evidence_level": acc.get("evidence_level"), "profile": profile,
+            "library": lib_ref,
+        }
+        if lid:
+            row["library_id"] = lid
+            row["ref"] = (record.get("identity") or {}).get("ref") or capability_ref(lid, sid, record["version"])
+        rows.append(row)
+    manifest = make_manifest(rows, tier="mixed")
+    assert manifest["production"] is False and manifest["tier"] == "mixed"
+    path = None
+    if out is not None:
+        path = os.path.abspath(out) if str(out).endswith(".json") else os.path.join(os.path.abspath(out), f"mixed_{manifest['manifest_hash']}.json")
+        if os.path.exists(path):
+            existing = _read_json(path)
+            if existing.get("manifest_hash") != manifest["manifest_hash"]:
+                raise FileExistsError(f"{path} exists with a different manifest; manifests are never overwritten")
+        else:
+            _write_atomic(path, json.dumps(manifest, indent=1, sort_keys=True), overwrite=False)
+    return manifest, path
 
 
 def verify_manifest(manifest):
@@ -629,7 +767,8 @@ def load_manifest(path):
 
 
 def manifest_capabilities(manifest, library=None):
-    """The unambiguous identity of every skill a manifest enables: [{ref, skill_id, version, sha256}] (library_id from the manifest, else from `library`)."""
-    lid = manifest.get("library_id") or (library.library_id() if library is not None else None)
-    return [{"ref": capability_ref(lid, r["skill_id"], r["version"]), "skill_id": r["skill_id"], "version": r["version"], "sha256": r["sha256"]}
+    """The unambiguous identity of every skill a manifest enables: [{ref, skill_id, version, sha256}] (library_id from the row or manifest, else from `library`)."""
+    default_lid = manifest.get("library_id") or (library.library_id() if library is not None and hasattr(library, "library_id") else None)
+    return [{"ref": r.get("ref") or capability_ref(r.get("library_id") or default_lid, r["skill_id"], r["version"]),
+             "skill_id": r["skill_id"], "version": r["version"], "sha256": r["sha256"]}
             for r in manifest["skills"]]

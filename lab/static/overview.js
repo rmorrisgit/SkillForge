@@ -15,7 +15,7 @@
         $("ov-facts").replaceChildren(
             fact("Training runs", `${runs.length}`, "/library.html", `${finished} finished; folders under runs/`),
             fact("With a model", `${runs.filter((r) => r.has_model).length}`, "/runs.html"),
-            fact("Capability libraries", `${libs.length}`, "/capabilities.html",
+            fact("Capability libraries", `${libs.length}`, "/skills.html?tab=libraries",
                  `${libs.filter((l) => l.capability_kind === "predictive").length} predictive, ${libs.filter((l) => l.capability_kind !== "predictive").length} reactive`),
             fact("Ollama", !health ? "…" : !health.llm?.available ? "not reachable"
                      : health.llm.model ? (health.llm.model_installed ? "ready" : "model missing") : `${health.llm.installed_models || 0} models`, "/discovery.html",
@@ -45,7 +45,7 @@
                 return el("tr", {}, el("td", {}, el("span", { class: `badge ${j.status}` }, j.status)), el("td", {}, j.kind),
                           el("td", { class: "mono" }, j.kind === "train" && j.status === "running"
                               ? el("a", { href: `/runs.html?run=${encodeURIComponent(j.name)}&tab=training` }, j.name)
-                              : j.kind === "capability_eval" ? el("a", { href: `/capabilities.html?tab=eval&job=${j.id}`, title: "Open this evaluation in Capabilities › Evaluation" }, j.name) : j.name),
+                              : j.kind === "capability_eval" ? el("a", { href: `/evaluation.html?job=${j.id}`, title: "Open this evaluation in Evaluation" }, j.name) : j.name),
                           el("td", { class: "num" }, p.fraction !== undefined && p.fraction !== null ? fmt.pct(p.fraction, 0) : ""));
             }))) : el("div", { class: "empty" }, "Nothing running or queued."));
     }
@@ -58,13 +58,21 @@
             el("thead", {}, el("tr", {}, ["Run", "Status", "Objective", "Steps", "Seed", "Started", ""].map((h) => el("th", {}, h)))),
             el("tbody", {}, rows.map((r) => el("tr", {},
                 el("td", { class: "mono" }, r.name), el("td", {}, el("span", { class: `badge ${r.status}` }, r.status)), el("td", {}, r.objective || "—"),
-                el("td", { class: "num" }, `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`), el("td", { class: "num" }, r.seed ?? "—"),
+                el("td", { class: "num", title: r.lineage && (r.lineage.inherited_ppo_steps > 0 || r.lineage.status !== "complete")
+                    ? `Current run: ${fmt.int(r.timesteps_done)} steps · Inherited PPO: ${r.lineage.inherited_ppo_steps != null ? fmt.int(r.lineage.inherited_ppo_steps) + " steps" : "unknown"} · Cumulative PPO: ${r.lineage.cumulative_ppo_steps != null ? fmt.int(r.lineage.cumulative_ppo_steps) + " steps" : "unknown"}${r.lineage.bc_samples ? ` · BC samples (separate): ${fmt.int(r.lineage.bc_samples)}` : ""}` : "" },
+                    r.lineage && r.lineage.status === "complete" && r.lineage.inherited_ppo_steps > 0 && r.lineage.cumulative_ppo_steps != null
+                        ? [el("div", {}, `Cumulative PPO: ${fmt.steps(r.lineage.cumulative_ppo_steps)}${r.lineage.provisional ? " (provisional)" : ""}`),
+                           el("div", { class: "hint" }, `Current run: ${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`)]
+                        : [`${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`,
+                           r.lineage && r.lineage.status && r.lineage.status !== "complete"
+                               ? el("div", { class: "hint" }, `Cumulative PPO: unknown (lineage ${r.lineage.status})`) : null]),
+                el("td", { class: "num" }, r.seed ?? "—"),
                 el("td", {}, when(started(r))),
                 el("td", {}, el("div", { class: "actions" },
                     el("a", { class: "btn", href: `/runs.html?run=${encodeURIComponent(r.name)}` }, "Open"),
                     r.evaluations ? el("a", { class: "btn", href: `/compare.html?runs=${encodeURIComponent(r.name)}` }, "Compare") : null,
-                    r.has_model || r.checkpoints?.length ? el("a", { class: "btn", href: `/discovery.html?policy=${encodeURIComponent(r.name)}`, title: "measure this policy's weaknesses for failure-driven discovery" }, "Find weaknesses") : null,
-                    r.has_model || r.checkpoints?.length ? el("a", { class: "btn", href: `/capabilities.html?tab=eval&run=${encodeURIComponent(r.name)}`, title: "evaluate capabilities against this policy" }, "Evaluate capabilities") : null))))));
+                    r.has_model || r.checkpoints?.length ? el("a", { class: "btn", href: `/library.html?id=${encodeURIComponent("local:" + r.name)}&analyze=1`, title: "Model Library: measure this policy's weaknesses for failure-driven discovery" }, "Analyze weaknesses") : null,
+                    r.has_model || r.checkpoints?.length ? el("a", { class: "btn", href: `/evaluation.html?run=${encodeURIComponent(r.name)}`, title: "evaluate capabilities against this policy" }, "Evaluate capabilities") : null))))));
     }
 
     // ---- policy leaderboard ---------------------------------------------------------------------------------------------

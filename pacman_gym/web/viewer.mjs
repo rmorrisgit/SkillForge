@@ -7,87 +7,257 @@
 // The page's <body> carries the dataset flags the browser checks read (replayVerified, replayEnd, activity..., replayList ...).
 import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
 import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
-import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant } from "./activity.mjs";
+import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant,
+         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode } from "./activity.mjs";
+import { mountLeaderboard } from "./leaderboard.mjs";
+import { createRewardStore, rewardStateAt, rewardEventSummary, formatComponentName, formatRewardValue, valueTone } from "./rewards_card.mjs";
 
+// SkillForge start-page logo: compact pixel style, three rows of 37 single-cell block characters (the Lab terminal's `credits` screen uses
+// the bold block-letter logo, lab/static/console.js)
+const SKILLFORGE_BANNER = [
+    "█▀▀ █▄▀ █ █   █   █▀▀ █▀█ █▀█ █▀▀ █▀▀",
+    "▀▀█ █▀▄ █ █   █   █▀  █ █ █▀▄ █ █ █▀▀",
+    "▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀",
+].join("\n");
+
+// The standalone page ships the logo link and the splash as static HTML (so they paint immediately); the Lab's Replay page does not, and
+// gets them here. The replay interface starts hidden and is shown by setMode() once the start screen is known to be the replays.
+const LANDING_MARKUP = `
+<section id="landing-screen" hidden aria-label="SkillForge" role="button" tabindex="0">
+  <pre id="landing-banner" class="landing-banner" role="img" aria-label="SkillForge"></pre>
+  <div id="enter-prompt" class="enter-prompt">CLICK ANYWHERE OR PRESS ENTER</div>
+</section>`;
+const BRAND_MARKUP = `<a id="brand-splash" class="sfv-logo" href="/">SkillForge</a>`;
 const VIEWER_MARKUP = `
-<div id="tabs"><button id="mode-baseline">Pathfinding baseline</button> <button id="mode-replay">Replays</button></div>
+<div id="viewer-shell" hidden>
 <div id="hud">loading...</div>
 <div id="main">
 <aside id="replays" hidden aria-label="Recorded replays">
   <div id="rl-head"><b>Replays</b> <span id="rl-count"></span></div>
+  <div id="rl-filters" hidden role="tablist" aria-label="Filter replays">
+    <button type="button" data-filter="all" class="active" role="tab" aria-selected="true">All</button>
+    <button type="button" data-filter="hybrid" role="tab" aria-selected="false">Hybrid</button>
+    <button type="button" data-filter="standard" role="tab" aria-selected="false">Standard</button>
+  </div>
   <div id="replay-list" role="listbox" aria-label="Recorded replays"></div>
-  <div id="replay-pick">
-    <!-- the selection model behind the list (value = the listed file; set it and dispatch "change" to load another listed replay) -->
-    <select id="replay-select" hidden aria-hidden="true" tabindex="-1"></select>
-    <label class="dim">open a replay file <input id="replay-file" type="file" accept=".json"></label>
+  <!-- the selection model behind the list (value = the listed file; set it and dispatch "change" to load another listed replay) -->
+  <select id="replay-select" hidden aria-hidden="true" tabindex="-1"></select>
+  <div id="replay-pick" hidden>
     <div id="rl-opened" class="dim" hidden></div>
   </div>
 </aside>
 <div id="stage">
-<canvas id="c" width="224" height="248"></canvas>
-<div id="baseline-panel">Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
+<div class="board-wrap"><canvas id="c" width="224" height="248" title="Click to play or pause"></canvas></div>
+<div class="lives-row"><canvas id="lives" width="224" height="12" role="img" aria-label="lives"></canvas></div>
+<div id="baseline-panel" hidden>Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
   <label><input id="fast" type="checkbox"> 10x speed</label></div>
-<div id="replay-panel" hidden>
-  <div id="probs-box">
-    <div id="replay-action"></div>
-    <div id="probs"></div>
-    <div id="replay-skill" class="dim"></div>
-  </div>
+  <div id="replay-panel" hidden>
   <div id="controls">
-    <button id="play">Play</button> <button id="restart">Restart</button>
-    speed <select id="speed">
+    <button id="play" type="button" title="Play or pause (Space)">Play</button>
+    <button id="step-back" type="button" title="Step back 1 (Left arrow; Shift for 15)">-1</button>
+    <button id="step-fwd" type="button" title="Step forward 1 (Right arrow; Shift for 15)">+1</button>
+    <button id="restart" type="button" title="Restart from step 0 (R)">Restart</button>
+    <span class="ctrl-speed">speed <select id="speed" aria-label="Playback speed">
       <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option>
       <option value="2">2x</option><option value="4">4x</option><option value="10">10x</option><option value="20">20x</option>
-    </select> <span class="dim">(1x = real time, 15 steps/s)</span>
+    </select> <span id="speed-note" class="dim">(1x = real time, 15 steps/s)</span></span>
   </div>
-  <div><input id="timeline" type="range" min="0" max="0" value="0"></div>
-  <div id="heat-row" hidden><label><input id="heat-on" type="checkbox"> heatmap overlay</label>
-    <select id="heat-layer"></select>
-    <!-- the heatmaps of the replay's own run only; it starts on the replay's own model (HeatOverlay.pick) and is hidden when the run has none -->
-    <select id="heat-file" aria-label="Heatmap of this run" hidden></select>
-    <div id="heat-name" class="dim" aria-live="polite"></div>
-    <div><span id="heat-legend" class="dim"></span> <span id="heat-note" class="dim"></span></div></div>
-  <div id="replay-meta" class="dim"></div>
-  <div id="replay-extra" class="dim"></div>
-  <div id="replay-verify" class="dim"></div>
-  <div id="replay-result"></div>
-</div>
-</div>
-<aside id="activity" hidden aria-label="Replay activity">
-  <div id="act-head"><b>Activity</b> <button id="act-toggle" aria-expanded="true" title="Collapse or expand the activity panel">hide</button></div>
-  <div id="act-body">
-    <details id="act-about"><summary id="act-info-line"></summary><div id="act-info"></div></details>
-    <div id="act-summary"></div>
-    <div id="act-modes" role="tablist">
-      <button id="act-mode-moves" data-mode="moves" role="tab" title="the chosen moves, with repeats grouped">Moves</button>
-      <button id="act-mode-moments" data-mode="moments" role="tab">Key moments</button>
-      <button id="act-mode-skills" data-mode="skills" role="tab">Skills</button>
+  <div id="timeline-box">
+    <div id="timeline-row">
+      <span id="time-elapsed" class="tl-time" title="Elapsed game time">00:00</span>
+      <div id="timeline-wrap">
+        <div id="timeline-markers" aria-hidden="true"></div>
+        <div id="timeline-tip" class="tl-tip" role="tooltip" hidden></div>
+        <input id="timeline" type="range" min="0" max="0" value="0" aria-label="Replay timeline">
+      </div>
+      <span id="time-total" class="tl-time" title="Total replay duration">00:00</span>
     </div>
-    <div id="act-note"></div>
-    <div id="act-feed" tabindex="-1"><button id="act-earlier" hidden>show earlier entries</button><div id="act-rows"></div><div id="act-empty" class="afoot"></div><button id="act-latest" hidden>jump to latest</button></div>
+    <div id="timeline-meta" class="dim">
+      <span id="timeline-step">Step 0 / 0</span>
+      <span id="timeline-legend" class="tl-legend" hidden></span>
+      <span class="tl-hints">Space play · ←/→ step · R restart</span>
+    </div>
   </div>
-</aside>
+  <div id="inspector-grid">
+    <div id="probs-box">
+      <div class="probs-head">
+        <b class="probs-label">Next Action</b>
+        <span class="probs-desc">Policy action probabilities and value estimate at the current step.</span>
+      </div>
+      <div id="replay-action"></div>
+      <div id="probs"></div>
+      <div id="replay-skill" class="dim"></div>
+    </div>
+    <div id="dossier-col">
+      <div id="replay-meta" class="dim"></div>
+      <div id="replay-extra" class="dim"></div>
+      <div id="replay-verify" class="dim"></div>
+      <div id="replay-result"></div>
+    </div>
+  </div>
+</div>
+</div>
+<div id="right-col">
+  <section id="heat-row" hidden aria-label="Heatmap overlay">
+    <div id="heat-head">
+      <b>Heatmap</b>
+      <label class="heat-toggle" title="Draw recorded run heatmap under the maze (H)"><input id="heat-on" type="checkbox"> <span>overlay</span></label>
+    </div>
+    <div id="heat-body">
+      <div class="heat-controls">
+        <select id="heat-layer" aria-label="Heatmap metric"></select>
+        <!-- the heatmaps of the replay's own run only; it starts on the replay's own model (HeatOverlay.pick) and is hidden when the run has none -->
+        <select id="heat-file" aria-label="Heatmap of this run" hidden></select>
+      </div>
+      <div id="heat-name" class="dim" aria-live="polite"></div>
+      <div class="heat-foot"><span id="heat-legend" class="dim"></span> <span id="heat-note" class="dim"></span></div>
+    </div>
+  </section>
+  <aside id="activity" hidden aria-label="Replay activity">
+    <div id="act-head"><b>Activity</b> <button id="act-toggle" aria-expanded="true" title="Collapse or expand the activity panel">hide</button></div>
+    <div id="act-body">
+      <details id="act-about"><summary id="act-info-line"></summary><div id="act-info"></div></details>
+      <div id="act-summary"></div>
+      <div id="act-modes" role="tablist">
+        <button id="act-mode-moves" data-mode="moves" role="tab" title="Chosen moves with repeats grouped; click any row to seek">Moves</button>
+        <button id="act-mode-moments" data-mode="moments" role="tab" title="Key gameplay events and skill streaks; pellet-by-pellet collection is omitted">Key moments</button>
+        <button id="act-mode-skills" data-mode="skills" role="tab" title="Capability selections and reconstructed or recorded execution runs">Skills</button>
+        <button id="act-mode-rewards" data-mode="rewards" role="tab" title="Grouped reward events and cumulative episode reward; click any row to seek">Rewards</button>
+      </div>
+      <div id="act-note"></div>
+      <div id="act-rew-head" hidden>
+        <div class="act-rew-row"><span class="act-rew-k">Episode reward</span><span id="act-rew-total" class="rew-num zero">0.00</span></div>
+        <div class="act-rew-sub"><span id="act-rew-obj" class="act-rew-obj">—</span><span id="act-rew-scale" class="act-rew-scale">Raw env reward</span></div>
+      </div>
+      <div id="act-feed" tabindex="-1"><button id="act-earlier" hidden>show earlier entries</button><div id="act-rows"></div><div id="act-empty" class="afoot"></div><button id="act-latest" hidden>jump to latest</button></div>
+    </div>
+  </aside>
+</div>
+</div>
+<section id="leaderboard-section" hidden aria-label="Model Leaderboard"></section>
 </div>
 `;
 const root = document.getElementById("viewer-root");
-root.innerHTML = VIEWER_MARKUP;
+if (!document.getElementById("landing-screen")) root.insertAdjacentHTML("afterbegin", LANDING_MARKUP);
+if (!document.getElementById("brand-splash")) root.insertAdjacentHTML("afterbegin", BRAND_MARKUP);
+root.insertAdjacentHTML("beforeend", VIEWER_MARKUP);
+document.getElementById("landing-banner").textContent = SKILLFORGE_BANNER;
 
 const wasm = await (await fetch(new URL("pacman_core.wasm", import.meta.url))).arrayBuffer();     // beside this file, on whichever page loads it
-const game = await loadPacman(wasm);          // pathfinding baseline
-const rgame = await loadPacman(wasm);         // replay playback
-const vgame = await loadPacman(wasm);         // whole-replay verification, independent of playback
+let game = null;                              // pathfinding baseline (created lazily only if ?mode=baseline is requested)
+const rgame = await loadPacman(wasm);         // legacy-engine replay playback
+const vgame = await loadPacman(wasm);         // legacy-engine whole-replay verification
+let strictWasm = null, rgameStrict = null, vgameStrict = null;
+async function enginesFor(data) {
+    if (replayEngineMode(data) !== "strict") return [rgame, vgame];
+    if (!strictWasm) strictWasm = await (await fetch(new URL("pacman_core_strict.wasm", import.meta.url))).arrayBuffer();
+    if (!rgameStrict) rgameStrict = await loadPacman(strictWasm);
+    if (!vgameStrict) vgameStrict = await loadPacman(strictWasm);
+    return [rgameStrict, vgameStrict];
+}
 const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d");
+// ---- crisp board rendering ------------------------------------------------------------------------------------------------------
+// The frame is drawn in game pixels (224 x 248, the engine's coordinates; the heatmap overlay uses the same grid) on an offscreen
+// canvas, then copied to the visible canvas with nearest-neighbour scaling at the canvas's real device-pixel size, so the browser never
+// rescales it and every game pixel has hard edges at any viewport size or browser zoom.
+const BOARD_W = 224, BOARD_H = 248;
+const boardFrame = document.createElement("canvas");             // not "frame": that name is the animation loop below
+boardFrame.width = BOARD_W; boardFrame.height = BOARD_H;
+const ctx = boardFrame.getContext("2d");
+const screenCtx = canvas.getContext("2d");
+let deviceSize = null;                                   // [width, height] of the canvas in device pixels, from the ResizeObserver
+function present() {
+    const [w, h] = deviceSize || [BOARD_W, BOARD_H];
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }   // resizing clears the context state
+    screenCtx.imageSmoothingEnabled = false;
+    screenCtx.drawImage(boardFrame, 0, 0, w, h);
+}
+function measureCanvas(entry) {
+    const dpr = window.devicePixelRatio || 1;
+    const box = entry?.devicePixelContentBoxSize?.[0];                     // exact device pixels where supported (Chromium, Firefox)
+    const r = canvas.getBoundingClientRect();
+    const w = Math.max(1, box ? box.inlineSize : Math.round(r.width * dpr)), h = Math.max(1, box ? box.blockSize : Math.round(r.height * dpr));
+    if (!deviceSize || deviceSize[0] !== w || deviceSize[1] !== h) { deviceSize = [w, h]; present(); }
+}
+if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver((entries) => measureCanvas(entries[0]));
+    try { ro.observe(canvas, { box: "device-pixel-content-box" }); } catch { ro.observe(canvas); }
+}
+window.addEventListener("resize", () => measureCanvas(null));              // browser zoom changes devicePixelRatio (also seen by the observer)
+// Hard-edged pixel masks of the simple shapes (no antialiased rim): a pixel is filled when its centre lies inside the shape, the same
+// footprint, centre and size as the canvas arc/path they replace. Rows are [dy, left, width] relative to the shape's centre point.
+function maskRows(radius, inside) {
+    const rows = [];
+    for (let dy = -radius; dy < radius; dy++) {
+        let w = 0;
+        while (w < radius && inside(w + 0.5, dy + 0.5)) w++;
+        if (w) rows.push([dy, -w, 2 * w]);
+    }
+    return rows;
+}
+const disc = (r) => maskRows(r, (x, y) => x * x + y * y <= r * r);
+const ACTOR_MASK = disc(6), PILL_MASK = disc(3), BONUS_MASK = maskRows(5, (x, y) => Math.abs(x) + Math.abs(y) <= 5);
+function fillMask(rows, cx, cy, color, target = ctx) {
+    target.fillStyle = color;
+    for (const [dy, dx, w] of rows) target.fillRect(cx + dx, cy + dy, w, 1);
+}
+// ---- lives indicator under the maze: one Pac-Man disc (same mask, colour and scale as on the board) per remaining life, drawn in game
+// pixels (224 x 12, the maze's width) and copied to the screen the same nearest-neighbour way. Redrawn from the observation by draw().
+const livesCanvas = document.getElementById("lives");
+const livesFrame = document.createElement("canvas");
+livesFrame.width = BOARD_W; livesFrame.height = 12;
+const livesCtx = livesFrame.getContext("2d"), livesScreen = livesCanvas.getContext("2d");
+let livesShown = null, livesDevice = null;
+function presentLives() {
+    const [w, h] = livesDevice || [livesFrame.width, livesFrame.height];
+    if (livesCanvas.width !== w || livesCanvas.height !== h) { livesCanvas.width = w; livesCanvas.height = h; }
+    livesScreen.imageSmoothingEnabled = false;
+    livesScreen.drawImage(livesFrame, 0, 0, w, h);
+}
+function drawLives(lives) {
+    const n = Math.max(0, Math.min(13, lives | 0));                       // 13 discs fill the maze width
+    if (n === livesShown) return;
+    livesShown = n;
+    livesCtx.fillStyle = "#000"; livesCtx.fillRect(0, 0, livesFrame.width, livesFrame.height);
+    for (let i = 0; i < n; i++) fillMask(ACTOR_MASK, 6 + 16 * i, 6, "#ff0", livesCtx);   // first disc flush with the maze's left edge
+    livesCanvas.setAttribute("aria-label", `${n} ${n === 1 ? "life" : "lives"}`);
+    presentLives();
+}
+if (typeof ResizeObserver !== "undefined") {
+    const lro = new ResizeObserver((entries) => {
+        const box = entries[0]?.devicePixelContentBoxSize?.[0], r = livesCanvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+        livesDevice = [Math.max(1, box ? box.inlineSize : Math.round(r.width * dpr)), Math.max(1, box ? box.blockSize : Math.round(r.height * dpr))];
+        presentLives();
+    });
+    try { lro.observe(livesCanvas, { box: "device-pixel-content-box" }); } catch { lro.observe(livesCanvas); }
+}
 const hud = document.getElementById("hud");
 const $ = (id) => document.getElementById(id);
 const GHOST_COLORS = ["#f00", "#fbb", "#0ff", "#fb5"];
 const BONUS_COLOR = "#0f8";
 const STEP_MS = 1000 / 15;
 const REPLAY_DIR = new URL("replays/", import.meta.url).href;   // pacman_gym/web/replays/index.json lists the replays
-let obs = game.reset(), done = false, games = 1, best = 0, acc = 0, last = performance.now();
-// the standalone page opens on the pathfinding baseline unless ?mode=replay; the Lab's Replay page (data-default-mode="replay") opens on replays
-const wantMode = new URLSearchParams(location.search).get("mode");
-let mode = wantMode === "replay" || (wantMode !== "baseline" && root.dataset.defaultMode === "replay") ? "replay" : "baseline";
+let obs = null, done = false, games = 1, best = 0, acc = 0, last = performance.now();
+// Standalone homepage shows the splash screen once per browser session (sessionStorage) and again on explicit page reload,
+// unless bypassed by a direct replay link (?replay=, ?replay_url=), ?mode=replay, ?mode=baseline, or returning from the Lab.
+// The Lab's Replay page (data-default-mode="replay") always opens directly on replays unless ?mode=baseline is explicitly requested.
+const SPLASH_SEEN_KEY = "skillforge.splash.seen.v1";
+const splashSeen = () => { try { return sessionStorage.getItem(SPLASH_SEEN_KEY) === "1"; } catch { return false; } };
+const markSplashSeen = () => { try { sessionStorage.setItem(SPLASH_SEEN_KEY, "1"); } catch { /* ignore */ } };
+const isReload = (() => {
+    try { return performance.getEntriesByType?.("navigation")?.[0]?.type === "reload"; }
+    catch { return false; }
+})();
+const urlParams = new URLSearchParams(location.search);
+const wantMode = urlParams.get("mode");
+const hasDirectReplay = Boolean(urlParams.get("replay") || urlParams.get("replay_url"));
+// index.html decides before first paint (html[data-sf-start]); the computation below is the same rule, used where that script is absent
+// (the Lab's Replay page).
+const bootMode = document.documentElement.dataset.sfStart;
+let mode = (bootMode === "baseline" || bootMode === "replay" || bootMode === "landing" ) && !root.dataset.defaultMode ? bootMode
+    : wantMode === "baseline" ? "baseline"
+    : (wantMode === "replay" || hasDirectReplay || root.dataset.defaultMode === "replay" || (splashSeen() && !isReload)) ? "replay"
+    : "landing";
 
 function draw(o, overlay = null) {
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 224, 248);
@@ -97,30 +267,55 @@ function draw(o, overlay = null) {
             const t = o.tiles[y * COLS + x];
             if (t === 1) { ctx.fillStyle = "#22d"; ctx.fillRect(x * 8 + 1, y * 8 + 1, 6, 6); }
             else if (t === 2) { ctx.fillStyle = "#fcb"; ctx.fillRect(x * 8 + 3, y * 8 + 3, 2, 2); }
-            else if (t === 3) { ctx.fillStyle = "#fcb"; ctx.beginPath(); ctx.arc(x * 8 + 4, y * 8 + 4, 3, 0, 7); ctx.fill(); }
+            else if (t === 3) fillMask(PILL_MASK, x * 8 + 4, y * 8 + 4, "#fcb");
             else if (t === 4) { ctx.fillStyle = "#fbf"; ctx.fillRect(x * 8, y * 8 + 3, 8, 2); }
         }
     }
     // bonus item: generic diamond at the game's fixed bonus position (centre pixel 112,164; tile 14,20)
     if (o.fruitActive) {
-        const bx = 112, by = 164 - 24;
-        ctx.fillStyle = BONUS_COLOR; ctx.beginPath();
-        ctx.moveTo(bx, by - 5); ctx.lineTo(bx + 5, by); ctx.lineTo(bx, by + 5); ctx.lineTo(bx - 5, by); ctx.fill();
+        fillMask(BONUS_MASK, 112, 164 - 24, BONUS_COLOR);
     }
     canvas.dataset.bonusActive = o.fruitActive ? "1" : "0";  // exposed for automated checks
-    const circle = (x, y, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y - 24, 6, 0, 7); ctx.fill(); };
+    // actors: radius-6 discs centred on the engine's integer position (24 px above the maze is the score area)
+    const circle = (x, y, color) => fillMask(ACTOR_MASK, Math.round(x), Math.round(y) - 24, color);
     o.ghosts.forEach((g, i) => circle(g.x, g.y, g.state === 4 ? "#fff" : g.frightened ? "#22f" : GHOST_COLORS[i]));
     circle(o.pacman.x, o.pacman.y, "#ff0");
+    present();
+    drawLives(o.lives);
+}
+
+let lastHudKey = "";
+function renderHud(items, badge = null) {
+    const key = items.map((x) => `${x[0]}${x[1]}`).join("|") + (badge ? `|${badge[0]}` : "");
+    if (key === lastHudKey) return;
+    lastHudKey = key;
+    const nodes = [];
+    items.forEach(([k, v, cls], idx) => {
+        if (idx > 0) nodes.push(document.createTextNode("  "));
+        const wrap = el("span", "hud-item");
+        wrap.append(el("span", "hud-k", `${k} `), el("span", cls ? `hud-v ${cls}` : "hud-v", String(v)));
+        nodes.push(wrap);
+    });
+    if (badge) {
+        nodes.push(document.createTextNode("  "), el("span", badge[1], badge[0]));
+    }
+    hud.replaceChildren(...nodes);
 }
 
 function drawBaseline() {
     draw(obs);
-    hud.textContent = `game ${games}  score ${obs.score}  lives ${obs.lives}  level ${obs.level + 1}  ` +
-        `dots ${obs.dotsEaten}/244  best ${best}` + (done ? "  GAME OVER" : "");
+    renderHud([
+        ["game", games],
+        ["score", obs.score, "hud-score"],
+        ["lives", obs.lives],
+        ["level", obs.level + 1],
+        ["dots", `${obs.dotsEaten}/244`],
+        ["best", best, "hud-score"],
+    ], done ? ["GAME OVER", "hud-over"] : null);
 }
 
 // ---- replays -------------------------------------------------------------------------------------------------
-let replay = null, player = null, playing = false, ends = 0;
+let replay = null, player = null, playing = false, ends = 0, probsBoxMinH = 0;
 
 function pelletsLeft(o) { let n = 0; for (const t of o.tiles) n += t === 2 || t === 3; return n; }
 
@@ -209,8 +404,31 @@ function compactEventRow(e) {
     return row;
 }
 
+function rewardRow(entry, A, k) {
+    const rs = rewardStore?.getState();
+    const tl = rs?.timeline ?? null;
+    const s = rewardEventSummary(tl, entry, k);
+    const tone = valueTone(s.total);
+    const row = el("div", `arow reward ${tone}`);
+    const tick = A?.stepTicks?.[s.startStep];
+    const timeStr = tick !== undefined ? tickText(tick) : `step ${s.startStep}`;
+    const main = el("div", "rew-line");
+    const left = el("span", "rew-left");
+    left.append(el("span", "t", `${timeStr}  `), el("span", "rew-comp", formatComponentName(s.component)));
+    if (s.count > 1) left.append(el("span", "n", `×${s.count}`));
+    main.append(left, el("span", `rew-num ${tone}`, formatRewardValue(s.total)));
+    row.append(main);
+    const w = tl?.weights?.[s.component];
+    const wTxt = Number.isFinite(w) ? ` (weight ${w > 0 ? "+" : ""}${w})` : "";
+    const stepTxt = s.count > 1 ? `steps ${s.startStep}–${s.endStep} (${s.count}×)` : `step ${s.startStep}`;
+    row.title = `${stepTxt}: ${s.component}${wTxt} = ${formatRewardValue(s.total)}. Click to go to step ${s.startStep}.`;
+    row.dataset.rk = String(s.endStep);
+    return row;
+}
+
 function makeRow(entry, A, k) {
     const row = entry.kind === "move" ? moveRow(entry, A, k)
+        : entry.kind === "reward" ? rewardRow(entry, A, k)
         : entry.kind === "event" ? (feed.mode === "moves" ? compactEventRow(entry) : eventRow(entry)) : skillRow(entry, A);
     row.dataset.k = String(entry.k);
     row._entry = entry;
@@ -219,11 +437,19 @@ function makeRow(entry, A, k) {
     return row;
 }
 
-// A move row shows the move as of the position; re-render it when the part played changed (only the newest move can be in progress).
+// A move or grouped reward row shows the run as of position k; re-render it when the part played changed.
 function refreshRow(row, A, k) {
     const e = row?._entry;
-    if (!e || e.kind !== "move" || !row.isConnected) return row;
-    if (row.dataset.rk === String(Math.min(e.i1, k - 1) + 1)) return row;
+    if (!e || !row.isConnected) return row;
+    if (e.kind === "move") {
+        if (row.dataset.rk === String(Math.min(e.i1, k - 1) + 1)) return row;
+    } else if (e.kind === "reward") {
+        if (e.count <= 1) return row;
+        const want = String(Math.max(e.startStep, Math.min(e.endStep, k)));
+        if (row.dataset.rk === want) return row;
+    } else {
+        return row;
+    }
     const fresh = makeRow(e, A, k);
     row.replaceWith(fresh);
     return fresh;
@@ -240,6 +466,19 @@ function resetFeed() {
     $("act-rows").replaceChildren();
     Object.assign(feed, { mode: null, analysis: null, start: 0, end: 0, latest: null, prevLast: null, expanded: false });
     actStick = true;
+    $("act-earlier").hidden = true;                   // a new replay or mode has no earlier rows until renderFeed finds some
+}
+
+// The entries of the current Activity mode: the reward events once the reward store is ready, else the analysis' own list.
+function currentFeedEntries(A) {
+    if (feedMode !== "rewards") return feedEntries(A, feedMode);
+    const rs = rewardStore?.getState();
+    return rs?.status === "ready" ? rs.events : [];
+}
+
+// "show earlier entries" only while entries before the shown rows exist (feed.start rows are reached but not in the page)
+function syncEarlierButton() {
+    $("act-earlier").hidden = !(analysis && feed.end > 0 && feed.start > 0);
 }
 
 function renderInfo() {
@@ -271,39 +510,114 @@ function renderSummary(k) {
     box.replaceChildren();
     if (!A) return;
     const s = summaryAt(A, k);
-    const cell = (label, value, title) => { const c = el("div", "", ""); c.append(el("div", "k", label), el("div", "v", value)); if (title) c.title = title; box.append(c); };
+    const isMultiStep = s.hybrid && A.decisions.some((d) => d.optionStep !== null);
+    const cell = (label, value, title, cls = "") => {
+        const c = el("div", cls ? `stat-row ${cls}` : "stat-row");
+        c.append(el("span", "k", label), el("span", "v", value));
+        if (title) c.title = title;
+        box.append(c);
+    };
     cell("decisions", String(s.decisions), "policy decisions played so far (the no-op start is not counted)");
     if (s.hybrid) {                                  // for a standard replay every decision is primitive, so the count would repeat "decisions"
-        cell("primitive", String(s.primitive), "decisions that chose a primitive action");
-        cell("skills", String(s.skill), "decisions that chose a skill");
-        cell("skill % decisions", s.skillDecisionPct === null ? "–" : `${s.skillDecisionPct.toFixed(1)}%`, "share of policy decisions that selected a skill");
+        cell("primitive", String(s.primitive), "decisions that chose a primitive action", "is-prim");
+        cell("skills", String(s.skill), isMultiStep ? "environment steps executed under capability control" : "decisions that chose a skill", "is-skill");
+        cell("skill % decisions", s.skillDecisionPct === null ? "–" : `${s.skillDecisionPct.toFixed(1)}%`, "share of policy decisions that selected a skill", "is-skill");
         cell("skill % env steps", s.skillStepPct === null ? "–" : `${s.skillStepPct.toFixed(1)}%`,
-            `share of environment steps executed by a skill (one decision covers ${A.stepsPerSelection} step${A.stepsPerSelection === 1 ? "" : "s"}, so the two shares match here)`);
+            `share of environment steps executed by a skill (one decision covers ${A.stepsPerSelection} step${A.stepsPerSelection === 1 ? "" : "s"})`, "is-skill");
+        if (isMultiStep) {
+            let runs = 0;
+            for (let i = 0; i < s.decisions; i++) {
+                const d = A.decisions[i];
+                if (d.skill && d.optionStep === 0) runs++;
+            }
+            cell("option runs", String(runs), "multi-step capability executions started up to this step", "is-skill");
+            if (runs > 0) cell("mean option len", (s.skill / runs).toFixed(1), "average environment steps per capability execution so far", "is-skill");
+        }
     }
     cell("pellets", String(s.pellets), "pellets collected by the decisions so far, reconstructed from the game state" + (A.startPellets ? ` (${A.startPellets} more were eaten during the no-op start)` : ""));
-    cell("lives lost", String(s.livesLost), "reconstructed from the game state");
+    if (s.powerPellets > 0) cell("power pellets", String(s.powerPellets), "power pellets collected so far, reconstructed from the game state");
+    if (s.ghostsEaten > 0) cell("ghosts eaten", String(s.ghostsEaten), "frightened ghosts eaten so far, reconstructed from the game state");
+    cell("lives lost", String(s.livesLost), "reconstructed from the game state", s.livesLost > 0 ? "is-warn" : "");
 }
 
 function setModeButtons() {
     const A = analysis;
+    const isMultiStep = A?.isHybrid && A.decisions.some((d) => d.optionStep !== null);
     for (const b of document.querySelectorAll("#act-modes button")) {
         const m = b.dataset.mode, off = m === "skills" && !(A && A.isHybrid);
         b.disabled = off || !A; b.classList.toggle("active", m === feedMode);
-        b.title = off ? "only hybrid replays carry skill telemetry" : "";
+        if (m === "skills" && off) b.title = "Only hybrid replays carry skill telemetry";
     }
-    $("act-note").textContent = feedMode === "skills" && A?.isHybrid
-        ? "A skill runs for one environment step; the policy decides again at every step. Runs of repeated selections are reconstructed from the recorded choices; skill commitment and termination are not recorded and do not exist in this setup."
-        : feedMode === "moves" ? "Repeated choices are grouped (×n); the probability is the first choice's. Noops while Pac-Man keeps moving are counted inside the move. Hover a row for details."
-        : feedMode === "moments" ? "Pellet-by-pellet collection is not listed; see the summary."
-        : "";
+    const noteEl = $("act-note");
+    if (feedMode === "skills" && A?.isHybrid) {
+        noteEl.textContent = isMultiStep ? "Multi-step capability executions (hover for details)" : "Single-step capability selections (hover for details)";
+        noteEl.title = isMultiStep
+            ? "Each capability execution starts on a policy decision (option_step = 0) and continues until its termination condition or max_option_steps."
+            : "A skill runs for one environment step; the policy decides again at every step. Runs of repeated selections are reconstructed from the recorded choices.";
+    } else if (feedMode === "moves") {
+        noteEl.textContent = "Grouped moves · click any row to seek";
+        noteEl.title = "Repeated choices are grouped (×n); the probability is the first choice's. Routine noops while Pac-Man keeps moving are counted inside the move. Hover any row for details.";
+    } else if (feedMode === "moments") {
+        noteEl.textContent = "Key gameplay events · click to seek";
+        noteEl.title = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Pellet-by-pellet counts are in the summary above.";
+    } else if (feedMode === "rewards") {
+        noteEl.textContent = "Grouped reward events · click any row to seek";
+        noteEl.title = "Non-zero raw environment reward events with consecutive repeats grouped. Zero-value steps are omitted. Hover any row for component weights.";
+    } else {
+        noteEl.textContent = "";
+        noteEl.title = "";
+    }
+}
+
+function renderRewardHeader(k) {
+    const head = $("act-rew-head");
+    const show = feedMode === "rewards";
+    head.hidden = !show;
+    if (!show) return;
+    const rs = rewardStore?.getState();
+    const totalEl = $("act-rew-total");
+    const objEl = $("act-rew-obj");
+    const scaleEl = $("act-rew-scale");
+    if (!rs || rs.status === "idle") {
+        objEl.textContent = "—";
+        scaleEl.textContent = "Raw env reward";
+        totalEl.textContent = "—";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    objEl.textContent = rs.objective || "custom";
+    if (rs.status === "loading") {
+        scaleEl.textContent = "Reconstructing…";
+        totalEl.textContent = "…";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    if (rs.status !== "ready" || !rs.timeline) {
+        scaleEl.textContent = "Unavailable";
+        totalEl.textContent = "—";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    const st = rewardStateAt(rs.timeline, k);
+    const tone = valueTone(st.total);
+    totalEl.textContent = formatRewardValue(st.total);
+    totalEl.className = `rew-num ${tone}`;
+    // "reconstructed" only when the reward-version check passed (rewards_card.mjs / skillforge.replay.reward_version_check); otherwise
+    // the values are shown but labelled as not verified against the training reward implementation
+    const srcLabel = rs.timeline.source === "recorded" ? "recorded" : rs.exact === false ? "reconstructed (not verified)" : "reconstructed";
+    scaleEl.textContent = `Raw env · ${srcLabel}`;
+    scaleEl.title = "Cumulative raw environment reward (distinct from game score and training VecNormalize reward)." + (rs.note ? ` ${rs.note}` : "");
 }
 
 function renderFeed(k) {
     const A = analysis, rows = $("act-rows"), box = $("act-feed");
-    if (!A) { if (feed.analysis !== null || feed.end) resetFeed(); $("act-empty").textContent = ""; return; }
+    renderRewardHeader(k);
+    if (!A) { if (feed.analysis !== null || feed.end) resetFeed(); $("act-empty").textContent = ""; syncEarlierButton(); return; }
     if (feedMode === "skills" && !A.isHybrid) feedMode = "moves";
     if (feed.analysis !== A || feed.mode !== feedMode) { resetFeed(); feed.analysis = A; feed.mode = feedMode; }
-    const entries = feedEntries(A, feedMode), count = visibleCount(entries, k);
+    const rs = feedMode === "rewards" ? rewardStore?.getState() : null;
+    const entries = feedMode === "rewards" ? (rs?.status === "ready" ? rs.events : []) : feedEntries(A, feedMode);
+    const count = visibleCount(entries, k);
     const before = rows.childElementCount;
     // The rows shown depend only on the position: the latest ROW_WINDOW entries up to it (more only after "show earlier entries"
     // or while the user reads further back), however the position was reached.
@@ -318,16 +632,24 @@ function renderFeed(k) {
         feed.start = target;
         if (!actStick) box.scrollTop += box.scrollHeight - h;
     }
-    // the move that was newest at the last render may have finished since, and the newest one may have grown or shrunk
-    refreshRow(feed.prevLast, A, k);
+    // refresh in-progress grouped rows (moves: only newest; rewards: any active component streak)
+    if (feed.mode === "rewards") {
+        for (const child of [...rows.children]) refreshRow(child, A, k);
+    } else {
+        refreshRow(feed.prevLast, A, k);
+    }
     const last = refreshRow(rows.lastChild, A, k);
     feed.prevLast = last;
     // highlight the newest entry: the move or event the replay is at
     if (feed.latest) feed.latest.classList.remove("latest");
-    feed.latest = last && (feed.mode === "moves" || Number(last.dataset.k) === k) ? last : null;
+    feed.latest = last && (feed.mode === "moves" || Number(last.dataset.k) === k || (feed.mode === "rewards" && last._entry && last._entry.startStep <= k && k <= last._entry.endStep)) ? last : null;
     feed.latest?.classList.add("latest");
-    $("act-earlier").hidden = feed.start === 0;
-    $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
+    syncEarlierButton();
+    if (feedMode === "rewards" && rs && rs.status !== "ready") {
+        $("act-empty").textContent = rs.reason || "";
+    } else {
+        $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
+    }
     if (actStick && rows.childElementCount !== before) box.scrollTop = box.scrollHeight;
     $("act-latest").hidden = actStick || count === 0;
     document.body.dataset.activityMode = feedMode;
@@ -370,13 +692,15 @@ $("act-feed").addEventListener("scroll", () => {
 });
 $("act-latest").addEventListener("click", () => { actStick = true; feed.expanded = false; renderedK = -1; renderActivity(); const box = $("act-feed"); box.scrollTop = box.scrollHeight; $("act-latest").hidden = true; });
 $("act-earlier").addEventListener("click", () => {
-    if (!analysis || feed.start === 0) return;
-    const entries = feedEntries(analysis, feedMode), box = $("act-feed"), rows = $("act-rows"), h = box.scrollHeight;
+    if (!analysis || feed.start === 0) { syncEarlierButton(); return; }
+    // the same entries the feed shows (Rewards: the reward events, not the move list)
+    const entries = currentFeedEntries(analysis), box = $("act-feed"), rows = $("act-rows"), h = box.scrollHeight;
     const from = Math.max(0, feed.start - ROW_WINDOW);
     rows.prepend(...entries.slice(from, feed.start).map((e) => makeRow(e, analysis, player ? player.k : 0)));
     feed.start = from; feed.expanded = true;
     box.scrollTop += box.scrollHeight - h;
-    $("act-earlier").hidden = feed.start === 0;
+    document.body.dataset.activityRows = String(rows.childElementCount);
+    syncEarlierButton();
 });
 $("act-rows").addEventListener("click", (ev) => { const r = ev.target.closest(".arow"); if (r) seekTo(Number(r.dataset.k)); });
 $("act-rows").addEventListener("keydown", (ev) => {
@@ -385,14 +709,100 @@ $("act-rows").addEventListener("keydown", (ev) => {
     if (r) { ev.preventDefault(); seekTo(Number(r.dataset.k)); }
 });
 
+function fmtStepRate(rate) {
+    return Number.isInteger(rate) ? String(rate) : rate.toFixed(1).replace(/\.0$/, "");
+}
+
+function renderTimeline() {
+    const tl = $("timeline");
+    if (!player || !replay) {
+        $("time-elapsed").textContent = "00:00";
+        $("time-total").textContent = "00:00";
+        $("timeline-step").textContent = "Step 0 / 0";
+        tl.style.setProperty("--tl-pct", "0%");
+        return;
+    }
+    const totalSec = totalDurationSeconds(replay, analysis);
+    const elapsedSec = elapsedSecondsAt(replay, analysis, player.k);
+    const useHours = totalSec >= 3600;
+    $("time-elapsed").textContent = formatClock(elapsedSec, useHours);
+    $("time-total").textContent = formatClock(totalSec, useHours);
+    $("timeline-step").textContent = `Step ${player.k.toLocaleString("en-US")} / ${player.n.toLocaleString("en-US")}`;
+    const pctPos = player.n > 0 ? (player.k / player.n) * 100 : 0;
+    tl.style.setProperty("--tl-pct", `${pctPos.toFixed(2)}%`);
+}
+
+const MARKER_TYPES = new Set(["level_complete", "life_lost", "ghost_eaten", "power_pellet"]);
+function renderTimelineMarkers() {
+    const host = $("timeline-markers"), leg = $("timeline-legend");
+    host.replaceChildren();
+    leg.replaceChildren();
+    leg.hidden = true;
+    if (!analysis || !player || player.n <= 0) return;
+    const seenTypes = new Set();
+    const marks = [];
+    for (const ev of analysis.events) {
+        if (!MARKER_TYPES.has(ev.type)) continue;
+        seenTypes.add(ev.type);
+        const m = el("span", `tl-mark ${ev.type}`);
+        m.style.left = `${(Math.min(player.n, Math.max(0, ev.k)) / player.n * 100).toFixed(2)}%`;
+        marks.push(m);
+    }
+    host.append(...marks);
+    const bits = [];
+    if (seenTypes.has("level_complete")) bits.push(["lvl", "level"]);
+    if (seenTypes.has("life_lost")) bits.push(["life", "life"]);
+    if (seenTypes.has("ghost_eaten")) bits.push(["ghost", "ghost"]);
+    if (bits.length) {
+        for (const [cls, label] of bits) {
+            const s = el("span", "");
+            s.append(el("span", `tl-dot ${cls}`), label);
+            leg.append(s);
+        }
+        leg.hidden = false;
+    }
+}
+
+let timelineHovering = false, timelineScrubbing = false;
+function stepForClientX(clientX) {
+    const tl = $("timeline");
+    const rect = tl.getBoundingClientRect();
+    if (!player || rect.width <= 0) return 0;
+    const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.round(f * player.n);
+}
+function showSeekTip(step) {
+    if (!player || !replay) return;
+    const tip = $("timeline-tip"), wrap = $("timeline-wrap");
+    const pos = Math.max(0, Math.min(player.n, Math.round(step)));
+    const totalSec = totalDurationSeconds(replay, analysis);
+    const sec = elapsedSecondsAt(replay, analysis, pos);
+    tip.textContent = `${formatClock(sec, totalSec >= 3600)} · Step ${pos.toLocaleString("en-US")}`;
+    tip.hidden = false;
+    const wrapW = wrap.clientWidth, tipW = tip.offsetWidth;
+    const rawX = player.n > 0 ? (pos / player.n) * wrapW : 0;
+    const clampedX = wrapW > tipW ? Math.max(tipW / 2, Math.min(wrapW - tipW / 2, rawX)) : wrapW / 2;
+    tip.style.left = `${clampedX}px`;
+}
+function hideSeekTip() {
+    $("timeline-tip").hidden = true;
+}
+
 function drawReplay() {
-    if (!player) { hud.textContent = "no replay loaded"; renderActivity(); return; }
+    if (!player) { lastHudKey = ""; hud.textContent = "no replay loaded"; renderTimeline(); renderActivity(); return; }
     const o = player.obs;
     draw(o, heat?.current());
     renderActivity();
-    hud.textContent = `step ${player.k}/${player.n}  score ${o.score}  lives ${o.lives}  level ${o.level + 1}  ` +
-        `pellets left ${pelletsLeft(o)}  deaths ${player.deaths()}` + (player.k === player.n ? "  END" : "");
+    renderHud([
+        ["step", `${player.k}/${player.n}`],
+        ["score", o.score, "hud-score"],
+        ["lives", o.lives],
+        ["level", o.level + 1],
+        ["pellets left", pelletsLeft(o)],
+        ["deaths", player.deaths()],
+    ], player.k === player.n ? ["END", "hud-end"] : null);
     $("timeline").value = player.k;
+    renderTimeline();
     $("play").textContent = playing ? "Pause" : "Play";
     // telemetry of the step just played (the policy's distribution before it chose that action)
     const i = Math.max(0, player.k - 1), tel = replay.telemetry;
@@ -400,7 +810,9 @@ function drawReplay() {
     // (telemetry.decisions) or, in recordings with the top-level hybrid block, hybrid.selected
     const h = hy(), executed = replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
     const chosen = analysis?.decisions[i]?.selected ?? (h ? h.selected[i] : executed);
-    const nameOf = (a) => (analysis ? actionLabel(analysis, a) : actionName(a) ?? `action ${a}`);
+    const fmtAction = (label) => (label === "noop" ? "no option" : label);
+    const nameOf = (a) => fmtAction(analysis ? actionLabel(analysis, a) : actionName(a) ?? `action ${a}`);
+    const execName = fmtAction(ACTIONS[executed] ?? String(executed));
     // multi-step hybrid recordings (telemetry.option_step): 0 = a policy decision, j > 0 = step j + 1 of a capability that kept control
     // (the policy did not decide; its probabilities and value are those of the decision that started the capability)
     const optStep = Array.isArray(tel?.option_step) ? tel.option_step[i] : undefined;
@@ -410,21 +822,27 @@ function drawReplay() {
     const optText = optStep === undefined || !isSkill(chosen) ? "" :
         `   [capability step ${optStep + 1} of ${optLen}${optStep > 0 ? ", still running (no new policy decision)" : ", started by the policy"}` +
         `${optEnd ? `; ended: ${optEnd.replace(/_/g, " ")}` : ""}]`;
+    const isHybridReplay = Boolean(h || analysis?.isHybrid);
+    $("probs-box").classList.toggle("is-hybrid", isHybridReplay);
     $("replay-action").textContent = player.k === 0 ? `next action: ${nameOf(chosen)}` :
-        `step ${i + 1}: ${h || analysis?.isHybrid ? `policy chose ${nameOf(chosen)}, executed ${ACTIONS[executed]}` : nameOf(chosen)} (${how})` +
+        `step ${i + 1}: ${isHybridReplay ? `policy chose ${nameOf(chosen)}, executed ${execName}` : nameOf(chosen)} (${how})` +
         (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "") + optText;
     // skill availability: telemetry.action_mask (decoded by activity.mjs, one bit per move and skill) or the legacy hybrid.available
     const avail = analysis?.decisions[i]?.available ?? (h ? h.available[i] : null);
-    if (h || analysis?.isHybrid) {
+    if (isHybridReplay) {
         const manifest = h?.manifest_hash ?? tel?.hybrid?.manifest_hash;
         const skills = (avail || []).map((ok, a) => [a, ok]).filter(([a]) => isSkill(a));
         $("replay-skill").textContent = "skills available at this step: " +
             (skills.length ? skills.map(([a, ok]) => `${nameOf(a)} ${ok ? "yes" : "no"}`).join(", ") : avail ? "none" : "not recorded") +
             ` | manifest ${String(manifest || "?").slice(0, 12)}`;
     } else $("replay-skill").textContent = "";
+    // lock #probs-box height to its high-water mark for the loaded replay so wrapping never bounces the layout during playback
+    const pb = $("probs-box");
+    const curH = pb.offsetHeight;
+    if (curH > probsBoxMinH) { probsBoxMinH = curH; pb.style.minHeight = `${probsBoxMinH}px`; }
     // further per-step series a recording may carry (record(..., extra_telemetry)); shown only where recorded. The series the
     // Activity panel already shows (action_mask, decisions) are left out.
-    const shown = new Set(["action_probs", "value", "action_mask", "decisions", "option_step", "option_end"]);
+    const shown = new Set(["action_probs", "value", "action_mask", "decisions", "option_step", "option_end", "rewards"]);
     const extra = Object.entries(tel || {}).filter(([k, v]) => !shown.has(k) && Array.isArray(v) && v[i] !== undefined);
     $("replay-extra").textContent = extra.map(([k, v]) => `${k}: ${typeof v[i] === "object" ? JSON.stringify(v[i]) : v[i]}`).join(" | ");
     const probs = tel?.action_probs?.[i];
@@ -433,11 +851,15 @@ function drawReplay() {
     if (!probs) { box.textContent = "no action-probability telemetry in this recording"; return; }
     probs.forEach((p, a) => {
         const label = String(nameOf(a));
-        const name = document.createElement("span"); name.textContent = label.slice(0, 24); name.title = label;
-        if (avail && avail[a] === false) name.style.textDecoration = "line-through";
-        const bar = document.createElement("div"); bar.className = "bar" + (isSkill(a) ? " skill" : "") + (a === chosen ? " chosen" : ""); bar.style.width = `${(p * 100).toFixed(1)}%`;
-        const val = document.createElement("span"); val.textContent = p.toFixed(3);
-        box.append(name, bar, val);
+        const skill = isSkill(a), picked = a === chosen, masked = Boolean(avail && avail[a] === false);
+        const name = el("span", "p-name" + (skill ? " skill" : "") + (picked ? " chosen" : "") + (masked ? " masked" : ""), label.slice(0, 24));
+        name.title = label + (masked ? " (masked / unavailable)" : "");
+        const track = el("div", "bar-track");
+        const bar = el("div", "bar" + (skill ? " skill" : "") + (picked ? " chosen" : ""));
+        bar.style.width = `${(p * 100).toFixed(1)}%`;
+        track.append(bar);
+        const val = el("span", "p-val" + (picked ? " chosen" : ""), p.toFixed(3));
+        box.append(name, track, val);
     });
 }
 
@@ -466,16 +888,19 @@ function replayProblem(data) {
 
 // load a replay given as text (an opened file) or as parsed JSON; problems are shown instead of thrown.
 // fromList: the replay is the listed file `name` (highlighted in the list); otherwise an opened file or a replay_url, and no row is selected
-async function openReplay(source, name, fromList = false) {
+async function openReplay(source, name, fromList = false, sourceRef = null) {
     try {
         const data = typeof source === "string" ? JSON.parse(source) : source;
         const problem = replayProblem(data);
         if (problem) throw new Error(problem);
-        await loadReplay(data, name);
+        const ref = sourceRef ?? (fromList ? { file: name } : {});
+        await loadReplay(data, name, ref);
         document.body.dataset.replayError = "";
-        if (fromList && !listInfo.has(name)) { listInfo.set(name, fileInfo(data)); renderList(); }
+        if (fromList && !listInfo.has(name)) { listInfo.set(name, fileInfo(data)); replayDataMap.set(name, data); renderList(); }
         listFile = fromList ? name : null;
         markSelected(true);
+        leaderboard?.syncActive();
+        $("replay-pick").hidden = fromList;
         $("rl-opened").hidden = fromList;
         $("rl-opened").textContent = fromList ? "" : `showing ${name} (not in this list)`;
     } catch (e) {
@@ -507,19 +932,23 @@ function shortLabel(entry) {
 // One row per index entry. Rows start from the index title; each replay file's own source block (run, checkpoint, suite, episode, seed)
 // and policy variant then replace that, and recordings of the same run are grouped. The hidden #replay-select stays the selection model:
 // a row click sets it and dispatches "change", exactly like the URL (?replay=) and the automated checks do.
-let listEntries = [], listFile = null, listGrouped = false;
+let listEntries = [], listFile = null, listGrouped = false, listFilter = "all";
 const listInfo = new Map();                          // file -> fileInfo(replay), filled in the background after the first replay loads
+const replayDataMap = new Map();                     // file -> parsed replay JSON (for standalone leaderboard fallback)
 const LIST_ENRICH_MAX = 400;                         // replay files read for their metadata (about 50 KB each); later rows keep their index title
 
 const fmtSteps = (n) => (n >= 1e6 && n % 1e5 === 0 ? `${n / 1e6}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
-const ckLabel = (ck, steps) => (ck === "final" ? "final model" : ck != null && ck !== "" ? `checkpoint ${typeof ck === "number" ? fmtSteps(ck) : ck}` : "model ?") +
-    (steps ? ` · ${Number(steps).toLocaleString("en-US")} steps` : "");
+const fmtInt = (n) => Number(n).toLocaleString("en-US");
+const ckName = (ck) => (ck === "final" ? "final model" : ck != null && ck !== "" ? `checkpoint ${typeof ck === "number" ? fmtSteps(ck) : ck}` : "model ?");
 
 function fileInfo(data) {
     const s = data.source ?? {};
-    let policy = null;
-    try { const v = replayVariant(data); policy = v.label + (v.inferred ? " (inferred)" : ""); } catch { /* no policy line */ }
-    return { run: s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: s.timesteps ?? null, suite: s.suite ?? null, episode: s.episode ?? null,
+    let policy = null, isHybrid = false;
+    try { const v = replayVariant(data); policy = v.label + (v.inferred ? " (inferred)" : ""); isHybrid = v.executesCapabilities; } catch { /* no policy line */ }
+    const lineage = replayLineage(data);
+    return { run: s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: lineage.current, lineage, isHybrid,
+             engineMode: replayEngineMode(data),
+             suite: s.suite ?? null, episode: s.episode ?? null,
              seed: s.seed ?? s.training?.seed ?? null, policy, score: data.outcome?.score ?? null };
 }
 
@@ -527,25 +956,42 @@ function fileInfo(data) {
 function describe(e) {
     const i = listInfo.get(e.file);
     if (i && !i.missing) {
-        return { run: i.run ?? "run ?", ck: ckLabel(i.checkpoint, i.timesteps), policy: i.policy,
-                 ids: [i.suite != null ? `${i.suite} ep ${i.episode ?? "?"}` : null, i.seed != null ? `seed ${i.seed}` : null, i.score != null ? `score ${i.score}` : null] };
+        return { run: i.run ?? "run ?", ck: ckName(i.checkpoint), lineage: i.lineage, steps: i.timesteps, policy: i.policy, isHybrid: i.isHybrid, engineMode: i.engineMode,
+                 ids: [i.suite != null ? `${i.suite} ep ${i.episode ?? "?"}` : null, i.seed != null ? `seed ${i.seed}` : null, i.score != null ? `score ${fmtInt(i.score)}` : null] };
     }
     const p = (e.title || "").split(" | ");
     const steps = (p[2] || "").match(/^([\d,]+) steps(?: \((.+)\))?/);
     const known = p.length >= 3 && /^seed \d+$/.test(p[1]) && steps;
-    return { run: known ? p[0] : e.title || e.file, ck: known ? ckLabel(steps[2] === "final model" ? "final" : "", Number(steps[1].replace(/,/g, ""))) : "",
+    return { run: known ? p[0] : e.title || e.file, ck: known ? ckName(steps[2] === "final model" ? "final" : "") : "",
+             lineage: null, steps: known ? Number(steps[1].replace(/,/g, "")) : null, isHybrid: false, engineMode: "legacy",
              policy: null, ids: [known && p[3] ? p[3] : null, known ? p[1] : null, i?.missing ? "replay file not found" : null] };
 }
 
 function listRow(e, inGroup) {
-    const d = describe(e);
-    const b = el("button", "rrow" + (inGroup ? " in-group" : ""));
+    const d = describe(e), lin = d.lineage;
+    const b = el("button", "rrow" + (inGroup ? " in-group" : "") + (d.isHybrid ? " is-hybrid" : ""));
     b.type = "button"; b.dataset.file = e.file; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
-    b.title = [e.title, e.file].filter(Boolean).join("\n");
+    const tipParts = [e.title, e.file];
+    if (lin?.verified && lin.hasInherited) {
+        tipParts.push(`Cumulative PPO: ${fmtInt(lin.cumulative)} steps (Inherited PPO: ${fmtInt(lin.inherited)}, Current run: ${lin.current != null ? fmtInt(lin.current) : "unknown"})`);
+    } else if (lin?.incomplete) {
+        tipParts.push(`Cumulative PPO: unknown (lineage ${lin.status}${lin.reasons.length ? `: ${lin.reasons[0]}` : ""})`);
+    }
+    b.title = tipParts.filter(Boolean).join("\n");
     if (!inGroup) b.append(el("span", "r-run", d.run));
     const ck = el("span", "r-ck", d.ck || (inGroup ? e.file : ""));
     if (e.local) ck.append(el("span", "r-tag", "recorded here"));
+    if (d.engineMode === "strict") ck.append(el("span", "r-tag r-strict", "strict"));
     b.append(ck);
+    if (lin?.verified) {
+        b.append(el("span", "r-cum", `Cumulative PPO: ${fmtInt(lin.cumulative)} steps`));
+        if (lin.current != null) b.append(el("span", "r-cur", `Current run: ${fmtInt(lin.current)} steps`));
+    } else if (lin?.incomplete) {
+        b.append(el("span", "r-cum r-warn", `Cumulative PPO: unknown (lineage ${lin.status})`));
+        if (lin.current != null) b.append(el("span", "r-cur", `Current run: ${fmtInt(lin.current)} steps`));
+    } else if (d.steps != null) {
+        b.append(el("span", "r-cur", `Current run: ${fmtInt(d.steps)} steps`));
+    }
     if (d.policy) b.append(el("span", "r-pol", d.policy));
     const ids = d.ids.filter(Boolean).join(" · ");
     if (ids) b.append(el("span", "r-id", ids));
@@ -553,14 +999,38 @@ function listRow(e, inGroup) {
     return b;
 }
 
+function updateListFilters() {
+    let hasHybrid = false, hasStandard = false;
+    for (const e of listEntries) {
+        const info = listInfo.get(e.file);
+        if (!info || info.missing) continue;
+        if (info.isHybrid) hasHybrid = true; else hasStandard = true;
+    }
+    const bar = $("rl-filters");
+    bar.hidden = !(hasHybrid && hasStandard);
+    if (bar.hidden) listFilter = "all";
+    for (const btn of bar.querySelectorAll("button[data-filter]")) {
+        const on = btn.dataset.filter === listFilter;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", String(on));
+    }
+}
+
 function renderList() {
     const box = $("replay-list");
     if (!listEntries.length) return;
+    updateListFilters();
+    const visible = listFilter === "all" ? listEntries : listEntries.filter((e) => {
+        const info = listInfo.get(e.file);
+        if (!info || info.missing) return true;
+        return listFilter === "hybrid" ? info.isHybrid : !info.isHybrid;
+    });
+    $("rl-count").textContent = listFilter === "all" ? String(listEntries.length) : `${visible.length}/${listEntries.length}`;
     const top = box.scrollTop, focused = document.activeElement?.closest?.(".rrow")?.dataset.file;
     const nodes = [];
     if (listGrouped) {
         const groups = new Map();
-        for (const e of listEntries) { const r = describe(e).run; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); }
+        for (const e of visible) { const r = describe(e).run; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); }
         for (const [run, list] of groups) {
             if (list.length === 1) { nodes.push(listRow(list[0], false)); continue; }
             const g = el("div", "rgroup"); g.setAttribute("role", "group"); g.setAttribute("aria-label", run);
@@ -568,7 +1038,7 @@ function renderList() {
             g.firstChild.append(el("span", "r-count", `${list.length} recordings`));
             nodes.push(g);
         }
-    } else nodes.push(...listEntries.map((e) => listRow(e, false)));
+    } else nodes.push(...visible.map((e) => listRow(e, false)));
     box.replaceChildren(...nodes);
     box.scrollTop = top;
     if (focused) box.querySelector(`.rrow[data-file="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -596,13 +1066,19 @@ async function enrichList() {
             const e = todo[next++];
             try {
                 const r = await fetch(REPLAY_DIR + e.file);
-                listInfo.set(e.file, r.ok ? fileInfo(await r.json()) : { missing: true });
+                if (r.ok) {
+                    const data = await r.json();
+                    listInfo.set(e.file, fileInfo(data));
+                    replayDataMap.set(e.file, data);
+                } else listInfo.set(e.file, { missing: true });
             } catch { /* unreadable: the row keeps its index title */ }
         }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
     listGrouped = true;
     renderList();
+    if (listFile) markSelected(true);
+    leaderboard?.setReplayFallback(listEntries, replayDataMap);
 }
 
 $("replay-list").addEventListener("click", (ev) => {
@@ -623,7 +1099,7 @@ $("replay-list").addEventListener("keydown", (ev) => {
 
 // training settings of the recorded model (source.training, read from the run's config when the replay was
 // recorded); older files without it show what the source block has and mark the rest as not recorded
-function trainingLine(s) {
+function trainingLine(s, lin) {
     const t = s.training;
     const v = (x) => (x === undefined || x === null ? "not recorded" : String(x));
     if (!t) {
@@ -631,9 +1107,30 @@ function trainingLine(s) {
             `ent_coef, gamma, learning rate, life-loss penalty not recorded in this file`;
     }
     const ck = t.checkpoint === "final" ? "final model" : `checkpoint ${v(t.checkpoint)}`;
+    const curTxt = lin.current != null ? ` | Current run: ${fmtInt(lin.current)} steps` : "";
+    const linTxt = lin.verified
+        ? ` | Cumulative PPO: ${fmtInt(lin.cumulative)} steps` + (lin.hasInherited ? ` (${fmtInt(lin.inherited)} inherited)` : "")
+        : lin.incomplete ? ` | Cumulative PPO: unknown (lineage ${lin.status})` : "";
     return `training: objective ${v(t.objective)} | ent_coef ${v(t.ent_coef)} | gamma ${v(t.gamma)} | ` +
         `learning rate ${v(t.learning_rate)} | life-loss penalty ${v(t.life_loss)} | mask ${v(t.action_mask)} | ` +
-        `seed ${v(t.seed)} | ${ck}` + (t.timesteps ? ` (${t.timesteps.toLocaleString("en-US")} steps)` : "");
+        `seed ${v(t.seed)} | ${ck}${curTxt}${linTxt}`;
+}
+
+function lineageLine(lin) {
+    if (lin.verified) {
+        const parts = [`Cumulative PPO: ${fmtInt(lin.cumulative)} steps`];
+        if (lin.current != null) parts.push(`Current run: ${fmtInt(lin.current)} steps`);
+        if (lin.hasInherited) parts.push(`Inherited PPO: ${fmtInt(lin.inherited)} steps`);
+        if (lin.bcStages > 0) parts.push(`BC (separate): ${lin.bcSamples != null ? fmtInt(lin.bcSamples) + " samples" : "sample count unknown"}`);
+        return [parts.join(" | "), "lineage"];
+    }
+    if (lin.incomplete) {
+        const reason = lin.reasons.length ? `: ${lin.reasons[0]}` : "";
+        const parts = [`Cumulative PPO: unknown (lineage ${lin.status}${reason})`];
+        if (lin.current != null) parts.push(`Current run: ${fmtInt(lin.current)} steps`);
+        return [parts.join(" | "), "lineage warn"];
+    }
+    return null;
 }
 
 // the policy variant (same labels as the Lab's Model Library, Training and Compare), from the replay's own configuration and telemetry
@@ -646,17 +1143,21 @@ function policyLine(data) {
 
 // full metadata of the loaded replay, one fact group per line
 function showMeta(data, name) {
-    const s = data.source ?? {}, o = data.outcome ?? {};
+    const s = data.source ?? {}, o = data.outcome ?? {}, lin = replayLineage(data);
     const pellets = o.pellets_per_level ?? [];
     const levels = o.levels_cleared ?? 0;
     const checkpoint = s.checkpoint === "final" ? "final model" : s.checkpoint != null ? `checkpoint ${s.checkpoint}` : "?";
+    const linRow = lineageLine(lin);
+    const runSteps = !linRow && lin.current != null ? ` | Current run: ${fmtInt(lin.current)} steps` : "";
+    const engMode = replayEngineMode(data);
     const lines = [
         [data.title || data.note || name, "title"],
-        [`run ${s.run ?? "?"} | ${checkpoint}` + (s.timesteps ? ` (${s.timesteps.toLocaleString("en-US")} steps)` : "") +
+        ...(linRow ? [linRow] : []),
+        [`run ${s.run ?? "?"} | ${checkpoint}${runSteps} | ${engMode === "strict" ? "Strict engine" : "Legacy engine"}` +
          (s.objective ? ` | objective ${s.objective}` : "") + (s.seed != null ? ` | seed ${s.seed}` : "") +
          (s.action_mask ? ` | mask ${s.action_mask}` : "")],
         [policyLine(data), "policy"],
-        [trainingLine(s), "training"],
+        [trainingLine(s, lin), "training"],
         [`suite ${s.suite ?? "?"}` + (s.deterministic != null ? ` (${s.deterministic ? "argmax" : "sampled"} actions)` : "") +
          ` | episode ${s.episode ?? "?"} | no-op start ${data.noop_start} | ${data.actions.length} actions`],
         [`recorded: score ${o.score ?? "?"} | pellets ${pellets.reduce((a, b) => a + b, 0)} (per level ${JSON.stringify(pellets)}) | ` +
@@ -668,26 +1169,33 @@ function showMeta(data, name) {
     }));
 }
 
-async function loadReplay(data, name) {
-    const p = createPlayer(rgame, data).reset();     // may throw; the current replay stays loaded then
+async function loadReplay(data, name, sourceRef = {}) {
+    const [playEng, verEng] = await enginesFor(data);
+    const p = createPlayer(playEng, data).reset();     // may throw; the current replay stays loaded then
     replay = data; player = p; playing = false; acc = 0;
+    probsBoxMinH = 0; $("probs-box").style.minHeight = "";
+    const timing = replayTiming(data);
+    $("speed-note").textContent = `(1x = real time, ${fmtStepRate(timing.stepsPerSecond)} steps/s)`;
     heat?.setRun(data.source?.run ?? null, data.source?.checkpoint ?? null);
     const token = ++loadToken;                       // a newer load makes this one's late results obsolete
     analysis = null; analysisError = ""; resetFeed();
     $("timeline").max = player.n;
+    hideSeekTip();
     showMeta(data, name);
     $("replay-result").textContent = "";
     document.body.dataset.replayEnd = "";
-    const v = await verifyReplay(vgame, data);
+    const v = await verifyReplay(verEng, data);
     $("replay-verify").className = v.ok ? "ok" : "bad";
     $("replay-verify").textContent = v.ok ? `Recording verified in WASM (outcome and final state digest ${v.outcome.final_obs_digest})`
                                           : `Recording does not verify in WASM: ${v.problems.join("; ")}`;
     document.body.dataset.replayVerified = v.ok ? "ok" : "fail";
     document.body.dataset.replayFile = name;
     if (token === loadToken) {
-        try { analysis = analyzeReplay(vgame, data); }       // after the verification above, on the same independent engine instance
+        try { analysis = analyzeReplay(verEng, data); }       // after the verification above, on the same independent engine instance
         catch (e) { analysis = null; analysisError = `activity log unavailable: ${e.message}`; }
         document.body.dataset.activity = analysis ? (analysis.isHybrid ? "hybrid" : "ok") : "error";
+        renderTimelineMarkers();
+        rewardStore?.load(data, { engine: verEng, file: sourceRef.file ?? null, url: sourceRef.url ?? null });
     }
     drawReplay();
 }
@@ -715,18 +1223,18 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
         entries = [...entries, ...(await localEntries())];
     } catch {
         sel.hidden = true;
-        $("replay-list").replaceChildren(el("div", "afoot", "Replay list not available (replays/index.json could not be loaded). Open a replay file below."));
-        $("replay-meta").textContent = "Replay list not available (replays/index.json could not be loaded); open a replay file.";
+        $("replay-list").replaceChildren(el("div", "afoot", "Replay list not available (replays/index.json could not be loaded)."));
+        $("replay-meta").textContent = "Replay list not available (replays/index.json could not be loaded).";
         document.body.dataset.replayList = "missing";
         document.body.dataset.replaysLoaded = "0";
         return;
     }
     if (entries.length === 0) {
         sel.hidden = true;
-        $("replay-list").replaceChildren(el("div", "afoot", "No replays yet. Open a replay file below, or record one from a trained model."));
+        $("replay-list").replaceChildren(el("div", "afoot", "No replays yet. Record one from a trained model."));
         $("rl-count").textContent = "0";
         $("replay-meta").textContent = "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
-            "python -m skillforge.replay record runs/<run>), import a model package that carries replays, or open a replay file.";
+            "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
         return;
@@ -744,7 +1252,23 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
     renderList();
     document.body.dataset.replayList = "ok";
     document.body.dataset.replaysLoaded = String(entries.length);
-    if (select || !playingFile) await selectReplay();
+    if (select) {
+        if (want && !entries.some((e) => e.file === want)) {
+            if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(want)) {
+                try {
+                    const r = await fetch(REPLAY_DIR + want, { cache: "no-cache" });
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    await openReplay(await r.text(), want, false, { file: want });
+                } catch (e) {
+                    showOpenError(`${want}: cannot load requested replay: ${e.message}`);
+                }
+            } else {
+                showOpenError(`${want}: requested replay not found`);
+            }
+        } else {
+            await selectReplay();
+        }
+    }
     enrichList();                                    // in the background: the selected replay is already playing
 }
 
@@ -754,7 +1278,7 @@ root.addEventListener("sfv:reload", (ev) => {
     const open = ev.detail && ev.detail.open;
     listLoaded = true;                                // before setMode, so switching mode does not load the list a second time
     if (mode !== "replay") setMode("replay");
-    loadList(open ? { want: open, select: true } : { want: null, select: false });
+    loadList(open ? { want: open, select: true } : { want: null, select: !player });
 });
 
 async function selectReplay() {
@@ -771,89 +1295,226 @@ async function selectReplay() {
     await openReplay(text, f, true);
 }
 
-// ?replay_url=/api/library/replay/<experiment>/<file>.json opens a replay of an imported Library experiment (served by the
-// Lab server, same origin; any other value is ignored). It is checked like any other replay file before it plays.
+// ?replay_url=/api/library/replay/<experiment>/<file>.json or /api/games/<run>/<file>.json opens a replay served by
+// the Lab server (same origin). It is checked like any other replay file before it plays; invalid or missing URLs show
+// an error instead of silently falling back to another recording.
 async function openUrlParam() {
     const u = new URLSearchParams(location.search).get("replay_url");
-    if (!u || !/^\/api\/library\/replay\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
+    if (!u) return;
+    if (!/^\/api\/(?:library\/replay|games)\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) {
+        showOpenError(`${u}: unsupported replay URL`);
+        return;
+    }
     try {
-        const r = await fetch(u);
+        const r = await fetch(u, { cache: "no-cache" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        await openReplay(await r.text(), u.split("/").pop());
+        await openReplay(await r.text(), u.split("/").pop(), false, { url: u });
     } catch (e) {
         showOpenError(`${u}: cannot load: ${e.message}`);
     }
 }
 
-$("replay-select").addEventListener("change", selectReplay);
-$("replay-file").addEventListener("change", async (ev) => {
-    const file = ev.target.files[0];
-    if (file) await openReplay(await file.text(), file.name);
-});
-$("play").addEventListener("click", () => {
+function togglePlay() {
     if (!player) return;
     if (!playing && player.k === player.n) player.seek(0);
     playing = !playing; acc = 0; drawReplay();
+}
+function stepBy(delta) {
+    if (!player) return;
+    playing = false; acc = 0;
+    player.seek(player.k + delta);
+    drawReplay();
+    if (player.k === player.n) reachedEnd();
+}
+
+$("replay-select").addEventListener("change", selectReplay);
+$("rl-filters").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-filter]");
+    if (!b) return;
+    listFilter = b.dataset.filter;
+    renderList();
 });
+// delegated: public/nav.mjs may replace the static header (and its #brand-splash) after this module runs, so a listener on the element
+// itself would depend on which script finished first
+document.addEventListener("click", (ev) => { if (ev.target?.closest?.("#brand-splash")) markSplashSeen(); });
+canvas.addEventListener("click", () => { if (mode === "replay") togglePlay(); });
+$("play").addEventListener("click", togglePlay);
+$("step-back").addEventListener("click", () => stepBy(-1));
+$("step-fwd").addEventListener("click", () => stepBy(1));
 $("restart").addEventListener("click", () => { if (player) { player.seek(0); playing = true; acc = 0; actStick = true; drawReplay(); } });
+$("speed").addEventListener("change", () => { acc = 0; drawReplay(); });
 $("timeline").addEventListener("input", () => {
     if (!player) return;
     player.seek(Number($("timeline").value)); drawReplay();
+    if (timelineScrubbing || timelineHovering || document.activeElement === $("timeline")) showSeekTip(player.k);
     if (player.k === player.n) { playing = false; reachedEnd(); }
 });
+const onTimelineMove = (ev) => { timelineHovering = true; showSeekTip(timelineScrubbing && player ? player.k : stepForClientX(ev.clientX)); };
+const onTimelineLeave = () => { timelineHovering = false; if (!timelineScrubbing) hideSeekTip(); };
+$("timeline").addEventListener("pointerenter", onTimelineMove);
+$("timeline").addEventListener("pointermove", onTimelineMove);
+$("timeline").addEventListener("mousemove", onTimelineMove);
+$("timeline").addEventListener("pointerdown", (ev) => { timelineScrubbing = true; showSeekTip(stepForClientX(ev.clientX)); });
+$("timeline").addEventListener("pointerleave", onTimelineLeave);
+$("timeline").addEventListener("mouseleave", onTimelineLeave);
+$("timeline").addEventListener("blur", () => { if (!timelineHovering && !timelineScrubbing) hideSeekTip(); });
+window.addEventListener("pointerup", () => { if (!timelineScrubbing) return; timelineScrubbing = false; if (!timelineHovering) hideSeekTip(); });
+window.addEventListener("pointercancel", () => { if (!timelineScrubbing) return; timelineScrubbing = false; if (!timelineHovering) hideSeekTip(); });
 
-// ---- heatmap overlay ----------------------------------------------------------------------------------------------
-// Offered only when the viewer is served by the Lab (the home page or the Replay page): the heatmaps come from the Lab's /api/heatmaps and the
-// shared drawing code from the Lab's heatoverlay.js. Opened on its own (pacman_gym/web), the viewer works as before.
-let heat = null;
+// ---- heatmap overlay & leaderboard ---------------------------------------------------------------------------------
+// Offered when the viewer is served by the Lab (the home page or the Replay page): heatmaps come from /api/heatmaps, and the
+// full-width leaderboard reuses /api/library + /api/compare. Opened on its own (pacman_gym/web), the viewer works cleanly
+// with a standalone replay-derived leaderboard and zero Lab requests.
+let heat = null, leaderboard = null;
 try {
     await import(new URL("/heatoverlay.js", location.href).href);
     const r = await fetch("/api/heatmaps");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    // The main page always opens with the overlay off (a choice saved by an earlier visit is not restored); the Lab's Replay page keeps its saved choice.
+    if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); } catch { /* ignore */ } }
     heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
                                   note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
     $("heat-row").hidden = false;
     heat.refresh();
 } catch { heat = null; }
 
+const hasLab = Boolean(heat !== null || root.classList.contains("in-lab"));
+const rewardStore = createRewardStore({
+    hasLab,
+    onChange: () => {
+        if (feed.mode === "rewards") resetFeed();
+        renderedK = -1;
+        renderActivity();
+    },
+});
+function watchReplayFile(file) {
+    const sel = $("replay-select");
+    if ([...sel.options].some((o) => o.value === file)) {
+        sel.value = file;
+        sel.dispatchEvent(new Event("change"));
+    } else {
+        fetch(REPLAY_DIR + file).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+            .then((text) => openReplay(text, file, false, { file }))
+            .catch((e) => showOpenError(`${file}: cannot load: ${e.message}`));
+    }
+    $("hud").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function watchReplayUrl(u) {
+    if (!/^\/api\/library\/replay\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
+    fetch(u).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+        .then((text) => openReplay(text, u.split("/").pop(), false, { url: u }))
+        .catch((e) => showOpenError(`${u}: cannot load: ${e.message}`));
+    $("hud").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+leaderboard = mountLeaderboard($("leaderboard-section"), {
+    hasLab, inLab: root.classList.contains("in-lab"),
+    onWatchFile: watchReplayFile,
+    onWatchUrl: watchReplayUrl,
+    getActiveFile: () => listFile,
+});
+
 // ---- modes and main loop -----------------------------------------------------------------------------------------
-let listLoaded = false;
+let listLoaded = false, loopRunning = false;
+function startLoop() {
+    if (loopRunning) return;
+    loopRunning = true;
+    last = performance.now();
+    requestAnimationFrame(frame);
+}
+
+async function ensureBaseline() {
+    if (!game) {
+        game = await loadPacman(wasm);
+        obs = game.reset();
+        done = false;
+    }
+}
+
 function setMode(m) {
     mode = m;
-    $("mode-baseline").classList.toggle("active", m === "baseline");
-    $("mode-replay").classList.toggle("active", m === "replay");
+    const onLanding = m === "landing";
+    $("landing-screen").hidden = !onLanding;
+    $("viewer-shell").hidden = onLanding;
+    document.body.classList.toggle("on-landing", onLanding);
+    document.body.dataset.viewerMode = m;
     $("baseline-panel").hidden = m !== "baseline";
     $("replay-panel").hidden = m !== "replay";
     $("replays").hidden = m !== "replay";
+    $("right-col").hidden = m !== "replay";
     $("activity").hidden = m !== "replay";
+    $("leaderboard-section").hidden = m !== "replay";
     renderedK = -1;
     last = performance.now(); acc = 0;
-    if (m === "replay" && !listLoaded) { listLoaded = true; loadList().then(openUrlParam); }
+    if (onLanding) {
+        markSplashSeen();
+    } else if (m === "replay") {
+        if (!listLoaded) {
+            listLoaded = true;
+            const hasReplayUrl = Boolean(new URLSearchParams(location.search).get("replay_url"));
+            loadList({ select: !hasReplayUrl }).then(openUrlParam);
+        }
+        startLoop();
+    } else if (m === "baseline") {
+        ensureBaseline().then(() => { if (mode === "baseline") { drawBaseline(); startLoop(); } });
+    }
 }
-$("mode-baseline").addEventListener("click", () => setMode("baseline"));
-$("mode-replay").addEventListener("click", () => setMode("replay"));
+
+function enterFromLanding() {
+    if (mode !== "landing") return;
+    markSplashSeen();
+    setMode("replay");
+}
+$("landing-screen").addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("#to-workspace")) return;
+    enterFromLanding();
+});
+document.addEventListener("keydown", (ev) => {
+    if (mode === "landing") {
+        if (ev.key !== "Enter" || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        if (document.activeElement && document.activeElement.id === "to-workspace") return;
+        ev.preventDefault();
+        enterFromLanding();
+        return;
+    }
+    if (mode !== "replay" || !player || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if (document.activeElement?.closest?.("#replay-list, #act-rows")) return;
+    if (ev.key === " " && tag !== "BUTTON" && tag !== "A") { ev.preventDefault(); togglePlay(); }
+    else if (ev.key === "ArrowLeft") { ev.preventDefault(); stepBy(ev.shiftKey ? -15 : -1); }
+    else if (ev.key === "ArrowRight") { ev.preventDefault(); stepBy(ev.shiftKey ? 15 : 1); }
+    else if ((ev.key === "r" || ev.key === "R") && tag !== "BUTTON") { ev.preventDefault(); player.seek(0); playing = true; acc = 0; actStick = true; drawReplay(); }
+    else if ((ev.key === "h" || ev.key === "H") && !$("heat-row").hidden) {
+        ev.preventDefault();
+        const cb = $("heat-on"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change"));
+    }
+});
+
 setMode(mode);
 
 function frame(now) {
+    if (mode === "landing") { loopRunning = false; return; }
     const dt = Math.min(now - last, 100);
     last = now;
     if (mode === "baseline") {
-        acc += dt * ($("fast").checked ? 10 : 1);
-        while (acc >= STEP_MS) {
-            acc -= STEP_MS;
-            if (done) { obs = game.reset(); done = false; games++; continue; }
-            ({ obs, done } = game.step(game.baselineAction(), 4));
-            best = Math.max(best, obs.score);
+        if (game && obs) {
+            acc += dt * ($("fast").checked ? 10 : 1);
+            while (acc >= STEP_MS) {
+                acc -= STEP_MS;
+                if (done) { obs = game.reset(); done = false; games++; continue; }
+                ({ obs, done } = game.step(game.baselineAction(), 4));
+                best = Math.max(best, obs.score);
+            }
+            drawBaseline();
         }
-        drawBaseline();
     } else {
         if (playing && player) {
+            const stepMs = replay ? replayTiming(replay).stepMs : STEP_MS;
             acc += dt * Number($("speed").value);
-            while (acc >= STEP_MS && player.k < player.n) { acc -= STEP_MS; player.step(); }
+            while (acc >= stepMs && player.k < player.n) { acc -= stepMs; player.step(); }
             if (player.k === player.n) { playing = false; acc = 0; reachedEnd(); }
         }
         drawReplay();
     }
     requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
