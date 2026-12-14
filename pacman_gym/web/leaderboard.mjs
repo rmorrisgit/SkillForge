@@ -500,7 +500,14 @@ export function mountLeaderboard(host, opts = {}) {
         const tbl = q("sfv-lb-table");
         host.dataset.loaded = lb.loaded ? "1" : "0";
         if (!lb.loaded) {
-            tbl.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "lb-empty" }, lb.error || "Loading leaderboard…"))));
+            const loadingNode = lb.error
+                ? lb.error
+                : el("div", { class: "sf-pac-loader", role: "status", "aria-live": "polite" },
+                    el("div", { class: "sf-pac-track", "aria-hidden": "true" },
+                        el("span", { class: "sf-pac-chomper" }),
+                        el("span", { class: "sf-pac-pellets" }, el("i"), el("i"), el("i"), el("i"), el("i"))),
+                    el("span", { class: "sf-pac-label" }, "Loading leaderboard…"));
+            tbl.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "lb-empty" }, loadingNode))));
             return;
         }
         saveState();

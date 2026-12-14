@@ -747,7 +747,15 @@ class Pages(unittest.TestCase):
 
     def test_home_page_and_lab_link_each_other(self):
         standalone = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()
-        self.assertIn('id="to-workspace" class="workspace-link" href="experiments.html"', standalone)
+        nav = open(os.path.join(ROOT, "pacman_gym", "web", "public", "nav.mjs"), encoding="utf-8").read()
+        # the shared public navigation: the home page carries it statically (first paint) and public/nav.mjs renders the same links
+        self.assertIn('id="to-workspace" class="sf-workspace-btn workspace-link" href="/experiments.html" hidden', standalone)
+        self.assertIn('id="brand-splash" class="sf-brand sfv-logo" href="/"', standalone)
+        self.assertIn('mountPublicNav(document.getElementById("public-nav"), { active: "replays" })', standalone)
+        self.assertIn('ws.href = "/experiments.html"', nav)
+        for key, href in (("replays", "/?mode=replay"), ("models", "/models.html"), ("discoveries", "/discoveries.html")):
+            self.assertIn(f'href="{href}" data-nav-key="{key}"', standalone)
+            self.assertIn(f'href: "{href}"', nav)
         for page in self.PAGES:
             html = self.read(page)
             self.assertIn('<a class="brand" href="/"', html, page)

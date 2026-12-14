@@ -42,6 +42,7 @@ STATUS = {
     "registered_other": {"label": "Registered, not production eligible", "order": 1, "help": "a library record that is not LLM-discovered (mock or fixture origin)"},
     "diagnostic": {"label": "Hand-written diagnostic", "order": 2, "help": "written by hand as a positive control; never a discovered skill and never production"},
     "predictive_dev": {"label": "Predictive tier (development evidence)", "order": 2, "help": "a predictive capability that passed the predictive development evaluation (skillforge.predictive); development evidence only, never production"},
+    "experimental": {"label": "Experimental capability", "order": 2, "help": "a capability registered in an experimental library (capability_v1 / reward-aligned); not production"},
     "human_reference": {"label": "Human reference", "order": 2, "help": "a hand-written, human-informed reference capability; never a discovery and never production"},
     "accepted_unregistered": {"label": "Accepted, not registered", "order": 3, "help": "its report says accepted but no library holds it"},
     "screened": {"label": "Development-screened", "order": 4, "help": "passed the cheap development screening; no final decision"},
@@ -200,7 +201,7 @@ class Catalogue:
     def scan(self):
         if self._scanned is not None:
             return self._scanned
-        libs, runs, mixed = [], [], []
+        libs, exp_libs, runs, mixed = [], [], [], []
 
         def walk(d, depth):
             try:
@@ -214,9 +215,11 @@ class Catalogue:
             if d != self.import_dir and ":" not in os.path.relpath(d, self.runs_dir):
                 if "library.json" in names and "skills" in dnames:
                     libs.append(d)
+                if "experimental_library.json" in names and "skills" in dnames:
+                    exp_libs.append(d)
                 if "run.json" in names and "candidates" in dnames:
                     runs.append(d)
-                # mixed-tier manifests (skillforge.skills.library.snapshot_mixed) live outside any library's manifests/ folder: their rows name
+                # mixed-tier manifests (written by the skill library's snapshot_mixed) live outside any library's manifests/ folder: their rows name
                 # their own source libraries. Default name mixed_<hash>.json, or an explicit *mixed_manifest.json path.
                 mixed.extend(os.path.join(d, n) for n in names if n.endswith(".json") and (MIXED_NAME_RE.match(n) or n.endswith("mixed_manifest.json")))
             if depth >= MAX_WALK_DEPTH:
@@ -228,7 +231,7 @@ class Catalogue:
 
         if os.path.isdir(self.runs_dir):
             walk(self.runs_dir, 0)
-        self._scanned = {"libraries": sorted(libs), "runs": sorted(runs), "mixed_manifests": sorted(mixed)}
+        self._scanned = {"libraries": sorted(libs), "experimental_libraries": sorted(exp_libs), "runs": sorted(runs), "mixed_manifests": sorted(mixed)}
         return self._scanned
 
     def rel(self, path):
@@ -261,6 +264,7 @@ class Catalogue:
                 "optimize_parameters": disc.get("optimize_parameters"), "mode": acc.get("mode"), "capability_kind": disc.get("capability_kind") or "reactive",
                 "imported": self.rel(run_dir).startswith("/".join(RUN_IMPORT_DIR) + "/"), "evaluator_version": run.get("evaluator_version"),
                 "config_hash": run.get("config_hash"), "objective_source": run.get("objective_source"), "origin": run.get("origin"), "status": (result or {}).get("status"),
+                "started": run.get("started"),
                 "complete": rst == "ok", "run_state": st, "result_state": rst, "objectives": objectives, "library": run.get("library")}
 
     # -- entries
@@ -275,6 +279,11 @@ class Catalogue:
         manifests = self._manifest_index()
         for lib in scan["libraries"]:
             for e in self._library_entries(lib, by_run_id, manifests):
+                out.append(e)
+                lib_sha[(e.get("run_id"), e["sha256"])] = e["id"]
+                lib_sha[(None, e["sha256"])] = e["id"]
+        for elib in scan.get("experimental_libraries", []):
+            for e in self._library_entries(elib, by_run_id, manifests, index_file="experimental_library.json"):
                 out.append(e)
                 lib_sha[(e.get("run_id"), e["sha256"])] = e["id"]
                 lib_sha[(None, e["sha256"])] = e["id"]
@@ -308,11 +317,11 @@ class Catalogue:
                             idx.setdefault(s["sha256"], []).append({"manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "file": f"{self.rel(lib)}/manifests/{n}"})
         return idx
 
-    def _library_entries(self, lib, by_run_id, manifests):
-        index, st = rj(os.path.join(lib, "library.json"))
+    def _library_entries(self, lib, by_run_id, manifests, index_file="library.json"):
+        index, st = rj(os.path.join(lib, index_file))
         rows = []
         if not isinstance(index, dict):
-            self.problems.append(f"{self.rel(lib)}/library.json is {st}")
+            self.problems.append(f"{self.rel(lib)}/{index_file} is {st}")
             return rows
         sdir = os.path.join(lib, "skills")
         for item in index.get("skills") or []:
@@ -334,14 +343,19 @@ class Catalogue:
     def _entry_from_record(self, lib, sid, version, rec, item, by_run_id, manifests):
         prov = rec.get("provenance") or {}
         origin = rec.get("origin") or item.get("origin")
-        run = by_run_id.get(prov.get("run_id")) or {}
+        run_id_ref = prov.get("run_id") or (os.path.basename(str(prov.get("discovery_run") or "").rstrip("/\\")) or None)
+        run = by_run_id.get(run_id_ref) or {}
         ev = rec.get("evaluation") or {}
         acc = rec.get("acceptance") or {}
         eligible = rec.get("status") == "accepted" and origin == "llm" and prov.get("provider") == "ollama"
         predictive = rec.get("tier") == "predictive" or rec.get("capability_kind") == "predictive"
+        experimental = rec.get("tier") == "experimental" or origin == "llm_experimental" or rec.get("status") == "experimental"
         if predictive:
             status = "human_reference" if origin == "human_reference" else "predictive_dev"
             sclass = {"human_reference": "human_reference", "mock_predictive": "mock_predictive"}.get(origin) or prov.get("skill_class") or "pure_llm"
+        elif experimental:
+            status = "experimental"
+            sclass = prov.get("skill_class") or ("pure_llm" if origin in ("llm", "llm_experimental") else "unknown")
         else:
             status = "diagnostic" if origin == "diagnostic" or rec.get("status") == "diagnostic" else (
                 "registered_production" if eligible else "registered_other" if rec.get("status") == "accepted" else "unclassified")
@@ -351,6 +365,8 @@ class Catalogue:
             reasons.append("hand-written reference capability (" + (prov.get("source_module") or "source not recorded") + "); not discovered by an LLM")
         elif status == "predictive_dev":
             reasons.append(f"origin {origin}; accepted by the predictive development evaluation into the predictive tier; not production")
+        elif status == "experimental":
+            reasons.append(f"origin {origin}; registered in experimental tier ({acc.get('mode') or 'experimental'}); not production")
         if status == "registered_production":
             reasons.append("record status accepted; origin llm; provider ollama")
         elif status == "registered_other":
@@ -365,8 +381,9 @@ class Catalogue:
                 "objective": {"name": obj.get("name"), "situation": obj.get("situation") or rec.get("applicability"), "metric": obj.get("metric")},
                 "status": status, "reasons": reasons, "origin": origin, "skill_class": sclass, "production_eligible": status == "registered_production",
                 "capability_kind": "predictive" if predictive else "reactive",
-                "registered": status in ("registered_production", "registered_other", "diagnostic", "predictive_dev", "human_reference"), "skill_id": sid, "version": version, "sha256": rec.get("sha256"),
-                "run_id": prov.get("run_id"), "run": run.get("rel"), "model": run.get("model") or ((prov.get("agents") or {}).get("programmer") or {}).get("model"),
+                "registered": status in ("registered_production", "registered_other", "diagnostic", "predictive_dev", "experimental", "human_reference"), "skill_id": sid, "version": version, "sha256": rec.get("sha256"),
+                "run_id": run_id_ref, "run": run.get("rel"), "model": run.get("model") or prov.get("model") or ((prov.get("agents") or {}).get("programmer") or {}).get("model"),
+                "discovered_at": rec.get("registered_at") or rec.get("created") or prov.get("started") or run.get("started"),
                 "backend": prov.get("backend") or run.get("backend"), "search": run.get("search") or ("refine" if run else None), "knowledge": run.get("knowledge"),
                 "protocol": self._protocol_light(acc, ev), "optimization": self._opt_light(sclass, None), "api_version": rec.get("api_version"), "skill_class_source": "recorded" if prov.get("skill_class") else "derived from origin",
                 "last_stage": ev.get("last_stage"), "requirements": self._req_counts(ev.get("requirements")), "failed_requirements": ev.get("failed_requirements") or [],
@@ -472,6 +489,7 @@ class Catalogue:
                 "status": status, "reasons": reasons, "origin": info["origin"], "skill_class": sclass, "skill_class_source": sclass_src, "production_eligible": False, "registered": False,
                 "capability_kind": info["capability_kind"],
                 "skill_id": c.get("skill_id"), "version": c.get("version"), "sha256": sha, "run_id": info["run_id"], "run": info["rel"], "model": info["model"],
+                "discovered_at": c.get("created") or info.get("started"),
                 "backend": info["backend"], "search": c.get("search") or info["search"] or "refine", "knowledge": info["knowledge"],
                 "protocol": {"mode": info["mode"], "hash": None, "version": None, "evaluator_version": info["evaluator_version"],
                              "label": f"{info['mode'] or 'unrecorded'}"}, "optimization": opt, "api_version": None, "last_stage": c.get("last_stage"),
@@ -502,6 +520,7 @@ class Catalogue:
                          "origin": sk.get("origin"), "skill_class": "imported", "production_eligible": False, "registered": False, "skill_id": None, "version": sk.get("version"),
                          "capability_kind": sk.get("capability_kind") if sk.get("capability_kind") in ("reactive", "predictive") else None,
                          "sha256": ver.get("source_sha256_recomputed"), "run_id": None, "run": None, "model": (sk.get("provenance") or {}).get("model"), "backend": None, "search": None,
+                         "discovered_at": meta.get("imported_at"),
                          "knowledge": None, "protocol": {"mode": None, "hash": None, "version": None, "evaluator_version": None, "label": "claimed only"}, "optimization": {"status": "none", "label": "not recorded"},
                          "api_version": sk.get("api_version"), "last_stage": None, "requirements": None, "failed_requirements": [], "outcome": None,
                          "has": {"source": os.path.exists(os.path.join(d, "skill.py")), "evaluation": os.path.exists(os.path.join(d, "evaluation.json")),
@@ -516,6 +535,7 @@ class Catalogue:
         light = [{k: v for k, v in e.items() if not k.startswith("_")} for e in es]
         facets = {}
         for key, getter in (("environment", lambda e: e["environment"]), ("status", lambda e: e["status"]), ("skill_class", lambda e: e["skill_class"]),
+                            ("capability_kind", lambda e: e.get("capability_kind")),
                             ("objective", lambda e: e["objective"]["name"]), ("situation", lambda e: e["objective"]["situation"]), ("run", lambda e: e["run_id"]),
                             ("model", lambda e: e["model"]), ("backend", lambda e: e["backend"]), ("search", lambda e: e["search"]), ("protocol", lambda e: e["protocol"]["label"]),
                             ("optimization", lambda e: e["optimization"]["status"]), ("version", lambda e: e["version"]), ("origin", lambda e: e["origin"]), ("knowledge", lambda e: e["knowledge"])):

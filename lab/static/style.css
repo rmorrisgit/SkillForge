@@ -162,6 +162,10 @@ body.has-statusbar .actionbar { bottom: var(--statusbar-h); }
             border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
             font: 400 12.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; text-transform: none; letter-spacing: 0;
             white-space: normal; overflow-wrap: anywhere; cursor: auto; }
+/* A shown tip lifts its whole icon above later tips, ? markers and checkboxes: the popup's z-index only counts inside the icon's own stacking
+   context (e.g. the transformed icons of .policy-grid), so without this a later sibling paints over it. The tip under the pointer or focus is on top. */
+.help-tip:is(:hover, :has(> .help-btn:focus-visible), .open):not(.dismissed) { z-index: 46; }
+.help-tip:is(:hover, :focus-within):not(.dismissed) { z-index: 47; }
 .help-pop::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }       /* the pointer can cross the gap */
 .help-tip.tip-up > .help-pop { top: auto; bottom: calc(100% + 6px); }
 .help-tip.tip-up > .help-pop::before { top: auto; bottom: -8px; }
@@ -1505,3 +1509,21 @@ main.cap-main { container: page / inline-size; }
 .sk-ms.view-full .sk-tab-body.tab-panel { border: 0; border-radius: 0; padding: 4px 0 0; }
 .sk-ms.view-full .sk-detailpanel .sk-doc-head { flex-wrap: nowrap; }
 .sk-ms.view-full .sk-detailpanel .sk-doc-actions { width: auto; margin-left: auto; flex: none; }
+
+/* Shared Lucide capability icons in Skill Library (matching Discoveries status colours) */
+.sk-ico-sm {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 24px; height: 24px; border-radius: 6px;
+    background: #131622; border: 1.5px solid var(--status-border, var(--line-strong));
+    color: var(--status-border, var(--ink));
+    vertical-align: middle; margin-right: 6px;
+}
+.sk-title-ico-wrap {
+    display: inline-flex; align-items: center; gap: 10px; vertical-align: middle;
+}
+.sk-ico-lg {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 38px; height: 38px; border-radius: 8px;
+    background: #131622; border: 1.5px solid var(--status-border, var(--line-strong));
+    color: var(--status-border, var(--ink));
+}

@@ -245,6 +245,172 @@ def simulate(noop_start, actions, frame_skip=4, collision_mode="legacy"):
         env.close()
 
 
+def _clean_float(x):
+    v = round(float(x), 6)
+    return 0.0 if v == 0.0 else v
+
+
+def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, frame_skip=4, collision_mode="legacy", objective=None):
+    """Replay (noop_start, actions) through the exact PacmanEnv + RewardObjective to capture raw per-step
+    rewards and individual weighted component contributions.
+
+    Returns a compact dict suitable for `telemetry.rewards`:
+      {
+        "objective": str | None,
+        "scale": "raw",          # raw environment reward (distinct from VecNormalize training reward and game score)
+        "gamma": float,
+        "weights": {comp: weight, ...},
+        "components": [comp, ...],
+        "step_total": [float, ...],
+        "step_components": {comp: [float, ...], ...},
+      }
+    """
+    import gymnasium as gym
+    import math
+    from pacman_gym import PacmanEnv
+    from skillforge import rewards as rewards_mod
+    from skillforge.envs import RewardObjective
+
+    if not isinstance(reward_weights, dict) or not reward_weights:
+        raise ValueError("reward_weights must be a non-empty mapping")
+    parsed_weights = {}
+    for k, v in reward_weights.items():
+        if k not in rewards_mod.ALL_TERMS:
+            continue
+        fv = float(v)
+        if not math.isfinite(fv):
+            raise ValueError(f"reward weight {k!r} is not finite")
+        parsed_weights[k] = fv
+    resolved = rewards_mod.resolved_weights(parsed_weights)
+    active = [t for t in rewards_mod.ALL_TERMS if resolved.get(t, 0.0) != 0.0]
+
+    class _FixedNoopStart(gym.Wrapper):
+        def __init__(self, inner, k):
+            super().__init__(inner)
+            self._k = int(k)
+
+        def reset(self, **kwargs):
+            obs, info = self.env.reset(**kwargs)
+            for _ in range(self._k):
+                obs, _, term, _, info = self.env.step(0)
+                if term:
+                    raise ValueError("episode ended during the no-op start")
+            info["noop_start"] = self._k
+            return obs, info
+
+    base = PacmanEnv(frame_skip=int(frame_skip), collision_mode=collision_mode)
+    env = RewardObjective(_FixedNoopStart(base, noop_start), resolved, gamma=float(gamma))
+    step_total = []
+    step_components = {c: [] for c in active}
+    try:
+        env.reset()
+        term = False
+        for i, a in enumerate(actions):
+            if term:
+                raise ValueError(f"game over before action {i} of {len(actions)}")
+            _, _, term, _, info = env.step(int(a))
+            terms = info.get("reward_terms") or {}
+            total = 0.0
+            for c in active:
+                contrib = _clean_float(resolved[c] * float(terms.get(c, 0.0)))
+                step_components[c].append(contrib)
+                total += contrib
+            step_total.append(_clean_float(total))
+    finally:
+        env.close()
+
+    return {
+        "objective": objective,
+        "scale": "raw",
+        "gamma": float(gamma),
+        "weights": {c: resolved[c] for c in active},
+        "components": active,
+        "step_total": step_total,
+        "step_components": step_components,
+    }
+
+
+def recorded_terms_version(replay_obj):
+    """The reward-terms version the recorded model trained with (meta.json reward_configuration.terms_version, embedded in the replay's
+    experiment record), or None when the recording does not carry it."""
+    def find(node, depth=0):
+        if depth > 6 or not isinstance(node, (dict, list)):
+            return None
+        if isinstance(node, dict):
+            if isinstance(node.get("terms_version"), str) and node["terms_version"]:
+                return node["terms_version"]
+            items = node.values()
+        else:
+            items = node
+        for v in items:
+            got = find(v, depth + 1)
+            if got:
+                return got
+        return None
+    return find(replay_obj.get("experiment")) or find((replay_obj.get("source") or {}).get("training"))
+
+
+def reward_version_check(replay_obj, weights):
+    """Whether rewards reconstructed by this code are exactly the training reward of the recording: ("exact" | "unverified" | "mismatch", note).
+    exact: the recorded terms version equals the version this code assigns to these weights, or only the unversioned core terms are active.
+    unverified: shaped terms are active and the recording does not say which version trained. mismatch: the recorded version differs."""
+    from skillforge import rewards as rewards_mod
+    parsed = {k: float(v) for k, v in weights.items() if k in rewards_mod.ALL_TERMS and isinstance(v, (int, float)) and not isinstance(v, bool)}
+    current = rewards_mod.terms_version(parsed)
+    recorded = recorded_terms_version(replay_obj)
+    if recorded:
+        if recorded == current:
+            return "exact", f"Reconstructed with the reward terms version the model trained with ({recorded})."
+        return "mismatch", (f"This model trained with reward terms version {recorded}, but this SkillForge computes {current} for its "
+                            "reward settings, so reconstructed values would not be the training reward.")
+    if current == "core":
+        return "exact", "Reconstructed from the core reward terms, which are not versioned."
+    return "unverified", ("The recording does not say which reward terms version the model trained with; these values are reconstructed "
+                          f"with the current implementation ({current}) and may differ from the training reward.")
+
+
+def reconstruct_rewards_from_replay(replay_obj):
+    """Return recorded or accurately reconstructed raw reward telemetry for a replay dict.
+    Never fabricates missing configuration; returns `{available: False, reason: ...}` when insufficient."""
+    if not isinstance(replay_obj, dict) or replay_obj.get("format") != FORMAT:
+        return {"available": False, "reason": "Unsupported replay format."}
+    tel = replay_obj.get("telemetry") if isinstance(replay_obj.get("telemetry"), dict) else {}
+    rec = tel.get("rewards")
+    n = len(replay_obj.get("actions") or [])
+    if isinstance(rec, dict) and isinstance(rec.get("step_total"), list) and len(rec["step_total"]) == n:
+        return {"available": True, "source": "recorded", "rewards": rec, "exact": True, "note": "Recorded while the game was played."}
+
+    src = replay_obj.get("source") if isinstance(replay_obj.get("source"), dict) else {}
+    trn = src.get("training") if isinstance(src.get("training"), dict) else {}
+    exp_cfg = ((replay_obj.get("experiment") or {}).get("config") or {}) if isinstance(replay_obj.get("experiment"), dict) else {}
+    weights = trn.get("reward_weights")
+    if not isinstance(weights, dict) or not weights:
+        weights = (exp_cfg.get("reward") or {}).get("weights")
+    objective = trn.get("objective") or src.get("objective") or (exp_cfg.get("reward") or {}).get("objective")
+    if not isinstance(weights, dict) or not weights:
+        return {"available": False, "objective": objective,
+                "reason": "This recording does not include reward weights or per-step reward telemetry."}
+
+    check, note = reward_version_check(replay_obj, weights)
+    if check == "mismatch":                       # never present values from a different reward implementation
+        return {"available": False, "objective": objective, "reason": note}
+
+    gamma = trn.get("gamma")
+    if gamma is None:
+        gamma = (exp_cfg.get("ppo") or {}).get("gamma", 0.99)
+    eng = replay_obj.get("engine") if isinstance(replay_obj.get("engine"), dict) else {}
+    frame_skip = int(eng.get("frame_skip", 4))
+    cm = eng.get("collision_mode", "legacy")
+    try:
+        rewards = reconstruct_rewards(
+            int(replay_obj["noop_start"]), replay_obj["actions"], weights,
+            gamma=float(gamma), frame_skip=frame_skip, collision_mode=cm, objective=objective,
+        )
+    except Exception as e:
+        return {"available": False, "objective": objective, "reason": f"Reward reconstruction failed: {e}"}
+    return {"available": True, "source": "reconstructed", "rewards": rewards, "exact": check == "exact", "note": note}
+
+
 def select(episodes, how):
     """Index of the episode chosen by --select (episodes: metrics dicts)."""
     if how.startswith("index:"):
@@ -376,6 +542,14 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
             raise ValueError(f"extra telemetry {name!r} must be new and have one value per action ({len(ep['actions'])})")
         telemetry[name] = list(series)
     cm = config_mod.collision_mode(cfg)
+    if "rewards" not in telemetry and isinstance((cfg.get("reward") or {}).get("weights"), dict):
+        telemetry["rewards"] = reconstruct_rewards(
+            ep["noop_start"], ep["actions"], cfg["reward"]["weights"],
+            gamma=cfg.get("ppo", {}).get("gamma", 0.99),
+            frame_skip=cfg["env"]["frame_skip"],
+            collision_mode=cm,
+            objective=cfg["reward"].get("objective"),
+        )
     engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
               "engine_source_sha256": engine_source_sha256(cm), "native_library_sha256": meta.get("native_library_sha256"),
               **({"collision_mode": cm} if cm != "legacy" else {})}
@@ -435,7 +609,7 @@ def verify(replay):
     problems += legacy_hybrid_problems(replay, n)
     tel = replay.get("telemetry") or {}
     for name, series in tel.items():
-        if name != "hybrid" and series is not None and len(series) != n:
+        if name not in ("hybrid", "rewards") and series is not None and len(series) != n:
             problems.append(f"telemetry {name} has {len(series)} entries for {n} actions")
     problems += telemetry_problems(replay, tel)
     problems += [f"metadata: {e}" for e in experiment_meta.validate_experiment(replay)[0]]
@@ -491,6 +665,21 @@ def telemetry_problems(replay, tel):
             if mask is not None and len(mask) == n and not mask[i] >> d & 1:
                 problems.append(f"decision {d} was masked out at step {i}")
                 break
+    rew = tel.get("rewards")
+    if rew is not None:
+        if not isinstance(rew, dict):
+            problems.append("telemetry rewards must be a JSON object")
+        else:
+            st = rew.get("step_total")
+            if not isinstance(st, list) or len(st) != n:
+                problems.append(f"telemetry rewards.step_total must have {n} entries")
+            sc = rew.get("step_components")
+            if not isinstance(sc, dict):
+                problems.append("telemetry rewards.step_components must be an object")
+            else:
+                for cname, cseries in sc.items():
+                    if not isinstance(cseries, list) or len(cseries) != n:
+                        problems.append(f"telemetry rewards component {cname!r} must have {n} entries")
     return problems
 
 

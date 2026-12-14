@@ -6,6 +6,7 @@
 <title>SkillForge</title>
 <!-- The viewer itself (markup, script, styles) is shared with the Lab's Replay page: see viewer.mjs and viewer.css. -->
 <link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="public/public.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script>
 // Decide the start screen synchronously, before the first paint (viewer.mjs reads the same answer, so the two cannot disagree).
@@ -22,10 +23,23 @@
 </script>
 </head>
 <body class="sfv">
-<!-- top-left logo and top-right Workspace link: static, so both are present on the splash and the replay screen from the first paint -->
-<a id="brand-splash" class="sfv-logo" href="/">SkillForge</a>
-<!-- link to the Lab workspace (its Experiments page); shown only when a Lab server is behind this page -->
-<a id="to-workspace" class="workspace-link" href="experiments.html" hidden>Workspace</a>
+<div id="public-nav">
+<header class="sf-topnav" role="banner">
+  <div class="sf-topnav-inner">
+    <div class="sf-topnav-left">
+      <a id="brand-splash" class="sf-brand sfv-logo" href="/">SkillForge</a>
+      <nav class="sf-nav-links" aria-label="Primary">
+        <a class="sf-nav-link active" href="/?mode=replay" data-nav-key="replays" aria-current="page">Replays</a>
+        <a class="sf-nav-link" href="/models.html" data-nav-key="models">Models</a>
+        <a class="sf-nav-link" href="/discoveries.html" data-nav-key="discoveries">Discoveries</a>
+      </nav>
+    </div>
+    <div class="sf-topnav-right">
+      <a id="to-workspace" class="sf-workspace-btn workspace-link" href="/experiments.html" hidden>Lab</a>
+    </div>
+  </div>
+</header>
+</div>
 <script>
 // Remembered from the last visit so the link is there on the first paint; the check below confirms it (or removes it) once api/state answers.
 try { if (localStorage.getItem("skillforge.hasLab.v1") === "1") document.getElementById("to-workspace").hidden = false; } catch (e) {}
@@ -47,12 +61,8 @@ document.getElementById("landing-banner").textContent = [
 </script>
 <script type="module" src="viewer.mjs"></script>
 <script type="module">
-// Served by the Lab, api/state answers; served on its own (python -m pacman_gym.serve) it does not, and the link stays hidden.
-const setLab = (on) => {
-    document.getElementById("to-workspace").hidden = !on;
-    try { on ? localStorage.setItem("skillforge.hasLab.v1", "1") : localStorage.removeItem("skillforge.hasLab.v1"); } catch { /* ignore */ }
-};
-fetch(new URL("api/state", location.href)).then((r) => setLab(r.ok)).catch(() => setLab(false));
+import { mountPublicNav } from "./public/nav.mjs";
+mountPublicNav(document.getElementById("public-nav"), { active: "replays" });
 </script>
 </body>
 </html>

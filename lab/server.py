@@ -27,7 +27,7 @@ viewer inside the Lab, one module shared with the standalone page). /live.html a
 (earlier pages) redirect to Runs. The standalone page (pacman_gym/web: pathfinding baseline and replays) is the site root /.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
-import argparse, atexit, csv, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
+import argparse, atexit, csv, hashlib, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
 import urllib.parse
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -171,6 +171,16 @@ def run_dir_taken(name):
     """training refuses a run directory that exists and is not empty"""
     d = os.path.join(RUNS_DIR, name)
     return os.path.isdir(d) and bool(os.listdir(d))
+
+
+def run_path(name, *parts):
+    """A file of run `name`: runs/<name>/..., or runs/<name>/ppo/... for a hybrid BC->PPO pipeline run (lab/library.py run_folder)."""
+    return os.path.join(library_mod.run_folder(RUNS_DIR, name), *parts)
+
+
+def run_arg(name):
+    """The run folder as the repository-relative path a job command takes: runs/<name> (runs/<name>/ppo for a pipeline run)."""
+    return os.path.join("runs", os.path.relpath(run_path(name), RUNS_DIR))
 
 
 # ---- saved run configurations ------------------------------------------------------------------------------------
@@ -854,7 +864,7 @@ def check_train_start(job):
 def auto_replay_suite(run):
     """The evaluation suite the automatic replay is recorded from: the Lab's usual sto_fixed when the run has it, else det_noop30,
     det_fixed, else the suite with the most games (more games, more chance of a level-completing episode)."""
-    cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
+    cfg = cached(run_path(run, "config.json"), read_json) or {}
     suites = [s for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict) and s.get("name")]
     names = [s["name"] for s in suites]
     for preferred in ("sto_fixed", "det_noop30", "det_fixed"):
@@ -872,11 +882,11 @@ def schedule_auto_replay(job):
     try:
         if job.kind != "train" or job.status != "done" or job.exit_code != 0 or not job.info.get("auto_replay", True):
             return
-        if not os.path.isfile(os.path.join(RUNS_DIR, job.name, "model.zip")):
+        if not os.path.isfile(run_path(job.name, "model.zip")):
             job.info["replay_error"] = f"runs/{job.name}/model.zip does not exist, so there is nothing to record"
             return
         suite = auto_replay_suite(job.name)
-        args = ["-m", "skillforge.replay", "record", os.path.join("runs", job.name), "--suite", suite, "--select", "auto", "--auto-title"]
+        args = ["-m", "skillforge.replay", "record", run_arg(job.name), "--suite", suite, "--select", "auto", "--auto-title"]
         rj = Job("replay", job.name, args, display_command(args),
                  info={"suite": suite, "select": "auto", "checkpoint": None, "title": "(generated from the recorded result)",
                        "auto": True, "train_job": job.id})
@@ -938,7 +948,7 @@ def _stop_children():
 # ---- reading run folders (cached() is lab.library's, shared with the Library and Discovery pages) ------------------
 
 def checkpoints(run):
-    d = os.path.join(RUNS_DIR, run, "checkpoints")
+    d = run_path(run, "checkpoints")
     out = []
     if os.path.isdir(d):
         for f in os.listdir(d):
@@ -956,11 +966,11 @@ def run_names():
     r = TRAIN.running()
     live = r.name if r is not None else None
     return sorted(n for n in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, n))
-                  and (n == live or os.path.isfile(os.path.join(RUNS_DIR, n, "config.json"))))
+                  and (n == live or os.path.isfile(run_path(n, "config.json"))))
 
 
 def run_status(name):
-    d = os.path.join(RUNS_DIR, name)
+    d = run_path(name)
     if os.path.exists(os.path.join(d, "train_summary.json")):
         return "finished"
     r = TRAIN.running()
@@ -970,7 +980,7 @@ def run_status(name):
 
 
 def run_info(name):
-    d = os.path.join(RUNS_DIR, name)
+    d = run_path(name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
@@ -1021,7 +1031,7 @@ DIFF_ORDER = ["reward.", "train.", "ppo.", "policy.", "env.", "normalize.", "eva
 
 
 def local_source(name):
-    d = os.path.join(RUNS_DIR, name)
+    d = run_path(name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
@@ -1093,7 +1103,7 @@ def live_runs():
     """Runs that have a live view (trained with --live), running ones first, then newest."""
     out = []
     for name in run_names():
-        path = os.path.join(RUNS_DIR, name, LIVE_FILE)
+        path = run_path(name, LIVE_FILE)
         try:
             mtime = os.stat(path).st_mtime
         except OSError:
@@ -1105,7 +1115,7 @@ def live_runs():
 def live_snapshot(name):
     if name not in run_names():
         raise ApiError(404, f"unknown run {name!r}")
-    path = os.path.join(RUNS_DIR, name, LIVE_FILE)
+    path = run_path(name, LIVE_FILE)
     snap = cached(path, read_json)
     if snap is None:
         raise ApiError(404, f"runs/{name} has no live view (it was trained without --live)")
@@ -1207,7 +1217,7 @@ def training_detail(name):
     training statistics over time (progress.csv, thinned) and the training summary once it has finished."""
     if name not in run_names():
         raise ApiError(404, f"unknown run {name!r}")
-    d = os.path.join(RUNS_DIR, name)
+    d = run_path(name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
@@ -1271,7 +1281,7 @@ def capability_telemetry(d, cfg):
 
 
 def live_progress(job):
-    d = os.path.join(RUNS_DIR, job.name)
+    d = run_path(job.name)
     prog = cached(os.path.join(d, "progress.csv"), read_progress)
     hist = cached(os.path.join(d, "eval_history.csv"), read_history)
     total = job.info.get("timesteps")
@@ -1312,7 +1322,7 @@ def heatmap_files():
     """Every heatmap on disk with what it shows (not its layers), newest first."""
     out = []
     for name in run_names():
-        d = os.path.join(RUNS_DIR, name, HEATMAP_DIR)
+        d = run_path(name, HEATMAP_DIR)
         if not os.path.isdir(d):
             continue
         for f in os.listdir(d):
@@ -1334,7 +1344,7 @@ def heatmap_file(run, file):
         raise ApiError(404, f"unknown run {run!r}")
     if not HEATMAP_FILE_RE.match(file):
         raise ApiError(400, "bad heatmap file name")
-    h = cached(os.path.join(RUNS_DIR, run, HEATMAP_DIR, file), read_json)
+    h = cached(run_path(run, HEATMAP_DIR, file), read_json)
     if h is None:
         raise ApiError(404, f"runs/{run}/{HEATMAP_DIR}/{file} not found")
     return h
@@ -1352,7 +1362,7 @@ def heatmap_plan(body):
     if info["suites"] and suite not in info["suites"]:
         raise ApiError(400, f"run {run} has no suite {suite!r}")
     policy = str(body.get("policy") or "final")
-    args = ["-m", "skillforge.heatmap", os.path.join("runs", run), "--suite", suite]
+    args = ["-m", "skillforge.heatmap", run_arg(run), "--suite", suite]
     if policy in ("pathfinding", "random"):
         args += ["--reference", policy]
     elif policy == "final":
@@ -1397,7 +1407,7 @@ GAME_FILE_RE = re.compile(r"^(final|ckpt\d+)__([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__
 def game_files(run):
     """The run's game replays: [{file, policy, suite, pick, episode, rank, of, score, steps, deaths, levels_cleared}],
     each set best game first."""
-    d = os.path.join(RUNS_DIR, run, GAMES_DIR)
+    d = run_path(run, GAMES_DIR)
     out = []
     if os.path.isdir(d):
         for f in os.listdir(d):
@@ -1423,7 +1433,7 @@ def game_file(run, file):
         raise ApiError(404, f"unknown run {run!r}")
     if not GAME_FILE_RE.match(file):
         raise ApiError(400, "bad replay file name")
-    r = cached(os.path.join(RUNS_DIR, run, GAMES_DIR, file), read_json)
+    r = cached(run_path(run, GAMES_DIR, file), read_json)
     if r is None:
         raise ApiError(404, f"runs/{run}/{GAMES_DIR}/{file} not found")
     return r
@@ -1451,7 +1461,7 @@ def game_points(info):
 def games_unsupported(run):
     """Why replays cannot be recorded for this run, or None. Hybrid runs (single- and multi-step) are played with their own capability action
     space, so they need their frozen manifest and library on this machine (skillforge.run_replays.hybrid_unsupported)."""
-    cfg = cached(os.path.join(RUNS_DIR, run, "config.json"), read_json) or {}
+    cfg = cached(run_path(run, "config.json"), read_json) or {}
     from skillforge.run_replays import hybrid_unsupported   # hybrid runs (single- and multi-step) are recorded when their manifest is here
     return hybrid_unsupported(cfg)
 
@@ -1520,7 +1530,7 @@ def queue_games(run, policy="final"):
     job = games_job(run, policy)
     if job and job.status in ("queued", "running"):
         return job
-    args = ["-m", "skillforge.run_replays", os.path.join("runs", run), "--suite", GAME_SUITE, "--games", str(GAME_REPLAYS),
+    args = ["-m", "skillforge.run_replays", run_arg(run), "--suite", GAME_SUITE, "--games", str(GAME_REPLAYS),
             "--pick", GAME_PICK]
     if point["checkpoint"] is not None:
         args += ["--checkpoint", str(point["checkpoint"])]
@@ -1695,7 +1705,7 @@ def evaluate_plan(body):
         checkpoint = int(checkpoint)
         if checkpoint not in info["checkpoints"]:
             raise ApiError(400, f"runs/{run} has no checkpoint at {checkpoint} steps")
-    args = ["-m", "skillforge.evaluate", os.path.join("runs", run)]
+    args = ["-m", "skillforge.evaluate", run_arg(run)]
     if checkpoint is not None:
         args += ["--checkpoint", str(checkpoint)]
     return {"run": run, "args": args, "command": display_command(args), "checkpoint": checkpoint}
@@ -1930,7 +1940,7 @@ def replay_plan(body):
         if checkpoint not in info["checkpoints"]:
             raise ApiError(400, f"runs/{run} has no checkpoint at {checkpoint} steps")
     title = str(body.get("title") or "").strip()
-    args = ["-m", "skillforge.replay", "record", os.path.join("runs", run), "--suite", suite, "--select", select]
+    args = ["-m", "skillforge.replay", "record", run_arg(run), "--suite", suite, "--select", select]
     if checkpoint is not None:
         args += ["--checkpoint", str(checkpoint)]
     if title:
@@ -1974,8 +1984,13 @@ class Handler(SimpleHTTPRequestHandler):
         names (lab/static has no index.html). Same sanitising as http.server."""
         path = path.split("?", 1)[0].split("#", 1)[0]
         trailing = path.rstrip().endswith("/")
-        if posixpath.normpath(urllib.parse.unquote(path)) in ("/", "/index.html"):
+        norm = posixpath.normpath(urllib.parse.unquote(path))
+        if norm in ("/", "/index.html"):
             return self._safe_join(WEB_DIR, path, trailing)
+        if norm == "/discoveries":
+            return self._safe_join(WEB_DIR, "/discoveries.html", False)
+        if norm == "/models":
+            return self._safe_join(WEB_DIR, "/models.html", False)
         lab_file = self._safe_join(self.directory, path, trailing)
         return lab_file if os.path.exists(lab_file) else self._safe_join(WEB_DIR, path, trailing)
 
@@ -1993,6 +2008,12 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/"):
             return self._api("GET")
         page, _, query = self.path.partition("?")
+        if page in ("/leaderboard", "/leaderboard.html"):
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/?mode=replay#leaderboard-section")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if page in ("/", "/index.html") and {"load", "config", "record"} & set(urllib.parse.parse_qs(query)):
             # the Experiments page used to be at /: its old links (?load=, ?config=, ?record=) open /experiments.html
             self.send_response(HTTPStatus.FOUND)
@@ -2231,12 +2252,65 @@ class Handler(SimpleHTTPRequestHandler):
             return games_state(run)
         if route == ("POST", "replay-plan"):
             return replay_plan(self._body())
+        if route == ("GET", "replay") and parts[1:] == ["rewards"]:
+            q = lambda k, default="": (query.get(k) or [default])[0]
+            return replay_rewards(file_name=q("file") or None, url=q("url") or None)
         if route == ("POST", "replay"):
             plan = replay_plan(self._body())
             job = Job("replay", plan["run"], plan["args"], plan["command"],
                       info={k: plan[k] for k in ("suite", "select", "checkpoint", "title")})
             return REPLAY.add(job).to_dict()
         raise ApiError(404, f"no API route {method} /api/{'/'.join(parts)}")
+
+
+_REPLAY_REWARDS_CACHE = {}
+_REPLAY_REWARDS_LOCK = threading.Lock()
+_REPLAY_REWARDS_MAX = 64
+
+
+def replay_rewards(file_name=None, url=None):
+    """Return recorded or accurately reconstructed raw reward telemetry for a replay file served by this server.
+    Cached in memory by (path, mtime_ns, size) so repeated seeks/switches are instant."""
+    path = None
+    if file_name:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json", file_name):
+            raise ApiError(400, "invalid replay filename")
+        path = os.path.join(WEB_DIR, "replays", file_name)
+    elif url:
+        m_lib = re.fullmatch(r"/api/library/replay/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
+        m_game = re.fullmatch(r"/api/games/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
+        if m_lib:
+            path = library().replay_file(f"imported:{m_lib.group(1)}", m_lib.group(2))
+        elif m_game:
+            path = run_path(m_game.group(1), GAMES_DIR, m_game.group(2))
+        else:
+            raise ApiError(400, "unsupported replay URL")
+    else:
+        raise ApiError(400, "specify file or url")
+
+    if not path or not os.path.isfile(path):
+        raise ApiError(404, "replay file not found")
+
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    with _REPLAY_REWARDS_LOCK:
+        hit = _REPLAY_REWARDS_CACHE.get(key)
+    if hit is not None:
+        return hit
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        raise ApiError(400, f"unreadable replay JSON: {e}")
+
+    from skillforge import replay as replay_mod
+    res = replay_mod.reconstruct_rewards_from_replay(data)
+    with _REPLAY_REWARDS_LOCK:
+        if len(_REPLAY_REWARDS_CACHE) >= _REPLAY_REWARDS_MAX:
+            _REPLAY_REWARDS_CACHE.pop(next(iter(_REPLAY_REWARDS_CACHE)))
+        _REPLAY_REWARDS_CACHE[key] = res
+    return res
 
 
 def _library_route(self, method, parts, query):
@@ -2255,6 +2329,10 @@ def _library_route(self, method, parts, query):
     if method == "GET" and head == "config":
         name, body = lib.config_download(q("id"))
         return RawResponse(body, "application/json", name)
+    if method == "GET" and head == "reward-source":
+        return library_reward_source(lib, q("id"))
+    if method == "GET" and len(parts) == 2 and parts[1] == "reward-source":
+        return library_reward_source(lib, head)
     if method == "GET" and head == "export":
         e = lib.find(q("id"))
         tmp = tempfile.TemporaryFile()
@@ -2279,6 +2357,106 @@ def _library_route(self, method, parts, query):
 
 
 Handler._library_route = _library_route
+
+
+_REWARD_SOURCE_CACHE = {}          # commit -> (source text, sha256 of the committed bytes); successful reads only, so a failure is retried
+
+
+def _git_reward_source(commit):
+    """skillforge/rewards.py at `commit` as ((text, sha256), None), or (None, reason). The committed bytes are hashed as stored and decoded
+    as UTF-8 (not the locale code page); nothing is cached when the read fails."""
+    if commit in _REWARD_SOURCE_CACHE:
+        return _REWARD_SOURCE_CACHE[commit], None
+    try:
+        proc = subprocess.run(["git", "show", f"{commit}:skillforge/rewards.py"], cwd=ROOT, capture_output=True, timeout=30)
+    except FileNotFoundError:
+        return None, "Git is not available here, so the historical reward implementation cannot be read."
+    except subprocess.TimeoutExpired:
+        return None, "Reading the historical reward implementation timed out. Try again."
+    except OSError as e:
+        return None, f"Git could not be run here ({type(e).__name__}), so the historical reward implementation cannot be read."
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None, "The reward implementation recorded for this model is not in this repository's history."
+    try:
+        text = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "The historical reward implementation is not valid UTF-8 text."
+    got = (text, hashlib.sha256(proc.stdout).hexdigest())
+    _REWARD_SOURCE_CACHE[commit] = got
+    return got, None
+
+
+# How exactly the shown source is the code a model trained with (the `exactness` of /api/library/reward-source); public, plain language.
+REWARD_SOURCE_NOTES = {
+    "hash_verified": "The reward implementation this model was trained with, verified against the fingerprint recorded at training.",
+    "exact": "The reward implementation this model was trained with: training ran from a clean checkout of this code.",
+    "uncommitted": "The committed reward implementation from when this model was trained. Training ran with uncommitted local changes, "
+                   "so the code actually used may differ from what is shown.",
+    "unknown_tree": "The committed reward implementation from when this model was trained. Whether training ran with uncommitted local "
+                    "changes was not recorded, so the code actually used may differ from what is shown.",
+}
+
+
+def library_reward_source(lib, model_id):
+    """The historical skillforge/rewards.py of a library model, read with `git show <recorded commit>:skillforge/rewards.py`; never the
+    current working tree. It counts as the exact training implementation only when that is established: a recorded source hash matches,
+    or the run recorded a clean working tree. A dirty or unrecorded working tree is labelled as possibly different. The commit, hashes,
+    paths and working-tree flag stay on the server: the response carries the source, its exactness and plain-language notes only."""
+    if not model_id:
+        raise ApiError(400, "missing model id")
+    e = lib.find(model_id)
+    prov = e.get("provenance") if isinstance(e.get("provenance"), dict) else {}
+    commit = str(prov.get("git_commit") or "").strip()
+    dirty = prov.get("git_dirty") if isinstance(prov.get("git_dirty"), bool) else None      # None: not recorded
+
+    # Read optional recorded reward implementation hash & terms_version from meta.json when present
+    recorded_hash = None
+    terms_version = None
+    folder = e.get("folder")
+    if folder:
+        folder = folder if os.path.isabs(folder) else os.path.join(ROOT, *str(folder).split("/"))   # entry folders are repository-relative
+        meta = read_json(os.path.join(folder, "meta.json")) or {}
+        rc = meta.get("reward_configuration") if isinstance(meta.get("reward_configuration"), dict) else {}
+        terms_version = rc.get("terms_version")
+        recorded_hash = (
+            rc.get("source_sha256")
+            or rc.get("reward_source_sha256")
+            or rc.get("implementation_sha256")
+            or meta.get("reward_source_sha256")
+            or meta.get("reward_implementation_sha256")
+        )
+        if isinstance(recorded_hash, str):
+            recorded_hash = recorded_hash.strip().lower() or None
+        else:
+            recorded_hash = None
+
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        return {"available": False, "reason": "No source revision was recorded for this model, so its reward implementation cannot be shown."}
+
+    got, why = _git_reward_source(commit)
+    if got is None:
+        return {"available": False, "reason": why}
+    src, sha = got
+
+    # Verify against recorded reward implementation hash if present
+    if recorded_hash and not sha.startswith(recorded_hash) and sha != recorded_hash:
+        return {"available": False,
+                "reason": "The historical reward implementation does not match the fingerprint recorded at training, so it is not shown."}
+
+    # Verify terms_version consistency when recorded
+    if (terms_version == "reward-terms-v3" and "VERSION_V3" not in src) or (terms_version == "reward-terms-v2" and "VERSION =" not in src):
+        return {"available": False,
+                "reason": f"The historical reward implementation does not define the reward terms version recorded at training ({terms_version}), so it is not shown."}
+
+    exactness = "hash_verified" if recorded_hash else "exact" if dirty is False else "uncommitted" if dirty else "unknown_tree"
+    return {
+        "available": True,
+        "source": src,
+        "exact": exactness in ("hash_verified", "exact"),
+        "exactness": exactness,
+        "note": REWARD_SOURCE_NOTES[exactness],
+        "terms_version": terms_version,
+    }
 
 
 def _skills_route(self, method, parts, query):
@@ -2500,7 +2678,7 @@ def console_context():
             "read_progress": read_progress, "read_history": read_history, "read_progress_history": read_progress_history,
             "capability_telemetry": capability_telemetry, "checkpoints": checkpoints, "discovery": discovery_mod, "lab_job_dir": _console_job_dir,
             "state": state, "health": health, "run_names": run_names, "run_info": run_info, "saved_configs": saved_configs,
-            "is_hybrid_run": lambda n: config_mod.is_hybrid(cached(os.path.join(RUNS_DIR, n, "config.json"), read_json) or {}),
+            "is_hybrid_run": lambda n: config_mod.is_hybrid(cached(run_path(n, "config.json"), read_json) or {}),
             "catalogue": lambda: skills_mod.Catalogue(runs_dir=RUNS_DIR), "capsets": capsets,
             "rel": lambda p: os.path.relpath(p, ROOT).replace(os.sep, "/")}
 

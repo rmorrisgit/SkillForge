@@ -20,7 +20,7 @@ Everything here can also be done from the Lab (see [lab-interface.md](lab-interf
 .\.venv\Scripts\python -m skillforge.run_replays runs\score_1M_seed1                    # 8 replays for the Runs page
 ```
 
-Hybrid PPO is trained with the same command and a capability set; see [HYBRID_PILOT.md](HYBRID_PILOT.md) and [capability-workflow.md](capability-workflow.md).
+Hybrid PPO is trained with the same command and a capability set; see [HYBRID_PILOT.md](HYBRID_PILOT.md) and [capability-workflow.md](capability-workflow.md). For the consolidated two-stage Hybrid BC → PPO pipeline (`python -m skillforge.hybrid_pipeline`), see [HYBRID_BC_PPO_PIPELINE.md](HYBRID_BC_PPO_PIPELINE.md).
 
 Training writes `runs\<objective>_<budget>_seed<N>\` (git-ignored; `--name` chooses another name, existing runs are never overwritten):
 

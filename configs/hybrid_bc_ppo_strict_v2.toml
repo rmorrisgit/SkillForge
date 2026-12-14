@@ -1,0 +1,82 @@
+# Reference configuration for the consolidated two-stage Hybrid BC -> PPO pipeline.
+# Reproduces the strict_v2_a2_joint_auxprim_15k_50k procedure (docs/research/STRICT_V2_A2_REPRODUCTION.md)
+# through one command:
+#   python -m skillforge.hybrid_pipeline --config configs/hybrid_bc_ppo_strict_v2.toml --name <run_name>
+#
+# All settings can be overridden from the command line without editing this file.
+
+[pipeline]
+collision_mode = "strict"           # "strict" | "legacy"
+objective = "profile_combined"      # reward objective preset from configs/default.toml
+mask_mode = "stationary"            # MaskablePPO stationary-only action mask (required for hybrid)
+timers = false                      # features.timers (false for strict_v2_a2_joint_auxprim_15k_50k)
+
+[hybrid]
+manifest = "runs/scratch/exp001_h60_abstain_escape_h40_mixed/mixed_manifest.json"
+library = ""                        # empty = parent directory of manifest
+allow_non_production = true
+allow_experimental = true           # true | false | "auto"
+
+[demos]
+pairs = 15000                       # demonstration pairs to collect
+segment = 1000                      # max decisions per trajectory segment
+explore = 0.10                      # random legal action exploration probability during collection
+fresh_share = 0.40                  # fraction of trajectories starting from fresh level-1 games
+noop_max = 30                       # random no-op start range for fresh demo trajectories
+seed = 9980                         # RNG seed for demonstration collection and curriculum starts
+validation_mod = 8                  # whole-trajectory validation split: trajectory_id % mod == rem
+validation_rem = 7
+rollout_policy = "alternating"      # "alternating" (even=priority, odd=planner) | "priority" | "planner"
+
+[demos.curriculum]
+enabled = true
+probability = 1.0
+weight_later = 2
+weight_danger = 2
+
+[demos.planner]
+depth = 1
+horizon = 64
+aggregation = "fixed"
+
+[demos.teacher]
+strategy = "priority"               # "priority" (ordered capability fallback to planner) | "planner"
+# Ordered capability priority (highest priority first). Accepts action indices (e.g. 7),
+# skill_id@vN (e.g. "pred_002@v1"), skill_id (e.g. "pred_002"), or capability name.
+# Empty list defaults to manifest order.
+priority = ["pred_002@v1", "exp_001@v1", "pred_001@v1"]
+
+[bc]
+epochs = 12
+batch_size = 512
+lr = 0.001
+aux_prim_coef = 0.5                 # weight on unsmoothed 5-way primitive planner auxiliary CE loss
+label_smooth = 0.08                 # uniform label smoothing over legal actions for joint CE loss
+vf_coef = 0.5                       # value head MSE loss weight on normalized discounted returns
+max_grad_norm = 0.5
+gamma = 0.99
+seed = 1
+net_arch = [256, 256]
+
+[ppo]
+total_timesteps = 50000
+seed = 1
+n_envs = 8
+checkpoint_freq = 50000
+eval_freq = 250000
+normalize_reward = true
+learning_rate = 0.00005
+n_steps = 256
+batch_size = 512
+n_epochs = 4
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.1
+ent_coef = 0.005
+vf_coef = 0.5
+max_grad_norm = 0.5
+noop_max = 0
+frame_skip = 4
+max_episode_steps = 10000
+net_arch = [256, 256]
+eval_seed = 10000
