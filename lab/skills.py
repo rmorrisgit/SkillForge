@@ -31,6 +31,7 @@ from lab import library as L
 RUNS_DIR = L.RUNS_DIR
 FORMAT_SKILL_PACKAGE = "skillforge-skill-package/1"
 MIXED_NAME_RE = re.compile(r"mixed_[0-9a-f]{64}\.json")
+CAPABILITIES_NAME = "capabilities"               # tracked, curated capability libraries, manifests, evidence and provenance (read-only through the Lab)
 SKIP_DIRS = {"candidates", "skills", "checkpoints", "monitor", "objectives", "manifests", "node_modules", "__pycache__", ".git", "replays", "_archive", "_logs"}
 MAX_WALK_DEPTH = 9
 MAX_SOURCE_BYTES = 256 * 1024
@@ -189,9 +190,11 @@ def analyse_source(source, env_id="pacman"):
 class Catalogue:
     """Light entries for browsing (no source, no evaluation) plus detail loaders. Pass `runs_dir` / `import_dir` to point it elsewhere (tests)."""
 
-    def __init__(self, runs_dir=None, import_dir=None):
+    def __init__(self, runs_dir=None, import_dir=None, capabilities_dir=None):
         self.runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
         self.import_dir = os.path.abspath(import_dir or os.path.join(self.runs_dir, "_library", "skills"))
+        # the tracked, read-only collection (capabilities/libraries, capabilities/manifests) sits next to runs/; a test's temporary runs folder has none
+        self.cap_dir = os.path.abspath(capabilities_dir or os.path.join(os.path.dirname(self.runs_dir), CAPABILITIES_NAME))
         self.problems = []
         self._scanned = None
         self._entries = None
@@ -231,13 +234,79 @@ class Catalogue:
 
         if os.path.isdir(self.runs_dir):
             walk(self.runs_dir, 0)
+        # the bundled collection, minus anything a local copy already provides at the historical location (the local copy wins, as it does for the loaders)
+        bl, bx, bm = [], [], []
+        bundled_libs = os.path.join(self.cap_dir, "libraries")
+        if os.path.isdir(bundled_libs):
+            saved = (libs, exp_libs, mixed)
+            libs, exp_libs, mixed = bl, bx, bm
+            walk(bundled_libs, 1)
+            libs, exp_libs, mixed = saved
+        bundled_manifests = os.path.join(self.cap_dir, "manifests")
+        if os.path.isdir(bundled_manifests):
+            bm.extend(os.path.join(bundled_manifests, n) for n in sorted(os.listdir(bundled_manifests)) if MIXED_NAME_RE.fullmatch(n))
+        hist = self._historical_locations()
+        have_local = lambda p: os.path.exists(os.path.join(self.runs_dir, *hist[p].split("/")[1:])) if p in hist else False
+        libs += [d for d in bl if not have_local(d)]
+        exp_libs += [d for d in bx if not have_local(d)]
+        mixed += [p for p in bm if not have_local(p)]
         self._scanned = {"libraries": sorted(libs), "experimental_libraries": sorted(exp_libs), "runs": sorted(runs), "mixed_manifests": sorted(mixed)}
         return self._scanned
 
+    def _location_aliases(self):
+        """Read capabilities/locations.json directly (never importing the skills runtime)."""
+        data, _ = rj(os.path.join(self.cap_dir, "locations.json"))
+        aliases = data.get("aliases") if isinstance(data, dict) else None
+        return {str(k).replace("\\", "/").strip("/"): str(v).replace("\\", "/").strip("/")
+                for k, v in (aliases or {}).items() if isinstance(k, str) and isinstance(v, str)}
+
+    def _resolve_lib_path(self, raw):
+        if not raw:
+            return None
+        root = os.path.dirname(self.cap_dir)
+        s = str(raw).replace("\\", "/")
+        cand = s if os.path.isabs(s) else os.path.abspath(os.path.join(root, *s.split("/")))
+        if os.path.exists(cand):
+            return cand
+        norm = s.strip("/")
+        if "/runs/" in "/" + norm:
+            norm = "runs/" + ("/" + norm).split("/runs/", 1)[1]
+        for old, new in sorted(self._location_aliases().items(), key=lambda kv: -len(kv[0])):
+            if norm == old or norm.startswith(old + "/"):
+                tail = norm[len(old):].lstrip("/")
+                target = os.path.abspath(os.path.join(root, *new.split("/"), *([tail] if tail else [])))
+                if os.path.exists(target):
+                    return target
+        return None
+
+    def _historical_locations(self):
+        """{absolute bundled path: the runs/... path it was bundled from}, from capabilities/locations.json."""
+        out = {}
+        for old, new in self._location_aliases().items():
+            if old.startswith("runs/") and new.startswith(CAPABILITIES_NAME + "/"):
+                out[os.path.abspath(os.path.join(os.path.dirname(self.cap_dir), *new.split("/")))] = old
+        return out
+
+    def is_bundled(self, path_or_rel):
+        p = str(path_or_rel)
+        if not os.path.isabs(p):
+            return p == CAPABILITIES_NAME or p.startswith(CAPABILITIES_NAME + "/")
+        try:
+            return os.path.commonpath([os.path.abspath(p), self.cap_dir]) == self.cap_dir
+        except ValueError:
+            return False
+
     def rel(self, path):
+        if self.is_bundled(path):
+            return f"{CAPABILITIES_NAME}/" + posix_rel(path, self.cap_dir)
         return posix_rel(path, self.runs_dir)
 
     def _abs(self, rel):
+        if self.is_bundled(rel):
+            p = os.path.abspath(os.path.join(self.cap_dir, *rel.split("/")[1:]))
+            if os.path.commonpath([p, self.cap_dir]) != self.cap_dir:
+                raise SkillError("path outside the capabilities folder", 400)
+            return p
         p = os.path.abspath(os.path.join(self.runs_dir, *rel.split("/")))
         if os.path.commonpath([p, self.runs_dir]) != self.runs_dir:
             raise SkillError("path outside the runs folder", 400)
@@ -388,7 +457,7 @@ class Catalogue:
                 "protocol": self._protocol_light(acc, ev), "optimization": self._opt_light(sclass, None), "api_version": rec.get("api_version"), "skill_class_source": "recorded" if prov.get("skill_class") else "derived from origin",
                 "last_stage": ev.get("last_stage"), "requirements": self._req_counts(ev.get("requirements")), "failed_requirements": ev.get("failed_requirements") or [],
                 "outcome": rec.get("status"), "has": {"source": os.path.exists(source_path), "evaluation": bool(ev), "parameters": False, "history": bool(run)},
-                "manifests": manifests.get(rec.get("sha256"), []), "library": self.rel(lib), "revision": None, "problems": [] if os.path.exists(source_path) else ["skill.py is missing"],
+                "manifests": manifests.get(rec.get("sha256"), []), "library": self.rel(lib), "bundled": self.is_bundled(lib), "revision": None, "problems": [] if os.path.exists(source_path) else ["skill.py is missing"],
                 "_dir": os.path.join(lib, "skills", sid, f"v{version}"), "_run_dir": self._abs(run["rel"]) if run.get("rel") else None}
 
     @staticmethod
@@ -1034,9 +1103,17 @@ def mixed_manifest_problem(m):
     return None
 
 
+def manifest_name_ok(file_name, data):
+    """A manifest file is named after its own hash. A mixed manifest may also carry the explicit name mixed_manifest.json (snapshot_mixed --out);
+    its hash is still verified against its contents, so the name is the only thing relaxed."""
+    declared = str(data.get("manifest_hash") or "")
+    stem = file_name[:-5] if file_name.endswith(".json") else file_name
+    return bool(declared) and (stem.endswith(declared) or (data.get("tier") == "mixed" and file_name == "mixed_manifest.json"))
+
+
 def manifests(self):
     rows = []
-    for lib in self.scan()["libraries"]:
+    for lib in self.scan()["libraries"] + self.scan().get("experimental_libraries", []):      # an experimental library freezes its sets (1-capability sets) the same way
         mdir = os.path.join(lib, "manifests")
         if not os.path.isdir(mdir):
             continue
@@ -1047,7 +1124,7 @@ def manifests(self):
             if not isinstance(m, dict):
                 self.problems.append(f"{self.rel(lib)}/manifests/{n} is {st}")
                 continue
-            rows.append({"id": f"man:{self.rel(lib)}:{n}", "file": f"{self.rel(lib)}/manifests/{n}", "library": self.rel(lib), "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": m.get("tier"),
+            rows.append({"id": f"man:{self.rel(lib)}:{n}", "file": f"{self.rel(lib)}/manifests/{n}", "library": self.rel(lib), "bundled": self.is_bundled(lib), "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": m.get("tier"),
                          "skills": [{"name": s.get("name"), "skill_id": s.get("skill_id"), "version": s.get("version"), "origin": s.get("origin")} for s in m.get("skills") or [] if isinstance(s, dict)],
                          "action_space_size": m.get("action_space_size"), "api_version": m.get("api_version")})
     for path in self.scan().get("mixed_manifests", []):
@@ -1060,7 +1137,7 @@ def manifests(self):
             continue
         folder, n = os.path.dirname(path), os.path.basename(path)
         skills = [s for s in m.get("skills") or [] if isinstance(s, dict)]
-        rows.append({"id": f"man:{self.rel(folder)}:{n}", "file": self.rel(path), "library": self.rel(folder),   # hybrid.library = the manifest's folder (MixedLibrary root)
+        rows.append({"id": f"man:{self.rel(folder)}:{n}", "file": self.rel(path), "library": self.rel(folder), "bundled": self.is_bundled(path),   # hybrid.library = the manifest's folder (MixedLibrary root)
                      "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": "mixed",
                      "experimental": any(s.get("origin") == EXPERIMENTAL_ORIGIN or s.get("tier") == "experimental" for s in skills),
                      "skills": [{"name": s.get("name"), "skill_id": s.get("skill_id"), "version": s.get("version"), "origin": s.get("origin")} for s in skills],
@@ -1076,15 +1153,18 @@ def manifest(self, man_id):
     data, _ = rj(path)
     lib_dir = self._abs(m["library"])
     problems, skills = [], []
-    stem = os.path.basename(path)[:-5]
     declared = data.get("manifest_hash")
-    if declared and not stem.endswith(declared):
+    if declared and not manifest_name_ok(os.path.basename(path), data):
         problems.append(f"the file name does not end with the recorded manifest_hash {declared[:16]}…")
     entries = self.entries()
+    mixed = data.get("tier") == "mixed"
     for s in data.get("skills") or []:
         if not isinstance(s, dict):
             continue
-        rec_path = os.path.join(lib_dir, "skills", str(s.get("skill_id")), f"v{s.get('version')}", "record.json")
+        # a mixed manifest's rows live in their own source libraries (row.library), not in the manifest's folder
+        row_lib = (self._resolve_lib_path(s["library"]) if mixed and s.get("library") else None) or lib_dir
+        row_lib_rel = self.rel(row_lib) if mixed else m["library"]
+        rec_path = os.path.join(row_lib, "skills", str(s.get("skill_id")), f"v{s.get('version')}", "record.json")
         rec, rst = rj(rec_path) if re.fullmatch(r"[A-Za-z0-9_.-]+", str(s.get("skill_id"))) else (None, "missing")
         src_text, _ = read_text(os.path.join(os.path.dirname(rec_path), "skill.py"))
         recomputed = source_hash(src_text) if src_text is not None else None
@@ -1096,7 +1176,7 @@ def manifest(self, man_id):
             check = "MISMATCH: the stored source hashes differently"
         else:
             check = "verified against the library record" + (" and its source" if recomputed else "")
-        entry = next((e for e in entries if e["kind"] == "library" and e["sha256"] == s.get("sha256") and e.get("library") == m["library"]), None)
+        entry = next((e for e in entries if e["kind"] == "library" and e["sha256"] == s.get("sha256") and e.get("library") == row_lib_rel), None)
         skills.append({**{k: s.get(k) for k in ("skill_id", "version", "sha256", "name", "origin", "action_index", "acceptance_mode", "profile")}, "check": check,
                        "entry_id": entry["id"] if entry else None, "entry_status": entry["status"] if entry else None,
                        "production_eligible": bool(entry and entry["production_eligible"])})

@@ -78,7 +78,7 @@ function showHybridSet(r) {
 
 function fillOptions() {
     const want = qsp.get("run");                                         // "Evaluate capabilities" from Training, Overview or Runs
-    $("e-run").replaceChildren(...OPTIONS.policy_runs.map((r) => el("option", { value: r.run }, `${r.run} (${r.objective || "?"})`)));
+    $("e-run").replaceChildren(...OPTIONS.policy_runs.map((r) => el("option", { value: r.run }, `${r.run} (${r.objective || "?"}${r.source === "reference" ? ", reference" : ""})`)));
     if (OPTIONS.policy_runs.some((r) => r.run === want)) $("e-run").value = want;
     const fillCk = () => {
         const r = OPTIONS.policy_runs.find((x) => x.run === $("e-run").value);
@@ -89,8 +89,8 @@ function fillOptions() {
     $("e-run").onchange = fillCk;
     fillCk();
     const hy = OPTIONS.hybrid_runs || [];
-    $("h-run").replaceChildren(...(hy.length ? hy.map((r) => el("option", { value: r.run }, `${r.run} (${r.objective || "?"}${r.options.length ? ", " + r.options.join(", ") : ""})`))
-        : [el("option", { value: "" }, "no trained Hybrid PPO runs under runs/")]));
+    $("h-run").replaceChildren(...(hy.length ? hy.map((r) => el("option", { value: r.run }, `${r.run} (${r.objective || "?"}${r.source === "reference" ? ", reference" : ""}${r.options.length ? ", " + r.options.join(", ") : ""})`))
+        : [el("option", { value: "" }, "no trained Hybrid PPO runs found")]));
     if (hy.some((r) => r.run === want)) $("h-run").value = want;
     const fillHck = () => {
         const r = hy.find((x) => x.run === $("h-run").value);

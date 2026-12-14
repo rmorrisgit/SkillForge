@@ -173,13 +173,35 @@ def run_dir_taken(name):
     return os.path.isdir(d) and bool(os.listdir(d))
 
 
+def reference_dir():
+    """Bundled reference_runs/ next to RUNS_DIR (so tests that redirect RUNS_DIR stay isolated)."""
+    return library_mod.REFERENCE_DIR if os.path.abspath(RUNS_DIR) == os.path.abspath(library_mod.RUNS_DIR) \
+        else os.path.join(os.path.dirname(os.path.abspath(RUNS_DIR)), "reference_runs")
+
+
+def is_reference_run(name):
+    """True when `name` resolves to a read-only bundled run under reference_runs/ rather than a local run under runs/."""
+    if not name or name[0] in "._":
+        return False
+    local_dir = os.path.join(RUNS_DIR, name)
+    r = TRAIN.running()
+    if os.path.isdir(local_dir) and (name == (r.name if r is not None else None)
+                                     or os.path.isfile(os.path.join(library_mod.run_folder(RUNS_DIR, name), "config.json"))):
+        return False
+    ref_root = reference_dir()
+    return os.path.isdir(os.path.join(ref_root, name)) and os.path.isfile(os.path.join(library_mod.run_folder(ref_root, name), "config.json"))
+
+
 def run_path(name, *parts):
-    """A file of run `name`: runs/<name>/..., or runs/<name>/ppo/... for a hybrid BC->PPO pipeline run (lab/library.py run_folder)."""
-    return os.path.join(library_mod.run_folder(RUNS_DIR, name), *parts)
+    """A file of run `name`: runs/<name>/... (or reference_runs/<name>/... for a bundled reference run), resolving pipeline ppo/."""
+    base = reference_dir() if is_reference_run(name) else RUNS_DIR
+    return os.path.join(library_mod.run_folder(base, name), *parts)
 
 
 def run_arg(name):
-    """The run folder as the repository-relative path a job command takes: runs/<name> (runs/<name>/ppo for a pipeline run)."""
+    """The run folder as the repository-relative path a job command takes: runs/<name> or reference_runs/<name>."""
+    if is_reference_run(name):
+        return os.path.join("reference_runs", os.path.relpath(run_path(name), reference_dir()))
     return os.path.join("runs", os.path.relpath(run_path(name), RUNS_DIR))
 
 
@@ -205,7 +227,7 @@ def saved_configs():
                 continue
             rows.append({"name": n[:-5], "description": d.get("description") or "", "objective": d.get("objective"),
                          "timesteps": d.get("timesteps"), "seed": d.get("seed"), "experiment_type": d.get("experiment_type"),
-                         "policy_variant": d.get("policy_variant") or saved_variant(d),
+                         "policy_variant": d.get("policy_variant") or saved_variant(d), "init_mode": d.get("init_mode"),
                          "author": d.get("author"), "created": d.get("created"), "command": d.get("command"),
                          "file": os.path.relpath(os.path.join(SAVED_DIR, n), ROOT).replace(os.sep, "/")})
     return rows
@@ -242,9 +264,15 @@ def save_config(body):
     args = args[:i] + args[i + 2:]
     doc = {"format": SAVED_FORMAT, "name": name, "description": str(body.get("description", ""))[:500],
            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "author": experiment_meta.author(),
-           "experiment_type": plan["experiment_type"], "policy_variant": plan.get("variant"), "objective": plan["objective"], "timesteps": plan["timesteps"], "seed": plan["seed"],
+           "experiment_type": plan["experiment_type"], "policy_variant": plan.get("variant"), "init_mode": plan.get("init_mode", "scratch"),
+           "objective": plan["objective"], "timesteps": plan["timesteps"], "seed": plan["seed"],
            "sets": plan["sets"], "manifest_hash": hybrid["manifest"]["manifest_hash"] if hybrid else None,
            "training_hash": plan.get("training_hash"), "command": display_command(args)}
+    if plan.get("init_mode") == "bc" and isinstance(plan.get("pipeline_config"), dict):
+        doc["pipeline_config"] = plan["pipeline_config"]
+        demos_dir = str((spec.get("bc_pipeline") or {}).get("demos_dir") or "").strip()
+        if demos_dir:
+            doc["demos_dir"] = demos_dir
     os.makedirs(SAVED_DIR, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=1)
@@ -288,8 +316,86 @@ def spec_from_sets(objective, timesteps, seed, sets):
                 extra.append(f"hybrid.max_option_steps={hybrid['max_option_steps']}")
             if advanced.get("mask.mode") == toml_text(get_path(raw, "mask.mode")):
                 advanced["mask.mode"] = '"stationary"'
-    return {"objective": objective, "timesteps": str(timesteps), "seed": str(seed), "weights": weights, "advanced": advanced,
-            "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec}
+    init_path = _set_value(sets, "train.init_model")
+    out = {"objective": objective, "timesteps": str(timesteps), "seed": str(seed), "weights": weights, "advanced": advanced,
+           "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec,
+           "init_mode": "existing" if init_path else "scratch"}
+    if init_path:
+        out["init_model_path"] = str(init_path)
+    return out
+
+
+def spec_from_pipeline_config(pcfg, *, manifest_hash=None, demos_dir=None):
+    """Rebuild a Lab Training form spec from a saved BC -> PPO pipeline_config dict."""
+    raw = raw_defaults()
+    pipe = pcfg.get("pipeline") or {}
+    hy = pcfg.get("hybrid") or {}
+    ppo = pcfg.get("ppo") or {}
+    rw = (pcfg.get("reward") or {}).get("weights") or {}
+    objective = pipe.get("objective") or get_path(raw, "reward.objective")
+    preset = get_path(raw, f"reward.presets.{objective}") or {}
+    weights = {}
+    for t in config_mod.ALL_REWARD_TERMS:
+        if t in rw:
+            weights[t] = toml_text(float(rw[t]))
+        elif t in config_mod.REWARD_TERMS:
+            weights[t] = toml_text(float(preset.get(t, 0.0)))
+        else:
+            weights[t] = toml_text(float(preset.get(t, 0.0)))
+    advanced = {k: toml_text(get_path(raw, k)) for k, _ in ADVANCED}
+    PPO_TO_ADV = {
+        "train.n_envs": ppo.get("n_envs"),
+        "train.checkpoint_freq": ppo.get("checkpoint_freq"),
+        "eval.freq": ppo.get("eval_freq"),
+        "eval.seed": ppo.get("eval_seed"),
+        "ppo.learning_rate": ppo.get("learning_rate"),
+        "ppo.n_steps": ppo.get("n_steps"),
+        "ppo.batch_size": ppo.get("batch_size"),
+        "ppo.n_epochs": ppo.get("n_epochs"),
+        "ppo.gamma": ppo.get("gamma"),
+        "ppo.gae_lambda": ppo.get("gae_lambda"),
+        "ppo.clip_range": ppo.get("clip_range"),
+        "ppo.ent_coef": ppo.get("ent_coef"),
+        "ppo.vf_coef": ppo.get("vf_coef"),
+        "ppo.max_grad_norm": ppo.get("max_grad_norm"),
+        "policy.net_arch": ppo.get("net_arch"),
+        "normalize.reward": ppo.get("normalize_reward"),
+        "env.noop_max": ppo.get("noop_max"),
+        "env.frame_skip": ppo.get("frame_skip"),
+        "env.max_episode_steps": ppo.get("max_episode_steps"),
+        "env.collision_mode": pipe.get("collision_mode"),
+        "mask.mode": pipe.get("mask_mode"),
+    }
+    for k, v in PPO_TO_ADV.items():
+        if v is not None and k in advanced:
+            advanced[k] = toml_text(v)
+    man_file = hy.get("manifest") or ""
+    m = next((x for x in manifest_choices() if x["file"] == man_file or (manifest_hash and x["manifest_hash"] == manifest_hash)), None)
+    hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(hy.get("allow_non_production"))} if m else None
+    bc_pipe = json.loads(json.dumps(pcfg))
+    if demos_dir:
+        bc_pipe["demos_dir"] = demos_dir
+    extra = []
+    if pipe.get("timers"):
+        extra.append("pipeline.timers=true")
+    if pipe.get("collision_mode") and "env.collision_mode" not in advanced:
+        extra.append(f"pipeline.collision_mode={toml_text(pipe['collision_mode'])}")
+    spec = {
+        "objective": objective,
+        "timesteps": str(ppo.get("total_timesteps", 50000)),
+        "seed": str(ppo.get("seed", 1)),
+        "weights": weights,
+        "advanced": advanced,
+        "extra_sets": "\n".join(extra),
+        "live": True,
+        "hybrid": hybrid_spec,
+        "variant": "hybrid_single_step",
+        "init_mode": "bc",
+        "bc_pipeline": bc_pipe,
+    }
+    if not m and man_file:
+        spec["hybrid_unresolved"] = {"manifest": man_file, "manifest_hash": manifest_hash, "present": False, "variant": "hybrid_single_step"}
+    return spec
 
 
 def load_saved(name):
@@ -300,7 +406,12 @@ def load_saved(name):
         raise ApiError(404, f"no saved configuration {name!r} in configs/experiments/")
     if d.get("objective") not in config_mod.OBJECTIVES:
         raise ApiError(409, f"configs/experiments/{name}.json names objective {d.get('objective')!r}, which this version does not have")
-    spec = spec_from_sets(d["objective"], d.get("timesteps"), d.get("seed"), [str(s) for s in d.get("sets") or []])
+    if d.get("init_mode") == "bc" and isinstance(d.get("pipeline_config"), dict):
+        spec = spec_from_pipeline_config(d["pipeline_config"], manifest_hash=d.get("manifest_hash"), demos_dir=d.get("demos_dir"))
+    else:
+        spec = spec_from_sets(d["objective"], d.get("timesteps"), d.get("seed"), [str(s) for s in d.get("sets") or []])
+        if d.get("init_mode") in ("scratch", "existing"):
+            spec["init_mode"] = d["init_mode"]
     spec["name"] = unique_run_name(default_name(d["objective"], int(d.get("timesteps") or 1), int(d.get("seed") or 0), 0) + f"_{name}")
     return {"spec": spec, "config": d}
 
@@ -310,7 +421,8 @@ def manifest_choices():
     rows = skills_mod.Catalogue(runs_dir=RUNS_DIR).manifests()["manifests"]
     names = capsets_mod.display_names(RUNS_DIR)
     base = os.path.relpath(RUNS_DIR, ROOT).replace(os.sep, "/")
-    return [{"id": m["id"], "file": f"{base}/{m['file']}", "library": f"{base}/{m['library']}", "production": m["production"] is True,
+    here = lambda m, p: p if m.get("bundled") else f"{base}/{p}"       # bundled sets are already repository-relative (capabilities/...); local ones are relative to runs/
+    return [{"id": m["id"], "file": here(m, m["file"]), "library": here(m, m["library"]), "bundled": bool(m.get("bundled")), "production": m["production"] is True,
              "tier": m.get("tier"), "experimental": m.get("tier") == "experimental" or bool(m.get("experimental")), "manifest_hash": m["manifest_hash"], "name": names.get(m["manifest_hash"]), "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
 
 
@@ -436,9 +548,334 @@ def init_model_info(path):
     return dict(out)
 
 
+PIPELINE_STAGE_LABELS = {
+    "validation": "Validation",
+    "demos": "Demonstration collection",
+    "bc": "Behaviour cloning",
+    "ppo": "PPO training",
+    "evaluation": "Evaluation",
+    "complete": "Complete",
+}
+
+
+def available_init_models():
+    """Existing trained model.zip files under runs/ and reference_runs/ for the 'Initialize from existing model weights' picker."""
+    out = []
+    for n in run_names():
+        d = run_path(n)
+        mp = os.path.join(d, "model.zip")
+        if not os.path.isfile(mp):
+            continue
+        ref = is_reference_run(n)
+        rel = os.path.relpath(mp, ROOT).replace(os.sep, "/") if os.path.abspath(mp).startswith(ROOT) else mp
+        cfg = cached(os.path.join(d, "config.json"), read_json) or {}
+        cls = model_class.classify(cfg, None)
+        out.append({"name": n, "source": "reference" if ref else "local", "path": rel,
+                    "policy": (cls or {}).get("label") or "PPO", "collision_mode": config_mod.collision_mode(cfg)})
+    return out
+
+
+def _pipeline_defaults():
+    from skillforge import hybrid_pipeline as hp
+    return hp.load_pipeline_config()
+
+
+def build_pipeline_run(spec):
+    """Validate and build a `python -m skillforge.hybrid_pipeline` command when Model initialization = Behaviour cloning."""
+    from skillforge import hybrid_pipeline as hp
+    errors, warnings = [], []
+    base_pcfg = _pipeline_defaults()
+    pcfg = json.loads(json.dumps(base_pcfg))
+
+    variant = str(spec.get("variant") or "")
+    if variant and variant != "hybrid_single_step":
+        errors.append("Behaviour cloning pipeline only supports Single-step Hybrid PPO with a capability set (not Standard, Skill-aware, or Multi-step PPO)")
+
+    objective = str(spec.get("objective", "") or pcfg["pipeline"]["objective"])
+    if objective not in config_mod.OBJECTIVES:
+        errors.append(f"objective must be one of {', '.join(config_mod.OBJECTIVES)}")
+    else:
+        pcfg["pipeline"]["objective"] = objective
+
+    # Core and optional/advanced reward weight overrides (only values differing from the objective preset are recorded)
+    raw = raw_defaults()
+    preset = get_path(raw, f"reward.presets.{objective}") or {}
+    weights_in = spec.get("weights") or {}
+    rw_overrides = {}
+    for term in config_mod.ALL_REWARD_TERMS:
+        text = weights_in.get(term, "")
+        if str(text).strip() == "":
+            continue
+        ok, v = parse_value(text)
+        if not ok or isinstance(v, bool) or not isinstance(v, (int, float)):
+            errors.append(f"reward weight {term!r} must be a number, got {text!r}")
+            continue
+        if not same_value(v, preset.get(term, 0.0)):
+            rw_overrides[term] = float(v)
+    pcfg["reward"] = {"weights": rw_overrides}
+
+    def parse_num(raw_val, label, typ, lo=None, hi=None):
+        if raw_val is None or str(raw_val).strip() == "":
+            return None
+        ok, v = parse_value(raw_val)
+        if not ok or isinstance(v, bool) or (typ is int and not isinstance(v, int)) or (typ is float and not isinstance(v, (int, float))):
+            errors.append(f"{label} must be a {'whole number' if typ is int else 'number'}, got {raw_val!r}")
+            return None
+        v = typ(v)
+        if lo is not None and v < lo:
+            errors.append(f"{label} must be >= {lo}")
+            return None
+        if hi is not None and v > hi:
+            errors.append(f"{label} must be <= {hi}")
+            return None
+        return v
+
+    timesteps = parse_num(spec.get("timesteps"), "PPO timesteps", int, 1)
+    seed = parse_num(spec.get("seed"), "seed", int, 0)
+    if timesteps is not None:
+        pcfg["ppo"]["total_timesteps"] = timesteps
+    if seed is not None:
+        pcfg["ppo"]["seed"] = seed
+
+    # Capability manifest (from the shared Hybrid picker)
+    hy_spec = spec.get("hybrid") or {}
+    hybrid_info = hybrid_sets(hy_spec, [], errors) if hy_spec.get("manifest") else None
+    if not hybrid_info:
+        errors.append("Behaviour cloning requires a capability set (select a manifest under Policy and capabilities)")
+    else:
+        man_file = hybrid_info["manifest"]["file"]
+        pcfg["hybrid"]["manifest"] = man_file
+        # For manifests inside <lib>/manifests/<file>.json, pass the library directory; for mixed manifests, parent dir is fine
+        man_lib = hybrid_info["manifest"].get("library") or ""
+        pcfg["hybrid"]["library"] = man_lib if man_lib.startswith("capabilities/") else (f"runs/{man_lib}" if man_lib and not man_lib.startswith("runs/") else man_lib)
+        pcfg["hybrid"]["allow_non_production"] = bool(hy_spec.get("allow_non_production"))
+        pcfg["hybrid"]["allow_experimental"] = bool(hybrid_info["manifest"].get("tier") in ("experimental", "mixed") and bool(hy_spec.get("allow_non_production")))
+
+    # Map shared Advanced form fields (PPO / env / eval / normalize) onto pcfg
+    adv = spec.get("advanced") or {}
+    ADV_TO_PPO = {
+        "train.n_envs": ("ppo", "n_envs", int, 1, None),
+        "train.checkpoint_freq": ("ppo", "checkpoint_freq", int, 1, None),
+        "eval.freq": ("ppo", "eval_freq", int, 1, None),
+        "eval.seed": ("ppo", "eval_seed", int, 0, None),
+        "ppo.learning_rate": ("ppo", "learning_rate", float, 1e-8, None),
+        "ppo.n_steps": ("ppo", "n_steps", int, 1, None),
+        "ppo.batch_size": ("ppo", "batch_size", int, 1, None),
+        "ppo.n_epochs": ("ppo", "n_epochs", int, 1, None),
+        "ppo.gamma": ("ppo", "gamma", float, 0.0, 1.0),
+        "ppo.gae_lambda": ("ppo", "gae_lambda", float, 0.0, 1.0),
+        "ppo.clip_range": ("ppo", "clip_range", float, 1e-4, 1.0),
+        "ppo.ent_coef": ("ppo", "ent_coef", float, 0.0, None),
+        "ppo.vf_coef": ("ppo", "vf_coef", float, 0.0, None),
+        "ppo.max_grad_norm": ("ppo", "max_grad_norm", float, 1e-4, None),
+        "env.noop_max": ("ppo", "noop_max", int, 0, None),
+        "env.frame_skip": ("ppo", "frame_skip", int, 1, None),
+        "env.max_episode_steps": ("ppo", "max_episode_steps", int, 1, None),
+    }
+    for key, (sec, sub, typ, lo, hi) in ADV_TO_PPO.items():
+        if key in adv and str(adv[key]).strip() != "":
+            v = parse_num(adv[key], key, typ, lo, hi)
+            if v is not None:
+                pcfg[sec][sub] = v
+    if "env.collision_mode" in adv and str(adv["env.collision_mode"]).strip() != "":
+        ok, v = parse_value(adv["env.collision_mode"])
+        if ok and v in config_mod.COLLISION_MODES:
+            pcfg["pipeline"]["collision_mode"] = v
+        else:
+            errors.append(f"env.collision_mode must be one of {', '.join(config_mod.COLLISION_MODES)}")
+    if "normalize.reward" in adv and str(adv["normalize.reward"]).strip() != "":
+        ok, v = parse_value(adv["normalize.reward"])
+        if ok and isinstance(v, bool):
+            pcfg["ppo"]["normalize_reward"] = v
+    if "policy.net_arch" in adv and str(adv["policy.net_arch"]).strip() != "":
+        ok, v = parse_value(adv["policy.net_arch"])
+        if ok and isinstance(v, list) and v and all(isinstance(x, int) and x > 0 for x in v):
+            pcfg["ppo"]["net_arch"] = v
+
+    # Behaviour cloning & demonstration settings (spec["bc_pipeline"])
+    bc_in = spec.get("bc_pipeline") or {}
+    d_in = bc_in.get("demos") or {}
+    cur_in = d_in.get("curriculum") or {}
+    pl_in = d_in.get("planner") or {}
+    te_in = d_in.get("teacher") or {}
+    b_in = bc_in.get("bc") or {}
+
+    for k, typ, lo, hi in (("pairs", int, 16, None), ("segment", int, 1, None), ("explore", float, 0.0, 1.0),
+                           ("fresh_share", float, 0.0, 1.0), ("noop_max", int, 0, None), ("seed", int, 0, None),
+                           ("validation_mod", int, 2, None), ("validation_rem", int, 0, None)):
+        if k in d_in and str(d_in[k]).strip() != "":
+            v = parse_num(d_in[k], f"demos.{k}", typ, lo, hi)
+            if v is not None:
+                pcfg["demos"][k] = v
+    if d_in.get("rollout_policy"):
+        rp = str(d_in["rollout_policy"]).strip()
+        if rp in ("alternating", "priority", "planner"):
+            pcfg["demos"]["rollout_policy"] = rp
+        else:
+            errors.append("demos.rollout_policy must be alternating, priority, or planner")
+    if "enabled" in cur_in:
+        pcfg["demos"]["curriculum"]["enabled"] = bool(cur_in["enabled"])
+    for k, typ, lo, hi in (("probability", float, 0.0, 1.0), ("weight_later", int, 0, None), ("weight_danger", int, 0, None)):
+        if k in cur_in and str(cur_in[k]).strip() != "":
+            v = parse_num(cur_in[k], f"demos.curriculum.{k}", typ, lo, hi)
+            if v is not None:
+                pcfg["demos"]["curriculum"][k] = v
+    for k, typ, lo, hi in (("depth", int, 1, 5), ("horizon", int, 4, 512)):
+        if k in pl_in and str(pl_in[k]).strip() != "":
+            v = parse_num(pl_in[k], f"demos.planner.{k}", typ, lo, hi)
+            if v is not None:
+                pcfg["demos"]["planner"][k] = v
+    if pl_in.get("aggregation"):
+        pcfg["demos"]["planner"]["aggregation"] = str(pl_in["aggregation"]).strip()
+    if te_in.get("strategy"):
+        st = str(te_in["strategy"]).strip()
+        if st in ("priority", "planner"):
+            pcfg["demos"]["teacher"]["strategy"] = st
+        else:
+            errors.append("demos.teacher.strategy must be priority or planner")
+    if "priority" in te_in:
+        raw_p = te_in["priority"]
+        if isinstance(raw_p, list):
+            pcfg["demos"]["teacher"]["priority"] = [str(x).strip() for x in raw_p if str(x).strip()]
+        else:
+            tok = str(raw_p or "").strip()
+            if not tok:
+                pcfg["demos"]["teacher"]["priority"] = []
+            elif tok in ("manifest_order", "reverse_manifest_order"):
+                pcfg["demos"]["teacher"]["priority"] = tok
+            else:
+                pcfg["demos"]["teacher"]["priority"] = [s.strip() for s in tok.split(",") if s.strip()]
+    for k, typ, lo, hi in (("epochs", int, 1, None), ("batch_size", int, 1, None), ("lr", float, 1e-8, None),
+                           ("aux_prim_coef", float, 0.0, None), ("label_smooth", float, 0.0, 0.99),
+                           ("vf_coef", float, 0.0, None), ("max_grad_norm", float, 1e-4, None),
+                           ("gamma", float, 0.0, 1.0), ("seed", int, 0, None)):
+        if k in b_in and str(b_in[k]).strip() != "":
+            v = parse_num(b_in[k], f"bc.{k}", typ, lo, hi)
+            if v is not None:
+                pcfg["bc"][k] = v
+    if "net_arch" in b_in and str(b_in["net_arch"]).strip() != "":
+        if isinstance(b_in["net_arch"], list):
+            pcfg["bc"]["net_arch"] = [int(x) for x in b_in["net_arch"]]
+        else:
+            ok, v = parse_value(b_in["net_arch"])
+            if ok and isinstance(v, list) and v and all(isinstance(x, int) and x > 0 for x in v):
+                pcfg["bc"]["net_arch"] = v
+            else:
+                errors.append("bc.net_arch must be a list of positive integers, e.g. [256, 256]")
+    if "eval_episodes" in (bc_in.get("ppo") or {}) and str(bc_in["ppo"]["eval_episodes"]).strip() != "":
+        v = parse_num(bc_in["ppo"]["eval_episodes"], "ppo.eval_episodes", int, 1, None)
+        if v is not None:
+            pcfg["ppo"]["eval_episodes"] = v
+
+    demos_dir = str(bc_in.get("demos_dir") or "").strip() or None
+
+    # Extra --set lines (applied directly to pipeline config)
+    extra_sets = []
+    for line in str(spec.get("extra_sets", "")).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("--set"):
+            line = line[5:].strip().lstrip("=").strip()
+        if "=" not in line:
+            errors.append(f"extra --set line {line!r} must look like section.key=value")
+            continue
+        if line.startswith("env.collision_mode="):
+            ok, v = parse_value(line.split("=", 1)[1])
+            if ok and v in config_mod.COLLISION_MODES:
+                pcfg["pipeline"]["collision_mode"] = v
+            else:
+                errors.append(f"env.collision_mode must be one of {', '.join(config_mod.COLLISION_MODES)}")
+            continue
+        if line.startswith("reward.weights."):
+            k_part, _, v_part = line.partition("=")
+            term = k_part[len("reward.weights."):].strip()
+            ok, v = parse_value(v_part)
+            if term not in config_mod.ALL_REWARD_TERMS:
+                errors.append(f"unknown reward weight {term!r}")
+            elif not ok or isinstance(v, bool) or not isinstance(v, (int, float)):
+                errors.append(f"reward weight {term!r} must be a number, got {v_part!r}")
+            else:
+                pcfg["reward"]["weights"][term] = float(v)
+            continue
+        extra_sets.append(line)
+    if extra_sets and not errors:
+        try:
+            config_mod.apply_sets(pcfg, extra_sets)
+        except config_mod.ConfigError as e:
+            errors.append(f"ConfigError: {e}")
+
+    name = str(spec.get("name", "")).strip()
+    suggested = hp.default_run_name(pcfg)
+    if not name:
+        errors.append("run name is required")
+    elif not NAME_RE.match(name):
+        errors.append("run name may use letters, digits, '.', '_' and '-' only (no spaces or slashes)")
+    elif run_dir_taken(name):
+        errors.append(f"runs/{name} already exists and training never overwrites a run; choose another name")
+
+    # Build clean CLI command invoking skillforge.hybrid_pipeline (only overriding values that differ from the reference preset)
+    args = ["-m", "skillforge.hybrid_pipeline", "--config", "configs/hybrid_bc_ppo_strict_v2.toml", "--name", name]
+    if demos_dir:
+        args += ["--demos-dir", demos_dir]
+    if spec.get("live", True) is not False:
+        args.append("--live")
+    diff_sets = []
+    def collect_diffs(cur, base, prefix=""):
+        for k, v in cur.items():
+            full = f"{prefix}{k}"
+            if isinstance(v, dict) and isinstance(base.get(k), dict):
+                collect_diffs(v, base[k], full + ".")
+            elif not same_value(v, base.get(k)):
+                diff_sets.append(f"{full}={toml_text(v)}")
+    collect_diffs(pcfg, base_pcfg)
+    for s in diff_sets:
+        args += ["--set", s]
+
+    validated = None
+    resolved_env = None
+    if not errors:
+        try:
+            out_abs = os.path.join(RUNS_DIR, name)
+            validated = hp.validate_dependencies(pcfg, out_abs, demos_dir=demos_dir, root=ROOT)
+            resolved_env = hp.build_env_config(pcfg, curriculum=False, for_ppo=True, root=ROOT)
+        except hp.PipelineStageError as exc:
+            errors.append(str(exc))
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {exc}")
+
+    classification = model_class.classify(resolved_env, None) if resolved_env else None
+    effective = {k: toml_text(get_path(resolved_env, k)) for k, _ in ADVANCED if resolved_env and get_path(resolved_env, k) is not None}
+    return {
+        "ok": not errors, "errors": errors, "warnings": warnings, "sets": diff_sets, "args": args, "effective": effective,
+        "command": display_command(args), "name": name, "suggested_name": suggested,
+        "timesteps": pcfg["ppo"]["total_timesteps"], "objective": pcfg["pipeline"]["objective"], "seed": pcfg["ppo"]["seed"],
+        "auto_replay": spec.get("auto_replay", True) is not False,
+        "experiment_type": "hybrid_ppo", "hybrid": hybrid_info,
+        "variant": "hybrid_single_step", "classification": classification,
+        "training_hash": None, "eval_hash": library_mod.config_hashes(resolved_env)[1] if resolved_env else None,
+        "_config": resolved_env, "init_mode": "bc", "init_model": None,
+        "pipeline_config": pcfg,
+        "pipeline_demos": int(pcfg["demos"]["pairs"]),
+        "pipeline_bc_epochs": int(pcfg["bc"]["epochs"]),
+        "pipeline_preview": {
+            "collision_mode": pcfg["pipeline"]["collision_mode"],
+            "demos_pairs": int(pcfg["demos"]["pairs"]),
+            "bc_epochs": int(pcfg["bc"]["epochs"]),
+            "ppo_timesteps": int(pcfg["ppo"]["total_timesteps"]),
+            "teacher_labels": validated["priority_labels"] if validated else [],
+            "manifest_hash": validated["manifest_hash"] if validated else None,
+            "n_capabilities": validated["n_capabilities"] if validated else None,
+        },
+        "resolved": {"reward": resolved_env["reward"], "train": resolved_env["train"], "env": resolved_env["env"]} if resolved_env else None,
+    }
+
+
 def build_run(spec):
     """Turn the Lab form into the training command. Returns a dict with ok/errors/warnings, the --set list, the
     argument list for `python`, the display command, and the resolved config if it validated."""
+    if str(spec.get("init_mode") or "") == "bc":
+        return build_pipeline_run(spec)
     errors, warnings = [], []
     raw = raw_defaults()
     objective = str(spec.get("objective", ""))
@@ -492,6 +929,13 @@ def build_run(spec):
             errors.append(f"extra --set line {line!r} must look like section.key=value")
             continue
         sets.append(line)
+
+    if str(spec.get("init_mode") or "") == "existing":
+        imp = str(spec.get("init_model_path") or "").strip()
+        if not imp:
+            errors.append("existing model weights path is required when 'Initialize from existing model weights' is selected")
+        elif not any(s.startswith("train.init_model=") for s in sets):
+            sets.append(f"train.init_model={toml_text(imp)}")
 
     hybrid = hybrid_sets(spec.get("hybrid") or {}, sets, errors)
     sets += hybrid["sets"] if hybrid else []
@@ -548,6 +992,7 @@ def build_run(spec):
             "experiment_type": "hybrid_ppo" if hybrid else "standard_ppo", "hybrid": hybrid,
             "variant": classification["variant"] if classification else variant, "classification": classification,
             "training_hash": hashes[0], "eval_hash": hashes[1], "_config": resolved,
+            "init_mode": "existing" if (resolved and get_path(resolved, "train.init_model")) else str(spec.get("init_mode") or "scratch"),
             "init_model": init_model_info(get_path(resolved, "train.init_model")) if resolved else None,
             "resolved": {"reward": resolved["reward"], "train": resolved["train"], "env": resolved["env"]} if resolved else None}
 
@@ -958,7 +1403,7 @@ def checkpoints(run):
     return sorted(out)
 
 
-def run_names():
+def local_run_names():
     """Training runs under runs/: folders with a config.json (skillforge.train writes it first), plus the run being trained now.
     Capability libraries, discovery runs and the Lab's own folders (_archive, _lab, ...) are not training runs."""
     if not os.path.isdir(RUNS_DIR):
@@ -966,7 +1411,21 @@ def run_names():
     r = TRAIN.running()
     live = r.name if r is not None else None
     return sorted(n for n in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, n))
-                  and (n == live or os.path.isfile(run_path(n, "config.json"))))
+                  and (n == live or os.path.isfile(os.path.join(library_mod.run_folder(RUNS_DIR, n), "config.json"))))
+
+
+def reference_run_names():
+    """Tracked, read-only reference runs under reference_runs/ with a config.json."""
+    ref_root = reference_dir()
+    if not os.path.isdir(ref_root):
+        return []
+    return sorted(n for n in os.listdir(ref_root) if n[0] not in "_." and os.path.isdir(os.path.join(ref_root, n))
+                  and os.path.isfile(os.path.join(library_mod.run_folder(ref_root, n), "config.json")))
+
+
+def run_names():
+    """All discoverable runs (local runs/ plus bundled reference_runs/), deduplicated by name (local takes precedence)."""
+    return sorted(set(local_run_names()) | set(reference_run_names()))
 
 
 def run_status(name):
@@ -999,8 +1458,10 @@ def run_info(name):
     lin_c = lineage_mod.compact(lin)
     if lin_c is not None:
         lin_c["provisional"] = summary is None          # current-run steps (and so cumulative PPO) are not final until training finishes
+    ref = is_reference_run(name)
     return {
-        "name": name, "status": status, "objective": reward.get("objective", meta.get("objective")),
+        "name": name, "source": "reference" if ref else "local", "read_only": ref,
+        "status": status, "objective": reward.get("objective", meta.get("objective")),
         "weights": reward.get("weights"), "timesteps": get_path(cfg, "train.total_timesteps"), "timesteps_done": done,
         "seed": get_path(cfg, "train.seed") if cfg else meta.get("seed"), "started": meta.get("started"),
         "eval_hash": meta.get("eval_hash"), "training_hash": meta.get("training_hash"),
@@ -1017,7 +1478,7 @@ def run_info(name):
 def run_results(name):
     """One run's headline results per evaluation suite, for the Overview leaderboard and the Training stats reference line:
     the final evaluation (train_summary.json) when the run finished, else its latest evaluation (eval_history.csv)."""
-    d = os.path.join(RUNS_DIR, name)
+    d = run_path(name)
     info = run_info(name)
     summary = cached(os.path.join(d, "train_summary.json"), read_json) or {}
     final = {}
@@ -1034,7 +1495,7 @@ def run_results(name):
                                 "pellets": last.get(f"{suite}_first_level_fraction"), "deaths": last.get(f"{suite}_deaths"),
                                 "episodes": None, "source": f"latest evaluation ({last.get('timesteps')} steps)"}
     cls = info["classification"] or {}
-    return {k: info[k] for k in ("name", "status", "objective", "timesteps", "timesteps_done", "seed", "started", "eval_hash")} | {
+    return {k: info[k] for k in ("name", "source", "read_only", "status", "objective", "timesteps", "timesteps_done", "seed", "started", "eval_hash")} | {
         "policy": cls.get("policy"), "label": cls.get("label"), "results": final}
 
 
@@ -1060,9 +1521,11 @@ def local_source(name):
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
-    info = {**run_info(name), "label": name, "source": "local", "replay_only": False}
+    rinfo = run_info(name)
+    src = rinfo.get("source", "local")
+    info = {**rinfo, "label": name, "source": src, "replay_only": False}
     try:
-        replays = library().get(f"local:{name}")["replays"]
+        replays = library().get(f"{src}:{name}")["replays"]
     except library_mod.LibraryError:
         replays = []                                   # a folder in runs/ that is not an experiment (no config.json)
     return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays, "folder": d}
@@ -1217,7 +1680,8 @@ def run_replay_records(run_name):
             seen.add(key)
             out.append(entry)
     try:
-        cat_replays = library()._run_replays(run_name)
+        lib = library()
+        cat_replays = list(lib.get(f"reference:{run_name}")["replays"]) if is_reference_run(run_name) else list(lib._run_replays(run_name))
     except Exception:
         cat_replays = []
     for r in cat_replays:
@@ -1265,6 +1729,7 @@ def training_detail(name):
             "replays": run_replay_records(name),
             "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),
             "live": run_progress(name),
+            "pipeline": library_mod.pipeline_info(d),
             "capabilities": capability_telemetry(d, cfg)}
 
 
@@ -1309,8 +1774,27 @@ def live_progress(job):
     prog = cached(os.path.join(d, "progress.csv"), read_progress)
     hist = cached(os.path.join(d, "eval_history.csv"), read_history)
     total = job.info.get("timesteps")
+    elapsed = time.time() - job.started if job.started else None
     out = {"total": total, "timesteps": None, "fps": None, "eta_seconds": None, "fraction": 0.0,
-           "elapsed": time.time() - job.started if job.started else None, "latest_eval": None, "history": hist}
+           "elapsed": elapsed, "latest_eval": None, "history": hist}
+    if job.info.get("init_mode") == "bc":
+        st_path = os.path.join(RUNS_DIR, job.name, "pipeline_status.json")
+        pst = cached(st_path, read_json) if os.path.isfile(st_path) else None
+        stage = (pst or {}).get("stage") or "validation"
+        out["stage"] = stage
+        out["stage_label"] = PIPELINE_STAGE_LABELS.get(stage, stage)
+        out["stage_detail"] = (pst or {}).get("detail") or ""
+        out["stage_current"] = (pst or {}).get("current")
+        out["stage_total"] = (pst or {}).get("total")
+        out["stage_unit"] = (pst or {}).get("unit")
+        if stage in ("demos", "bc") and pst:
+            cur, tot = pst.get("current"), pst.get("total")
+            if isinstance(cur, (int, float)) and isinstance(tot, (int, float)) and tot > 0:
+                out["fraction"] = min(1.0, max(0.0, cur / tot))
+            if pst.get("eta_seconds") is not None:
+                out["eta_seconds"] = pst["eta_seconds"]
+            out["status"] = job.status
+            return out
     if prog:
         out.update(timesteps=prog["timesteps"], fps=prog["fps"], ep_rew_mean=prog["ep_rew_mean"],
                    ep_len_mean=prog["ep_len_mean"])
@@ -1318,10 +1802,11 @@ def live_progress(job):
             out["fraction"] = min(1.0, prog["timesteps"] / total)
             if prog["fps"]:
                 out["eta_seconds"] = max(0.0, (total - prog["timesteps"]) / prog["fps"])
+            if job.info.get("init_mode") == "bc" and prog["timesteps"] >= total:
+                out["stage"] = "evaluation"
+                out["stage_label"] = PIPELINE_STAGE_LABELS["evaluation"]
     if hist and hist["rows"]:
         out["latest_eval"] = hist["rows"][-1]
-    # how long since the trainer last wrote progress.csv (once per PPO update): the live view's freshness, independent of live.json,
-    # which is written only while rollouts are collected and so pauses during every update and evaluation
     try:
         out["progress_age"] = time.time() - os.stat(os.path.join(d, "progress.csv")).st_mtime
     except OSError:
@@ -1528,13 +2013,16 @@ def games_state(run):
                                           and f["pick"] == GAME_PICK),
                            job=job.to_dict(tail=6) if job else None,
                            heatmap=point_heatmap(run, p["policy"]), heatmap_job=hjob.to_dict(tail=6) if hjob else None))
-    return {"run": run, "status": info["status"], "has_model": info["has_model"], "files": files, "points": points,
+    return {"run": run, "source": info["source"], "read_only": info["read_only"], "status": info["status"],
+            "has_model": info["has_model"], "files": files, "points": points,
             "games": GAME_REPLAYS, "suite": GAME_SUITE, "pick": GAME_PICK, "unsupported": games_unsupported(run)}
 
 
 def queue_games(run, policy="final"):
     """Queue the run's game replays and heatmap at one training point ("final" or "ckpt<N>") unless they exist or are
     already queued. Returns the replay job, or None."""
+    if is_reference_run(run):
+        raise ApiError(403, f"reference run {run!r} is read-only: recording games into reference_runs/ is not allowed")
     info = run_info(run)
     reason = games_unsupported(run)
     if reason:
@@ -1585,7 +2073,7 @@ def after_training(job):
 
 def library():
     """The experiment catalogue over this server's directories (looked up per call, so tests can point them elsewhere)."""
-    return library_mod.Library(runs_dir=RUNS_DIR, replay_dir=os.path.join(WEB_DIR, "replays"),
+    return library_mod.Library(runs_dir=RUNS_DIR, reference_dir=reference_dir(), replay_dir=os.path.join(WEB_DIR, "replays"),
                                running=lambda: {j.name for j in list(TRAIN.jobs) if j.status == "running"})
 
 
@@ -1667,6 +2155,21 @@ def form_settings(entry_id, replay_file=None, budget="original"):
     objective = cfg["reward"]["objective"]
     spec = {"objective": objective, "timesteps": str(opt["timesteps"]), "seed": str(get_path(cfg, "train.seed")), "weights": weights,
             "advanced": advanced, "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec}
+    # If this entry is a consolidated BC -> PPO pipeline run (pipeline_config.json), reload it as Behaviour cloning mode
+    entry_folder = os.path.join(ROOT, *e["folder"].split("/")) if e.get("folder") else None
+    proot = library_mod.pipeline_root(entry_folder) if entry_folder else None
+    pcfg_loaded = cached(os.path.join(proot, "pipeline_config.json"), read_json) if proot else None
+    if isinstance(pcfg_loaded, dict):
+        spec["init_mode"] = "bc"
+        spec["variant"] = "hybrid_single_step"
+        spec["bc_pipeline"] = pcfg_loaded
+        spec["extra_sets"] = "\n".join(line for line in extra if not line.startswith(("train.init_model=", "env.collision_mode=", "hybrid.allow_experimental=")))
+        notes.append("Loaded from a consolidated BC -> PPO pipeline run (pipeline_config.json): training will run demonstrations, behaviour cloning and PPO into a new folder under runs/.")
+    elif get_path(cfg, "train.init_model"):
+        spec["init_mode"] = "existing"
+        spec["init_model_path"] = str(get_path(cfg, "train.init_model"))
+    else:
+        spec["init_mode"] = "scratch"
     if hybrid_unresolved:
         spec["hybrid_unresolved"] = hybrid_unresolved
         spec["variant"] = hybrid_unresolved["variant"]       # validation then names the missing manifest instead of building a Standard PPO run
@@ -1719,6 +2222,8 @@ def evaluate_plan(body):
     run = str(body.get("run", ""))
     if run not in run_names():
         raise ApiError(400, f"no run {run!r} in runs/")
+    if is_reference_run(run):
+        raise ApiError(403, f"reference run {run!r} is read-only: evaluating directly into reference_runs/ is not allowed")
     info = run_info(run)
     checkpoint = body.get("checkpoint")
     if checkpoint in ("", None, "final"):
@@ -1766,6 +2271,7 @@ def bootstrap_info():
                       "start": toml_text(LAB_STARTING_VALUES.get(k, get_path(raw, k)))} for k, h in ADVANCED],
         "suites": [s["name"] for s in get_path(raw, "eval.suites")],
         "manifests": manifest_choices(), "saved_configs": saved_configs(), "variants": list(model_class.VARIANTS),
+        "pipeline_defaults": _pipeline_defaults(), "init_models": available_init_models(),
         "display_python": DISPLAY_PYTHON, "root": ROOT,
     }
 
@@ -1939,7 +2445,8 @@ def add_train(spec):
         raise ApiError(400, f"a run named {plan['name']!r} is already {clash.status}")
     job = Job("train", plan["name"], plan["args"], plan["command"],
               info={"spec": spec, "timesteps": plan["timesteps"], "objective": plan["objective"], "seed": plan["seed"],
-                    "sets": plan["sets"], "auto_replay": plan["auto_replay"]})
+                    "sets": plan["sets"], "auto_replay": plan["auto_replay"], "init_mode": plan.get("init_mode", "scratch"),
+                    "pipeline_demos": plan.get("pipeline_demos"), "pipeline_bc_epochs": plan.get("pipeline_bc_epochs")})
     return TRAIN.add(job).to_dict()
 
 
@@ -2163,6 +2670,8 @@ class Handler(SimpleHTTPRequestHandler):
         route = (method, parts[0] if parts else "")
         if route == ("GET", "info"):
             return bootstrap_info()
+        if route == ("GET", "reward-source") and len(parts) == 1:
+            return current_reward_source()
         if route == ("GET", "state"):
             return state()
         if route == ("GET", "health"):
@@ -2303,10 +2812,11 @@ def replay_rewards(file_name=None, url=None):
             raise ApiError(400, "invalid replay filename")
         path = os.path.join(WEB_DIR, "replays", file_name)
     elif url:
-        m_lib = re.fullmatch(r"/api/library/replay/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
+        m_lib = re.fullmatch(r"/api/library/replay/((?:(?:imported|reference):)?[A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
         m_game = re.fullmatch(r"/api/games/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
         if m_lib:
-            path = library().replay_file(f"imported:{m_lib.group(1)}", m_lib.group(2))
+            eid = m_lib.group(1) if ":" in m_lib.group(1) else f"imported:{m_lib.group(1)}"
+            path = library().replay_file(eid, m_lib.group(2))
         elif m_game:
             path = run_path(m_game.group(1), GAMES_DIR, m_game.group(2))
         else:
@@ -2369,7 +2879,8 @@ def _library_route(self, method, parts, query):
         stem = re.sub(r"[^A-Za-z0-9._-]+", "_", e["name"])[:60].strip("._-") or "experiment"
         return RawResponse(tmp, "application/zip", f"{stem}.skillforge.zip", size=size)
     if method == "GET" and head == "replay" and len(parts) == 3:
-        path = lib.replay_file(f"imported:{parts[1]}", parts[2])
+        eid = parts[1] if ":" in parts[1] else f"imported:{parts[1]}"
+        path = lib.replay_file(eid, parts[2])
         with open(path, "rb") as f:
             return RawResponse(f.read(), "application/json")
     if method == "POST" and head == "import":
@@ -2421,6 +2932,28 @@ REWARD_SOURCE_NOTES = {
     "unknown_tree": "The committed reward implementation from when this model was trained. Whether training ran with uncommitted local "
                     "changes was not recorded, so the code actually used may differ from what is shown.",
 }
+
+
+def current_reward_source():
+    """The current working-tree skillforge/rewards.py used for new training runs (read from disk, not git history)."""
+    path = os.path.join(ROOT, "skillforge", "rewards.py")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        return {"available": False, "reason": f"Could not read the current reward implementation ({type(e).__name__})."}
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"available": False, "reason": "The current reward implementation is not valid UTF-8 text."}
+    lines = text.replace("\r\n", "\n").split("\n")
+    return {
+        "available": True,
+        "path": "skillforge/rewards.py",
+        "source": text,
+        "lines": len(lines),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
 
 
 def library_reward_source(lib, model_id):

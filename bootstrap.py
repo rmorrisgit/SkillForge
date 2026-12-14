@@ -3,8 +3,8 @@
 1. create .venv (if missing)
 2. install Python dependencies from requirements.txt (if not already satisfied)
 3. install the pinned Zig compiler into bench/.zig (if missing or a different version)
-4. build the native core   (pacman_gym/build.py)
-5. build the WASM core     (pacman_gym/build.py --wasm)
+4. build the native cores  (pacman_gym/build.py, legacy + --strict)
+5. build the WASM cores    (pacman_gym/build.py --wasm, legacy + --strict)
 6. download Chart.js       (pinned and hash-checked, into pacman_gym/web/vendor; the Lab's charts use it)
 7. create the empty workspace folder runs/ (git-ignored; nothing is put into it)
 
@@ -19,8 +19,11 @@ VENV_PY = os.path.join(VENV, "Scripts", "python.exe") if os.name == "nt" else os
 REQUIREMENTS = os.path.join(ROOT, "requirements.txt")
 ZIG_DIR = os.path.join(ROOT, "bench", ".zig")
 BUILD = os.path.join(ROOT, "pacman_gym", "build.py")
-NATIVE_LIB = os.path.join(ROOT, "pacman_gym", "pacman_core" + (".dll" if os.name == "nt" else ".so"))  # as in build.py
+EXT = ".dll" if os.name == "nt" else ".so"
+NATIVE_LIB = os.path.join(ROOT, "pacman_gym", "pacman_core" + EXT)              # as in build.py
+NATIVE_STRICT_LIB = os.path.join(ROOT, "pacman_gym", "pacman_core_strict" + EXT)
 WASM_LIB = os.path.join(ROOT, "pacman_gym", "web", "pacman_core.wasm")
+WASM_STRICT_LIB = os.path.join(ROOT, "pacman_gym", "web", "pacman_core_strict.wasm")
 # Chart.js for the Lab's charts (lab/static/charts.js). Not committed: its file is over the repo's 200 KB limit
 # (tests/test_bundled_evaluation.py), so it is downloaded here from the npm registry, pinned and hash-checked like the
 # Zig compiler. It goes into pacman_gym/web/vendor (git-ignored), which the Lab serves at /vendor/.
@@ -32,7 +35,7 @@ CHARTJS_FILES = {   # file in the package -> (saved as, sha256 of the file)
     "package/dist/chart.umd.min.js": ("chart.umd.min.js", "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"),
     "package/LICENSE.md": ("chart.js-LICENSE.md", "41a84aa2caba645f966a18d9c2056b73e6d3a81d80bc0046bc0011a2634d4cce"),
 }
-STEPS = 6
+STEPS = 8
 
 
 def step(n, msg):
@@ -100,13 +103,14 @@ def newest_mtime(paths):
     return max(os.path.getmtime(p) for p in paths)
 
 
-def build_inputs(wasm):
-    srcs = [BUILD, os.path.join(ROOT, "pacman_gym", "pacman_core.c"), os.path.join(ROOT, "pacman_gym", "pacman_headless.h"),
+def build_inputs(wasm, strict=False):
+    core_c = "pacman_core_strict.c" if strict else "pacman_core.c"
+    srcs = [BUILD, os.path.join(ROOT, "pacman_gym", core_c), os.path.join(ROOT, "pacman_gym", "pacman_headless.h"),
             os.path.join(ROOT, "pacman.c", "pacman.c")]
     srcs += glob.glob(os.path.join(ROOT, "pacman.c", "sokol", "*.h"))
     srcs += glob.glob(os.path.join(ZIG_DIR, "ziglang-*.dist-info"))  # rebuild after a compiler change
     if wasm:
-        srcs.append(os.path.join(ROOT, "pacman_gym", "pacman_wasm.c"))
+        srcs.append(os.path.join(ROOT, "pacman_gym", "pacman_wasm_strict.c" if strict else "pacman_wasm.c"))
     return srcs
 
 
@@ -141,14 +145,15 @@ def install_chartjs():
     return None
 
 
-def build(n, label, output, wasm, rebuild):
+def build(n, label, output, wasm, rebuild, strict=False):
     step(n, f"Building {label} -> {os.path.relpath(output, ROOT)}")
-    if not rebuild and os.path.exists(output) and os.path.getmtime(output) >= newest_mtime(build_inputs(wasm)):
+    if not rebuild and os.path.exists(output) and os.path.getmtime(output) >= newest_mtime(build_inputs(wasm, strict=strict)):
         info("up to date, skipping (use --rebuild to force)")
         return
-    run([VENV_PY, BUILD] + (["--wasm"] if wasm else []))
+    flags = (["--wasm"] if wasm else []) + (["--strict"] if strict else [])
+    run([VENV_PY, BUILD] + flags)
     if not os.path.exists(output):
-        print(f"bootstrap failed: build finished but {output} was not created", file=sys.stderr)
+        print(f"bootstrap failed: build of {label} finished but {output} was not created", file=sys.stderr)
         sys.exit(1)
 
 
@@ -179,10 +184,12 @@ def main():
         run([VENV_PY, "-m", "pip", "install", "--disable-pip-version-check", "--upgrade",
              "--target", ZIG_DIR, f"ziglang=={version}"])
 
-    build(4, "native core", NATIVE_LIB, wasm=False, rebuild=rebuild)
-    build(5, "WASM core", WASM_LIB, wasm=True, rebuild=rebuild)
+    build(4, "native core (legacy)", NATIVE_LIB, wasm=False, rebuild=rebuild, strict=False)
+    build(5, "native core (strict)", NATIVE_STRICT_LIB, wasm=False, rebuild=rebuild, strict=True)
+    build(6, "WASM core (legacy)", WASM_LIB, wasm=True, rebuild=rebuild, strict=False)
+    build(7, "WASM core (strict)", WASM_STRICT_LIB, wasm=True, rebuild=rebuild, strict=True)
 
-    step(6, f"Chart.js {CHARTJS_VERSION} ({os.path.relpath(CHARTJS_DIR, ROOT)})")
+    step(8, f"Chart.js {CHARTJS_VERSION} ({os.path.relpath(CHARTJS_DIR, ROOT)})")
     if chartjs_installed():
         info("installed, skipping")
     else:

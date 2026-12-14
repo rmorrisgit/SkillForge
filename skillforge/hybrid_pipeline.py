@@ -85,6 +85,9 @@ def _default_pipeline_config():
             "mask_mode": "stationary",
             "timers": False,
         },
+        "reward": {
+            "weights": {},
+        },
         "hybrid": {
             "manifest": REFERENCE_3CAP_MANIFEST,
             "library": "",
@@ -177,10 +180,30 @@ def load_pipeline_config(path=None, sets=()):
         raise PipelineStageError("validate", f"Failed to parse pipeline config {cfg_path}: {exc}") from exc
     cfg = _deep_merge(_default_pipeline_config(), raw)
     if sets:
-        try:
-            config_mod.apply_sets(cfg, sets)
-        except config_mod.ConfigError as exc:
-            raise PipelineStageError("validate", str(exc)) from exc
+        other_sets = []
+        for item in sets:
+            if "=" not in str(item):
+                raise PipelineStageError("validate", f"--set {item!r}: expected KEY=VALUE")
+            k, v_str = str(item).split("=", 1)
+            k = k.strip()
+            if k.startswith("reward.weights."):
+                term = k[len("reward.weights."):]
+                if term not in config_mod.ALL_REWARD_TERMS:
+                    raise PipelineStageError("validate", f"--set {item!r}: unknown reward weight {term!r}")
+                try:
+                    val = tomllib.loads(f"v = {v_str.strip()}")["v"]
+                except tomllib.TOMLDecodeError as exc:
+                    raise PipelineStageError("validate", f"--set {item!r}: invalid value ({exc})") from exc
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
+                    raise PipelineStageError("validate", f"--set {item!r}: reward weight must be a number")
+                cfg.setdefault("reward", {}).setdefault("weights", {})[term] = float(val)
+            else:
+                other_sets.append(item)
+        if other_sets:
+            try:
+                config_mod.apply_sets(cfg, other_sets)
+            except config_mod.ConfigError as exc:
+                raise PipelineStageError("validate", str(exc)) from exc
     return cfg
 
 
@@ -306,6 +329,10 @@ def build_env_config(pcfg, *, curriculum=False, seed=None, for_ppo=False, init_m
     elif hy.get("allow_experimental") is False:
         sets.append("hybrid.allow_experimental=false")
 
+    rw = (pcfg.get("reward") or {}).get("weights") or {}
+    for term in sorted(rw):
+        sets.append(f"reward.presets.{pipe['objective']}.{term}={float(rw[term])}")
+
     if for_ppo:
         sets += [
             f"env.frame_skip={int(ppo['frame_skip'])}",
@@ -373,7 +400,7 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
     """
     from pacman_gym.env import lib_path_for
     from skillforge.skills.hybrid import HybridActionSpace
-    from skillforge.skills.library import Library, MixedLibrary, load_manifest
+    from skillforge.skills.library import Library, MixedLibrary, load_manifest, resolve_path
 
     pipe = pcfg["pipeline"]
     hy = pcfg["hybrid"]
@@ -388,6 +415,15 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
         raise PipelineStageError("validate", f"pipeline.objective {pipe.get('objective')!r} not in {config_mod.OBJECTIVES}")
     if pipe.get("mask_mode") != "stationary":
         raise PipelineStageError("validate", f"Hybrid training requires pipeline.mask_mode='stationary', got {pipe.get('mask_mode')!r}")
+
+    rw = (pcfg.get("reward") or {}).get("weights") or {}
+    if not isinstance(rw, dict):
+        raise PipelineStageError("validate", "reward.weights must be a table of reward term overrides")
+    for term, val in rw.items():
+        if term not in config_mod.ALL_REWARD_TERMS:
+            raise PipelineStageError("validate", f"unknown reward weight {term!r} in reward.weights")
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise PipelineStageError("validate", f"reward weight {term!r} must be a number, got {val!r}")
 
     # Numeric sanity checks
     if int(demos["pairs"]) < 2:
@@ -425,6 +461,11 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
     if not manifest_raw:
         raise PipelineStageError("validate", "hybrid.manifest must be specified")
     manifest_path = _resolve_path(manifest_raw, root=root)
+    manifest_historical = None                       # the recorded runs/ path of a manifest read from its bundled copy (capabilities/): runs keep recording it
+    if not os.path.isfile(manifest_path):
+        bundled = resolve_path(manifest_raw, root=root or ROOT)
+        if bundled and os.path.isfile(bundled):
+            manifest_historical, manifest_path = manifest_path, bundled
     if not os.path.isfile(manifest_path):
         hint = ""
         if os.path.normcase(manifest_raw.replace("\\", "/")) == os.path.normcase(REFERENCE_3CAP_MANIFEST):
@@ -449,14 +490,25 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
     if hy.get("allow_experimental") == "auto":
         hy["allow_experimental"] = bool(has_exp)
 
-    library_raw = hy.get("library") or os.path.dirname(manifest_path)
+    library_raw = hy.get("library") or os.path.dirname(manifest_historical or manifest_path)
     library_path = _resolve_path(library_raw, root=root)
+    library_historical = None
+    if not os.path.isdir(library_path):
+        bundled = resolve_path(library_raw, root=root or ROOT)
+        if bundled and os.path.isdir(bundled):
+            library_historical, library_path = library_path, bundled
     if not os.path.isdir(library_path):
         raise PipelineStageError("validate", f"Capability library directory not found: {library_path}")
 
     # Compile and verify every capability source & hash via HybridActionSpace.from_manifest
     try:
-        lib_obj = MixedLibrary() if manifest.get("tier") == "mixed" else Library(library_path)
+        if manifest.get("tier") == "mixed":
+            lib_obj = MixedLibrary()
+        elif manifest.get("tier") == "experimental":
+            from skillforge.skills.experimental import ExperimentalLibrary
+            lib_obj = ExperimentalLibrary(library_path)
+        else:
+            lib_obj = Library(library_path)
         space = HybridActionSpace.from_manifest(
             manifest,
             lib_obj,
@@ -504,9 +556,9 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
         "native_library_path": lib_file,
         "native_library_sha256": native_sha,
         "manifest_path": manifest_path,
-        "manifest_rel": _portable_path(manifest_path, root=root),
+        "manifest_rel": _portable_path(manifest_historical or manifest_path, root=root),
         "library_path": library_path,
-        "library_rel": _portable_path(library_path, root=root),
+        "library_rel": _portable_path(library_historical or library_path, root=root),
         "manifest": manifest,
         "manifest_hash": manifest["manifest_hash"],
         "n_capabilities": n_caps,
@@ -518,7 +570,34 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
     }
 
 
-def collect_hybrid_demos(pcfg, validated, demos_dir, *, root=None, verbose=True):
+def _write_stage_status(out_dir, stage, *, current=None, total=None, unit=None, detail="", started_at=None, stage_started_at=None, eta_seconds=None):
+    """Atomically write pipeline_status.json so Lab progress/Runs can show live stage, progress and ETA."""
+    if not out_dir:
+        return
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        now = time.time()
+        payload = {
+            "stage": stage,
+            "current": current,
+            "total": total,
+            "unit": unit,
+            "detail": detail,
+            "started_at": started_at,
+            "stage_started_at": stage_started_at or now,
+            "updated_at": now,
+            "eta_seconds": eta_seconds,
+        }
+        tmp = os.path.join(out_dir, ".pipeline_status.tmp")
+        dst = os.path.join(out_dir, "pipeline_status.json")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, dst)
+    except OSError:
+        pass
+
+
+def collect_hybrid_demos(pcfg, validated, demos_dir, *, root=None, verbose=True, on_progress=None):
     """Stage 1: Collect capability-aware hybrid demonstrations without requiring any legacy BC model."""
     from skillforge.envs import make_env
     from skillforge.planner import Planner
@@ -655,6 +734,12 @@ def collect_hybrid_demos(pcfg, validated, demos_dir, *, root=None, verbose=True)
                 delta,
                 detail=f"trajs={tid} lives_lost={stats['lives_lost']} levels={stats['levels']}",
             )
+            if on_progress is not None:
+                done_n = len(mask_l)
+                el_s = max(1e-6, time.perf_counter() - t0)
+                rate = done_n / el_s if done_n > 0 else 0.0
+                eta = max(0.0, (pairs - done_n) / rate) if rate > 0 else None
+                on_progress(done_n, pairs, f"trajs={tid} lives_lost={stats['lives_lost']} levels={stats['levels']}", eta)
             if verbose and (tid % 5 == 0 or len(mask_l) >= pairs):
                 print(line, flush=True)
     except PipelineStageError:
@@ -810,7 +895,7 @@ def _resolve_train_val_split(val_raw, traj):
     return val
 
 
-def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None, verbose=True):
+def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None, verbose=True, on_progress=None):
     """Stage 2: Train joint (5 + N)-action behaviour-cloning policy with label smoothing and aux primitive loss."""
     import torch
     import torch.nn.functional as F
@@ -934,6 +1019,11 @@ def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None,
                 1,
                 detail=f"val_nll={row['val_nll']} val_acc={row['val_acc']} val_acc5={row['val_acc5']}{' *best' if is_best else ''}",
             )
+            if on_progress is not None:
+                done_ep = ep + 1
+                el_s = max(1e-6, time.perf_counter() - t0)
+                eta = max(0.0, (epochs - done_ep) * (el_s / done_ep)) if done_ep > 0 else None
+                on_progress(done_ep, epochs, f"val_nll={row['val_nll']} val_acc={row['val_acc']}", eta)
             if verbose:
                 print(line, flush=True)
 
@@ -1033,7 +1123,7 @@ def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None,
         raise PipelineStageError("bc", f"Joint behaviour cloning failed: {exc}") from exc
 
 
-def train_hybrid_ppo(pcfg, bc_model_path, ppo_dir, *, root=None, verbose=True):
+def train_hybrid_ppo(pcfg, bc_model_path, ppo_dir, *, root=None, verbose=True, live_hz=None):
     """Stage 3: Fine-tune the joint BC model with PPO, evaluate, and save via `skillforge.train.train`."""
     from skillforge.train import train as run_ppo_train
 
@@ -1047,7 +1137,7 @@ def train_hybrid_ppo(pcfg, bc_model_path, ppo_dir, *, root=None, verbose=True):
                 f"init_model={t['init_model']}",
                 flush=True,
             )
-        summary = run_ppo_train(ppo_cfg, ppo_dir)
+        summary = run_ppo_train(ppo_cfg, ppo_dir, live_hz=live_hz)
         model_path = os.path.join(ppo_dir, "model.zip")
         model_sha = sha256_file(model_path)
         return {
@@ -1062,9 +1152,10 @@ def train_hybrid_ppo(pcfg, bc_model_path, ppo_dir, *, root=None, verbose=True):
         raise PipelineStageError("ppo", f"Hybrid PPO fine-tuning failed: {exc}") from exc
 
 
-def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, verbose=True):
+def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, verbose=True, live_hz=None):
     """Run the full BC -> PPO pipeline (or validate only when dry_run=True)."""
     t0 = time.perf_counter()
+    started_at = time.time()
     out_abs = _resolve_path(out_dir, root=root)
     validated = validate_dependencies(pcfg, out_abs, demos_dir=demos_dir, root=root)
 
@@ -1088,8 +1179,10 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
     os.makedirs(out_abs, exist_ok=True)
     with open(os.path.join(out_abs, "pipeline_config.json"), "w", encoding="utf-8") as f:
         json.dump(pcfg, f, indent=2)
+    _write_stage_status(out_abs, "validation", detail="dependencies validated", started_at=started_at)
 
     # Stage 1: Demonstrations
+    st_demos = time.time()
     if demos_dir:
         d_dir = _resolve_path(demos_dir, root=root)
         d_meta = validated["reused_demos_meta"]
@@ -1097,19 +1190,41 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
         if verbose:
             print(f"[demos] reusing existing dataset at {d_dir} (pairs={d_meta.get('pairs')}, sha256={d_sha[:12]})", flush=True)
         demos_reused = True
+        _write_stage_status(out_abs, "demos", current=int(d_meta.get("pairs") or 0), total=int(d_meta.get("pairs") or 0),
+                            unit="pairs", detail="reused dataset", started_at=started_at, stage_started_at=st_demos, eta_seconds=0.0)
     else:
         d_dir = os.path.join(out_abs, "demos")
-        d_dir, d_meta = collect_hybrid_demos(pcfg, validated, d_dir, root=root, verbose=verbose)
+        _write_stage_status(out_abs, "demos", current=0, total=int(pcfg["demos"]["pairs"]), unit="pairs",
+                            detail="collecting demonstrations", started_at=started_at, stage_started_at=st_demos)
+        d_dir, d_meta = collect_hybrid_demos(
+            pcfg, validated, d_dir, root=root, verbose=verbose,
+            on_progress=lambda cur, tot, det, eta: _write_stage_status(
+                out_abs, "demos", current=cur, total=tot, unit="pairs", detail=det,
+                started_at=started_at, stage_started_at=st_demos, eta_seconds=eta,
+            ),
+        )
         d_sha = d_meta["demos_sha256"]
         demos_reused = False
 
     # Stage 2: Joint Behaviour Cloning
+    st_bc = time.time()
     bc_dir = os.path.join(out_abs, "bc")
-    bc_res = train_joint_bc(pcfg, validated, d_dir, d_meta, bc_dir, root=root, verbose=verbose)
+    _write_stage_status(out_abs, "bc", current=0, total=int(pcfg["bc"]["epochs"]), unit="epochs",
+                        detail="training joint BC policy", started_at=started_at, stage_started_at=st_bc)
+    bc_res = train_joint_bc(
+        pcfg, validated, d_dir, d_meta, bc_dir, root=root, verbose=verbose,
+        on_progress=lambda cur, tot, det, eta: _write_stage_status(
+            out_abs, "bc", current=cur, total=tot, unit="epochs", detail=det,
+            started_at=started_at, stage_started_at=st_bc, eta_seconds=eta,
+        ),
+    )
 
     # Stage 3: Hybrid PPO fine-tuning + evaluation + saving
+    st_ppo = time.time()
     ppo_dir = os.path.join(out_abs, "ppo")
-    ppo_res = train_hybrid_ppo(pcfg, bc_res["model_path"], ppo_dir, root=root, verbose=verbose)
+    _write_stage_status(out_abs, "ppo", current=0, total=int(pcfg["ppo"]["total_timesteps"]), unit="steps",
+                        detail="starting Hybrid PPO", started_at=started_at, stage_started_at=st_ppo)
+    ppo_res = train_hybrid_ppo(pcfg, bc_res["model_path"], ppo_dir, root=root, verbose=verbose, live_hz=live_hz)
 
     total_wall = round(time.perf_counter() - t0, 1)
     ppo_summary = ppo_res["train_summary"]
@@ -1168,6 +1283,10 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
     }
     with open(os.path.join(out_abs, "pipeline_summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
+    try:
+        os.remove(os.path.join(out_abs, "pipeline_status.json"))
+    except OSError:
+        pass
 
     if verbose:
         bc_samples = (final_lineage.get("behaviour_cloning") or {}).get("total_samples")
@@ -1196,6 +1315,7 @@ def arg_parser():
     p.add_argument("--out-dir", help="Explicit output directory (overrides --name)")
     p.add_argument("--demos-dir", help="Reuse an existing demonstrations directory (demos.npz + meta.json) instead of collecting")
     p.add_argument("--dry-run", action="store_true", help="Validate dependencies and configuration without running training")
+    p.add_argument("--live", action="store_true", help="Write ppo/live.json for the Lab Runs live view during PPO training")
     p.add_argument("--torch-threads", type=int, help="Limit PyTorch CPU threads")
 
     # Pipeline / environment overrides
@@ -1333,7 +1453,7 @@ def main(argv=None):
         pcfg = load_pipeline_config(args.config, sets=args.sets)
         pcfg = apply_cli_args(pcfg, args)
         out_dir = args.out_dir or os.path.join(ROOT, "runs", args.name or default_run_name(pcfg))
-        run_pipeline(pcfg, out_dir, demos_dir=args.demos_dir, dry_run=args.dry_run, verbose=True)
+        run_pipeline(pcfg, out_dir, demos_dir=args.demos_dir, dry_run=args.dry_run, verbose=True, live_hz=2.0 if args.live else None)
         return 0
     except PipelineStageError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

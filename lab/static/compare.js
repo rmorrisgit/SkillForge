@@ -57,7 +57,7 @@ function renderRuns() {
         const tr = el("tr", { class: on ? "sel" : "", title: r.name },
             el("td", {}, el("input", { type: "checkbox", checked: on, tabindex: -1 })),
             el("td", { class: "mono" }, on ? el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }) : null, labelOf(r)),
-            el("td", {}, el("span", { class: "tag" }, { local: "local", bundled: "bundled", imported: "imported" }[r.source]), r.replay_only ? el("span", { class: "tag", title: "no evaluation history; settings and replays only" }, "replay only") : null),
+            el("td", {}, el("span", { class: "tag" }, { local: "local", reference: "reference", bundled: "bundled", imported: "imported" }[r.source] || r.source), r.replay_only ? el("span", { class: "tag", title: "no evaluation history; settings and replays only" }, "replay only") : null),
             el("td", {}, el("span", { class: `badge ${r.status === "replay_only" ? "" : r.status}` }, r.status.replace("_", " "))),
             el("td", {}, r.objective || "—"),
             el("td", { class: "hint" }, weightsText(r.weights)),

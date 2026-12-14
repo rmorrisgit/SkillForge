@@ -1,0 +1,50 @@
+{
+ "action_space_size": 8,
+ "api_version": "2",
+ "language": "skillforge-restricted-python-1",
+ "manifest_hash": "ee22ecd2502a1ed3e85f209f76affe1ae8d1ee5723fe12995938e1a59d134165",
+ "n_primitive": 5,
+ "primitive_actions": [
+  "noop",
+  "up",
+  "down",
+  "left",
+  "right"
+ ],
+ "production": false,
+ "schema": 1,
+ "skill_information": "skill API 2 state: exact frightened time left per ghost, speeds, scatter/chase clock, maze distances; features_v2 has none of the timers. A skill's availability mask can therefore carry timing information to the policy.",
+ "skills": [
+  {
+   "acceptance_mode": "reward-aligned-v1",
+   "action_index": 5,
+   "name": "qwen_nav_endgame",
+   "origin": "llm_experimental",
+   "profile": null,
+   "sha256": "29ec91aea38c50506a5c94121d343ad4db84ad45d4607697d54a8a5b5d5f85b9",
+   "skill_id": "exp_001",
+   "version": 1
+  },
+  {
+   "acceptance_mode": "reward-aligned-v1",
+   "action_index": 6,
+   "name": "qwen_danger_avoid",
+   "origin": "llm_experimental",
+   "profile": null,
+   "sha256": "d8d81101cd45310fad02c32822759f82f4239d1c7eeb52c2d6f5dc6c7bf919ad",
+   "skill_id": "exp_002",
+   "version": 1
+  },
+  {
+   "acceptance_mode": "reward-aligned-v1",
+   "action_index": 7,
+   "name": "chase_edible",
+   "origin": "llm_experimental",
+   "profile": null,
+   "sha256": "8d026f6732c9207c9e14627a2f4e2140f28bd02d3f8304c0a599d3e2d74b4137",
+   "skill_id": "exp_003",
+   "version": 1
+  }
+ ],
+ "tier": "experimental"
+}

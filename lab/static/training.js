@@ -135,6 +135,13 @@ const Training = (function () {
             sub ? el("div", { class: "sub" }, sub) : null);
     }
 
+    function statLine(k, v, sub = "", title = "") {
+        return el("div", { class: "run-stat-row", title: title || null },
+            el("span", { class: "run-stat-k" }, `${k}: `),
+            el("span", { class: "run-stat-v" }, v),
+            sub ? el("span", { class: "run-stat-sub" }, ` (${sub})`) : null);
+    }
+
     function renderTiles() {
         if (data.has_live && typeof LIVE !== "undefined" && LIVE) return;     // runs.js shows the live tiles (from the same server numbers)
         // while this Lab trains the run, data.live is the server's live_progress (the Training page's queue numbers); else the run's files
@@ -148,7 +155,7 @@ const Training = (function () {
         if (live) { $("run-badge")?.replaceChildren(el("span", { class: `badge ${live.cls}` }, live.text)); $("tr-live").textContent = live.line; }
         else $("tr-live").textContent = "";
         const lin = data.lineage || info.lineage;
-        const tiles = [];
+        const progressStats = [];
         if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete")) {
             // verified inherited PPO steps + this run's recorded PPO steps; provisional until train_summary.json finalizes the current run
             const cumVal = lin.status === "complete" && lin.cumulative_ppo_steps != null
@@ -156,25 +163,28 @@ const Training = (function () {
                 : lin.status === "complete" ? "unknown (current-run steps not recorded yet)" : `unknown (lineage ${lin.status || "unknown"})`;
             const inhTxt = lin.status === "complete" && lin.inherited_ppo_steps != null ? `${fmt.steps(lin.inherited_ppo_steps)} inherited` : "";
             const state = lin.status === "complete" && lin.cumulative_ppo_steps != null ? (lin.provisional ? "provisional" : "final") : "";
-            tiles.push(statTile("Cumulative PPO", cumVal, [inhTxt, state].filter(Boolean).join(" · ")));
+            progressStats.push(statLine("Cumulative PPO", cumVal, [inhTxt, state].filter(Boolean).join(" · ")));
         }
-        tiles.push(statTile("Current run", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""} steps`));
-        tiles.push(statTile(
+        progressStats.push(statLine("Current run", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""} steps`));
+        progressStats.push(statLine(
             "Steps / s",
             fmt.int(L ? L.fps : s?.steps_per_second ?? p.fps),
             !L && s?.steps_per_second_excluding_eval ? `${fmt.int(s.steps_per_second_excluding_eval)} excl. eval` : ""));
-        tiles.push(statTile(
+        progressStats.push(statLine(
             "Elapsed",
             fmt.dur(L ? L.elapsed : s?.wall_seconds ?? p.elapsed),
             !L && s?.eval_seconds ? `${fmt.dur(s.eval_seconds)} evaluating` : ""));
-        if (!finished) tiles.push(statTile("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)));
-        tiles.push(
-            statTile("Training episodes", fmt.int(te?.episodes),
+        if (!finished) progressStats.push(statLine("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)));
+        const gameplayStats = [
+            statLine("Training episodes", fmt.int(te?.episodes),
                 te ? `${fmt.int(te.episodes_clearing_a_level)} cleared a level` : ""),
-            statTile("Mean training reward", fmt.int(p.ep_rew_mean)),
-            statTile("Evaluations", fmt.int(data.history.rows.length)),
-            statTile("Checkpoints", fmt.int(info.checkpoints.length)));
-        $("stats").replaceChildren(...tiles);
+            statLine("Mean training reward", fmt.int(p.ep_rew_mean)),
+            statLine("Evaluations", fmt.int(data.history.rows.length)),
+            statLine("Checkpoints", fmt.int(info.checkpoints.length)),
+        ];
+        $("stats").replaceChildren(
+            el("div", { class: "run-stats-col" }, ...progressStats),
+            el("div", { class: "run-stats-col" }, ...gameplayStats));
     }
 
     function renderVerdict() {
@@ -411,8 +421,9 @@ const Training = (function () {
         if (d.hidden || !d.open || usageFor === run) return;
         usageFor = run;
         const want = run, body = $("tr-caps-usage-body");
+        const eid = `${data?.run?.source === "reference" ? "reference" : "local"}:${want}`;
         body.replaceChildren(el("div", { class: "hint" }, "Loading…"));
-        api(`skills/experiment?id=${encodeURIComponent("local:" + want)}`)
+        api(`skills/experiment?id=${encodeURIComponent(eid)}`)
             .then((x) => { if (want === run) renderExperimentSkills(body, x); })
             .catch((e) => { if (want === run) { usageFor = null; body.replaceChildren(el("span", { class: "na" }, `Selection telemetry unavailable: ${e.message}`)); } });
     }
@@ -593,8 +604,12 @@ const Training = (function () {
     async function loadReplays(want, mine) {
         replaysLoading = true;
         renderLibraryLink();
+        const preferRef = data?.run?.source === "reference" || (window.RUNS?.find?.((r) => r.name === want)?.source === "reference");
+        const firstId = `${preferRef ? "reference" : "local"}:${want}`;
+        const altId = `${preferRef ? "local" : "reference"}:${want}`;
+        const fetchEntry = () => api(`library/${encodeURIComponent(firstId)}`).catch(() => api(`library/${encodeURIComponent(altId)}`).catch(() => null));
         const [entry, games] = await Promise.all([
-            api(`library/${encodeURIComponent("local:" + want)}`).catch(() => null),
+            fetchEntry(),
             api(`games/${encodeURIComponent(want)}`).catch(() => null),
         ]);
         if (mine !== replayToken || want !== run) return;
@@ -828,8 +843,22 @@ const Training = (function () {
     function renderFacts() {
         const s = data.summary, t = s?.training_episodes, box = $("tr-facts");
         const lin = data.lineage || data.run?.lineage;
-        if (!s && !lin) { box.replaceChildren(); return; }
+        const pipe = data.pipeline;
+        if (!s && !lin && !pipe && !data.live?.stage_label) { box.replaceChildren(); return; }
         const bits = [];
+        if (data.live?.stage_label) {
+            const lp = data.live;
+            const prog = lp.stage_current != null && lp.stage_total ? ` (${fmt.int(lp.stage_current)} / ${fmt.int(lp.stage_total)} ${lp.stage_unit || ""})` : "";
+            bits.push(`Pipeline stage: ${lp.stage_label}${prog}${lp.stage_detail ? ` · ${lp.stage_detail}` : ""}`);
+        }
+        if (pipe) {
+            if (pipe.demos_pairs != null) bits.push(`Demonstrations: ${fmt.int(pipe.demos_pairs)} pairs${pipe.demos_validation_pairs != null ? ` (${fmt.int(pipe.demos_validation_pairs)} val)` : ""}`);
+            if (pipe.bc_best_epoch != null) {
+                const acc = pipe.bc_val_acc != null ? ` · val acc ${(100 * pipe.bc_val_acc).toFixed(1)}%` : "";
+                const nll = pipe.bc_val_nll != null ? ` · val loss ${pipe.bc_val_nll}` : "";
+                bits.push(`BC selected epoch: ${pipe.bc_best_epoch}${pipe.bc_epochs ? "/" + pipe.bc_epochs : ""}${acc}${nll}`);
+            }
+        }
         if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete" || lin.behaviour_cloning?.stages)) {
             if (lin.status === "complete" && lin.inherited_ppo_steps > 0) {
                 const par = lin.parent?.source_run ? ` from ${lin.parent.source_run} (${lin.parent.source_checkpoint === "final" ? "final" : "ckpt " + fmt.int(lin.parent.source_checkpoint)})` : "";

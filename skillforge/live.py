@@ -223,7 +223,8 @@ class LiveView(BaseCallback):
         try:
             with open(os.path.join(self.run_dir, "config.json"), encoding="utf-8") as f:
                 manifest_path = json.load(f)["hybrid"]["manifest"]
-            with open(manifest_path, encoding="utf-8") as f:
+            from skillforge.skills.library import resolve_path
+            with open(resolve_path(manifest_path) or manifest_path, encoding="utf-8") as f:
                 skills = json.load(f)["skills"]
             for sk in skills:
                 k = int(sk["action_index"]) - self.n_primitive

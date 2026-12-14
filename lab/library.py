@@ -56,7 +56,8 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json$")
 LOCAL_REPLAY_INDEX = "index.local.json"              # this machine's recordings (skillforge.replay record); git-ignored
 CHECKPOINT_RE = re.compile(r"^model_(\d+)_steps\.zip$")
-SOURCES = ("bundled", "local", "imported")
+SOURCES = ("bundled", "local", "imported", "reference")
+REFERENCE_DIR = os.path.join(ROOT, "reference_runs")   # tracked, curated reference runs (read-only through the Lab); runs/ holds everything generated locally
 TRAINING_HASH_COVERS = ("env, reward, ppo, policy, normalize, mask, training budget and n_envs. It does not cover the "
                         "seed, checkpoint frequency, evaluation frequency or logging, and it does not guarantee identical "
                         "trained weights or gameplay.")
@@ -220,6 +221,58 @@ def parse_history(text):
 
 
 PIPELINE_RECORDS = ("pipeline_config.json", "pipeline_summary.json")     # skillforge/hybrid_pipeline.py writes these at runs/<name>/
+
+
+def pipeline_root(run_dir):
+    """For a hybrid BC->PPO pipeline run (<root>/ppo), return <root>; else None."""
+    if not run_dir:
+        return None
+    parent = os.path.dirname(os.path.abspath(run_dir))
+    if os.path.basename(os.path.abspath(run_dir)) == "ppo" and any(os.path.isfile(os.path.join(parent, f)) for f in PIPELINE_RECORDS):
+        return parent
+    return None
+
+
+def pipeline_info(run_dir):
+    """Structured BC -> PPO pipeline metadata (demos, BC accuracy/loss/epoch, teacher, intermediate artifacts) or None."""
+    root = pipeline_root(run_dir)
+    if not root:
+        return None
+    ps = cached(os.path.join(root, "pipeline_summary.json"), read_json)
+    pc = cached(os.path.join(root, "pipeline_config.json"), read_json)
+    if not isinstance(ps, dict) and not isinstance(pc, dict):
+        return None
+    stages = (ps or {}).get("stages") or {}
+    demos = stages.get("demos") or {}
+    bc = stages.get("bc") or {}
+    bval = bc.get("best_val") or {}
+    art = (ps or {}).get("artifacts") or {}
+    present = {}
+    for k, rel in (("demos_npz", os.path.join("demos", "demos.npz")), ("demos_meta", os.path.join("demos", "meta.json")),
+                   ("bc_model", os.path.join("bc", "model.zip")), ("bc_meta", os.path.join("bc", "meta.json")),
+                   ("bc_config", os.path.join("bc", "config.json")), ("pipeline_config", "pipeline_config.json"),
+                   ("pipeline_summary", "pipeline_summary.json")):
+        if os.path.isfile(os.path.join(root, rel)):
+            present[k] = os.path.relpath(os.path.join(root, rel), ROOT).replace(os.sep, "/") if os.path.abspath(root).startswith(ROOT) else rel.replace(os.sep, "/")
+    return {
+        "schema": (ps or {}).get("schema") or "skillforge-hybrid-pipeline/1",
+        "has_pipeline_config": isinstance(pc, dict),
+        "demos_pairs": demos.get("pairs") if demos.get("pairs") is not None else ((pc or {}).get("demos") or {}).get("pairs"),
+        "demos_validation_pairs": demos.get("validation_pairs"),
+        "demos_reused": bool(demos.get("reused")),
+        "bc_samples": bc.get("total_samples"),
+        "bc_validation_samples": bc.get("validation_samples"),
+        "bc_best_epoch": bc.get("best_epoch"),
+        "bc_epochs": ((pc or {}).get("bc") or {}).get("epochs"),
+        "bc_val_acc": bval.get("val_acc"),
+        "bc_val_nll": bval.get("val_nll"),
+        "bc_val_acc5": bval.get("val_acc5"),
+        "bc_val_nll5": bval.get("val_nll5"),
+        "teacher": (ps or {}).get("teacher") or ((pc or {}).get("demos") or {}).get("teacher"),
+        "total_wall_seconds": (ps or {}).get("total_wall_seconds"),
+        "artifacts": {k: art.get(k) for k in ("demos_dir", "bc_dir", "bc_model", "ppo_dir", "ppo_model") if art.get(k)},
+        "present_artifacts": present,
+    }
 
 
 def run_folder(runs_dir, name):
@@ -597,8 +650,10 @@ class Library:
     """The experiment catalogue over a set of directories (defaults: this repository). running: a callable returning
     the names of runs being trained right now."""
 
-    def __init__(self, runs_dir=None, replay_dir=None, examples_dir=None, import_dir=None, running=None, defaults_path=None):
+    def __init__(self, runs_dir=None, replay_dir=None, examples_dir=None, import_dir=None, running=None, defaults_path=None, reference_dir=None):
         self.runs_dir = runs_dir if runs_dir is not None else RUNS_DIR
+        # reference_runs/ sits next to runs/ (a test's temporary runs folder therefore has none)
+        self.reference_dir = reference_dir if reference_dir is not None else (REFERENCE_DIR if runs_dir is None else os.path.join(os.path.dirname(os.path.abspath(runs_dir)), "reference_runs"))
         self.replay_dir = replay_dir if replay_dir is not None else REPLAY_DIR
         self.examples_dir = examples_dir if examples_dir is not None else EXAMPLES_DIR
         self.import_dir = import_dir if import_dir is not None else os.path.join(self.runs_dir, "_library", "imported")
@@ -731,6 +786,7 @@ class Library:
                            or (isinstance(lin, dict) and lin.get("collision_mode") == "strict"))
               else "legacy")
         e["collision_mode"] = cm
+        e["pipeline"] = pipeline_info(run_dir)
         e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin}
         return e
 
@@ -885,14 +941,46 @@ class Library:
         out.sort(key=lambda e: e["provenance"].get("started") or "", reverse=True)
         return out
 
+    def reference(self):
+        """Tracked reference runs (reference_runs/<name>): the same experiment folders as runs/, listed as source "reference" and never modified
+        by the Lab. A local run of the same name is a separate experiment (id local:<name>)."""
+        out = []
+        if not os.path.isdir(self.reference_dir):
+            return out
+        for name in sorted(os.listdir(self.reference_dir)):
+            if name[0] in "_." or not NAME_RE.match(name) or not os.path.isdir(os.path.join(self.reference_dir, name)):
+                continue
+            d = run_folder(self.reference_dir, name)
+            cfg = cached(os.path.join(d, "config.json"), read_json)
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("train"), dict) or not isinstance(cfg.get("reward"), dict):
+                continue
+            replays, seen = [], set()
+            rdir = os.path.join(d, "replays")
+            if os.path.isdir(rdir):
+                for f in sorted(os.listdir(rdir)):
+                    parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
+                    if parsed:
+                        replays.append(replay_summary(f, parsed.get("title"), parsed,
+                                                      f"/replay.html?replay_url=/api/library/replay/reference:{name}/{f}"))
+                        seen.add(f)
+            for r in self._run_replays(name):
+                if r["file"] not in seen:
+                    replays.append(r)
+            e = self._run_dir_entry(f"reference:{name}", "reference", name, d, cfg, replays=replays)
+            e["read_only"] = True
+            out.append(e)
+        out.sort(key=lambda e: e["provenance"].get("started") or "", reverse=True)
+        return out
+
     def _run_dir_entry(self, entry_id, source, name, d, cfg, running=(), replays=(), exp=None, imported=None):
         meta = cached(os.path.join(d, "meta.json"), read_json)
         meta = meta if isinstance(meta, dict) else None
         summary = cached(os.path.join(d, "train_summary.json"), read_json)
         hist = cached(os.path.join(d, "eval_history.csv"), read_history)
         replays = list(replays)
-        if source == "local":
-            cs = config_status(cfg, "original", "runs/%s/config.json" % os.path.relpath(d, self.runs_dir).replace(os.sep, "/"), (meta or {}).get("training_hash"),
+        if source in ("local", "reference"):
+            base, top = (self.runs_dir, "runs") if source == "local" else (self.reference_dir, "reference_runs")
+            cs = config_status(cfg, "original", "%s/%s/config.json" % (top, os.path.relpath(d, base).replace(os.sep, "/")), (meta or {}).get("training_hash"),
                                (meta or {}).get("eval_hash"))
         else:
             claimed = (exp.get("config_source") or {}) if isinstance(exp, dict) and isinstance(exp.get("config_source"), dict) else {}
@@ -966,7 +1054,7 @@ class Library:
     # -- catalogue ----------------------------------------------------------------------------------------------
 
     def all(self):
-        return self.bundled() + self.local() + self.imported()
+        return self.bundled() + self.reference() + self.local() + self.imported()
 
     def entries(self):
         """All experiments, without the heavy fields (configuration and histories); see get() for those."""
@@ -991,7 +1079,7 @@ class Library:
         source, _, name = entry_id.partition(":")
         if source not in SOURCES or not NAME_RE.match(name):
             raise LibraryError(f"bad experiment id {entry_id!r}", 400)
-        entry = next((e for e in {"bundled": self.bundled, "local": self.local, "imported": self.imported}[source]()
+        entry = next((e for e in {"bundled": self.bundled, "reference": self.reference, "local": self.local, "imported": self.imported}[source]()
                       if e["id"] == entry_id), None)
         if entry is None:
             raise LibraryError(f"no experiment {entry_id!r}", 404)
@@ -1001,8 +1089,9 @@ class Library:
         e = self.find(entry_id)
         out = self.public(e, detail=True)
         d = e["_detail"]
-        if e["source"] in ("local", "imported"):
-            folder = run_folder(self.runs_dir, e["name"]) if e["source"] == "local" else os.path.join(self.import_dir, e["import_folder_id"])
+        if e["source"] in ("local", "imported", "reference"):
+            folder = (run_folder(self.runs_dir, e["name"]) if e["source"] == "local" else run_folder(self.reference_dir, e["name"]) if e["source"] == "reference"
+                      else os.path.join(self.import_dir, e["import_folder_id"]))
             out["progress_curve"] = cached(os.path.join(folder, "progress.csv"), read_progress_curve) or []
         else:
             out["progress_curve"] = []
@@ -1019,11 +1108,15 @@ class Library:
         return f"{name}.config.json", (json.dumps(cfg, indent=2) + "\n").encode()
 
     def replay_file(self, entry_id, file):
-        """Path of a replay of an imported experiment (the only replays not served from the replay index)."""
+        """Path of a replay stored inside an imported or reference experiment folder."""
         e = self.find(entry_id)
-        if e["source"] != "imported" or not FILE_RE.match(file or "") or not any(r["file"] == file for r in e["replays"]):
+        if e["source"] not in ("imported", "reference") or not FILE_RE.match(file or "") or not any(r["file"] == file for r in e["replays"]):
             raise LibraryError("no such replay", 404)
-        return os.path.join(self.import_dir, e["import_folder_id"], "replays", file)
+        base = os.path.join(self.import_dir, e["import_folder_id"]) if e["source"] == "imported" else run_folder(self.reference_dir, e["name"])
+        path = os.path.join(base, "replays", file)
+        if not os.path.isfile(path):
+            raise LibraryError("no such replay", 404)
+        return path
 
     def model_actions(self, entry):
         """Which model-dependent actions an entry supports, and why not."""
@@ -1032,6 +1125,10 @@ class Library:
         if unsup:
             why = (f"This experiment's configuration has sections ({', '.join(unsup)}) written by a different SkillForge version; this version cannot "
                    "load or evaluate its model. Use the SkillForge version that trained it.")
+            return {"record_replay": {"ok": False, "why": why}, "evaluate": {"ok": False, "why": why}}
+        if entry["source"] == "reference":
+            why = ("A bundled reference run is read-only: evaluating or recording replays would write into reference_runs/. "
+                   "Copy it into a new runs/<name> folder to do that.")
             return {"record_replay": {"ok": False, "why": why}, "evaluate": {"ok": False, "why": why}}
         if entry["source"] != "local":
             why = ("Imported model weights are stored but never loaded automatically. To use them, review the package and "
@@ -1054,7 +1151,8 @@ class Library:
         if not h.get("manifest") or not h.get("library"):
             return out
         inside = lambda p: os.path.commonpath([os.path.abspath(p), ROOT]) == ROOT
-        man_path, lib = os.path.join(ROOT, h["manifest"]), os.path.join(ROOT, h["library"])
+        from skillforge.skills.library import resolve_path     # a recorded runs/ path that is not here resolves to its bundled copy (capabilities/)
+        man_path, lib = (resolve_path(h["manifest"], ROOT) or os.path.join(ROOT, h["manifest"])), (resolve_path(h["library"], ROOT) or os.path.join(ROOT, h["library"]))
         man = cached(man_path, read_json) if inside(man_path) else None
         if not isinstance(man, dict) or not inside(lib):
             return out
@@ -1080,8 +1178,8 @@ class Library:
         if d["config"] is not None:
             files["config.json"] = (json.dumps(d["config"], indent=2) + "\n").encode()
         folder = None
-        if e["source"] == "local":
-            folder = run_folder(self.runs_dir, e["name"])
+        if e["source"] in ("local", "reference"):
+            folder = run_folder(self.runs_dir if e["source"] == "local" else self.reference_dir, e["name"])
         elif e["source"] == "imported":
             folder = os.path.join(self.import_dir, e["import_folder_id"])
         if folder:
@@ -1114,6 +1212,9 @@ class Library:
         for r in e["replays"]:
             if e["source"] == "imported":
                 path = os.path.join(self.import_dir, e["import_folder_id"], "replays", r["file"])
+            elif e["source"] == "reference":
+                ref_path = os.path.join(run_folder(self.reference_dir, e["name"]), "replays", r["file"])
+                path = ref_path if os.path.isfile(ref_path) else os.path.join(self.replay_dir, r["file"])
             else:
                 path = os.path.join(self.replay_dir, r["file"])
             if os.path.isfile(path):

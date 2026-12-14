@@ -36,37 +36,57 @@ function sectionBox(title, ...body) { return el("div", { class: "detail-section"
 
 // ---- source viewer: read-only, highlighted by a small tokenizer, with copy and download ------------------------------------------------------------------
 
-const PY_KEYWORDS = new Set(["def", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is", "None", "True", "False", "break", "continue", "pass", "lambda"]);
-const PY_BUILTINS = new Set(["len", "min", "max", "abs", "sorted", "range", "sum", "any", "all", "tuple", "list", "set", "dict", "int", "float", "bool", "enumerate", "zip", "reversed"]);
-const PY_TOKEN = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)/g;
+const PY_KEYWORDS = new Set([
+    "and", "as", "assert", "break", "class", "continue", "def", "del", "elif", "else",
+    "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is",
+    "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True",
+    "try", "while", "with", "yield",
+]);
+const PY_BUILTINS = new Set([
+    "abs", "all", "any", "bool", "dict", "enumerate", "float", "int", "len", "list",
+    "max", "min", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip",
+]);
+const PY_TOKEN = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)/g;
 
-function highlightLine(line, helpers) {
-    const out = [];
+function highlightPythonLines(text, helpers) {
+    const src = String(text).replace(/\r\n/g, "\n");
+    const rows = [[]];
+    const pushPiece = (piece, cls) => {
+        const parts = piece.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+            if (i > 0) rows.push([]);
+            if (parts[i]) rows[rows.length - 1].push(cls ? el("span", { class: cls }, parts[i]) : parts[i]);
+        }
+    };
     let last = 0, m;
     PY_TOKEN.lastIndex = 0;
-    while ((m = PY_TOKEN.exec(line))) {
-        if (m.index > last) out.push(line.slice(last, m.index));
+    while ((m = PY_TOKEN.exec(src))) {
+        if (m.index > last) pushPiece(src.slice(last, m.index), null);
         const [tok, com, str, num, id] = m;
         let cls = null;
-        if (com) cls = "tk-com"; else if (str) cls = "tk-str"; else if (num) cls = "tk-num";
-        else if (PY_KEYWORDS.has(id)) cls = "tk-kw"; else if (id.startsWith("PARAM_")) cls = "tk-param";
-        else if (helpers.has(id)) cls = "tk-helper"; else if (PY_BUILTINS.has(id)) cls = "tk-builtin";
-        out.push(cls ? el("span", { class: cls }, tok) : tok);
+        if (com) cls = "tk-com";
+        else if (str) cls = "tk-str";
+        else if (num) cls = "tk-num";
+        else if (PY_KEYWORDS.has(id)) cls = "tk-kw";
+        else if (id.startsWith("PARAM_")) cls = "tk-param";
+        else if (helpers.has(id)) cls = "tk-helper";
+        else if (PY_BUILTINS.has(id)) cls = "tk-builtin";
+        pushPiece(tok, cls);
         last = m.index + tok.length;
     }
-    if (last < line.length) out.push(line.slice(last));
-    return out;
+    if (last < src.length) pushPiece(src.slice(last), null);
+    return rows;
 }
 
 function sourceViewer(text, opts = {}) {
     const helpers = new Set(opts.helpers || []);
-    const lines = String(text).replace(/\r\n/g, "\n").split("\n");
-    const code = el("div", { class: "src-code", role: "region", "aria-label": "skill source (read only)", tabindex: 0 },
-        lines.map((l, i) => el("div", { class: "src-line" }, el("span", { class: "src-no" }, String(i + 1)), el("span", { class: "src-text" }, highlightLine(l, helpers)))));
+    const rows = highlightPythonLines(text, helpers);
+    const code = el("div", { class: "src-code", role: "region", "aria-label": opts.ariaLabel || "skill source (read only)", tabindex: 0 },
+        rows.map((cells, i) => el("div", { class: "src-line" }, el("span", { class: "src-no" }, String(i + 1)), el("span", { class: "src-text" }, cells))));
     const bar = el("div", { class: "actions src-bar" },
         el("button", { class: "small", type: "button", onclick: () => copyText(text) }, "Copy"),
         opts.downloadUrl ? el("a", { class: "btn", href: opts.downloadUrl, download: opts.filename || "skill.py" }, "Download .py") : null,
-        el("span", { class: "hint" }, `${lines.length} lines · read-only · never executed by the Lab`));
+        el("span", { class: "hint" }, opts.note || `${rows.length} lines · read-only · never executed by the Lab`));
     return el("div", { class: "src-viewer" }, bar, code);
 }
 

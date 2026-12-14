@@ -372,10 +372,13 @@ def build_space(cfg):
     if manifest.get("tier") == "mixed":
         from skillforge.skills.library import MixedLibrary
         library = MixedLibrary(h.get("library"))
-    elif manifest.get("tier") == "experimental":
-        from skillforge.skills.experimental import ExperimentalLibrary
-        library = ExperimentalLibrary(h["library"])
     else:
-        library = Library(h["library"])
+        from skillforge.skills.library import resolve_path
+        lib_root = resolve_path(h["library"]) or h["library"]      # a recorded runs/ library that is not here: its bundled copy
+        if manifest.get("tier") == "experimental":
+            from skillforge.skills.experimental import ExperimentalLibrary
+            library = ExperimentalLibrary(lib_root)
+        else:
+            library = Library(lib_root)
     return HybridActionSpace.from_manifest(manifest, library, mask_mode=mask_mode(cfg) if mask_mode(cfg) != "none" else "stationary",
                                            allow_non_production=bool(h.get("allow_non_production")), allow_experimental=bool(h.get("allow_experimental")))

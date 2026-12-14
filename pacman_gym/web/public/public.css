@@ -327,8 +327,9 @@ html::-webkit-scrollbar-thumb,
   display: none;
 }
 
-/* On the splash screen, float the shared top nav cleanly over the black arcade splash */
-body.sfv.on-landing .sf-topnav {
+/* On the splash screen, float the shared top nav cleanly over the black arcade splash (including before viewer.mjs sets .on-landing) */
+body.sfv.on-landing .sf-topnav,
+html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   position: fixed;
   left: 0;
   right: 0;
