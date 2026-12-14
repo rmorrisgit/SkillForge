@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from skillforge.skills.api import ACTION_NAMES, API_VERSION, N_PRIMITIVE, build_state
-from skillforge.skills.library import SKILL_INFORMATION
+from skillforge.skills.library import EXPERIMENTAL_ORIGIN, SKILL_INFORMATION, MixedLibrary
 
 # One policy decision is one primitive environment step, whether it picks a primitive action or a skill. Matched primitive-step budgets
 # between standard and hybrid PPO follow from this; multi-step evaluation of a skill (specialist.py `commit`) is never an action semantics.
@@ -202,19 +202,61 @@ class HybridActionSpace:
         self.n_primitive, self.n_skills = N_PRIMITIVE, len(entries)
         self.size = N_PRIMITIVE + self.n_skills
         self.tier = None
+        self.skill_provenance = None
+        # Precompute predictive simulation plan so overlapping horizons (e.g. H=20, H=40, H=60 on "controller")
+        # and tie-abstain-v2 prefix traces are captured in ONE fused rollout pass per continuation without ever
+        # simulating horizons whose skill's applies() returned False.
+        self._planned_horizons = {}
+        self._planned_groups = {}
+        pred_items = []
+        reactive_indices = []
+        if any(getattr(s, "kind", "reactive") == "predictive" for s in self.skills):
+            from skillforge.predictive import ties as ties_mod
+            horizons_by_cont = {}
+            groups_by_cont = {}
+            for i, s in enumerate(self.skills):
+                if getattr(s, "kind", "reactive") == "predictive":
+                    st = getattr(s, "settings", None) or {}
+                    h = st.get("horizon")
+                    c = st.get("continuation")
+                    if isinstance(h, int) and isinstance(c, str):
+                        horizons_by_cont.setdefault(c, set()).add(h)
+                        if ties_mod.policy_of(s.source) == "abstain_v2":
+                            groups_by_cont.setdefault(c, set()).add(h)
+                        pred_items.append((i, h))
+                    else:
+                        pred_items.append((i, 0))
+                else:
+                    reactive_indices.append(i)
+            self._planned_horizons = {c: tuple(sorted(hs)) for c, hs in horizons_by_cont.items()}
+            self._planned_groups = {c: frozenset(hs) for c, hs in groups_by_cont.items()}
+            # Evaluate longest-horizon predictive skills first: if they apply, one rollout up to H_max caches
+            # all shorter applicable horizons; if applies() is False, zero rollouts run for that horizon.
+            pred_items.sort(key=lambda item: (-item[1], item[0]))
+            self._eval_order = tuple(reactive_indices + [i for i, _ in pred_items])
+        else:
+            self._eval_order = tuple(range(self.n_skills))
 
     @classmethod
-    def from_manifest(cls, manifest, library, mask_mode="stationary", step_budget=DEFAULT_STEP_BUDGET, allow_non_production=False, allow_experimental=False):
+    def from_manifest(cls, manifest, library=None, mask_mode="stationary", step_budget=DEFAULT_STEP_BUDGET, allow_non_production=False, allow_experimental=False):
         """Only production manifests (every skill discovered by a real LLM run) load, unless a test opts in.
-        An experimental (capability_v1) manifest needs BOTH flags: it is non-production and it is a different tier."""
-        if manifest.get("tier") == "experimental" and not (allow_experimental and allow_non_production):
-            raise ValueError("experimental (capability_v1) manifest: needs allow_experimental AND allow_non_production; it is not a production manifest")
-        if manifest.get("tier") != "experimental" and allow_experimental:
+        An experimental (capability_v1) manifest needs BOTH flags: it is non-production and it is a different tier.
+        A mixed-tier manifest is always non-production, and also needs allow_experimental whenever it includes experimental skills."""
+        tier = manifest.get("tier")
+        has_experimental = tier == "experimental" or (tier == "mixed" and any(r.get("origin") == EXPERIMENTAL_ORIGIN for r in manifest.get("skills", [])))
+        if has_experimental and not (allow_experimental and allow_non_production):
+            raise ValueError("experimental (or mixed experimental) manifest: needs allow_experimental AND allow_non_production; it is not a production manifest")
+        if not has_experimental and allow_experimental:
             raise ValueError("allow_experimental was set but the manifest is not an experimental one")
         if not manifest.get("production") and not allow_non_production:
             raise ValueError("manifest contains mock or fixture skills (production = false); it cannot be used for training")
+        if tier == "mixed" and library is None:
+            library = MixedLibrary()
         space = cls(library.load_sources(manifest), manifest["manifest_hash"], mask_mode, step_budget)
-        space.tier = manifest.get("tier")                    # None for production and diagnostic manifests; "experimental" for capability_v1
+        space.tier = tier                                    # None for production/diagnostic/predictive; "experimental" or "mixed" when tiered
+        if tier == "mixed":
+            keys = ("name", "origin", "tier", "acceptance_mode", "evidence_level", "library", "library_id", "ref")
+            space.skill_provenance = [{k: r[k] for k in keys if k in r} for r in manifest["skills"]]
         return space
 
     def action_name(self, index):
@@ -231,19 +273,29 @@ class HybridActionSpace:
     def resolve(self, raw, ticks=0, timers=None, sim=None):
         """`timers` = PacmanEnv.timers() of the same moment (see skillforge.skills.api.build_state). `sim` = the SimContext of this moment, shared by
         every predictive skill of the space (without it a predictive skill is unavailable: error no_simulator)."""
+        if sim is not None and self._planned_horizons and hasattr(sim, "set_plan"):
+            sim.set_plan(self._planned_horizons, self._planned_groups)
         state = build_state(raw, ticks, self.mask_mode, timers=timers, sim=sim)
-        results = tuple(s.run(state, self.step_budget) for s in self.skills)
+        if len(self._eval_order) == self.n_skills and self._eval_order != tuple(range(self.n_skills)):
+            ordered = [None] * self.n_skills
+            for i in self._eval_order:
+                ordered[i] = self.skills[i].run(state, self.step_budget)
+            results = tuple(ordered)
+        else:
+            results = tuple(s.run(state, self.step_budget) for s in self.skills)
         mask = np.zeros(N_PRIMITIVE, dtype=bool)
         mask[list(state.get("legal_actions"))] = True
         return Resolution(self, mask, results)
 
     def training_metadata(self):
         """What a future PPO checkpoint should store to be tied to the exact skills and action mapping it trained with."""
+        skills_meta = [{"skill_id": s, "version": v, "sha256": k.sha256, **(self.skill_provenance[i] if self.skill_provenance else {})}
+                       for i, ((s, v), k) in enumerate(zip(self.skill_ids, self.skills))]
         meta = {"manifest_hash": self.manifest_hash, "action_space_size": self.size, "n_primitive": self.n_primitive,
                 "mask_mode": self.mask_mode, "api_version": API_VERSION, "steps_per_selection": STEPS_PER_SELECTION,
                 "skill_information": SKILL_INFORMATION,
                 "action_map": [self.action_name(i) for i in range(self.size)],
-                "skills": [{"skill_id": s, "version": v, "sha256": k.sha256} for (s, v), k in zip(self.skill_ids, self.skills)]}
+                "skills": skills_meta}
         if self.tier:                                        # only experimental runs carry the key: earlier metadata is unchanged
             meta["tier"] = self.tier
         if self.needs_simulation:                            # only runs with predictive capabilities carry the key

@@ -138,8 +138,17 @@ const Training = (function () {
         const live = typeof liveState === "function" ? liveState(L, null) : null;
         if (live) { $("run-badge").replaceChildren(el("span", { class: `badge ${live.cls}` }, live.text)); $("tr-live").textContent = live.line; }
         else $("tr-live").textContent = info.status === "finished" ? "Training finished: these are the run's final numbers." : "";
-        $("stats").replaceChildren(
-            stat("Timesteps", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""}`),
+        const lin = data.lineage || info.lineage;
+        const tiles = [];
+        if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete")) {
+            const cumVal = lin.status === "complete" && lin.cumulative_ppo_steps != null
+                ? `${fmt.int(lin.cumulative_ppo_steps)} steps`
+                : `unknown (lineage ${lin.status || "unknown"})`;
+            const inhTxt = lin.status === "complete" && lin.inherited_ppo_steps != null ? ` (${fmt.steps(lin.inherited_ppo_steps)} inherited)` : "";
+            tiles.push(stat("Cumulative PPO", `${cumVal}${inhTxt}`));
+        }
+        tiles.push(stat("Current run", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""} steps`));
+        tiles.push(
             stat("Steps / s", fmt.int(L ? L.fps : s?.steps_per_second ?? p.fps)),
             stat("Elapsed", fmt.dur(L ? L.elapsed : s?.wall_seconds ?? p.elapsed)),
             stat("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)),
@@ -147,6 +156,7 @@ const Training = (function () {
             stat("Mean training reward", fmt.int(p.ep_rew_mean)),
             stat("Evaluations", fmt.int(data.history.rows.length)),
             stat("Checkpoints", fmt.int(info.checkpoints.length)));
+        $("stats").replaceChildren(...tiles);
     }
 
     function renderVerdict() {
@@ -378,12 +388,26 @@ const Training = (function () {
     // training episodes that cleared a level. Only for a run that has finished (train_summary.json); a running run shows the live tiles.
     function renderFacts() {
         const s = data.summary, t = s?.training_episodes, box = $("tr-facts");
-        if (!s) { box.replaceChildren(); return; }
+        const lin = data.lineage || data.run?.lineage;
+        if (!s && !lin) { box.replaceChildren(); return; }
         const bits = [];
-        if (s.wall_seconds) bits.push(`Training took ${fmt.dur(s.wall_seconds)}${s.eval_seconds ? `, ${fmt.dur(s.eval_seconds)} of it evaluating` : ""}`);
-        if (s.steps_per_second) bits.push(`${fmt.int(s.steps_per_second)} steps/s${s.steps_per_second_excluding_eval ? ` (${fmt.int(s.steps_per_second_excluding_eval)} excluding evaluation)` : ""}`);
-        if (t) bits.push(`${fmt.int(t.episodes)} training episodes, ${fmt.int(t.episodes_clearing_a_level)} cleared a level`,
-                         t.first_level_clear_timesteps ? `first level cleared in training at ${fmt.int(t.first_level_clear_timesteps)} steps` : "no level cleared in training");
+        if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete" || lin.behaviour_cloning?.stages)) {
+            if (lin.status === "complete" && lin.inherited_ppo_steps > 0) {
+                const par = lin.parent?.source_run ? ` from ${lin.parent.source_run} (${lin.parent.source_checkpoint === "final" ? "final" : "ckpt " + fmt.int(lin.parent.source_checkpoint)})` : "";
+                bits.push(`Cumulative PPO: ${lin.cumulative_ppo_steps != null ? fmt.int(lin.cumulative_ppo_steps) + " steps" : "unknown"} (Inherited PPO: ${fmt.int(lin.inherited_ppo_steps)} steps${par})`);
+            } else if (lin.status && lin.status !== "complete") {
+                bits.push(`Cumulative PPO: unknown (lineage ${lin.status}${lin.unknown_reasons?.length ? `: ${lin.unknown_reasons[0]}` : ""})`);
+            }
+            if (lin.behaviour_cloning?.stages) {
+                bits.push(`BC (separate): ${fmt.int(lin.behaviour_cloning.total_samples)} samples across ${lin.behaviour_cloning.stages} stage${lin.behaviour_cloning.stages === 1 ? "" : "s"}`);
+            }
+        }
+        if (s) {
+            if (s.wall_seconds) bits.push(`Training took ${fmt.dur(s.wall_seconds)}${s.eval_seconds ? `, ${fmt.dur(s.eval_seconds)} of it evaluating` : ""}`);
+            if (s.steps_per_second) bits.push(`${fmt.int(s.steps_per_second)} steps/s${s.steps_per_second_excluding_eval ? ` (${fmt.int(s.steps_per_second_excluding_eval)} excluding evaluation)` : ""}`);
+            if (t) bits.push(`${fmt.int(t.episodes)} training episodes, ${fmt.int(t.episodes_clearing_a_level)} cleared a level`,
+                             t.first_level_clear_timesteps ? `first level cleared in training at ${fmt.int(t.first_level_clear_timesteps)} steps` : "no level cleared in training");
+        }
         box.replaceChildren(...bits.flatMap((b, i) => [i ? el("span", { class: "sep" }, " · ") : null, el("span", {}, b)]).filter(Boolean));
     }
 

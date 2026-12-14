@@ -4,6 +4,8 @@
 
 (function () {
     "use strict";
+    // Visiting any Lab page means returning to / via the top-left SkillForge logo should open the replay viewer directly (skip splash).
+    try { sessionStorage.setItem("skillforge.splash.seen.v1", "1"); } catch { /* private mode */ }
     const TAB_KEY = (group) => `sf.lab.tab.${location.pathname}.${group}`;
     const STATE_EVERY = 5000;     // the shell's own /api/state poll, only on pages that do not poll it themselves
     const HEALTH_EVERY = 60000;   // /api/health (the server caches the Ollama check for 30 s)

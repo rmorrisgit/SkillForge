@@ -52,6 +52,39 @@ class MazeGraph:
                 moves.append(tuple(options))
                 adjacency.append(tuple(n for _, n in options))
         self.adjacency, self.moves = tuple(adjacency), tuple(moves)
+        # Connected components over walkable nodes: lets helpers compute exact BFS `visited` counts in O(|sources|).
+        n_nodes = ROWS * COLS
+        comp_id = [-1] * n_nodes
+        comp_size = []
+        for s in range(n_nodes):
+            if comp_id[s] >= 0 or blocked[s]:
+                continue
+            cid = len(comp_size)
+            comp_id[s] = cid
+            q = [s]
+            i = 0
+            while i < len(q):
+                cur = q[i]
+                i += 1
+                for m in self.adjacency[cur]:
+                    if comp_id[m] < 0:
+                        comp_id[m] = cid
+                        q.append(m)
+            comp_size.append(len(q))
+        self.comp_id = tuple(comp_id)
+        self.comp_size = tuple(comp_size)
+
+    def bfs_visited(self, sources):
+        """Exact number of nodes an unlimited BFS from `sources` visits (identical to `bfs(sources)[1]`)."""
+        seen = set()
+        total = 0
+        for s in sources:
+            if 0 <= s < len(self.comp_id):
+                cid = self.comp_id[s]
+                if cid >= 0 and cid not in seen:
+                    seen.add(cid)
+                    total += self.comp_size[cid]
+        return total
 
     def walkable(self, x, y):
         return 0 <= x < COLS and 0 <= y < ROWS and not self.blocked[y * COLS + x]

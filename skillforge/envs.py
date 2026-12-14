@@ -14,7 +14,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnvWrapper, VecNormalize
 
 from pacman_gym import PacmanEnv
-from skillforge.config import REWARD_TERMS, mask_mode
+from skillforge.config import REWARD_TERMS, collision_mode, mask_mode
 from skillforge.features import FeaturesV2
 from skillforge.masking import action_mask
 from skillforge.metrics import PELLETS_PER_LEVEL
@@ -151,7 +151,7 @@ def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False):
     method that MaskablePPO reads; dynamics, observations and rewards are unchanged.
     curriculum=True (make_training_env only) adds CurriculumStart innermost when the config enables [curriculum]."""
     e = cfg["env"]
-    env = PacmanEnv(frame_skip=e["frame_skip"])
+    env = PacmanEnv(frame_skip=e["frame_skip"], collision_mode=collision_mode(cfg))
     if curriculum and cfg.get("curriculum"):
         from skillforge.curriculum import CurriculumStart
         env = CurriculumStart(env, cfg["curriculum"])

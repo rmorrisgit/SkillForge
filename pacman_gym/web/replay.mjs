@@ -93,6 +93,11 @@ export function playReplay(game, replay, onStep) {
 
 export async function verifyReplay(game, replay) {
     if (replay.format !== FORMAT) return { ok: false, problems: [`unsupported format ${replay.format}`] };
+    const wantMode = replay.engine?.collision_mode === "strict" ? "strict" : "legacy";
+    const gotMode = typeof game.collisionMode === "function" ? game.collisionMode() : "legacy";
+    if (wantMode !== gotMode) {
+        return { ok: false, problems: [`engine collision_mode mismatch: replay requires ${wantMode}, WASM core is ${gotMode}`] };
+    }
     const p = createPlayer(game, replay);
     try { p.seek(p.n); } catch (e) { return { ok: false, problems: [e.message] }; }
     return p.check();
@@ -102,13 +107,21 @@ export async function verifyReplay(game, replay) {
 if (typeof process !== "undefined" && process.argv?.[1] && /replay\.mjs$/.test(process.argv[1])) {
     const { readFileSync } = await import("node:fs");
     const { loadPacman } = await import("./pacman_wasm.js");
-    const game = await loadPacman(readFileSync(new URL("./pacman_core.wasm", import.meta.url)));
+    const legacyGame = await loadPacman(readFileSync(new URL("./pacman_core.wasm", import.meta.url)));
+    let strictGame = null;
+    const gameFor = async (data) => {
+        if (data.engine?.collision_mode === "strict") {
+            strictGame ??= await loadPacman(readFileSync(new URL("./pacman_core_strict.wasm", import.meta.url)));
+            return strictGame;
+        }
+        return legacyGame;
+    };
     let bad = 0;
     for (const path of process.argv.slice(2)) {
         const t0 = performance.now();
         const data = JSON.parse(readFileSync(path, "utf8"));
         if (data.format === INDEX_FORMAT) { console.log(`skip  ${path}  (replay index)`); continue; }
-        const r = await verifyReplay(game, data);
+        const r = await verifyReplay(await gameFor(data), data);
         bad += r.ok ? 0 : 1;
         console.log(`${r.ok ? "OK  " : "FAIL"}  ${path}  (${r.outcome ? `score ${r.outcome.score}, pellets ${JSON.stringify(r.outcome.pellets_per_level)}, ` : ""}` +
             `${(performance.now() - t0).toFixed(0)} ms)${r.problems.length ? "  " + r.problems.join("; ") : ""}`);

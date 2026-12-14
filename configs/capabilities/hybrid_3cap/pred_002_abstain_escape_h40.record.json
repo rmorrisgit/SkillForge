@@ -1,0 +1,40 @@
+{
+ "acceptance": {
+  "evidence_level": "none",
+  "mode": "human_reference"
+ },
+ "api_version": "2",
+ "capability_kind": "predictive",
+ "description": "Human-reference tie-abstain-v2 predictive escape capability (H=40, controller continuation, danger<=8, escape-room + progress + wasted-pill scoring, death_step fallback).",
+ "identity": {
+  "library_id": "lib-ce20eb79905c412f",
+  "ref": "lib-ce20eb79905c412f/pred_002@v1"
+ },
+ "language": "skillforge-restricted-python-1",
+ "lineage": {
+  "derivation": "new",
+  "parent": null
+ },
+ "name": "abstain_escape_h40",
+ "origin": "human_reference",
+ "origin_class": "human_reference",
+ "provenance": {
+  "fullgame_reference": "runs/cap3_screen/fullgame_9953.json",
+  "human_written": true,
+  "note": "human-assisted reference capability; not discovered by an LLM",
+  "prototype_key": "p1_abstain_escape_h40",
+  "screen_evidence": "runs/cap3_screen/s9951/summary.json",
+  "source_module": "diagnostics/cap3_prototypes.py"
+ },
+ "schema": 1,
+ "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+ "simulation": {
+  "continuation": "controller",
+  "horizon": 40,
+  "tie_policy": "abstain_v2"
+ },
+ "skill_id": "pred_002",
+ "status": "experimental",
+ "tier": "predictive",
+ "version": 1
+}

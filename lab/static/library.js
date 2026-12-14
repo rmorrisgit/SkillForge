@@ -192,7 +192,10 @@ function renderList() {
                 el("span", { class: `badge ${levelBadge(e.config_status.level)}`, title: e.config_status.label }, e.config_status.verification === "match" ? "hashes verified" : e.config_status.verification === "mismatch" ? "hash mismatch" : e.config_status.verification === "none" ? "no config" : e.config_status.verification === "unsupported_schema" ? "unsupported schema" : "unverified")),
             el("div", { class: "m" }, `${e.environment} · ${e.objective ?? "?"} · seed ${e.seed ?? "?"} · budget ${e.training_budget ? fmt.steps(e.training_budget) : "?"}` +
                 (e.action_mask && e.action_mask !== "none" ? ` · mask ${e.action_mask}` : "") +
-                (e.timesteps_done && e.status !== "replay_only" ? ` · ${fmt.int(e.timesteps_done)} steps done` : "") +
+                (e.lineage?.status === "complete" && e.lineage?.inherited_ppo_steps > 0 && e.lineage?.cumulative_ppo_steps != null
+                    ? ` · Cumulative PPO: ${fmt.int(e.lineage.cumulative_ppo_steps)} steps` : "") +
+                (e.timesteps_done && e.status !== "replay_only" ? ` · Current run: ${fmt.int(e.timesteps_done)} steps` : "") +
+                (e.lineage?.status && e.lineage.status !== "complete" ? ` · Cumulative PPO: unknown (lineage ${e.lineage.status})` : "") +
                 (e.notable.length ? ` · ${e.notable.map((n) => `${n.key.split(".").pop()} ${fmt.value(n.value)}`).join(", ")}` : "")),
             el("div", { class: "m" }, artifactTags(e.artifacts)));
         const open = () => select(e.id, null);
@@ -744,7 +747,10 @@ function replayExperiment(r, e) {
     }
     const a = x.aggregate;
     return el("div", { class: "hint" },
-        `trained ${fmt.int(x.trained_timesteps)} steps of ${fmt.int(x.requested_budget)} requested`,
+        (x.lineage_status === "complete" && x.inherited_ppo_steps > 0 && x.cumulative_ppo_steps != null
+            ? `Cumulative PPO: ${fmt.int(x.cumulative_ppo_steps)} steps (${fmt.int(x.inherited_ppo_steps)} inherited) · ` : "") +
+        `Current run: ${fmt.int(x.trained_timesteps)} steps (budget ${fmt.int(x.requested_budget)})` +
+        (x.lineage_status && x.lineage_status !== "complete" ? ` · Cumulative PPO: unknown (lineage ${x.lineage_status})` : ""),
         a ? el("div", {}, `aggregate for this model on ${a.suite} (${fmt.int(a.episodes)} games, not this episode): completion ${fmt.pct(a.completion_rate, 0)}, score ${fmt.int(a.score_mean)}`)
           : el("div", {}, x.aggregate_unavailable ? `no aggregate evaluation: ${x.aggregate_unavailable}` : "no aggregate evaluation embedded"),
         x.problems.length ? el("div", { class: "msg bad", style: "margin:4px 0" }, `embedded metadata problems: ${x.problems.join("; ")}`) : null,
@@ -781,7 +787,43 @@ function provenanceBody(e) {
         ["Imported", p.import ? `${p.import.imported_at} · package sha256 ${p.import.package_sha256?.slice(0, 16)}… · ${p.import.includes_model_weights ? "includes" : "no"} model weights` : null],
         ["Location", e.folder],
     ];
-    return [kv(rows), p.unavailable?.length ? el("div", { class: "hint", style: "margin-top:6px" }, `Not available for this experiment: ${p.unavailable.join(", ")}.`) : null];
+    const parts = [kv(rows)];
+    const lin = e.lineage;
+    if (lin && typeof lin === "object") {
+        const parent = lin.parent;
+        const bc = lin.behaviour_cloning || {};
+        const sim = lin.predictive_simulation;
+        const linRows = [
+            ["Lineage status", `${lin.status || "unknown"}${lin.reconstructed ? " (reconstructed from verified disk artifacts)" : " (recorded)"}`],
+            ["Cumulative PPO", lin.cumulative_ppo_steps != null ? `${fmt.int(lin.cumulative_ppo_steps)} steps` : (lin.status && lin.status !== "complete" ? `unknown (lineage ${lin.status})` : "unknown")],
+            ["Current run", lin.current_ppo_steps != null ? `${fmt.int(lin.current_ppo_steps)} steps` : "not finished / unknown"],
+            ["Inherited PPO", lin.inherited_ppo_steps != null ? `${fmt.int(lin.inherited_ppo_steps)} steps` : "unknown"],
+            ["Parent run & checkpoint", parent ? `${parent.source_run || "unknown"} (${parent.source_checkpoint === "final" ? "final" : parent.source_checkpoint != null ? "checkpoint " + fmt.int(parent.source_checkpoint) : "unknown"})${parent.via_artifact ? ` via ${parent.via_artifact}` : ""}` : "none (trained from scratch)"],
+            ["Behaviour cloning (separate)", bc.stages ? `${bc.stages} stage${bc.stages === 1 ? "" : "s"} · ${bc.total_samples != null ? fmt.int(bc.total_samples) + " samples" : "sample count unknown"} (never counted as PPO env steps)` : "none"],
+            ["Predictive simulation (separate)", sim ? `${sim.uses_predictive_capabilities ? "active" : "none"}${sim.current_run_mean_interpreter_steps != null ? ` · ${fmt.num(sim.current_run_mean_interpreter_steps, 1)} mean interpreter steps/decision` : ""} (inference-time only, not PPO env steps)` : null],
+            ["Capabilities & origins", lin.capabilities?.length ? lin.capabilities.map((c) => `[${c.action_index}] ${c.skill_id}@v${c.version}${c.name ? ` (${c.name})` : ""} [${c.origin || "unknown"}]`).join(" · ") : null],
+        ];
+        const block = [kv(linRows)];
+        if (lin.unknown_reasons?.length) {
+            block.push(el("div", { class: "msg warn", style: "margin-top:6px" }, `Unverified lineage details: ${lin.unknown_reasons.join("; ")}`));
+        }
+        if (Array.isArray(lin.stages) && lin.stages.length) {
+            block.push(el("div", { class: "table-wrap", style: "margin-top:8px" }, el("table", { class: "data compact" },
+                el("thead", {}, el("tr", {}, ["#", "Stage", "Run / Artifact", "Checkpoint", "PPO steps", "BC samples", "Actions", "Capabilities (origin)"].map((h, i) => el("th", { class: i === 4 || i === 5 || i === 6 ? "num" : "" }, h)))),
+                el("tbody", {}, lin.stages.map((st, idx) => el("tr", {},
+                    el("td", {}, String(idx + 1)),
+                    el("td", {}, st.kind || "unknown"),
+                    el("td", { class: "mono" }, st.run || st.artifact || "—"),
+                    el("td", {}, st.checkpoint === "final" ? "final" : st.checkpoint != null ? fmt.int(st.checkpoint) : "—"),
+                    el("td", { class: "num" }, st.ppo_steps != null ? fmt.int(st.ppo_steps) : "unknown"),
+                    el("td", { class: "num" }, st.bc_samples != null ? fmt.int(st.bc_samples) : "—"),
+                    el("td", { class: "num" }, st.from_actions && st.to_actions ? `${st.from_actions}→${st.to_actions}` : (st.action_space != null ? String(st.action_space) : "—")),
+                    el("td", { class: "hint" }, st.capabilities?.length ? st.capabilities.map((c) => `${c.skill_id}@v${c.version} (${c.origin || "unknown"})`).join(", ") : "—")))))));
+        }
+        parts.push(sub("Training lineage", ...block));
+    }
+    if (p.unavailable?.length) parts.push(el("div", { class: "hint", style: "margin-top:6px" }, `Not available for this experiment: ${p.unavailable.join(", ")}.`));
+    return parts;
 }
 
 // ---- import ----------------------------------------------------------------------------------------------------

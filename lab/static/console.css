@@ -53,9 +53,10 @@ header.top .side-term .side-badge:empty { display: none; }
 #sf-console .cs-row.lv-cmd .tx::before { content: "$ "; color: #66708a; }
 #sf-console .cs-row.lv-input .tx { color: var(--ink); font-weight: 600; }
 #sf-console .cs-row.lv-input .tx::before { content: "skillforge> "; color: var(--accent); font-weight: 400; }
-/* the `credits` screen: monospace, whitespace preserved, logo in the accent blue */
+/* the `credits` screen: monospace, whitespace preserved (never wrapped; scrolls sideways in a very narrow drawer), logo in the accent blue */
 #sf-console .cs-credits { white-space: pre; overflow-wrap: normal; overflow-x: auto; line-height: 1.25; margin: 4px 0; }
-#sf-console .cs-credits .logo { color: var(--accent); font-weight: 700; }
+/* line-height 1 joins the box-drawing strokes between rows; no letter-spacing keeps the 77 columns on the monospace grid */
+#sf-console .cs-credits .logo { color: var(--accent); font-weight: 400; line-height: 1; letter-spacing: 0; }
 #sf-console .cs-credits .by { color: var(--muted); }
 #sf-console .cs-credits .done { color: #fff; font-weight: 700; }
 #sf-console .cs-row.has-detail .tx { cursor: pointer; }

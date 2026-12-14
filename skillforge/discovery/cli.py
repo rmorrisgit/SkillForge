@@ -457,6 +457,24 @@ def cmd_library(a):
         print(f"imported {len(rec['versions'])} version(s) of library {rec['source_library_id']} into {a.dest}: status {rec['status']}")
         print("every imported version is unusable here until `library validate --library <dest> --config <the protocol's config>` accepts it again")
         return 0
+    if a.action == "snapshot-mixed":
+        if not a.entries or not a.out:
+            raise CliError("library snapshot-mixed needs repeatable --entry LIBRARY:SKILL_ID[@vN] and --out PATH")
+        items = []
+        for spec in a.entries:
+            if ":" not in spec:
+                raise CliError(f"bad --entry {spec!r}; expected LIBRARY:SKILL_ID[@vN]")
+            root_s, sel_s = spec.rsplit(":", 1)
+            items.append((root_s, sel_s))
+        from skillforge.skills.library import snapshot_mixed
+        try:
+            m, path = snapshot_mixed(items, out=a.out)
+        except (KeyError, FileExistsError) as e:
+            raise CliError(str(e))
+        print(f"manifest {path}\n  {len(m['skills'])} capability(ies), tier {m['tier']}, action space {m['action_space_size']}, production {str(m['production']).lower()}")
+        for r in m["skills"]:
+            print(f"  [{r['action_index']}] {r['skill_id']}@v{r['version']} ({r['name']}) origin={r['origin']} tier={r['tier']} library={r['library']}")
+        return 0
     lib = _make_library(cfg, _library_root(cfg, a))
     if a.action == "adopt":
         if not (a.from_library and a.ref):
@@ -594,7 +612,7 @@ def main(argv=None):
     e.add_argument("--objective-file", required=True)
     e.add_argument("--out")
     lib = sub.add_parser("library", parents=[common])
-    lib.add_argument("action", choices=["list", "show", "snapshot", "register", "identity", "versions", "refine", "export", "import", "validate", "adopt",
+    lib.add_argument("action", choices=["list", "show", "snapshot", "snapshot-mixed", "register", "identity", "versions", "refine", "export", "import", "validate", "adopt",
                                         "recover"])
     lib.add_argument("--candidate", help="register / refine: candidate directory of a discovery run")
     lib.add_argument("--source", help="refine: a hand-written implementation (origin human_refined)")
@@ -616,6 +634,8 @@ def main(argv=None):
     lib.add_argument("--allow-non-llm", action="store_true", help="include mock/fixture skills (tests only)")
     lib.add_argument("--origin", choices=["human_reference", "llm_predictive", "mock_predictive"], help="predictive snapshot: every capability of this origin")
     lib.add_argument("--ids", nargs="+", help="snapshot: these skill ids or <id>@v<N> (pinned versions; predictive: one origin); export / validate: what to include")
+    lib.add_argument("--entry", dest="entries", action="append", default=[], metavar="LIBRARY:SKILL_ID[@vN]",
+                     help="snapshot-mixed: source library and capability in explicit action order (repeatable)")
     a = p.parse_args(argv)
     try:
         if a.cmd == "demo-mock":

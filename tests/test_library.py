@@ -731,8 +731,19 @@ class Pages(unittest.TestCase):
             self.assertNotIn("loadPacman", page)                      # no second copy of the viewer in either page
             self.assertNotIn("<canvas", page)
         self.assertIn('data-default-mode="replay"', lab)
-        self.assertNotIn("data-default-mode", standalone)             # the standalone page still opens on the pathfinding baseline
+        self.assertNotIn("data-default-mode", standalone)             # the standalone page opens on the SkillForge landing screen
         self.assertIn('href="/?mode=replay"', lab)                    # the standalone page is the site root, linked from the Replay page
+        viewer_js = web("viewer.mjs")
+        console_js = self.read("console.js")
+        # SkillForge logos: the bold block-letter logo on the terminal's credits screen, the compact pixel logo on the landing page
+        self.assertIn("███████║██║  ██╗██║███████╗███████╗██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗", console_js)
+        self.assertIn("▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀", viewer_js)
+        self.assertIn('id="landing-screen"', viewer_js)
+        self.assertIn('id="enter-prompt"', viewer_js)
+        self.assertIn("CLICK ANYWHERE OR PRESS ENTER", viewer_js)
+        self.assertIn("sessionStorage", viewer_js)
+        self.assertNotIn('id="replay-file"', viewer_js)               # file upload control removed from the replay sidebar
+        self.assertNotIn('id="mode-baseline"', viewer_js)             # pathfinding baseline removed from primary visitor nav
 
     def test_home_page_and_lab_link_each_other(self):
         standalone = open(os.path.join(ROOT, "pacman_gym", "web", "index.html"), encoding="utf-8").read()

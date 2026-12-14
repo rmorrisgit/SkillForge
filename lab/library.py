@@ -36,6 +36,7 @@ if ROOT not in sys.path:
 
 from skillforge import config as config_mod          # noqa: E402
 from skillforge import experiment_meta               # noqa: E402
+from skillforge import lineage as lineage_mod        # noqa: E402
 try:
     from lab import model_class                      # noqa: E402
 except ImportError:                                  # run as `python lab/library.py`
@@ -523,6 +524,9 @@ def experiment_summary(x, parsed):
     ext = x.get("extensions") if isinstance(x.get("extensions"), dict) else {}
     return {"schema": clip(x.get("schema"), 60), "requested_budget": t.get("requested_budget"),
             "trained_timesteps": t.get("trained_timesteps"), "checkpoint_timesteps": t.get("checkpoint_timesteps"),
+            "inherited_ppo_steps": t.get("inherited_ppo_steps"), "cumulative_ppo_steps": t.get("cumulative_ppo_steps"),
+            "lineage_status": clip(t.get("lineage_status"), 20),
+            "lineage": x.get("lineage") if isinstance(x.get("lineage"), dict) else (ext.get("lineage") if isinstance(ext.get("lineage"), dict) else None),
             "checkpoint_freq": t.get("checkpoint_freq"), "complete": t.get("complete"),
             "algorithm": clip(pol.get("algorithm"), 40), "observation": pol.get("observation") if isinstance(pol.get("observation"), dict) else None,
             "aggregate": None if problems else (ev.get("aggregate") if isinstance(ev.get("aggregate"), dict) else None),
@@ -679,7 +683,8 @@ class Library:
             "git_dirty": meta.get("git_dirty") if isinstance(meta.get("git_dirty"), bool) else None,
             "versions": versions or None, "started": clip(meta.get("started"), 40),
             "native_library_sha256": clip(meta.get("native_library_sha256") or (engine or {}).get("native_library_sha256"), 80),
-            "engine": ({k: engine.get(k) for k in ("engine_source_sha256", "native_library_sha256", "frame_skip", "max_episode_steps")}
+            "engine": ({k: engine.get(k) for k in ("engine_source_sha256", "native_library_sha256", "frame_skip", "max_episode_steps", "collision_mode")
+                        if k != "collision_mode" or engine.get(k) is not None}
                        if engine else None),
             "checkpoint": ({"checkpoint": ck["checkpoint"], "timesteps": ck["timesteps"], "trained_timesteps": ckx.get("trained_timesteps"),
                             "requested_budget": ckx.get("requested_budget")} if ck else None),
@@ -689,7 +694,7 @@ class Library:
                                if prov[k] is None]
         return prov
 
-    def _finish(self, e, cfg, cs, replays, artifacts, meta, summary, hist, extra_prov=None):
+    def _finish(self, e, cfg, cs, replays, artifacts, meta, summary, hist, extra_prov=None, run_dir=None):
         e.update({"config_status": cs, "artifacts": artifacts, "replays": replays, "notable": self._notable(cfg),
                   "hashes": {"training": cs["training_hash"]["computed"], "evaluation": cs["eval_hash"]["computed"],
                              "stored_training": cs["training_hash"]["stored"], "stored_evaluation": cs["eval_hash"]["stored"]},
@@ -697,7 +702,22 @@ class Library:
         e["provenance"] = self._provenance(meta, e.get("status"), replays, **(extra_prov or {}))
         e["hybrid"] = hybrid_summary(cfg, meta)
         e["classification"] = model_class.classify(cfg, meta, e.get("algorithm"))
-        e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist}
+        lin = None
+        if run_dir and os.path.isdir(run_dir):
+            lin = lineage_mod.for_run(run_dir, current_steps=e.get("timesteps_done"))
+        elif isinstance(meta, dict) and isinstance(meta.get("lineage"), dict):
+            lin = meta["lineage"]
+        else:
+            lin = next((r["experiment"]["lineage"] for r in replays if isinstance((r.get("experiment") or {}).get("lineage"), dict)), None)
+        e["lineage"] = lineage_mod.compact(lin)
+        # Engine collision mode: "strict" when configured or recorded in meta/replays/lineage, else "legacy"
+        cm = ("strict" if (config_mod.collision_mode(cfg) == "strict"
+                           or (isinstance(meta, dict) and meta.get("collision_mode") == "strict")
+                           or any(isinstance(r.get("engine"), dict) and r["engine"].get("collision_mode") == "strict" for r in replays)
+                           or (isinstance(lin, dict) and lin.get("collision_mode") == "strict"))
+              else "legacy")
+        e["collision_mode"] = cm
+        e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin}
         return e
 
     # -- bundled ------------------------------------------------------------------------------------------------
@@ -885,7 +905,7 @@ class Library:
             extra.update(export=(exp or {}).get("origin") if isinstance((exp or {}).get("origin"), dict) else None, imported=imported)
             e["models_inert"] = True
         e["folder"] = os.path.relpath(d, ROOT).replace(os.sep, "/") if d.startswith(ROOT) else d
-        return self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov=extra)
+        return self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov=extra, run_dir=d)
 
     # -- imported -----------------------------------------------------------------------------------------------
 
@@ -947,6 +967,8 @@ class Library:
         out["config"] = d["config"]
         out["history"] = d["history"]
         out["summary"] = trimmed_summary(d["summary"])
+        if d.get("lineage") is not None:
+            out["lineage"] = d["lineage"]
         return out
 
     def find(self, entry_id):

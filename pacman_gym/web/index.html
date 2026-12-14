@@ -2,19 +2,57 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<title>pacman.c headless core - pathfinding baseline and replays</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillForge</title>
 <!-- The viewer itself (markup, script, styles) is shared with the Lab's Replay page: see viewer.mjs and viewer.css. -->
 <link rel="stylesheet" href="viewer.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<script>
+// Decide the start screen synchronously, before the first paint (viewer.mjs reads the same answer, so the two cannot disagree).
+// The splash shows once per browser session and again on an explicit reload; a direct replay link, ?mode=, or a return from the Lab
+// (the splash was already seen this session) opens the replays directly.
+(function () {
+    var q = new URLSearchParams(location.search), seen = false, reload = false;
+    try { seen = sessionStorage.getItem("skillforge.splash.seen.v1") === "1"; } catch (e) {}
+    try { var n = performance.getEntriesByType("navigation")[0]; reload = !!n && n.type === "reload"; } catch (e) {}
+    var m = q.get("mode"), direct = !!(q.get("replay") || q.get("replay_url"));
+    document.documentElement.dataset.sfStart = m === "baseline" ? "baseline"
+        : (m === "replay" || direct || (seen && !reload)) ? "replay" : "landing";
+})();
+</script>
 </head>
 <body class="sfv">
+<!-- top-left logo and top-right Workspace link: static, so both are present on the splash and the replay screen from the first paint -->
+<a id="brand-splash" class="sfv-logo" href="/">SkillForge</a>
 <!-- link to the Lab workspace (its Experiments page); shown only when a Lab server is behind this page -->
 <a id="to-workspace" class="workspace-link" href="experiments.html" hidden>Workspace</a>
-<div id="viewer-root"></div>
+<script>
+// Remembered from the last visit so the link is there on the first paint; the check below confirms it (or removes it) once api/state answers.
+try { if (localStorage.getItem("skillforge.hasLab.v1") === "1") document.getElementById("to-workspace").hidden = false; } catch (e) {}
+</script>
+<div id="viewer-root">
+<!-- the splash is static markup for the same reason; viewer.mjs fills in the pixel logo and keeps this element -->
+<section id="landing-screen" aria-label="SkillForge" role="button" tabindex="0">
+  <pre id="landing-banner" class="landing-banner" role="img" aria-label="SkillForge"></pre>
+  <div id="enter-prompt" class="enter-prompt">CLICK ANYWHERE OR PRESS ENTER</div>
+</section>
+</div>
+<script>
+// The pixel logo text is plain text (no markup), written here so the splash is complete at first paint.
+document.getElementById("landing-banner").textContent = [
+    "█▀▀ █▄▀ █ █   █   █▀▀ █▀█ █▀█ █▀▀ █▀▀",
+    "▀▀█ █▀▄ █ █   █   █▀  █ █ █▀▄ █ █ █▀▀",
+    "▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀"
+].join("\n");
+</script>
 <script type="module" src="viewer.mjs"></script>
 <script type="module">
 // Served by the Lab, api/state answers; served on its own (python -m pacman_gym.serve) it does not, and the link stays hidden.
-fetch(new URL("api/state", location.href)).then((r) => { if (r.ok) document.getElementById("to-workspace").hidden = false; }).catch(() => {});
+const setLab = (on) => {
+    document.getElementById("to-workspace").hidden = !on;
+    try { on ? localStorage.setItem("skillforge.hasLab.v1", "1") : localStorage.removeItem("skillforge.hasLab.v1"); } catch { /* ignore */ }
+};
+fetch(new URL("api/state", location.href)).then((r) => setLab(r.ok)).catch(() => setLab(false));
 </script>
 </body>
 </html>

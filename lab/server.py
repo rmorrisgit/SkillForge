@@ -39,6 +39,7 @@ if ROOT not in sys.path:
 
 from skillforge import config as config_mod          # noqa: E402  (light: stable_baselines3 is imported lazily)
 from skillforge import experiment_meta              # noqa: E402
+from skillforge import lineage as lineage_mod       # noqa: E402
 from lab import library as library_mod              # noqa: E402
 from lab import skills as skills_mod                # noqa: E402
 from lab import discovery as discovery_mod          # noqa: E402
@@ -832,6 +833,7 @@ def run_info(name):
     if done is None and hist and hist["rows"]:
         done = hist["rows"][-1].get("timesteps")
     reward = cfg.get("reward") or {}
+    lin = lineage_mod.for_run(d, current_steps=done)
     return {
         "name": name, "status": status, "objective": reward.get("objective", meta.get("objective")),
         "weights": reward.get("weights"), "timesteps": get_path(cfg, "train.total_timesteps"), "timesteps_done": done,
@@ -842,6 +844,8 @@ def run_info(name):
         "evaluations": len(hist["rows"]) if hist else 0, "has_config": bool(cfg),
         "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),          # trained with --live (the Runs page polls only these)
         "classification": model_class.classify(cfg, meta),
+        "collision_mode": config_mod.collision_mode(cfg) if cfg else (meta.get("collision_mode") or "legacy"),
+        "lineage": lineage_mod.compact(lin),
     }
 
 
@@ -887,6 +891,8 @@ def library_source(entry_id):
             [s["name"] for s in (cfg.get("eval") or {}).get("suites", []) if isinstance(s, dict) and "name" in s],
             "has_model": e["artifacts"]["model"], "checkpoints": e["artifacts"]["checkpoints"], "evaluations": len(hist["rows"]),
             "has_config": e["has_config"], "classification": e["classification"], "replay_only": not hist["rows"] and not summary,
+            "collision_mode": e.get("collision_mode") or "legacy",
+            "lineage": lineage_mod.compact(e.get("lineage")) if isinstance(e.get("lineage"), dict) else None,
             "config_status": {k: e["config_status"][k] for k in ("kind", "verification", "level", "label")}}
     meta = {"eval_hash": info["eval_hash"], "training_hash": info["training_hash"], "git_commit": e["provenance"].get("git_commit")}
     folder = os.path.join(ROOT, *e["folder"].split("/")) if e.get("folder") else None     # bundled examples have no run folder
@@ -989,7 +995,9 @@ def training_detail(name):
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
     prog = cached(os.path.join(d, "progress.csv"), read_progress_history) or []
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
-    return {"run": run_info(name), "history": hist, "progress": thinned(prog, PROGRESS_POINTS),
+    info = run_info(name)
+    full_lin = lineage_mod.for_run(d, current_steps=info.get("timesteps_done"))
+    return {"run": info, "lineage": full_lin, "history": hist, "progress": thinned(prog, PROGRESS_POINTS),
             "progress_rows": len(prog), "summary": trimmed_summary(summary),
             "n_envs": get_path(cfg, "train.n_envs"), "ent_coef": get_path(cfg, "ppo.ent_coef"),
             "eval_freq": get_path(cfg, "eval.freq"),

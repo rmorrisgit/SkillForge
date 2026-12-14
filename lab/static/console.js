@@ -11,15 +11,19 @@
     const POLL_OPEN = 2000, POLL_MIN = 6000, TELEMETRY_EVERY = 20;     // seconds between training summaries per run
     const STREAMS = [["all", "All"], ["training", "Training"], ["discovery", "Discovery"], ["llm", "LLM"], ["evaluation", "Evaluation"], ["replay", "Replay"], ["server", "Server"], ["cli", "CLI"]];
     const LOCAL = ["clear", "history", "watch", "queue", "credits"];
-    // the `credits` screen: purely cosmetic, printed by the browser (no request, no state)
-    const CREDITS_LOGO = String.raw`  ____  _    _ _ _ _____
- / ___|| | _(_) | |  ___|__  _ __ __ _  ___
- \___ \| |/ / | | | |_ / _ \| '__/ _` + "`" + String.raw` |/ _ \
-  ___) |   <| | | |  _| (_) | | | (_| |  __/
- |____/|_|\_\_|_|_|_|  \___/|_|  \__, |\___|
-                                 |___/`;
-    const CREDITS_REST = [["", "gap"], ["                 Made by:", "by"], ["", "gap"], ["             Download Complete", "done"], ["", "gap"],
-        ["         NSCC IT Programming for AI", "by"], ["", "gap"], ["                   2026", "by"]];
+    // the `credits` screen: purely cosmetic, printed by the browser (no request, no state). The bold block-letter logo: 6 rows of 77
+    // single-cell characters (rows padded to the same width); the lines under it are centred on that width.
+    const CREDITS_LOGO = [
+        "███████╗██╗  ██╗██╗██╗     ██╗     ███████╗ ██████╗ ██████╗  ██████╗ ███████╗",
+        "██╔════╝██║ ██╔╝██║██║     ██║     ██╔════╝██╔═══██╗██╔══██╗██╔════╝ ██╔════╝",
+        "███████╗█████╔╝ ██║██║     ██║     █████╗  ██║   ██║██████╔╝██║  ███╗█████╗  ",
+        "╚════██║██╔═██╗ ██║██║     ██║     ██╔══╝  ██║   ██║██╔══██╗██║   ██║██╔══╝  ",
+        "███████║██║  ██╗██║███████╗███████╗██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗",
+        "╚══════╝╚═╝  ╚═╝╚═╝╚══════╝╚══════╝╚═╝      ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝",
+    ].join("\n");
+    const centre = (t) => " ".repeat(Math.floor((77 - t.length) / 2)) + t;
+    const CREDITS_REST = [["", "gap"], [centre("Made by:"), "by"], ["", "gap"], [centre("Download Complete"), "done"], ["", "gap"],
+        [centre("NSCC IT Programming for AI"), "by"], ["", "gap"], [centre("2026"), "by"]];
     const CMDS = ["help", "status", "jobs", "logs", "models", "skills", "candidates", "runs", "capsets", "configs", "llm", ...LOCAL];
     const SUB = { llm: ["status", "models"], logs: ["files", "file"], jobs: ["all"], candidates: ["latest"], help: CMDS, watch: ["off"] };
 

@@ -1,12 +1,13 @@
 // Real-time headless browser check of the demo page via the DevTools protocol (Node 22+, no packages).
-// usage: node browser_check.mjs <browser.exe> <url> <screenshot.png>
+// usage: node browser_check.mjs <browser.exe> <baseline url> <screenshot.png>
 //            [<bundled replay-mode url> <fixture-list replay-mode url> <replay screenshot.png> <upload.json> <tampered.json> <invalid.json>]
-// Replay mode (the demo page with ?mode=replay): the bundled list as shipped (possibly empty), a served list holding a
-// test fixture, and files opened through the page's file input (a valid replay, a tampered one, one that is not a
-// replay). Every playable replay is played through the page's controls at 20x to the end, then sought back to the
-// middle and played to the end again; the page compares the engine state at the end with the recorded outcome and
-// final state digest each time. For every replay the Activity panel is exercised as well (seek, restart, speed, pause, click-to-seek,
-// follow/scroll, mode switch, collapse); a synthetic hybrid fixture and one without telemetry are opened as files too.
+// Baseline mode (?mode=baseline): preserved pathfinding baseline plays and increases best score.
+// Landing screen (/): arcade banner and PRESS ENTER button open replay mode via click or Enter key.
+// Replay mode (the demo page with ?mode=replay or direct ?replay=): the bundled list as shipped (possibly empty),
+// and a served fixture list holding valid, tampered, invalid, hybrid and no-telemetry replays. Every playable replay
+// is played through the page's controls at 20x to the end, then sought back to the middle and played to the end again;
+// the page compares the engine state at the end with the recorded outcome and final state digest each time. For every
+// replay the Activity panel is exercised as well (seek, restart, speed, pause, click-to-seek, follow/scroll, mode switch, collapse).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,18 +206,14 @@ try {
                 expect(`${width}px: no horizontal overflow`, g.sw <= g.vw, `${g.sw} > ${g.vw}`);
                 expect(`${width}px: controls and probability bars under the game`, g.play.t > g.canvas.b && g.probs.t > g.canvas.b);
                 if (g.iw >= 1152) expect(   // the CSS breakpoint is on the window width, scrollbar included
-                    `${width}px: panel to the right of the game, top-aligned, at most 300px wide`,
-                    g.act && g.act.l >= g.stage.r && g.act.r <= g.vw && Math.abs(g.act.t - g.canvas.t) < 30 && g.act.w <= 300, JSON.stringify(g.act));
+                    `${width}px: panel to the right of the game, top-aligned, proportional width`,
+                    g.act && g.act.l >= g.stage.r && g.act.r <= g.vw && Math.abs(g.act.t - g.canvas.t) < 30 && g.act.w <= 420, JSON.stringify(g.act));
                 else expect(`${width}px: panel stacked under the game`, g.act && g.act.t >= g.stage.b - 1 && g.act.r <= g.vw, JSON.stringify({ act: g.act, stage: g.stage }));
                 if (width === 1280 || width === 800) {
                     await js("document.getElementById('act-toggle').click()"); await sleep(150);
                     const c = await geo();
                     expect(`${width}px: collapsing the panel does not move the game`, Math.abs(centre(c) - centre(g)) <= 0.5 && Math.abs(c.canvas.t - g.canvas.t) <= 0.5);
                     await js("document.getElementById('act-toggle').click()"); await sleep(150);
-                    await js("document.getElementById('mode-baseline').click()"); await sleep(150);
-                    const b = await geo();
-                    expect(`${width}px: without the panel (baseline mode) the game is at the same place`, b.act === null && Math.abs(centre(b) - centre(g)) <= 0.5);
-                    await js("document.getElementById('mode-replay').click()"); await sleep(150);
                 }
             }
             await send("Emulation.clearDeviceMetricsOverride");
@@ -232,11 +229,18 @@ try {
             }
             return files.length;
         };
-        const upload = async (path) => {
-            const { root } = await send("DOM.getDocument");
-            const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#replay-file" });
-            await send("DOM.setFileInputFiles", { nodeId, files: [path] });
+        const selectListed = async (fname) => {
+            await js(`(() => { const s = document.getElementById('replay-select'); s.value = ${JSON.stringify(fname)}; s.dispatchEvent(new Event('change')); })()`);
         };
+        // 0. landing screen on / (strips query string from bundledUrl; fresh session)
+        const landingUrl = bundledUrl.replace(/\?.*$/, "");
+        await js("sessionStorage.clear()");
+        await send("Page.navigate", { url: landingUrl });
+        await waitFor("document.body.dataset.viewerMode === 'landing'", 15000);
+        const landingOk = await js("!document.getElementById('landing-screen').hidden && document.getElementById('viewer-shell').hidden && !document.getElementById('replay-file') && document.getElementById('enter-prompt').textContent.trim() === 'CLICK ANYWHERE OR PRESS ENTER'");
+        await js("document.getElementById('landing-screen').click()");
+        const enteredReplay = await waitFor("document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayList", 15000);
+        console.log(`landing: ok=${Boolean(landingOk)} entered=${Boolean(enteredReplay)}`);
         // 1. the bundled list as shipped (may be empty)
         const bundled = await openList(bundledUrl);
         const n = bundled === "ok" ? await playList() : 0;
@@ -256,25 +260,27 @@ try {
         await send("Emulation.clearDeviceMetricsOverride");
         console.log(`layout: labels=${JSON.stringify(labels)} max label length=${Math.max(0, ...labels.map((l) => l.length))} ` +
             `meta lines=${metaLines}; ${overflow.join("; ")}`);
-        // 2. a served list with a test fixture
+        // 2. a served list with test fixtures (valid, tampered, invalid, hybrid, no-telemetry)
         const listed = await openList(listUrl);
-        console.log(`fixture list: list=${listed || "none"}, ${listed === "ok" ? await playList() : 0} played`);
-        // 3. opened files: a valid replay, a tampered one (must fail verification), and a file that is not a replay
         const name = (p) => p.split(/[\\/]/).pop();
-        await upload(uploadPath);
+        await waitFor("document.body.dataset.replayFile === 'listed.json' && document.body.dataset.replayVerified", 15000);
+        await playLoaded("replay", "listed.json");
+        console.log(`fixture list: list=${listed || "none"}, 1 played`);
+        // 3. additional registered fixture replays: valid, tampered (must fail verification), and invalid JSON
+        await selectListed(name(uploadPath));
         await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(name(uploadPath))} && document.body.dataset.replayVerified`, 15000);
         await playLoaded("upload", name(uploadPath));
-        await upload(tamperedPath);
+        await selectListed(name(tamperedPath));
         await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(name(tamperedPath))}`, 15000);
         console.log(`upload ${name(tamperedPath)}: recording verified=${await ds("replayVerified")}, message: ${await text("replay-verify")}`);
         const errs = Number(await ds("replayErrors") || 0);
-        await upload(invalidPath);
+        await selectListed(name(invalidPath));
         await waitFor(`Number(document.body.dataset.replayErrors || 0) > ${errs}`, 15000);
         console.log(`upload ${name(invalidPath)}: rejected=${Number(await ds("replayErrors") || 0) > errs}, ` +
             `still loaded=${await ds("replayFile")}, message: ${await ds("replayError")}`);
-        // 4. a synthetic hybrid replay (test fixture) and one without telemetry, opened as files
+        // 4. a synthetic hybrid replay (test fixture) and one without telemetry, selected from the fixture list
         if (hybridPath) {
-            await upload(hybridPath);
+            await selectListed(name(hybridPath));
             await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(name(hybridPath))} && document.body.dataset.replayVerified && document.body.dataset.activity`, 15000);
             await safeActivityChecks("hybrid", name(hybridPath), async (expect, s) => {
                 expect("hybrid rows name the skill and the primitive action it executed", /Fixture Alpha/.test(s.sig) && /\bran /.test(s.sig));
@@ -290,7 +296,7 @@ try {
             writeFileSync(replayShotPath, Buffer.from(rshot.data, "base64"));
         }
         if (plainPath) {
-            await upload(plainPath);
+            await selectListed(name(plainPath));
             await waitFor(`document.body.dataset.replayFile === ${JSON.stringify(name(plainPath))} && document.body.dataset.replayVerified && document.body.dataset.activity`, 15000);
             await safeActivityChecks("no-telemetry", name(plainPath), async (expect, s, info) => {
                 expect("no telemetry: moves listed without any probability", s.rows > 0 && !/%/.test(s.sig) && /not recorded/.test(info));
