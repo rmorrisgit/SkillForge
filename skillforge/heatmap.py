@@ -29,6 +29,7 @@ from skillforge.envs import raw_observation
 from skillforge.evaluate import (close_all, isolated_rng, load_model, make_eval_envs, policy_act, reference_act,
                                  reset_info, run_config)
 from skillforge.masking import stood_still
+from skillforge import cli_util
 from skillforge.metrics import EpisodeTracker, summarize
 
 VERSION = 1
@@ -146,11 +147,11 @@ def main(argv=None):
         from skillforge import heatmap_brief
         return heatmap_brief.main(argv[1:])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("run", help="run directory written by skillforge.train")
+    p.add_argument("run", type=cli_util.run_dir, help="run directory written by skillforge.train")
     p.add_argument("--suite", default="sto_fixed", help="evaluation suite to play (default sto_fixed)")
-    p.add_argument("--checkpoint", type=int, help="timestep of checkpoints/model_<N>_steps.zip (default: final model)")
+    p.add_argument("--checkpoint", type=cli_util.positive_int, help="timestep of checkpoints/model_<N>_steps.zip (default: final model)")
     p.add_argument("--reference", choices=["random", "pathfinding"], help="play a reference policy instead of the run's model")
-    p.add_argument("--episodes", type=int, help="episodes to play (default: the suite's)")
+    p.add_argument("--episodes", type=cli_util.positive_int, help="episodes to play (default: the suite's)")
     a = p.parse_args(argv)
     if a.reference and a.checkpoint is not None:
         p.error("--checkpoint is for the run's model, not a --reference policy")
@@ -170,4 +171,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(cli_util.run(main, "python -m skillforge.heatmap"))

@@ -18,6 +18,7 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
 import argparse, csv, glob, hashlib, json, os, sys, time
 
 from skillforge import config as config_mod, curriculum, experiment_meta, lineage as lineage_mod
+from skillforge import cli_util
 from skillforge.envs import make_training_env
 from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
@@ -340,9 +341,9 @@ def arg_parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="TOML config (default configs/default.toml)")
     p.add_argument("--objective", choices=config_mod.OBJECTIVES, help="reward objective (reward.objective)")
-    p.add_argument("--timesteps", type=int, help="training budget (train.total_timesteps)")
-    p.add_argument("--seed", type=int, help="train.seed")
-    p.add_argument("--noop-max", type=int, help="random no-op starts during training (env.noop_max)")
+    p.add_argument("--timesteps", type=cli_util.positive_int, help="training budget (train.total_timesteps)")
+    p.add_argument("--seed", type=cli_util.nonneg_int, help="train.seed")
+    p.add_argument("--noop-max", type=cli_util.nonneg_int, help="random no-op starts during training (env.noop_max)")
     p.add_argument("--mask", choices=config_mod.MASK_MODES, help="action mask (mask.mode): none = PPO, stationary = MaskablePPO")
     p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE",
                    help="override any config value, e.g. ppo.ent_coef=0.02 (repeatable)")
@@ -351,10 +352,10 @@ def arg_parser():
     p.add_argument("--name", help="run name (directory under runs/)")
     p.add_argument("--run-dir", help="explicit output directory (overrides --name)")
     p.add_argument("--live", action="store_true", help="write runs/<name>/live.json for the Lab's Runs page")
-    p.add_argument("--live-hz", type=float, default=10.0, help="live.json updates per second with --live (default 10)")
-    p.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (recorded in meta.json; e.g. 1 speeds up hybrid rollouts)")
+    p.add_argument("--live-hz", type=cli_util.positive_float, default=10.0, help="live.json updates per second with --live (default 10)")
+    p.add_argument("--torch-threads", type=cli_util.positive_int, default=None, help="override PyTorch CPU thread count (recorded in meta.json; e.g. 1 speeds up hybrid rollouts)")
     return p
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_util.run(main, "python -m skillforge.train"))

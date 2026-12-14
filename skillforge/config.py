@@ -102,8 +102,20 @@ def apply_sets(raw, sets):
             if not isinstance(node.get(k), dict):
                 raise ConfigError(f"--set {item!r}: no section {k!r}")
             node = node[k]
+        _check_set_type(item, node.get(keys[-1]), value)
         node[keys[-1]] = value
     return raw
+
+
+def _check_set_type(item, old, new):
+    """Reject an override whose type cannot replace the configured value (a word for a number, a number for true/false),
+    so the mistake is reported here instead of as an error deep inside training. Keys with no configured value are not checked."""
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if number(old) and not number(new):
+        raise ConfigError(f"--set {item!r}: this setting must be a number, e.g. {old!r}")
+    if isinstance(old, bool) and not isinstance(new, bool):
+        raise ConfigError(f"--set {item!r}: this setting must be true or false")
 
 
 def with_optional_sections(cfg):
