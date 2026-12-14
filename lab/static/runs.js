@@ -1050,6 +1050,7 @@ function renderSkills(s) {
         stat("Skill picks, total", pct(sumFrom(tot.chosen), tot.decisions)),
         stat("Skills", fmt.int(names.length - n)),
         stat("Never picked", never.length ? `${never.length} of ${names.length - n}` : "none"));
+    renderSkillPies(h, names);
     const row = (name, i) => {
         const skill = i >= n, avail = rec.available[i];
         return el("tr", { class: (skill ? "skill" : "") + (skill && !tot.chosen[i] ? " never" : "") },
@@ -1065,6 +1066,24 @@ function renderSkills(s) {
         el("thead", {}, el("tr", {}, ["Action", "Kind", "Picked (recent)", "Allowed (recent)", "Picked when allowed", "Picked (total)"]
             .map((t, k) => el("th", { class: k > 1 ? "num" : "" }, t)))),
         el("tbody", {}, names.map(row)));
+}
+
+// the same counts as two doughnuts, for the whole run: every decision (the five moves together, then each skill), and which skill
+// it was when PPO picked one. A skill keeps its colour in both, in manifest order.
+function renderSkillPies(h, names) {
+    const n = h.n_primitive, tot = h.total;
+    const skills = names.slice(n).map((_, k) => ({ name: h.skill_names?.[k] || names[n + k], value: tot.chosen[n + k] || 0, color: SKILL_COLORS[k % SKILL_COLORS.length] }));
+    const moves = tot.chosen.slice(0, n).reduce((a, b) => a + b, 0), picked = skills.reduce((a, s) => a + s.value, 0);
+    const share = (a, b) => (b ? `${(100 * a / b).toFixed(1)}%` : "—");
+    drawPie($("skills-pie-all"), {
+        title: "Every decision", sub: `whole run · ${fmt.int(tot.decisions)} decisions`,
+        help: "Each step PPO picks one of the five moves or a skill. The grey slice is the five moves together.",
+        slices: [{ name: "Moves (up, down, left, right, no-op)", value: moves, color: "#5b6478" }, ...skills],
+        center: { value: share(picked, tot.decisions), text: "skills" }, empty: "No decisions recorded yet." });
+    drawPie($("skills-pie-skills"), {
+        title: "Which skill was picked", sub: `whole run · ${fmt.int(picked)} skill picks`,
+        help: "Only the steps where PPO picked a skill: the share of those picks each skill got.",
+        slices: skills, center: { value: fmt.int(picked), text: "skill picks" }, empty: "PPO has not picked a skill yet." });
 }
 
 function renderCurve(s) {

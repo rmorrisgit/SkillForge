@@ -11,6 +11,9 @@ const Training = (function () {
 
     let run = null, data = null, replays = [], libraryId = null, libraryEntry = null, replayToken = 0, replaysLoading = false, timer = null, open = false, point = "final";
     let browserOpen = false, replaySort = { key: "score", dir: "desc" };
+    // the third game card: which game it shows (remembered in this browser); skill use per replay file, read once
+    let thirdPick = localStorage.getItem("skillforge.runs.thirdGame") || "median";
+    const skillUse = new Map();
     let suite = localStorage.getItem(STORE + "suite") || "sto_fixed";
 
     // ---- metrics ----------------------------------------------------------------------------------------------------
@@ -570,6 +573,10 @@ const Training = (function () {
             steps,
             game_ticks: ticks,
             duration_s: durationS,
+            deaths: typeof o.deaths === "number" ? o.deaths : null,
+            rank: isCat ? null : r.rank ?? null,
+            of: isCat ? null : r.of ?? null,
+            in_run: !isCat,
         };
     }
 
@@ -772,6 +779,121 @@ const Training = (function () {
                             : el("span", { class: "hint" }, "—"))))))));
     }
 
+    // ---- the three game cards: the best game, the worst game and a third one the user picks ------------------------------
+
+    const THIRD_PICKS = {
+        median: { label: "Median game", help: "the middle game by score" },
+        average: { label: "Closest to average", help: "the game whose score is closest to the mean of these games" },
+        level: { label: "Highest level", help: "the game that got furthest (levels, then pellets on the last level)" },
+        longest: { label: "Longest game", help: "the game that lasted the most steps" },
+        shortest: { label: "Shortest game", help: "the game that ended soonest" },
+    };
+    const num = (v) => (typeof v === "number" ? v : null);
+
+    // the games of one suite only: games of different suites are not comparable (sto_fixed if it is there, else the one with most games)
+    function cardPool(list) {
+        const by = new Map();
+        for (const r of list) if (num(r.score) !== null) by.set(r.suite || "", [...(by.get(r.suite || "") || []), r]);
+        if (!by.size) return { suite: null, games: [] };
+        const suite = by.has("sto_fixed") ? "sto_fixed" : [...by.keys()].sort((a, b) => by.get(b).length - by.get(a).length)[0];
+        return { suite, games: by.get(suite) };
+    }
+
+    function pickThird(games, how) {
+        const byScore = [...games].sort((a, b) => a.score - b.score);
+        if (how === "average") {
+            const mean = games.reduce((a, r) => a + r.score, 0) / games.length;
+            return byScore.reduce((best, r) => (Math.abs(r.score - mean) < Math.abs(best.score - mean) ? r : best));
+        }
+        if (how === "level") return pickHighestLevel(games);
+        if (how === "longest" || how === "shortest") {
+            const s = games.filter((r) => num(r.steps) !== null);
+            if (!s.length) return null;
+            return s.reduce((best, r) => ((how === "longest" ? r.steps > best.steps : r.steps < best.steps) ? r : best));
+        }
+        return byScore[Math.floor((byScore.length - 1) / 2)];          // median (the lower middle for an even count)
+    }
+
+    // how often PPO picked each move and skill in one recorded game (hybrid runs), from the replay's telemetry
+    async function loadSkillUse(r) {
+        const key = `${run}|${r.file}`;
+        if (skillUse.has(key)) return skillUse.get(key);
+        let out = null;
+        try {
+            const rep = await api(`games/${encodeURIComponent(run)}/${encodeURIComponent(r.file)}`);
+            const t = rep.telemetry || {}, hy = t.hybrid;
+            if (hy && Array.isArray(t.decisions)) {
+                const counts = new Array(hy.action_map.length).fill(0);
+                for (const d of t.decisions) if (d >= 0 && d < counts.length) counts[d] += 1;
+                out = { total: t.decisions.length, moves: counts.slice(0, hy.n_primitive).reduce((a, b) => a + b, 0),
+                        skills: hy.skills.map((sk, k) => ({ name: sk.name || `${sk.skill_id}@v${sk.version}`, count: counts[hy.n_primitive + k] || 0,
+                                                            color: SKILL_COLORS[k % SKILL_COLORS.length] })) };
+            } else {
+                out = { total: (rep.actions || []).length, moves: (rep.actions || []).length, skills: [] };
+            }
+        } catch (e) { out = null; }
+        skillUse.set(key, out);
+        return out;
+    }
+
+    // a bar split into the moves and each skill, with every part's share listed under it
+    function skillBreakdown(u) {
+        if (!u) return el("div", { class: "hint" }, "Skill use not recorded for this game.");
+        if (!u.skills.length) return el("div", { class: "hint" }, "No skills: every decision was a move (Standard PPO).");
+        const parts = [{ name: "Moves", count: u.moves, color: "#5b6478" }, ...u.skills];
+        const pct = (n) => (u.total ? (100 * n) / u.total : 0);
+        return el("div", { class: "gc-skills" },
+            el("div", { class: "gc-skillbar", title: "share of this game's decisions" },
+                parts.filter((p) => p.count).map((p) => el("span", { style: `width:${pct(p.count).toFixed(2)}%;background:${p.color}`, title: `${p.name}: ${pct(p.count).toFixed(1)}%` }))),
+            el("div", { class: "gc-skill-rows" }, parts.map((p) => el("div", { class: "gc-skill-row" },
+                el("i", { class: "swatch", style: `background:${p.color}` }), el("span", { class: "name" }, p.name),
+                el("b", {}, `${pct(p.count).toFixed(1)}%`), el("span", { class: "hint" }, fmt.int(p.count))))));
+    }
+
+    function gameCard(kind, title, r, extraHead, tone) {
+        const lvl = num(r?.levels_cleared);
+        const head = el("div", { class: "tr-hl-head" }, el("h3", {}, title), extraHead || null,
+            el("span", { class: "right hint" }, ...(r ? replayMetaNodes(r) : [])));
+        if (!r) return el("div", { class: `tr-hl-card game-card ${tone}` }, head, el("div", { class: "hint" }, "No recorded game."));
+        const tiles = el("div", { class: "stats tr-hl-stats gc-stats" },
+            statTile("Score", fmt.int(r.score), r.rank && r.of ? `#${r.rank} of ${r.of} games` : ""),
+            statTile("Level reached", lvl === null ? "—" : `Level ${fmt.int(lvl + 1)}`, lvl === null ? "" : `${fmt.int(lvl)} cleared`),
+            statTile("Pellets", num(r.pellets_total) === null ? "—" : fmt.int(r.pellets_total),
+                     num(r.pellets_next_level) === null || lvl === null ? "" : `${fmt.int(r.pellets_next_level)} on level ${lvl + 1}`),
+            statTile("Lives lost", num(r.deaths) === null ? "—" : fmt.int(r.deaths)),
+            statTile("Length", r.duration_s === null || r.duration_s === undefined ? "—" : fmt.dur(r.duration_s),
+                     num(r.steps) === null ? "" : `${fmt.int(r.steps)} steps`));
+        const skills = el("div", { class: "gc-skill-slot" }, el("div", { class: "hint" }, r.in_run ? "Loading skill use…" : "Skill use not recorded for this game."));
+        if (r.in_run && r.file) {
+            const want = `${run}|${r.file}`;
+            loadSkillUse(r).then((u) => { if (skills.isConnected && skills.dataset.key === want) skills.replaceChildren(skillBreakdown(u)); });
+            skills.dataset.key = want;
+        }
+        return el("div", { class: `tr-hl-card game-card ${tone}`, "data-kind": kind }, head, tiles,
+            el("div", { class: "gc-sub" }, "Skill use"), skills);
+    }
+
+    function renderGameCards(matching, emptyText) {
+        const grid = $("tr-highlights");
+        grid.classList.remove("single");
+        grid.classList.add("three");
+        const { suite, games } = cardPool(matching);
+        if (!games.length) { grid.replaceChildren(el("div", { class: "hint" }, emptyText)); return; }
+        const best = pickBestScore(games);
+        const worst = [...games].sort((a, b) => a.score - b.score || (a.levels_cleared ?? 0) - (b.levels_cleared ?? 0))[0];
+        const third = pickThird(games, thirdPick);
+        const pick = el("select", { class: "gc-pick", title: "which game this card shows" },
+            Object.entries(THIRD_PICKS).map(([k, v]) => el("option", { value: k, selected: k === thirdPick, title: v.help }, v.label)));
+        pick.addEventListener("change", () => { thirdPick = pick.value; localStorage.setItem("skillforge.runs.thirdGame", thirdPick); renderGameCards(matching, emptyText); });
+        const highest = pickHighestLevel(games);
+        grid.replaceChildren(
+            gameCard("best", "Best game", best, best === highest && games.some((g) => (g.levels_cleared ?? 0) < (best.levels_cleared ?? 0)) ? el("span", { class: "badge tr-ach" }, "Highest level too") : null, "best"),
+            gameCard("worst", "Worst game", worst, null, "worst"),
+            gameCard("third", "", third, pick, "third"));
+        grid.querySelector('[data-kind="third"] h3')?.remove();          // the picker is the third card's title
+        $("tr-hl-point").textContent = `${pointLabel(targetPoint())} · ${games.length} recorded ${suite || ""} games`;
+    }
+
     function renderHighlights() {
         const pt = targetPoint(), ptLbl = pointLabel(pt);
         const list = activeReplays();
@@ -791,36 +913,7 @@ const Training = (function () {
         const durTitle = (r) => r.steps !== null && r.steps !== undefined ? `${fmt.int(r.steps)} steps` : "";
         const pelTitle = (r) => Array.isArray(r.pellets_per_level) && r.pellets_per_level.length
             ? `Per level: ${r.pellets_per_level.join(", ")}` : "";
-        const bestScore = pickBestScore(matching);
-        const highestLevel = pickHighestLevel(matching);
-        const sameReplay = Boolean(bestScore && highestLevel && (bestScore === highestLevel || (bestScore.url && bestScore.url === highestLevel.url)));
-        const grid = $("tr-highlights");
-        grid.classList.toggle("single", sameReplay);
-        if (sameReplay) {
-            grid.replaceChildren(hlCard("Best recorded game", ["Best Score", "Highest Level"], bestScore, (r) => [
-                statTile("Score", fmt.int(r.score)),
-                statTile("Level reached", r.levels_cleared !== null && r.levels_cleared !== undefined ? `Level ${fmt.int(r.levels_cleared + 1)}` : "—",
-                    r.levels_cleared !== null && r.levels_cleared !== undefined ? `${fmt.int(r.levels_cleared)} cleared` : ""),
-                statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—",
-                    r.pellets_next_level !== null && r.pellets_next_level !== undefined ? `${fmt.int(r.pellets_next_level)} on L${r.levels_cleared + 1}` : "", pelTitle(r)),
-                statTile("Duration", durText(r), "", durTitle(r)),
-            ], emptyText, true));
-        } else {
-            grid.replaceChildren(
-                hlCard("Best Score", [], bestScore, (r) => [
-                    statTile("Score", fmt.int(r.score)),
-                    statTile("Levels cleared", r.levels_cleared !== null && r.levels_cleared !== undefined ? fmt.int(r.levels_cleared) : "—"),
-                    statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—", "", pelTitle(r)),
-                    statTile("Duration", durText(r), "", durTitle(r)),
-                ], emptyText),
-                hlCard("Highest Level", [], highestLevel, (r) => [
-                    statTile("Levels cleared", fmt.int(r.levels_cleared), `Level ${fmt.int(r.levels_cleared + 1)} reached`),
-                    statTile("Score", r.score !== null && r.score !== undefined ? fmt.int(r.score) : "—"),
-                    statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—",
-                        r.pellets_next_level !== null && r.pellets_next_level !== undefined ? `${fmt.int(r.pellets_next_level)} on L${r.levels_cleared + 1}` : "", pelTitle(r)),
-                    statTile("Duration", durText(r), "", durTitle(r)),
-                ], emptyText));
-        }
+        renderGameCards(matching, emptyText);
         renderReplayBrowser(matching);
     }
 

@@ -47,6 +47,7 @@
                 <th class="num">Seed</th><th>Started</th><th>Policy</th></tr></thead>
             <tbody></tbody>
         </table></div>
+        <div class="pager" id="runs-pager"></div>
     </section>
 
     <section class="panel" id="results" style="display:none">
@@ -76,6 +77,19 @@
         <div class="table-wrap"><table class="data" id="final-table"></table></div>
     </section>
 
+    <section class="panel" id="outcome-panel" style="display:none">
+        <h2>Game outcomes <span class="hint" id="outcome-suite"></span></h2>
+        <div class="hint" style="margin-bottom:8px">Every game of each model's last evaluation (the final one when the run finished), from <code>evals.jsonl</code>.
+            Averages hide how consistent a model is: these show the spread.</div>
+        <div class="charts outcome-charts"><div id="score-boxes"></div><div id="level-bars"></div></div>
+        <div id="score-scatter" style="margin-top:16px"></div>
+    </section>
+    <section class="panel" id="skilluse-panel" style="display:none">
+        <h2>Skill use over training <span class="hint" id="skilluse-suite"></span></h2>
+        <div class="hint" style="margin-bottom:8px">Share of the decisions in each evaluation that picked a skill, per skill, stacked: the top edge is all skills together.
+            From <code>hybrid_eval.jsonl</code>. Shows whether PPO learns to lean on its skills or drops them.</div>
+        <div class="charts" id="skilluse-charts"></div>
+    </section>
     <section class="panel" id="cost-panel" style="display:none">
         <h2>Training cost and capability usage <span class="hint" id="cost-suite"></span></h2>
         <div class="hint" style="margin-bottom:8px">Training cost from <code>train_summary.json</code>; skill usage of hybrid runs from <code>hybrid_telemetry.json</code> (all training steps)
