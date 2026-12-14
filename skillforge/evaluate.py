@@ -11,11 +11,12 @@ reproducible and evaluating during training does not change the training run. Me
 
 Results are saved as runs/<run>/eval_<label>.json or runs/references/<eval_hash>/<policy>.json and never
 overwritten. Each record carries the training_hash and eval_hash (skillforge.config)."""
-import argparse, contextlib, glob, json, os, random, re, sys
+import argparse, contextlib, glob, json, os, random, re, sys, zipfile
 import numpy as np
 from stable_baselines3.common.vec_env import VecEnvWrapper
 
 from skillforge import config as config_mod
+from skillforge import cli_util
 from skillforge.config import mask_mode
 from skillforge.envs import base_env, make_vec_env, raw_observation, vec_action_masks
 from skillforge.masking import stood_still
@@ -266,7 +267,14 @@ def load_model(run_dir, checkpoint=None):
         raise FileNotFoundError(f"{path} not found; checkpoints: {list_checkpoints(run_dir)}")
     cfg_path = os.path.join(run_dir, "config.json")
     cfg = run_config(run_dir) if os.path.exists(cfg_path) else {}
-    return algorithm(cfg).load(path, device="cpu")
+    try:
+        return algorithm(cfg).load(path, device="cpu")
+    except (ValueError, EOFError, zipfile.BadZipFile) as e:          # Stable-Baselines3 reports a damaged zip as ValueError
+        raise ModelLoadError(f"could not load the model {path}: the file is damaged or was not saved by SkillForge ({e})") from e
+
+
+class ModelLoadError(OSError):
+    """A model file exists but cannot be read (damaged, truncated, or not a Stable-Baselines3 model)."""
 
 
 class ManifestMismatch(ValueError):
@@ -357,13 +365,13 @@ def evaluate_reference(policy, cfg):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("run", nargs="?", help="run directory written by skillforge.train")
-    p.add_argument("--checkpoint", type=int, help="timestep of checkpoints/model_<N>_steps.zip (default: final model)")
+    p.add_argument("run", nargs="?", type=cli_util.run_dir, help="run directory written by skillforge.train")
+    p.add_argument("--checkpoint", type=cli_util.positive_int, help="timestep of checkpoints/model_<N>_steps.zip (default: final model)")
     p.add_argument("--reference", choices=["random", "pathfinding"], help="evaluate a reference policy instead of a run")
     p.add_argument("--config", help="config for --reference (default configs/default.toml)")
     p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE", help="config override for --reference")
     p.add_argument("--no-save", action="store_true", help="print results without writing them")
-    p.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster eval)")
+    p.add_argument("--torch-threads", type=cli_util.positive_int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster eval)")
     p.add_argument("--progress", action="store_true", help="print per-episode progress with elapsed time and ETA")
     p.add_argument("--record-replay", metavar="DIR", default=None, help="record verified replays inline during evaluation (no re-evaluation)")
     p.add_argument("--replay-select", default="auto", help="episode selection when --record-replay is set (auto | cleared | max_pellets | max_score | index:<i>)")
@@ -392,4 +400,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(cli_util.run(main, "python -m skillforge.evaluate"))

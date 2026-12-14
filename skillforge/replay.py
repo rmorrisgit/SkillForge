@@ -35,6 +35,7 @@ import argparse, hashlib, json, os, sys
 
 from skillforge import config as config_mod
 from skillforge import experiment_meta
+from skillforge import cli_util
 from skillforge.envs import raw_observation, vec_action_masks
 from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config, verify_run_manifest
 from skillforge.masking import stood_still
@@ -771,15 +772,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record", help="record an evaluation episode of a run")
-    r.add_argument("run")
+    r.add_argument("run", type=cli_util.run_dir, help="run directory written by skillforge.train")
     r.add_argument("--suite", default="sto_fixed")
     r.add_argument("--select", default="index:0", help="index:<i> | cleared | max_pellets | max_score | auto (a level-completing episode "
                    "if any, else the most pellets)")
     r.add_argument("--auto-title", action="store_true", help="generate the title from the run and the recorded result")
-    r.add_argument("--checkpoint", type=int, help="timestep of a checkpoint (default: final model)")
+    r.add_argument("--checkpoint", type=cli_util.positive_int, help="timestep of a checkpoint (default: final model)")
     r.add_argument("--title", default="", help="label shown in the browser demo")
     r.add_argument("--out", help=f"output file (default {os.path.relpath(REPLAY_DIR, ROOT)}/<run>_<suite>_<episode>.json)")
-    r.add_argument("--torch-threads", type=int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster batch=1 inference)")
+    r.add_argument("--torch-threads", type=cli_util.positive_int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster batch=1 inference)")
     r.add_argument("--progress", action="store_true", help="print per-episode elapsed time and ETA while recording")
     v = sub.add_parser("verify", help="re-simulate replay files")
     v.add_argument("files", nargs="+")
@@ -868,4 +869,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_util.run(main, "python -m skillforge.replay"))
