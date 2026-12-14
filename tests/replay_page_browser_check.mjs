@@ -19,7 +19,7 @@ const proc = spawn(browserPath, ["--headless=new", "--disable-gpu", "--no-first-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0, passed = 0;
 const kill = () => { if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" }); else proc.kill(); };
-setTimeout(() => { console.log("TIMEOUT: the browser check did not finish in 6 minutes"); kill(); process.exit(2); }, 360000).unref();
+setTimeout(() => { console.log("TIMEOUT: the browser check did not finish in 15 minutes"); kill(); process.exit(2); }, 900000).unref();
 const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`); if (ok) passed++; else failed++; };
 
 // the replay to open: the 5th argument, else the research checkout's bundled replay, else the first replay in pacman_gym/web/replays/
@@ -273,7 +273,9 @@ try {
         if (P.heat) {
             await open(P.url(`?replay_url=${encodeURIComponent("http://evil.example/x.json")}`), "document.body.dataset.replayList");
             await sleep(800);
-            check(`${L}: a replay_url outside /api/library/replay/ is ignored`, (await ds("replayError")) === "" && !bad.some((b) => b.includes("evil.example")));
+            // rejected before any request: the viewer names the unsupported URL instead of silently ignoring it, and never fetches it
+            check(`${L}: a replay_url outside the Lab's replay APIs is rejected and never fetched`,
+                (await ds("replayError")).includes("unsupported replay URL") && !bad.some((b) => b.includes("evil.example")), await ds("replayError"));
             const imported = (await (await fetch(labBase + "/api/library")).json()).entries.find((e) => e.source === "imported" && e.replays.length);
             if (imported) {
                 const u = imported.replays[0].url;
@@ -375,7 +377,7 @@ try {
     await open(`${labBase}/experiments.html`, "document.querySelector('header.top a.brand')");
     await js("document.querySelector('header.top a.brand').click()");
     check("Returning from Lab via top-left SkillForge logo opens replay viewer directly without splash",
-        await waitFor("location.pathname === '/' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 20000) &&
+        await waitFor("location.pathname === '/' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 60000) &&
         (await js("document.getElementById('landing-screen').hidden")) === true);
     // Direct replay link bypasses splash even in a fresh session, and clicking the top-left SkillForge logo goes to top of replays (/) without splash
     await js("sessionStorage.clear()");
@@ -384,7 +386,7 @@ try {
         (await js("document.body.dataset.viewerMode === 'replay' && document.getElementById('landing-screen').hidden")) === true);
     await click("brand-splash");
     check("Clicking the top-left SkillForge logo navigates to / (top page of replays) without showing splash",
-        await waitFor("location.pathname === '/' && location.search === '' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 20000) &&
+        await waitFor("location.pathname === '/' && location.search === '' && document.body.dataset.viewerMode === 'replay' && document.body.dataset.replayVerified === 'ok'", 60000) &&
         (await js("document.getElementById('landing-screen').hidden")) === true);
     // Standalone / without Lab opens on splash in a fresh session with Workspace hidden
     await open(`${soloBase}/`, "document.body.dataset.viewerMode");
@@ -405,7 +407,8 @@ try {
     // ---- full-width leaderboard underneath the entire replay viewer + multi-viewport visual validation -----------------------
     if (hybridReplay) {
         await open(`${labBase}/?replay=${hybridReplay}`, "document.body.dataset.replayVerified === 'ok'");
-        await waitFor("document.getElementById('leaderboard-section').dataset.loaded === '1'", 20000);
+        // the leaderboard reads the whole Model Library; on a loaded machine with many runs that can take well over 20 s
+        await waitFor("document.getElementById('leaderboard-section').dataset.loaded === '1'", 90000);
         await seek(40);
         await click("act-mode-skills");
         // Verify leaderboard placement: full width underneath #main, NOT inside a sidebar

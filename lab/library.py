@@ -219,6 +219,20 @@ def parse_history(text):
     return _history_from_reader(csv.reader(io.StringIO(text, newline="")))
 
 
+PIPELINE_RECORDS = ("pipeline_config.json", "pipeline_summary.json")     # skillforge/hybrid_pipeline.py writes these at runs/<name>/
+
+
+def run_folder(runs_dir, name):
+    """The folder holding run `name`'s training files: runs/<name>, or runs/<name>/ppo for a hybrid BC->PPO pipeline run
+    (skillforge/hybrid_pipeline.py), whose top folder holds the pipeline record and its demos/, bc/ and ppo/ stages: the PPO stage is a
+    standard training run and the trained model. Nothing is moved or copied; every other run resolves to runs/<name> as before."""
+    d = os.path.join(runs_dir, name)
+    if not os.path.isfile(os.path.join(d, "config.json")) and os.path.isfile(os.path.join(d, "ppo", "config.json")) \
+            and any(os.path.isfile(os.path.join(d, n)) for n in PIPELINE_RECORDS):
+        return os.path.join(d, "ppo")
+    return d
+
+
 def read_progress(path):
     """progress.csv -> the last row with a timestep (SB3 rewrites the header when new keys appear)."""
     with open(path, newline="", encoding="utf-8") as f:
@@ -860,9 +874,9 @@ class Library:
             return out
         running = set(self.running())
         for name in sorted(os.listdir(self.runs_dir)):
-            d = os.path.join(self.runs_dir, name)
-            if name[0] in "_." or not NAME_RE.match(name) or not os.path.isdir(d):
+            if name[0] in "_." or not NAME_RE.match(name) or not os.path.isdir(os.path.join(self.runs_dir, name)):
                 continue
+            d = run_folder(self.runs_dir, name)                 # runs/<name>, or the PPO stage of a hybrid BC->PPO pipeline run
             cfg = cached(os.path.join(d, "config.json"), read_json)
             if not isinstance(cfg, dict) or not isinstance(cfg.get("train"), dict) or not isinstance(cfg.get("reward"), dict):
                 continue                                       # not an experiment folder (references/, discovery runs, ...)
@@ -878,7 +892,7 @@ class Library:
         hist = cached(os.path.join(d, "eval_history.csv"), read_history)
         replays = list(replays)
         if source == "local":
-            cs = config_status(cfg, "original", "runs/%s/config.json" % name, (meta or {}).get("training_hash"),
+            cs = config_status(cfg, "original", "runs/%s/config.json" % os.path.relpath(d, self.runs_dir).replace(os.sep, "/"), (meta or {}).get("training_hash"),
                                (meta or {}).get("eval_hash"))
         else:
             claimed = (exp.get("config_source") or {}) if isinstance(exp, dict) and isinstance(exp.get("config_source"), dict) else {}
@@ -988,7 +1002,7 @@ class Library:
         out = self.public(e, detail=True)
         d = e["_detail"]
         if e["source"] in ("local", "imported"):
-            folder = os.path.join(self.runs_dir, e["name"]) if e["source"] == "local" else os.path.join(self.import_dir, e["import_folder_id"])
+            folder = run_folder(self.runs_dir, e["name"]) if e["source"] == "local" else os.path.join(self.import_dir, e["import_folder_id"])
             out["progress_curve"] = cached(os.path.join(folder, "progress.csv"), read_progress_curve) or []
         else:
             out["progress_curve"] = []
@@ -1067,7 +1081,7 @@ class Library:
             files["config.json"] = (json.dumps(d["config"], indent=2) + "\n").encode()
         folder = None
         if e["source"] == "local":
-            folder = os.path.join(self.runs_dir, e["name"])
+            folder = run_folder(self.runs_dir, e["name"])
         elif e["source"] == "imported":
             folder = os.path.join(self.import_dir, e["import_folder_id"])
         if folder:

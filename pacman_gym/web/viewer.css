@@ -78,25 +78,23 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv .enter-prompt { animation: none; }
 }
 
-/* ---- standalone top-left SkillForge logo (matches SkillForge Lab's top-left position, without "Lab"; hidden inside Lab) -- */
-.sfv a#brand-splash {
+/* ---- standalone top-left SkillForge logo (only when rendered outside the shared .sf-topnav; hidden inside Lab) --------- */
+.sfv a#brand-splash:not(.sf-brand) {
   position: absolute; top: 14px; left: 18px; z-index: 20;
-  color: var(--yellow); font: 700 16px/1.25 var(--mono); letter-spacing: 0.2px;
+  color: var(--yellow); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-weight: 700; font-size: 16px; line-height: 1.45; letter-spacing: 0.2px;
   text-decoration: none; text-shadow: 0 0 10px rgba(255, 255, 0, 0.22);
 }
 .sfv a#brand-splash:hover, .sfv a#brand-splash:focus-visible { color: #fff; }
-.sfv.in-lab a#brand-splash { display: none; }
-@media (max-width: 900px) {
-  .sfv:not(.in-lab) #viewer-shell { padding-top: 44px; }
-}
+.sfv.in-lab a#brand-splash, .sfv.in-lab .sf-topnav { display: none; }
 
-/* ---- standalone "Workspace" link to the Lab, top right ------------------------------------------------------------------- */
-.sfv .workspace-link {
+/* ---- standalone Workspace link fallback (when outside .sf-topnav) ------------------------------------------------------- */
+.sfv .workspace-link:not(.sf-workspace-btn) {
   position: absolute; top: 8px; right: 14px; z-index: 20;
   font: bold 12px/1.3 var(--mono); letter-spacing: 0.05em; text-transform: uppercase;
   color: #000; background: var(--yellow); border: 1px solid var(--yellow); border-radius: 4px;
   padding: 4px 11px; text-decoration: none;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .sfv .workspace-link:hover, .sfv .workspace-link:focus-visible { background: #fff; border-color: #fff; color: #000; }
 .sfv .workspace-link[hidden] { display: none; }
@@ -321,6 +319,44 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .overlay-ramp { display: inline-block; width: 110px; height: 8px; border-radius: 4px; background-color: #000; border: 1px solid #222b52; }
 .sfv #heat-note a { color: var(--yellow); }
 
+/* rewards tab inside the Activity panel */
+.sfv #act-rew-head {
+  margin: 2px 0 6px; padding: 6px 8px;
+  background: #090d1e; border: 1px solid #161d3a; border-radius: 5px;
+  font-family: var(--mono);
+}
+.sfv #act-rew-head[hidden] { display: none; }
+.sfv .act-rew-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.sfv .act-rew-k {
+  color: var(--dim); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.sfv .act-rew-row .rew-num { font-size: 13.5px; font-weight: bold; }
+.sfv .act-rew-sub {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-top: 2px; font-size: 10.5px;
+}
+.sfv .act-rew-obj {
+  color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sfv .act-rew-scale { color: var(--dim); font-size: 10px; white-space: nowrap; cursor: help; }
+.sfv .rew-num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sfv .rew-num.pos { color: var(--green); }
+.sfv .rew-num.neg { color: var(--red); }
+.sfv .rew-num.zero { color: var(--dim); }
+.sfv .arow.reward { padding: 4px 8px 4px 9px; }
+.sfv .arow.reward.pos { border-left-color: var(--green); }
+.sfv .arow.reward.neg { border-left-color: var(--red); }
+.sfv .arow.reward .rew-line {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.sfv .arow.reward .rew-left {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sfv .arow.reward .rew-comp { color: var(--ink); }
+.sfv .arow.reward .rew-num { font-weight: bold; font-size: 11px; }
+
 /* model dossier & provenance card */
 .sfv #replay-meta {
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
@@ -440,11 +476,12 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #act-summary .stat-row.is-skill .v { color: var(--cyan); }
 .sfv #act-summary .stat-row.is-warn .v { color: var(--red); }
 .sfv #act-modes {
-  display: flex; gap: 4px; margin: 6px 0 4px; padding: 3px; background: #060812;
+  display: flex; gap: 3px; margin: 6px 0 4px; padding: 3px; background: #060812;
   border: 1px solid var(--border); border-radius: 5px;
 }
 .sfv.sfv #act-modes button {
-  flex: 1 1 0; font-size: 11px; padding: 3px 6px; background: transparent; border-color: transparent; color: var(--muted);
+  flex: 1 1 auto; font-size: 10.5px; padding: 3px 5px; white-space: nowrap;
+  background: transparent; border-color: transparent; color: var(--muted);
 }
 .sfv.sfv #act-modes button:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); border-color: transparent; }
 .sfv.sfv #act-modes button.active { background: var(--yellow); color: #000; border-color: var(--yellow); font-weight: bold; }
@@ -460,6 +497,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv.sfv #act-earlier {
   display: block; width: calc(100% - 12px); margin: 6px auto; font-size: 11px;
 }
+.sfv.sfv #act-earlier[hidden] { display: none; }   /* only when earlier entries exist outside the shown rows (viewer.mjs) */
 .sfv .arow {
   padding: 5px 8px 5px 9px; border-left: 3px solid #222b52; border-bottom: 1px solid #131830;
   cursor: pointer; font-size: 11.5px; overflow-wrap: anywhere; transition: background-color 80ms ease;

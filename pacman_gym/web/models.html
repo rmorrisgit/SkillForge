@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models — SkillForge</title>
+<link rel="stylesheet" href="/public/public.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body class="sfv sf-public">
+<div id="public-nav"></div>
+<main id="models-root" class="sf-container" aria-live="polite">
+  <header class="sf-disc-header">
+    <h1>Models</h1>
+    <p>Browse trained agents, their policy architectures, training lineage, capabilities, and recorded gameplay replays.</p>
+  </header>
+  <div class="sf-pac-loader" role="status" aria-live="polite">
+    <div class="sf-pac-track" aria-hidden="true">
+      <span class="sf-pac-chomper"></span>
+      <span class="sf-pac-pellets"><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <span class="sf-pac-label">Loading models…</span>
+  </div>
+</main>
+<script type="module" src="/models.mjs"></script>
+</body>
+</html>

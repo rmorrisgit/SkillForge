@@ -2,7 +2,8 @@
 // Everything is built with el()/textContent: text from discovery artifacts and imported packages is untrusted and is never inserted as HTML.
 // Nothing here executes skill source. Environment-specific words (metric names, requirement labels, helper names) arrive in the API payloads.
 
-const STATUS_CLASS = { registered_production: "done", registered_other: "stopped", diagnostic: "diag", accepted_unregistered: "done", screened: "running", rejected: "failed",
+const STATUS_CLASS = { registered_production: "done", predictive_dev: "running", experimental: "running", human_reference: "diag",
+                       registered_other: "stopped", diagnostic: "diag", accepted_unregistered: "done", screened: "running", rejected: "failed",
                        invalid: "failed", duplicate: "", imported_unverified: "stopped", unclassified: "stopped" };
 
 function statusBadge(status, labels) {
@@ -15,14 +16,20 @@ function valueText(v) {
     if (v === null || v === undefined) return "—";
     if (typeof v === "number") return Number.isInteger(v) ? String(v) : Number(v.toPrecision(4)).toString();
     if (typeof v === "boolean") return v ? "true" : "false";
-    if (Array.isArray(v)) return v.map(valueText).join(", ");
-    if (typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}: ${valueText(x)}`).join(", ");
+    if (Array.isArray(v)) return v.length ? v.map(valueText).join(", ") : "—";
+    if (typeof v === "object") {
+        const entries = Object.entries(v);
+        return entries.length ? entries.map(([k, x]) => `${k}: ${valueText(x)}`).join(", ") : "—";
+    }
     return String(v);
 }
 
 function kvTable(rows) {
     return el("div", { class: "kv" }, rows.flatMap(([k, v, hint]) => [el("div", { title: hint || "" }, k),
-        el("div", {}, v === null || v === undefined || v === "" ? el("span", { class: "na" }, "not recorded") : v)]));
+        el("div", {}, v === null || v === undefined || v === ""
+            ? el("span", { class: "na" }, "not recorded")
+            : (v instanceof Node || Array.isArray(v) && v.some((x) => x instanceof Node)) ? v
+            : typeof v === "object" ? valueText(v) : v)]));
 }
 
 function sectionBox(title, ...body) { return el("div", { class: "detail-section" }, el("h3", { class: "sub-head" }, title), ...body); }
@@ -122,7 +129,7 @@ function renderEvaluation(box, ev, opts = {}) {
                     el("td", {}, el("div", {}, r.label), el("div", { class: "hint mono" }, r.name)),
                     el("td", { class: "mono" }, valueText(r.value)), el("td", { class: "mono" }, (r.op ? r.op + " " : "") + valueText(r.threshold)),
                     el("td", {}, el("span", { class: `badge ${r.passed ? "done" : "failed"}` }, r.passed ? "pass" : "fail")),
-                    el("td", { class: "hint" }, r.detail || "")))))));
+                    el("td", { class: "hint" }, r.detail === null || r.detail === undefined ? "" : (typeof r.detail === "object" ? valueText(r.detail) : String(r.detail)))))))));
     };
     draw();
     box.append(el("div", { class: "actions" }, el("label", { class: "inline" }, el("input", { type: "checkbox", class: "switch", role: "switch", onchange: (e) => { onlyFailed = e.target.checked; draw(); } }), " show failed requirements only")), table);

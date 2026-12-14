@@ -157,7 +157,9 @@ function skillRow(e) {
         tabindex: 0, role: "button", "data-id": e.id, "aria-current": open ? "true" : "false", "aria-label": `${e.name}: show details`, title: [e.description, e.failed_requirements?.length ? `not met: ${e.failed_requirements.join(", ")}` : ""].filter(Boolean).join("\n") },
         cb,
         el("div", { class: "sk-rmain" },
-            el("div", { class: "sk-name" }, el("b", { title: e.name }, e.name), e.version ? el("span", { class: "tag sk-ver" }, `v${e.version}`) : null),
+            el("div", { class: "sk-name" },
+                window.SkillForgeIcons ? window.SkillForgeIcons.createIconBadge(e, { className: "sk-ico-sm", size: 15 }) : null,
+                el("b", { title: e.name }, e.name), e.version ? el("span", { class: "tag sk-ver" }, `v${e.version}`) : null),
             el("div", { class: "sk-rmeta", title: meta }, meta),
             runText(e) ? el("div", { class: "sk-rmeta sk-run", title: `${e.run_id || ""}\n${e.id}` }, runText(e)) : null,
             el("div", { class: "sk-badges" }, statusBadge(e.status, DATA.status), reqPill(e),
@@ -369,8 +371,17 @@ function clearDetail() {
 }
 
 function setDocHead(x, title, sub, ...badges) {
-    x.title.replaceChildren(title, ...badges.filter(Boolean).flatMap((b) => [" ", b]));
+    const titleNode = title instanceof Node ? title : document.createTextNode(String(title ?? ""));
+    x.title.replaceChildren(titleNode, ...badges.filter(Boolean).flatMap((b) => [" ", b]));
     x.sub.textContent = sub || "";
+}
+
+function titleWithIcon(entry, fallbackText) {
+    const name = (entry && entry.name) || fallbackText || "";
+    if (!entry || !window.SkillForgeIcons) return name;
+    return el("span", { class: "sk-title-ico-wrap" },
+        window.SkillForgeIcons.createIconBadge(entry, { className: "sk-ico-lg", size: 22 }),
+        el("span", {}, name));
 }
 
 // the row of the entry shown on the right is highlighted (capsets.js marks its own rows)
@@ -487,7 +498,7 @@ function openSkill(id, opts = {}) {
 }
 
 async function loadSkill(x, e) {
-    setDocHead(x, e ? e.name : x.id, e ? e.reasons.join(" · ") : "", e ? statusBadge(e.status, DATA.status) : null, e ? el("span", { class: "tag" }, originLabel(e)) : null);
+    setDocHead(x, titleWithIcon(e, x.id), e ? e.reasons.join(" · ") : "", e ? statusBadge(e.status, DATA.status) : null, e ? el("span", { class: "tag" }, originLabel(e)) : null);
     x.actions.replaceChildren();
     renderSections(x);
     x.body.replaceChildren(el("div", { class: "empty" }, "Loading…"));
@@ -503,7 +514,7 @@ async function loadSkill(x, e) {
 
 function renderSkill(x) {
     const d = x.d;
-    setDocHead(x, d.name, d.reasons.join(" · "), statusBadge(d.status, DATA.status), el("span", { class: "tag" }, DATA.skill_classes[d.skill_class] || d.skill_class), d.version ? el("span", { class: "tag" }, `v${d.version}`) : null);
+    setDocHead(x, titleWithIcon(d, d.id), d.reasons.join(" · "), statusBadge(d.status, DATA.status), el("span", { class: "tag" }, DATA.skill_classes[d.skill_class] || d.skill_class), d.version ? el("span", { class: "tag" }, `v${d.version}`) : null);
     x.label = skillLabel(d);
     x.pane.setAttribute("aria-label", x.label);
     renderSections(x);

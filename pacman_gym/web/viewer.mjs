@@ -10,6 +10,7 @@ import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
 import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant,
          replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode } from "./activity.mjs";
 import { mountLeaderboard } from "./leaderboard.mjs";
+import { createRewardStore, rewardStateAt, rewardEventSummary, formatComponentName, formatRewardValue, valueTone } from "./rewards_card.mjs";
 
 // SkillForge start-page logo: compact pixel style, three rows of 37 single-cell block characters (the Lab terminal's `credits` screen uses
 // the bold block-letter logo, lab/static/console.js)
@@ -121,8 +122,13 @@ const VIEWER_MARKUP = `
         <button id="act-mode-moves" data-mode="moves" role="tab" title="Chosen moves with repeats grouped; click any row to seek">Moves</button>
         <button id="act-mode-moments" data-mode="moments" role="tab" title="Key gameplay events and skill streaks; pellet-by-pellet collection is omitted">Key moments</button>
         <button id="act-mode-skills" data-mode="skills" role="tab" title="Capability selections and reconstructed or recorded execution runs">Skills</button>
+        <button id="act-mode-rewards" data-mode="rewards" role="tab" title="Grouped reward events and cumulative episode reward; click any row to seek">Rewards</button>
       </div>
       <div id="act-note"></div>
+      <div id="act-rew-head" hidden>
+        <div class="act-rew-row"><span class="act-rew-k">Episode reward</span><span id="act-rew-total" class="rew-num zero">0.00</span></div>
+        <div class="act-rew-sub"><span id="act-rew-obj" class="act-rew-obj">—</span><span id="act-rew-scale" class="act-rew-scale">Raw env reward</span></div>
+      </div>
       <div id="act-feed" tabindex="-1"><button id="act-earlier" hidden>show earlier entries</button><div id="act-rows"></div><div id="act-empty" class="afoot"></div><button id="act-latest" hidden>jump to latest</button></div>
     </div>
   </aside>
@@ -398,8 +404,31 @@ function compactEventRow(e) {
     return row;
 }
 
+function rewardRow(entry, A, k) {
+    const rs = rewardStore?.getState();
+    const tl = rs?.timeline ?? null;
+    const s = rewardEventSummary(tl, entry, k);
+    const tone = valueTone(s.total);
+    const row = el("div", `arow reward ${tone}`);
+    const tick = A?.stepTicks?.[s.startStep];
+    const timeStr = tick !== undefined ? tickText(tick) : `step ${s.startStep}`;
+    const main = el("div", "rew-line");
+    const left = el("span", "rew-left");
+    left.append(el("span", "t", `${timeStr}  `), el("span", "rew-comp", formatComponentName(s.component)));
+    if (s.count > 1) left.append(el("span", "n", `×${s.count}`));
+    main.append(left, el("span", `rew-num ${tone}`, formatRewardValue(s.total)));
+    row.append(main);
+    const w = tl?.weights?.[s.component];
+    const wTxt = Number.isFinite(w) ? ` (weight ${w > 0 ? "+" : ""}${w})` : "";
+    const stepTxt = s.count > 1 ? `steps ${s.startStep}–${s.endStep} (${s.count}×)` : `step ${s.startStep}`;
+    row.title = `${stepTxt}: ${s.component}${wTxt} = ${formatRewardValue(s.total)}. Click to go to step ${s.startStep}.`;
+    row.dataset.rk = String(s.endStep);
+    return row;
+}
+
 function makeRow(entry, A, k) {
     const row = entry.kind === "move" ? moveRow(entry, A, k)
+        : entry.kind === "reward" ? rewardRow(entry, A, k)
         : entry.kind === "event" ? (feed.mode === "moves" ? compactEventRow(entry) : eventRow(entry)) : skillRow(entry, A);
     row.dataset.k = String(entry.k);
     row._entry = entry;
@@ -408,11 +437,19 @@ function makeRow(entry, A, k) {
     return row;
 }
 
-// A move row shows the move as of the position; re-render it when the part played changed (only the newest move can be in progress).
+// A move or grouped reward row shows the run as of position k; re-render it when the part played changed.
 function refreshRow(row, A, k) {
     const e = row?._entry;
-    if (!e || e.kind !== "move" || !row.isConnected) return row;
-    if (row.dataset.rk === String(Math.min(e.i1, k - 1) + 1)) return row;
+    if (!e || !row.isConnected) return row;
+    if (e.kind === "move") {
+        if (row.dataset.rk === String(Math.min(e.i1, k - 1) + 1)) return row;
+    } else if (e.kind === "reward") {
+        if (e.count <= 1) return row;
+        const want = String(Math.max(e.startStep, Math.min(e.endStep, k)));
+        if (row.dataset.rk === want) return row;
+    } else {
+        return row;
+    }
     const fresh = makeRow(e, A, k);
     row.replaceWith(fresh);
     return fresh;
@@ -429,6 +466,19 @@ function resetFeed() {
     $("act-rows").replaceChildren();
     Object.assign(feed, { mode: null, analysis: null, start: 0, end: 0, latest: null, prevLast: null, expanded: false });
     actStick = true;
+    $("act-earlier").hidden = true;                   // a new replay or mode has no earlier rows until renderFeed finds some
+}
+
+// The entries of the current Activity mode: the reward events once the reward store is ready, else the analysis' own list.
+function currentFeedEntries(A) {
+    if (feedMode !== "rewards") return feedEntries(A, feedMode);
+    const rs = rewardStore?.getState();
+    return rs?.status === "ready" ? rs.events : [];
+}
+
+// "show earlier entries" only while entries before the shown rows exist (feed.start rows are reached but not in the page)
+function syncEarlierButton() {
+    $("act-earlier").hidden = !(analysis && feed.end > 0 && feed.start > 0);
 }
 
 function renderInfo() {
@@ -510,18 +560,64 @@ function setModeButtons() {
     } else if (feedMode === "moments") {
         noteEl.textContent = "Key gameplay events · click to seek";
         noteEl.title = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Pellet-by-pellet counts are in the summary above.";
+    } else if (feedMode === "rewards") {
+        noteEl.textContent = "Grouped reward events · click any row to seek";
+        noteEl.title = "Non-zero raw environment reward events with consecutive repeats grouped. Zero-value steps are omitted. Hover any row for component weights.";
     } else {
         noteEl.textContent = "";
         noteEl.title = "";
     }
 }
 
+function renderRewardHeader(k) {
+    const head = $("act-rew-head");
+    const show = feedMode === "rewards";
+    head.hidden = !show;
+    if (!show) return;
+    const rs = rewardStore?.getState();
+    const totalEl = $("act-rew-total");
+    const objEl = $("act-rew-obj");
+    const scaleEl = $("act-rew-scale");
+    if (!rs || rs.status === "idle") {
+        objEl.textContent = "—";
+        scaleEl.textContent = "Raw env reward";
+        totalEl.textContent = "—";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    objEl.textContent = rs.objective || "custom";
+    if (rs.status === "loading") {
+        scaleEl.textContent = "Reconstructing…";
+        totalEl.textContent = "…";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    if (rs.status !== "ready" || !rs.timeline) {
+        scaleEl.textContent = "Unavailable";
+        totalEl.textContent = "—";
+        totalEl.className = "rew-num zero";
+        return;
+    }
+    const st = rewardStateAt(rs.timeline, k);
+    const tone = valueTone(st.total);
+    totalEl.textContent = formatRewardValue(st.total);
+    totalEl.className = `rew-num ${tone}`;
+    // "reconstructed" only when the reward-version check passed (rewards_card.mjs / skillforge.replay.reward_version_check); otherwise
+    // the values are shown but labelled as not verified against the training reward implementation
+    const srcLabel = rs.timeline.source === "recorded" ? "recorded" : rs.exact === false ? "reconstructed (not verified)" : "reconstructed";
+    scaleEl.textContent = `Raw env · ${srcLabel}`;
+    scaleEl.title = "Cumulative raw environment reward (distinct from game score and training VecNormalize reward)." + (rs.note ? ` ${rs.note}` : "");
+}
+
 function renderFeed(k) {
     const A = analysis, rows = $("act-rows"), box = $("act-feed");
-    if (!A) { if (feed.analysis !== null || feed.end) resetFeed(); $("act-empty").textContent = ""; return; }
+    renderRewardHeader(k);
+    if (!A) { if (feed.analysis !== null || feed.end) resetFeed(); $("act-empty").textContent = ""; syncEarlierButton(); return; }
     if (feedMode === "skills" && !A.isHybrid) feedMode = "moves";
     if (feed.analysis !== A || feed.mode !== feedMode) { resetFeed(); feed.analysis = A; feed.mode = feedMode; }
-    const entries = feedEntries(A, feedMode), count = visibleCount(entries, k);
+    const rs = feedMode === "rewards" ? rewardStore?.getState() : null;
+    const entries = feedMode === "rewards" ? (rs?.status === "ready" ? rs.events : []) : feedEntries(A, feedMode);
+    const count = visibleCount(entries, k);
     const before = rows.childElementCount;
     // The rows shown depend only on the position: the latest ROW_WINDOW entries up to it (more only after "show earlier entries"
     // or while the user reads further back), however the position was reached.
@@ -536,16 +632,24 @@ function renderFeed(k) {
         feed.start = target;
         if (!actStick) box.scrollTop += box.scrollHeight - h;
     }
-    // the move that was newest at the last render may have finished since, and the newest one may have grown or shrunk
-    refreshRow(feed.prevLast, A, k);
+    // refresh in-progress grouped rows (moves: only newest; rewards: any active component streak)
+    if (feed.mode === "rewards") {
+        for (const child of [...rows.children]) refreshRow(child, A, k);
+    } else {
+        refreshRow(feed.prevLast, A, k);
+    }
     const last = refreshRow(rows.lastChild, A, k);
     feed.prevLast = last;
     // highlight the newest entry: the move or event the replay is at
     if (feed.latest) feed.latest.classList.remove("latest");
-    feed.latest = last && (feed.mode === "moves" || Number(last.dataset.k) === k) ? last : null;
+    feed.latest = last && (feed.mode === "moves" || Number(last.dataset.k) === k || (feed.mode === "rewards" && last._entry && last._entry.startStep <= k && k <= last._entry.endStep)) ? last : null;
     feed.latest?.classList.add("latest");
-    $("act-earlier").hidden = feed.start === 0;
-    $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
+    syncEarlierButton();
+    if (feedMode === "rewards" && rs && rs.status !== "ready") {
+        $("act-empty").textContent = rs.reason || "";
+    } else {
+        $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
+    }
     if (actStick && rows.childElementCount !== before) box.scrollTop = box.scrollHeight;
     $("act-latest").hidden = actStick || count === 0;
     document.body.dataset.activityMode = feedMode;
@@ -588,13 +692,15 @@ $("act-feed").addEventListener("scroll", () => {
 });
 $("act-latest").addEventListener("click", () => { actStick = true; feed.expanded = false; renderedK = -1; renderActivity(); const box = $("act-feed"); box.scrollTop = box.scrollHeight; $("act-latest").hidden = true; });
 $("act-earlier").addEventListener("click", () => {
-    if (!analysis || feed.start === 0) return;
-    const entries = feedEntries(analysis, feedMode), box = $("act-feed"), rows = $("act-rows"), h = box.scrollHeight;
+    if (!analysis || feed.start === 0) { syncEarlierButton(); return; }
+    // the same entries the feed shows (Rewards: the reward events, not the move list)
+    const entries = currentFeedEntries(analysis), box = $("act-feed"), rows = $("act-rows"), h = box.scrollHeight;
     const from = Math.max(0, feed.start - ROW_WINDOW);
     rows.prepend(...entries.slice(from, feed.start).map((e) => makeRow(e, analysis, player ? player.k : 0)));
     feed.start = from; feed.expanded = true;
     box.scrollTop += box.scrollHeight - h;
-    $("act-earlier").hidden = feed.start === 0;
+    document.body.dataset.activityRows = String(rows.childElementCount);
+    syncEarlierButton();
 });
 $("act-rows").addEventListener("click", (ev) => { const r = ev.target.closest(".arow"); if (r) seekTo(Number(r.dataset.k)); });
 $("act-rows").addEventListener("keydown", (ev) => {
@@ -736,7 +842,7 @@ function drawReplay() {
     if (curH > probsBoxMinH) { probsBoxMinH = curH; pb.style.minHeight = `${probsBoxMinH}px`; }
     // further per-step series a recording may carry (record(..., extra_telemetry)); shown only where recorded. The series the
     // Activity panel already shows (action_mask, decisions) are left out.
-    const shown = new Set(["action_probs", "value", "action_mask", "decisions", "option_step", "option_end"]);
+    const shown = new Set(["action_probs", "value", "action_mask", "decisions", "option_step", "option_end", "rewards"]);
     const extra = Object.entries(tel || {}).filter(([k, v]) => !shown.has(k) && Array.isArray(v) && v[i] !== undefined);
     $("replay-extra").textContent = extra.map(([k, v]) => `${k}: ${typeof v[i] === "object" ? JSON.stringify(v[i]) : v[i]}`).join(" | ");
     const probs = tel?.action_probs?.[i];
@@ -782,12 +888,13 @@ function replayProblem(data) {
 
 // load a replay given as text (an opened file) or as parsed JSON; problems are shown instead of thrown.
 // fromList: the replay is the listed file `name` (highlighted in the list); otherwise an opened file or a replay_url, and no row is selected
-async function openReplay(source, name, fromList = false) {
+async function openReplay(source, name, fromList = false, sourceRef = null) {
     try {
         const data = typeof source === "string" ? JSON.parse(source) : source;
         const problem = replayProblem(data);
         if (problem) throw new Error(problem);
-        await loadReplay(data, name);
+        const ref = sourceRef ?? (fromList ? { file: name } : {});
+        await loadReplay(data, name, ref);
         document.body.dataset.replayError = "";
         if (fromList && !listInfo.has(name)) { listInfo.set(name, fileInfo(data)); replayDataMap.set(name, data); renderList(); }
         listFile = fromList ? name : null;
@@ -1062,7 +1169,7 @@ function showMeta(data, name) {
     }));
 }
 
-async function loadReplay(data, name) {
+async function loadReplay(data, name, sourceRef = {}) {
     const [playEng, verEng] = await enginesFor(data);
     const p = createPlayer(playEng, data).reset();     // may throw; the current replay stays loaded then
     replay = data; player = p; playing = false; acc = 0;
@@ -1088,6 +1195,7 @@ async function loadReplay(data, name) {
         catch (e) { analysis = null; analysisError = `activity log unavailable: ${e.message}`; }
         document.body.dataset.activity = analysis ? (analysis.isHybrid ? "hybrid" : "ok") : "error";
         renderTimelineMarkers();
+        rewardStore?.load(data, { engine: verEng, file: sourceRef.file ?? null, url: sourceRef.url ?? null });
     }
     drawReplay();
 }
@@ -1150,7 +1258,7 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
                 try {
                     const r = await fetch(REPLAY_DIR + want, { cache: "no-cache" });
                     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                    await openReplay(await r.text(), want, false);
+                    await openReplay(await r.text(), want, false, { file: want });
                 } catch (e) {
                     showOpenError(`${want}: cannot load requested replay: ${e.message}`);
                 }
@@ -1200,7 +1308,7 @@ async function openUrlParam() {
     try {
         const r = await fetch(u, { cache: "no-cache" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        await openReplay(await r.text(), u.split("/").pop());
+        await openReplay(await r.text(), u.split("/").pop(), false, { url: u });
     } catch (e) {
         showOpenError(`${u}: cannot load: ${e.message}`);
     }
@@ -1226,7 +1334,9 @@ $("rl-filters").addEventListener("click", (ev) => {
     listFilter = b.dataset.filter;
     renderList();
 });
-$("brand-splash").addEventListener("click", () => { markSplashSeen(); });
+// delegated: public/nav.mjs may replace the static header (and its #brand-splash) after this module runs, so a listener on the element
+// itself would depend on which script finished first
+document.addEventListener("click", (ev) => { if (ev.target?.closest?.("#brand-splash")) markSplashSeen(); });
 canvas.addEventListener("click", () => { if (mode === "replay") togglePlay(); });
 $("play").addEventListener("click", togglePlay);
 $("step-back").addEventListener("click", () => stepBy(-1));
@@ -1269,6 +1379,14 @@ try {
 } catch { heat = null; }
 
 const hasLab = Boolean(heat !== null || root.classList.contains("in-lab"));
+const rewardStore = createRewardStore({
+    hasLab,
+    onChange: () => {
+        if (feed.mode === "rewards") resetFeed();
+        renderedK = -1;
+        renderActivity();
+    },
+});
 function watchReplayFile(file) {
     const sel = $("replay-select");
     if ([...sel.options].some((o) => o.value === file)) {
@@ -1276,7 +1394,7 @@ function watchReplayFile(file) {
         sel.dispatchEvent(new Event("change"));
     } else {
         fetch(REPLAY_DIR + file).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
-            .then((text) => openReplay(text, file, false))
+            .then((text) => openReplay(text, file, false, { file }))
             .catch((e) => showOpenError(`${file}: cannot load: ${e.message}`));
     }
     $("hud").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1284,7 +1402,7 @@ function watchReplayFile(file) {
 function watchReplayUrl(u) {
     if (!/^\/api\/library\/replay\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
     fetch(u).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
-        .then((text) => openReplay(text, u.split("/").pop(), false))
+        .then((text) => openReplay(text, u.split("/").pop(), false, { url: u }))
         .catch((e) => showOpenError(`${u}: cannot load: ${e.message}`));
     $("hud").scrollIntoView({ behavior: "smooth", block: "start" });
 }
