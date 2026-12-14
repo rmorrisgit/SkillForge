@@ -249,3 +249,272 @@ function drawBars(container, opts) {
         plugins: [valueLabels],
     });
 }
+
+// A doughnut of shares, e.g. how often each skill was picked. Each slice is {name, value, color}; the legend beside it lists every
+// slice with its percentage, so long skill names stay readable. center: {value, text}: written in the hole (the chart's message).
+//   drawPie(container, {title, sub, help, slices, center, empty, height})
+function drawPie(container, opts) {
+    if (container._chart) { container._chart.destroy(); container._chart = null; }
+    const { color, tooltip } = chartTheme(false);
+    const slices = (opts.slices || []).filter((s) => s.value > 0), total = slices.reduce((a, s) => a + s.value, 0);
+    const pct = (v) => (total ? `${(100 * v / total).toFixed(1)}%` : "—");
+
+    container.innerHTML = "";
+    container.classList.add("chart", "pie-chart");
+    if (opts.title) container.append(el("h4", opts.help ? { title: opts.help } : {}, opts.title));
+    if (opts.sub) container.append(el("div", { class: "sub" }, opts.sub));
+    const height = opts.height || 200;
+    if (!total || !chartsAvailable()) {
+        container.append(el("div", { class: "plot empty-plot", style: `height:${height}px` }, total ? CHART_MISSING : (opts.empty || "nothing to show yet")));
+        return;
+    }
+    const plot = el("div", { class: "plot pie-plot", style: `height:${height}px;width:${height}px` }), canvas = document.createElement("canvas");
+    plot.append(canvas);
+    if (opts.center) plot.append(el("div", { class: "pie-center" }, el("b", {}, opts.center.value), opts.center.text ? el("span", {}, opts.center.text) : null));
+    const legend = el("div", { class: "pie-legend" }, slices.map((s) =>
+        el("div", { class: "pie-row", title: `${s.name}: ${fmt.int(s.value)} picks` },
+            el("i", { class: "swatch", style: `background:${s.color}` }), el("span", { class: "name" }, s.name), el("b", {}, pct(s.value)))));
+    container.append(el("div", { class: "pie-body" }, plot, legend));
+
+    const animate = !container._drawn;
+    container._drawn = true;
+    container._chart = new Chart(canvas, {
+        type: "doughnut",
+        data: { labels: slices.map((s) => s.name),
+                datasets: [{ data: slices.map((s) => s.value), backgroundColor: slices.map((s) => s.color), borderColor: color("--panel"), borderWidth: 2, hoverOffset: 6 }] },
+        options: {
+            responsive: true, maintainAspectRatio: false, cutout: "62%",
+            animation: animate ? { duration: 700, easing: "easeOutQuart" } : false,
+            layout: { padding: 6 },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: { label: (item) => ` ${pct(item.raw)} · ${fmt.int(item.raw)} picks` } },
+            },
+        },
+    });
+}
+
+// one colour per skill, in manifest order (the Runs page's skill doughnuts and the Compare page's skill-use chart)
+const SKILL_COLORS = ["#6f93f5", "#5bc98a", "#e9a23b", "#f2786c", "#b48cf2", "#4fc3d0", "#e07ab8", "#a8b84a"];
+
+// the shared top of a chart box: title, sub line, optional legend. Returns the plot div, or null (with a message) when there is nothing to draw.
+function chartFrame(container, opts, has, legend, height) {
+    if (container._chart) { container._chart.destroy(); container._chart = null; }
+    container.innerHTML = "";
+    container.classList.add("chart");
+    if (opts.title) container.append(el("h4", opts.help ? { title: opts.help } : {}, opts.title));
+    if (opts.sub) container.append(el("div", { class: "sub" }, opts.sub));
+    if (legend && legend.length) container.append(el("div", { class: "legend" }, legend.map((l) => el("span", {}, el("i", { class: "swatch", style: `background:${l.color}` }), l.name))));
+    if (!has || !chartsAvailable()) {
+        container.append(el("div", { class: "plot empty-plot", style: `height:${height}px` }, has ? CHART_MISSING : (opts.empty || "nothing recorded")));
+        return null;
+    }
+    const plot = el("div", { class: "plot", style: `height:${height}px` }), canvas = document.createElement("canvas");
+    plot.append(canvas);
+    container.append(plot);
+    const animate = !container._drawn;
+    container._drawn = true;
+    return { canvas, animate };
+}
+
+// Box plots, one row per group: the box is the middle half of the values (25th to 75th percentile), the line in it the median,
+// the whiskers the lowest and highest value, and every value is a dot (so a box of 1 game is just a dot).
+//   drawBoxes(container, {title, sub, help, format, min, max, groups: [{name, color, values: [number], labels: [text]}]})
+function boxStats(values) {
+    const v = [...values].sort((a, b) => a - b), q = (f) => { const i = (v.length - 1) * f, lo = Math.floor(i); return v[lo] + (v[Math.ceil(i)] - v[lo]) * (i - lo); };
+    return { min: v[0], q1: q(0.25), median: q(0.5), q3: q(0.75), max: v[v.length - 1], mean: v.reduce((a, b) => a + b, 0) / v.length, n: v.length };
+}
+function drawBoxes(container, opts) {
+    const { color, font, tooltip } = chartTheme(false);
+    const format = opts.format || ((v) => String(v));
+    const groups = opts.groups.filter((g) => g.values.length).map((g) => ({ ...g, stats: boxStats(g.values) }));
+    const f = chartFrame(container, opts, groups.length, null, opts.height || Math.max(130, 58 * groups.length + 44));
+    if (!f) return;
+    const muted = color("--muted"), ink = color("--ink"), panel = color("--panel");
+    // the dots spread up and down a little inside their row (a fixed pattern, so a redraw does not move them)
+    const dots = groups.flatMap((g, gi) => g.values.map((x, k) => ({ x, y: gi + (((k * 7) % 11) / 10 - 0.5) * 0.36, label: g.labels?.[k], color: g.color, group: g.name })));
+    const whiskers = {
+        id: "boxWhiskers",
+        beforeDatasetsDraw(chart) {
+            const c = chart.ctx, xs = chart.scales.x, ys = chart.scales.y;
+            c.save();
+            groups.forEach((g, gi) => {
+                const y = ys.getPixelForValue(gi), h = 14, s = g.stats;
+                c.strokeStyle = chartRgba(g.color, 0.9); c.lineWidth = 1.5;
+                c.beginPath();
+                c.moveTo(xs.getPixelForValue(s.min), y); c.lineTo(xs.getPixelForValue(s.q1), y);
+                c.moveTo(xs.getPixelForValue(s.q3), y); c.lineTo(xs.getPixelForValue(s.max), y);
+                for (const v of [s.min, s.max]) { c.moveTo(xs.getPixelForValue(v), y - h / 2); c.lineTo(xs.getPixelForValue(v), y + h / 2); }
+                c.stroke();
+            });
+            c.restore();
+        },
+        afterDatasetsDraw(chart) {
+            const c = chart.ctx, xs = chart.scales.x, ys = chart.scales.y, area = chart.chartArea;
+            c.save();
+            groups.forEach((g, gi) => {
+                const y = ys.getPixelForValue(gi), h = 30, x = xs.getPixelForValue(g.stats.median);
+                c.strokeStyle = ink; c.lineWidth = 2.5;
+                c.beginPath(); c.moveTo(x, y - h / 2); c.lineTo(x, y + h / 2); c.stroke();
+                c.font = `600 12px ${getComputedStyle(document.body).fontFamily}`; c.fillStyle = ink; c.textBaseline = "middle"; c.textAlign = "left";
+                c.fillText(`median ${format(g.stats.median)}`, Math.min(xs.getPixelForValue(g.stats.max) + 10, area.right - 4), y);
+            });
+            c.restore();
+        },
+    };
+    container._chart = new Chart(f.canvas, {
+        data: {
+            labels: groups.map((g) => g.name),
+            datasets: [
+                { type: "bar", label: "middle half", data: groups.map((g) => [g.stats.q1, g.stats.q3]), backgroundColor: groups.map((g) => chartRgba(g.color, 0.28)),
+                  borderColor: groups.map((g) => g.color), borderWidth: 1.5, borderRadius: 4, borderSkipped: false, barPercentage: 0.62, categoryPercentage: 0.9, order: 2 },
+                { type: "scatter", label: "games", data: dots, pointRadius: 3.2, pointHoverRadius: 5, pointBackgroundColor: dots.map((d) => chartRgba(d.color, 0.85)),
+                  pointBorderColor: panel, pointBorderWidth: 1, order: 1, yAxisID: "dots" },
+            ],
+        },
+        options: {
+            indexAxis: "y", responsive: true, maintainAspectRatio: false,
+            animation: f.animate ? { duration: 600, easing: "easeOutQuart" } : false,
+            layout: { padding: { right: 110 } },               // room for the median written after the longest whisker
+            scales: {
+                x: { type: "linear", suggestedMin: opts.min ?? 0, suggestedMax: opts.max, ticks: { color: muted, font, maxTicksLimit: 7, callback: (v) => format(v) },
+                     grid: { color: color("--line"), drawTicks: false }, border: { display: false } },
+                y: { type: "category", offset: true, ticks: { color: ink, font: { ...font, size: 12 } }, grid: { display: false }, border: { color: color("--line-strong") } },
+                // the dots: row i is i on this axis, lined up with the category rows (top row first)
+                dots: { type: "linear", axis: "y", min: -0.5, max: groups.length - 0.5, reverse: true, display: false },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: {
+                    title: (items) => (items[0]?.dataset.type === "scatter" ? items[0].raw.group : items[0]?.label || ""),
+                    label: (item) => {
+                        if (item.dataset.type === "scatter") return `${item.raw.label ? item.raw.label + ": " : ""}${format(item.raw.x)}`;
+                        const s = groups[item.dataIndex].stats;
+                        return [`median ${format(s.median)} · mean ${format(s.mean)}`, `middle half ${format(s.q1)} to ${format(s.q3)}`, `lowest ${format(s.min)} · highest ${format(s.max)} · ${s.n} games`];
+                    },
+                } },
+            },
+        },
+        plugins: [whiskers],
+    });
+}
+
+// 100% stacked horizontal bars, one per row, each split into the same parts (e.g. the share of games that reached each level).
+//   drawStackedBars(container, {title, sub, help, parts: [{name, color}], rows: [{name, color, counts: [n per part]}]})
+function drawStackedBars(container, opts) {
+    const { color, font, tooltip } = chartTheme(false);
+    const rows = opts.rows.filter((r) => r.counts.some((n) => n > 0));
+    const f = chartFrame(container, opts, rows.length, opts.parts, opts.height || Math.max(110, 50 * rows.length + 40));
+    if (!f) return;
+    const muted = color("--muted"), ink = color("--ink"), panel = color("--panel");
+    const totals = rows.map((r) => r.counts.reduce((a, b) => a + b, 0));
+    const share = (ri, pi) => (totals[ri] ? rows[ri].counts[pi] / totals[ri] : 0);
+    // each part's share written inside its piece, when the piece is wide enough
+    const labels = {
+        id: "stackLabels",
+        afterDatasetsDraw(chart) {
+            const c = chart.ctx;
+            c.save();
+            c.font = `600 11.5px ${getComputedStyle(document.body).fontFamily}`; c.textBaseline = "middle"; c.textAlign = "center";
+            chart.data.datasets.forEach((d, pi) => chart.getDatasetMeta(pi).data.forEach((bar, ri) => {
+                const w = Math.abs(bar.x - bar.base), v = share(ri, pi);
+                if (w < 34 || !v) return;
+                c.fillStyle = "#10131a";
+                c.fillText(`${Math.round(100 * v)}%`, (bar.x + bar.base) / 2, bar.y);
+            }));
+            c.restore();
+        },
+    };
+    container._chart = new Chart(f.canvas, {
+        type: "bar",
+        data: {
+            labels: rows.map((r) => r.name),
+            datasets: opts.parts.map((p, pi) => ({ label: p.name, data: rows.map((_, ri) => share(ri, pi)), backgroundColor: p.color, borderColor: panel, borderWidth: 1,
+                                                 barPercentage: 0.66, categoryPercentage: 0.9 })),
+        },
+        options: {
+            indexAxis: "y", responsive: true, maintainAspectRatio: false,
+            animation: f.animate ? { duration: 600, easing: "easeOutQuart" } : false,
+            scales: {
+                x: { stacked: true, min: 0, max: 1, ticks: { color: muted, font, maxTicksLimit: 6, callback: (v) => `${Math.round(100 * v)}%` },
+                     grid: { color: color("--line"), drawTicks: false }, border: { display: false } },
+                y: { stacked: true, ticks: { color: ink, font: { ...font, size: 12 } }, grid: { display: false }, border: { color: color("--line-strong") } },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: { label: (item) => ` ${item.dataset.label}: ${fmt.pct(item.raw, 0)} (${rows[item.dataIndex].counts[item.datasetIndex]} of ${totals[item.dataIndex]} games)` } },
+            },
+        },
+        plugins: [labels],
+    });
+}
+
+// Stacked areas over training steps: each series' share stacked on the ones before it, so the top edge is their total.
+//   drawStackedArea(container, {title, sub, help, format, max, series: [{name, color, points: [{x, y}]}]})
+function drawStackedArea(container, opts) {
+    const { color, font, tooltip } = chartTheme(false);
+    const format = opts.format || ((v) => String(v));
+    const series = opts.series.filter((s) => s.points.length);
+    const f = chartFrame(container, opts, series.length, series, opts.height || 240);
+    if (!f) return;
+    const muted = color("--muted");
+    const single = series.every((s) => s.points.length === 1);       // one evaluation only: draw dots, not areas
+    container._chart = new Chart(f.canvas, {
+        type: "line",
+        data: { datasets: series.map((s, i) => ({ label: s.name, data: s.points, parsing: false, borderColor: s.color, backgroundColor: chartRgba(s.color, 0.45),
+                                                fill: single ? false : i === 0 ? "origin" : "-1", borderWidth: 1.8, pointRadius: single ? 5 : 2.4, pointHoverRadius: 5,
+                                                pointBackgroundColor: s.color, cubicInterpolationMode: "monotone" })) },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            animation: f.animate ? { duration: 600, easing: "easeOutQuart" } : false,
+            interaction: { mode: "index", intersect: false },
+            scales: {
+                x: { type: "linear", min: Math.min(...series.flatMap((s) => s.points.map((p) => p.x))), max: Math.max(...series.flatMap((s) => s.points.map((p) => p.x))),
+                     ticks: { color: muted, font, maxTicksLimit: 6, callback: (v) => fmt.steps(v) }, grid: { drawOnChartArea: false, drawTicks: false },
+                     border: { color: color("--line-strong") } },
+                y: { stacked: true, min: 0, suggestedMax: opts.max, ticks: { color: muted, font, maxTicksLimit: 5, callback: (v) => format(v) },
+                     grid: { color: color("--line"), drawTicks: false }, border: { display: false } },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: { title: (items) => `${fmt.steps(items[0]?.parsed.x)} steps`, label: (item) => ` ${item.dataset.label}: ${format(item.raw.y)}`,
+                    footer: (items) => `skills together: ${format(items.reduce((a, it) => a + it.raw.y, 0))}` } },
+            },
+        },
+    });
+}
+
+// A scatter of points, one colour per series (e.g. one dot per game, per model), with named axes.
+//   drawScatter(container, {title, sub, help, xLabel, yLabel, format, xFormat, series: [{name, color, points: [{x, y, label}]}]})
+function drawScatter(container, opts) {
+    const { color, font, tooltip } = chartTheme(false);
+    const format = opts.format || ((v) => String(v)), xFormat = opts.xFormat || format;
+    const series = opts.series.filter((s) => s.points.length);
+    const f = chartFrame(container, opts, series.length, series.length > 1 ? series : null, opts.height || 300);
+    if (!f) return;
+    const muted = color("--muted"), panel = color("--panel");
+    const axisTitle = (text) => (text ? { display: true, text, color: muted, font } : undefined);
+    container._chart = new Chart(f.canvas, {
+        type: "scatter",
+        // sorted by x: with parsing off, Chart.js takes the x range from the first and last point
+        data: { datasets: series.map((s) => ({ label: s.name, data: [...s.points].sort((a, b) => a.x - b.x), parsing: false, pointRadius: 4.2, pointHoverRadius: 6.5,
+                                               backgroundColor: chartRgba(s.color, 0.7), borderColor: panel, borderWidth: 1 })) },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            animation: f.animate ? { duration: 600, easing: "easeOutQuart" } : false,
+            scales: {
+                x: { type: "linear", title: axisTitle(opts.xLabel), ticks: { color: muted, font, maxTicksLimit: 8, callback: (v) => xFormat(v) },
+                     grid: { color: color("--line"), drawTicks: false }, border: { color: color("--line-strong") } },
+                y: { type: "linear", beginAtZero: true, title: axisTitle(opts.yLabel), ticks: { color: muted, font, maxTicksLimit: 6, callback: (v) => format(v) },
+                     grid: { color: color("--line"), drawTicks: false }, border: { display: false } },
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { ...tooltip, callbacks: {
+                    title: (items) => items[0]?.dataset.label || "",
+                    label: (item) => [`${format(item.raw.y)} points in ${xFormat(item.raw.x)} steps`, item.raw.label].filter(Boolean),
+                } },
+            },
+        },
+    });
+}

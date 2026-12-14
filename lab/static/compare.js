@@ -11,6 +11,10 @@ let metrics = (params.get("metrics") || "completion_rate,first_level_fraction").
 selected = (params.get("runs") || "").split(",").filter(Boolean);
 let groupSeeds = params.get("seeds") !== "lines";        // runs that differ only in their seed: one line (mean, with a min-max band)
 let barMetric = params.get("bar") || "completion";
+// the Models table shows one page at a time; the page size is remembered in this browser
+const PAGE_SIZES = [5, 10, 15];
+let pageSize = PAGE_SIZES.includes(Number(localStorage.getItem("skillforge.compare.pageSize"))) ? Number(localStorage.getItem("skillforge.compare.pageSize")) : 5;
+let page = 0;
 
 function colorOf(name) { return RUN_COLORS[selected.indexOf(name) % RUN_COLORS.length]; }
 function labelOf(r) { return r.label || r.name; }
@@ -49,10 +53,13 @@ function renderRuns() {
     const src = $("source-filter").value;
     const rows = RUNS.filter((r) => !src || r.source === src);
     $("run-count").textContent = `${rows.length} model${rows.length === 1 ? "" : "s"}`;
+    const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+    page = Math.min(Math.max(0, page), pages - 1);
+    renderPager(rows.length, pages);
     const tb = $("runs-table").querySelector("tbody");
     tb.innerHTML = "";
     if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: 10, class: "empty" }, !RUNS.length ? el("span", {}, "No models to compare yet. ", el("a", { href: "/experiments.html" }, "Train a model"), " or ", el("a", { href: "/library.html" }, "import one"), "; trained models appear here with their evaluation curves.") : src === "local" ? "No runs in runs/ yet." : "Nothing here yet.")));
-    for (const r of rows) {
+    for (const r of rows.slice(page * pageSize, (page + 1) * pageSize)) {
         const on = selected.includes(r.name);
         const tr = el("tr", { class: on ? "sel" : "", title: r.name },
             el("td", {}, el("input", { type: "checkbox", checked: on, tabindex: -1 })),
@@ -76,6 +83,32 @@ function renderRuns() {
         tr.addEventListener("click", () => toggle(r.name));
         tb.append(tr);
     }
+}
+
+// the bar under the Models table: first / previous / page numbers / next / last, the range shown and the page size
+function renderPager(total, pages) {
+    const go = (p) => { page = p; renderRuns(); };
+    const btn = (label, p, title, current) => {
+        const b = el("button", { type: "button", class: "small" + (current ? " primary" : ""), title, disabled: !current && (p < 0 || p >= pages || p === page) }, label);
+        if (!current) b.addEventListener("click", () => go(p));
+        return b;
+    };
+    // the first, the last and the pages around the current one, with … for the gaps
+    const nums = [...new Set([0, pages - 1, page - 1, page, page + 1].filter((p) => p >= 0 && p < pages))].sort((a, b) => a - b);
+    const numbers = nums.flatMap((p, i) => [i && p - nums[i - 1] > 1 ? el("span", { class: "hint gap" }, "…") : null, btn(String(p + 1), p, `page ${p + 1}`, p === page)]);
+    const size = el("select", { title: "models per page" }, PAGE_SIZES.map((n) => el("option", { value: n, selected: n === pageSize }, String(n))));
+    size.addEventListener("change", () => {
+        const first = page * pageSize;                     // keep the first row that was shown on the new page
+        pageSize = Number(size.value);
+        localStorage.setItem("skillforge.compare.pageSize", pageSize);
+        page = Math.floor(first / pageSize);
+        renderRuns();
+    });
+    $("runs-pager").replaceChildren(
+        el("span", { class: "hint" }, total ? `${page * pageSize + 1}–${Math.min(total, (page + 1) * pageSize)} of ${total}` : "0 of 0",
+           selected.length ? ` · ${selected.length} selected` : ""),
+        el("span", { class: "pager-nav" }, btn("«", 0, "first page"), btn("‹", page - 1, "previous page"), numbers, btn("›", page + 1, "next page"), btn("»", pages - 1, "last page")),
+        el("label", { class: "hint pager-size" }, "Per page", size));
 }
 
 function toggle(name) {
@@ -121,12 +154,16 @@ function render() {
     $("final-panel").style.display = show ? "" : "none";
     $("diff-panel").style.display = show ? "" : "none";
     $("cost-panel").style.display = show ? "" : "none";
+    $("outcome-panel").style.display = show ? "" : "none";
+    $("skilluse-panel").style.display = show && data.runs.some((r) => r.skill_history?.length) ? "" : "none";
     $("replay-panel").style.display = show && data.runs.some((r) => r.replays?.length) ? "" : "none";
     if (!show) return;
     renderControls();
     renderWarnings();
     renderCharts();
     renderFinal();
+    renderOutcomes();
+    renderSkillUse();
     renderCost();
     renderReplays();
     renderDiff();
@@ -324,6 +361,84 @@ function renderFinal() {
         cols.map((c) => el("td", { class: "num" + (typeof f[c.k] === "number" && f[c.k] === best[c.k] ? " best" : "") }, f.source === "none" ? "—" : c.fmt(f)))))));
 }
 
+// ---- game outcomes: every game of the last evaluation ---------------------------------------------------------------
+
+function episodesOf(r) { return r.episodes?.suites?.[suite] || []; }
+function evalLabel(r) { return r.episodes ? (r.episodes.label === "final" ? "final" : `at ${fmt.steps(r.episodes.timesteps)}`) : ""; }
+
+// the level a game reached: levels cleared + 1, with level 4 and beyond together
+const LEVEL_PARTS = [
+    { name: "Level 1 (never cleared it)", color: "#f2786c" },
+    { name: "Level 2", color: "#e9a23b" },
+    { name: "Level 3", color: "#5bc98a" },
+    { name: "Level 4+", color: "#4fc3d0" },
+];
+
+function renderOutcomes() {
+    $("outcome-suite").textContent = `· ${suite}`;
+    const runs = visibleRuns().filter((r) => episodesOf(r).length);
+    const missing = visibleRuns().filter((r) => !episodesOf(r).length).map(labelOf);
+    const note = missing.length ? ` · no per-game results recorded for ${missing.join(", ")}` : "";
+    drawBoxes($("score-boxes"), {
+        title: `Game score, every game · ${suite}`, format: (v) => fmt.int(v),
+        sub: "box = middle half of the games, line = median, whiskers = lowest and highest, dots = each game" + note,
+        help: "A taller spread means a less consistent model. A model can have a good average from a few great games and many bad ones.",
+        groups: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name), values: episodesOf(r).map((e) => e.score ?? 0),
+                                   labels: episodesOf(r).map((e, k) => `${labelOf(r)} · game ${k + 1} (${evalLabel(r)})`) })),
+        empty: "None of the selected models recorded per-game results.",
+    });
+    drawStackedBars($("level-bars"), {
+        title: `Level reached · ${suite}`, sub: `share of the games that ended on each level${note}`,
+        help: "The level each game was on when it ended: level 1 means it never cleared the first maze.",
+        parts: LEVEL_PARTS,
+        rows: runs.map((r) => {
+            const counts = LEVEL_PARTS.map(() => 0);
+            for (const e of episodesOf(r)) counts[Math.min(LEVEL_PARTS.length - 1, Math.max(0, e.levels_cleared ?? 0))] += 1;
+            return { name: labelOf(r), counts };
+        }),
+        empty: "None of the selected models recorded per-game results.",
+    });
+    drawScatter($("score-scatter"), {
+        title: `Score against game length · ${suite}`, xLabel: "game length (agent steps)", yLabel: "score", format: (v) => fmt.int(v), xFormat: (v) => fmt.int(v),
+        sub: `one dot per game · up and to the left = scores by eating fast, up and to the right = scores by surviving long${note}`,
+        help: "Each dot is one evaluation game: how many steps it lasted and how many points it scored.",
+        series: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name),
+            points: episodesOf(r).map((e, k) => ({ x: e.steps, y: e.score ?? 0, label: `game ${k + 1} · ${e.levels_cleared ?? 0} level${e.levels_cleared === 1 ? "" : "s"} cleared · ${e.deaths ?? "?"} lives lost` }))
+                .filter((p) => typeof p.x === "number") })),
+        empty: "No game lengths recorded: this chart needs the Lab server restarted after the update, or runs with per-game results.",
+    });
+}
+
+// ---- skill use over training: one chart per hybrid model -------------------------------------------------------------
+
+const MOVE_NAMES = new Set(["noop", "up", "down", "left", "right"]);
+function renderSkillUse() {
+    $("skilluse-suite").textContent = `· evaluation suite ${suite}`;
+    const box = $("skilluse-charts");
+    box.querySelectorAll(".chart").forEach((c) => c._chart?.destroy());
+    box.innerHTML = "";
+    for (const r of data.runs.filter((x) => x.skill_history?.length)) {
+        const evals = r.skill_history.filter((h) => h.suites?.[suite]);
+        const skills = [...new Set(evals.flatMap((h) => Object.keys(h.suites[suite]).filter((a) => !MOVE_NAMES.has(a))))];
+        const names = r.episodes?.skill_names || {};
+        const series = skills.map((a, k) => ({
+            name: names[a] || a, color: SKILL_COLORS[k % SKILL_COLORS.length],
+            points: evals.map((h) => {
+                const counts = h.suites[suite], total = Object.values(counts).reduce((x, y) => x + y, 0);
+                return { x: h.timesteps, y: total ? (counts[a] || 0) / total : 0 };
+            }),
+        }));
+        const c = el("div");
+        box.append(c);
+        const last = series.reduce((a, s) => a + (s.points[s.points.length - 1]?.y || 0), 0);
+        drawStackedArea(c, {
+            title: labelOf(r), format: (v) => fmt.pct(v, 0), max: 0.5,
+            sub: `${evals.length} evaluation${evals.length === 1 ? "" : "s"} · skills made ${fmt.pct(last, 0)} of the decisions at the last one`,
+            series, empty: `No evaluation of ${suite} recorded skill picks.`,
+        });
+    }
+}
+
 // recorded values only: null/undefined is "not recorded", which is different from a measured 0
 const NR = "not recorded";
 const rec = (v, f) => (v === null || v === undefined ? NR : f(v));
@@ -413,12 +528,12 @@ function renderDiff() {
         data.runs.map((r) => el("td", { class: "diffval" }, fmt.value(d.values[r.name])))))));
 }
 
-$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderCost(); });
+$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderOutcomes(); renderSkillUse(); renderCost(); });
 $("group-seeds").checked = groupSeeds;
 $("group-seeds").addEventListener("change", () => { groupSeeds = $("group-seeds").checked; syncUrl(); if (data) { renderCharts(); renderBars(); } });
 $("bar-metric").addEventListener("change", () => { barMetric = $("bar-metric").value; syncUrl(); if (data) renderBars(); });
 $("protocol").addEventListener("change", () => { protocol = $("protocol").value; render(); });
-$("source-filter").addEventListener("change", renderRuns);
+$("source-filter").addEventListener("change", () => { page = 0; renderRuns(); });
 $("refresh").addEventListener("click", async () => { await loadRuns(); loadCompare(); });
 $("select-none").addEventListener("click", () => { selected = []; syncUrl(); renderRuns(); loadCompare(); });
 

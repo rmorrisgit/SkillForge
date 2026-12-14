@@ -1098,12 +1098,58 @@ def compare_source(key):
     return local_source(key)
 
 
+def read_eval_episodes(path):
+    """evals.jsonl -> the final evaluation (else the latest) with every episode's score, levels cleared and deaths per suite,
+    and the readable name of each capability action ("diag_001@v1" -> "diagnostic_flee_within_3") from the run's lineage."""
+    records = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                records.append(json.loads(line))
+    if not records:
+        return None
+    last = next((r for r in reversed(records) if r.get("label") == "final"), records[-1])
+    suites = {name: [{"score": e.get("score"), "levels_cleared": e.get("levels_cleared"), "deaths": e.get("deaths"),
+                      "steps": e.get("steps"), "truncated": bool(e.get("truncated"))} for e in (body.get("episodes") or [])]
+              for name, body in (last.get("suites") or {}).items() if isinstance(body, dict)}
+    names = {}
+    for r in records:
+        for c in ((r.get("lineage") or {}).get("capabilities") or []):
+            if isinstance(c, dict) and c.get("skill_id") and c.get("name"):
+                names[f"{c['skill_id']}@v{c.get('version', 1)}"] = c["name"]
+    return {"label": last.get("label"), "timesteps": last.get("timesteps"), "suites": suites, "skill_names": names}
+
+
+def read_skill_history(path):
+    """hybrid_eval.jsonl -> per evaluation (in training order): timesteps and, per suite, how many decisions picked each action."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            out.append({"label": r.get("label"), "timesteps": r.get("timesteps"),
+                        "suites": {name: {a["name"]: a.get("chosen", 0) for a in (body.get("actions") or []) if isinstance(a, dict) and "name" in a}
+                                   for name, body in (r.get("suites") or {}).items() if isinstance(body, dict)}})
+    return out
+
+
+def compare_outcomes(folder):
+    """Per-episode results of the last evaluation and the skill picks at every evaluation, for the Compare page's box plot,
+    level-reached bars and skill-use chart. None for what a run did not record (or a bundled example with no folder)."""
+    if not folder:
+        return {"episodes": None, "skill_history": None}
+    return {"episodes": cached(os.path.join(folder, "evals.jsonl"), read_eval_episodes),
+            "skill_history": cached(os.path.join(folder, "hybrid_eval.jsonl"), read_skill_history)}
+
+
 def compare(names):
     runs, flat = [], {}
     for name in names:
         src = compare_source(name)
         runs.append({**src["info"], "history": src["history"], "summary": src["summary"], "replays": src["replays"],
-                     "metrics": library_mod.run_metrics(src["folder"], src["cfg"], src.get("full_meta") or src["meta"], src["summary"])})
+                     "metrics": library_mod.run_metrics(src["folder"], src["cfg"], src.get("full_meta") or src["meta"], src["summary"]),
+                     **compare_outcomes(src["folder"])})
         f = flatten(src["cfg"])
         for k in ("eval_hash", "training_hash", "git_commit"):
             if k in src["meta"]:
@@ -1174,7 +1220,8 @@ def thinned(rows, limit):
     return [rows[i] for i in keep]
 
 
-def _replay_entry(policy, suite, episode, file, url, score, levels_cleared, pellets_per_level, steps, game_ticks, dots_final=None):
+def _replay_entry(policy, suite, episode, file, url, score, levels_cleared, pellets_per_level, steps, game_ticks, dots_final=None,
+                  deaths=None, rank=None, of=None, in_run=False):
     pellets_list = [p for p in (pellets_per_level or []) if isinstance(p, (int, float))]
     pellets_total = sum(pellets_list) if pellets_list else dots_final
     pellets_next = (
@@ -1197,6 +1244,10 @@ def _replay_entry(policy, suite, episode, file, url, score, levels_cleared, pell
         "steps": steps,
         "game_ticks": game_ticks,
         "duration_s": duration_s,
+        "deaths": deaths,
+        "rank": rank,                 # the game's place by score among all the evaluation's games (1 = best), when recorded
+        "of": of,
+        "in_run": in_run,             # the file is in runs/<run>/replays/ (served by /api/games/<run>/<file>)
     }
 
 
@@ -1211,6 +1262,7 @@ def run_replay_records(run_name):
             r.get("policy"), r.get("suite"), r.get("episode"), r.get("file"), url,
             r.get("score"), r.get("levels_cleared"), r.get("pellets_per_level"),
             r.get("steps"), r.get("game_ticks"), r.get("dots_eaten_final_level"),
+            deaths=r.get("deaths"), rank=r.get("rank"), of=r.get("of"), in_run=True,
         )
         key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
         if key not in seen:
@@ -1227,7 +1279,7 @@ def run_replay_records(run_name):
         entry = _replay_entry(
             policy, r.get("suite"), r.get("episode"), r.get("file"), r.get("url"),
             o.get("score"), o.get("levels_cleared"), o.get("pellets_per_level"),
-            o.get("steps"), o.get("game_ticks"),
+            o.get("steps"), o.get("game_ticks"), deaths=o.get("deaths"),
         )
         key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
         if key not in seen:

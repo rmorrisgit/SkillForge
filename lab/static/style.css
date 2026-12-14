@@ -444,6 +444,18 @@ canvas.maze { display: block; width: 100%; aspect-ratio: 224 / 248; border-radiu
 .board .mini .act.skill { color: #7a5fd0; }
 .board .mini .skill-share { color: #7a5fd0; font-size: 11px; white-space: nowrap; }
 #skills-panel .stats { margin: 10px 0; }
+/* the skill pick doughnuts: the doughnut, its percentage in the hole, and a legend with every slice's share beside it */
+.skill-pies { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.pie-body { display: flex; align-items: center; gap: 16px; margin-top: 6px; }
+.pie-plot { position: relative; flex: none; }
+.pie-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.pie-center b { font-size: 22px; line-height: 1.1; }
+.pie-center span { color: var(--muted); font-size: 11.5px; }
+.pie-legend { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; font-size: 12.5px; }
+.pie-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pie-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pie-row b { font-variant-numeric: tabular-nums; }
+.pie-row .swatch { flex: none; margin-right: 0; }
 #skills-table tr.skill td:first-child { color: #7a5fd0; }
 #skills-table tr.never td { opacity: .55; }
 #skills-table tr.never td:first-child::after { content: " Â· never picked"; font-size: 11px; }
@@ -1533,3 +1545,33 @@ main.cap-main { container: page / inline-size; }
     background: #131622; border: 1.5px solid var(--status-border, var(--line-strong));
     color: var(--status-border, var(--ink));
 }
+
+/* Compare: the page bar under the Models table */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pager-nav { display: inline-flex; align-items: center; gap: 4px; }
+.pager-nav button { min-width: 30px; }
+.pager-nav .gap { padding: 0 2px; }
+.pager-size { display: inline-flex; align-items: center; gap: 6px; }
+.pager-size select { width: auto; padding: 2px 6px; }
+
+/* Runs page: the best / worst / picked game cards (Replay highlights) */
+.tr-highlights.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.game-card { display: flex; flex-direction: column; gap: 8px; border-top-width: 3px; }
+.game-card.best { border-top-color: var(--ok); }
+.game-card.worst { border-top-color: var(--bad); }
+.game-card.third { border-top-color: var(--accent); }
+.game-card .tr-hl-head { margin-bottom: 0; }
+.game-card .gc-pick { width: auto; padding: 2px 6px; font-weight: 600; font-size: 13px; }
+.gc-stats .stat:first-child { grid-column: 1 / -1; }
+.gc-stats .stat:first-child .v { font-size: 20px; }
+.gc-sub { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-top: 2px; }
+.gc-skillbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line); margin-bottom: 8px; }
+.gc-skillbar span { height: 100%; }
+.gc-skill-rows { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.gc-skill-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gc-skill-row .swatch { flex: none; margin-right: 0; }
+.gc-skill-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-skill-row b { font-variant-numeric: tabular-nums; }
+.gc-skill-row .hint { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+@container replay-hl (max-width: 900px) { .tr-highlights.three { grid-template-columns: minmax(0, 1fr); } }
+.run-overview { grid-template-columns: minmax(0, 1fr); }     /* run information, then the three game cards in one row below it */
