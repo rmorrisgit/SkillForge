@@ -30,6 +30,7 @@ from lab import library as L
 
 RUNS_DIR = L.RUNS_DIR
 FORMAT_SKILL_PACKAGE = "skillforge-skill-package/1"
+MIXED_NAME_RE = re.compile(r"mixed_[0-9a-f]{64}\.json")
 SKIP_DIRS = {"candidates", "skills", "checkpoints", "monitor", "objectives", "manifests", "node_modules", "__pycache__", ".git", "replays", "_archive", "_logs"}
 MAX_WALK_DEPTH = 9
 MAX_SOURCE_BYTES = 256 * 1024
@@ -199,7 +200,7 @@ class Catalogue:
     def scan(self):
         if self._scanned is not None:
             return self._scanned
-        libs, runs = [], []
+        libs, runs, mixed = [], [], []
 
         def walk(d, depth):
             try:
@@ -215,6 +216,9 @@ class Catalogue:
                     libs.append(d)
                 if "run.json" in names and "candidates" in dnames:
                     runs.append(d)
+                # mixed-tier manifests (skillforge.skills.library.snapshot_mixed) live outside any library's manifests/ folder: their rows name
+                # their own source libraries. Default name mixed_<hash>.json, or an explicit *mixed_manifest.json path.
+                mixed.extend(os.path.join(d, n) for n in names if n.endswith(".json") and (MIXED_NAME_RE.match(n) or n.endswith("mixed_manifest.json")))
             if depth >= MAX_WALK_DEPTH:
                 return
             for i in dirs:
@@ -224,7 +228,7 @@ class Catalogue:
 
         if os.path.isdir(self.runs_dir):
             walk(self.runs_dir, 0)
-        self._scanned = {"libraries": sorted(libs), "runs": sorted(runs)}
+        self._scanned = {"libraries": sorted(libs), "runs": sorted(runs), "mixed_manifests": sorted(mixed)}
         return self._scanned
 
     def rel(self, path):
@@ -992,6 +996,24 @@ Catalogue._twin = _twin_candidate
 
 # ---- manifests ------------------------------------------------------------------------------------------------------------------------------------
 
+EXPERIMENTAL_ORIGIN = "llm_experimental"         # the origin of experimental (capability_v1) skills, as the skill library records it
+
+
+def mixed_manifest_problem(m):
+    """Why a mixed-tier manifest file cannot be trusted, or None. The same check the skill library's verify_manifest makes, read only:
+    the manifest_hash is the SHA-256 of the canonical JSON of everything else, and the capabilities take action indices 5, 6, ..."""
+    try:
+        body = {k: v for k, v in m.items() if k != "manifest_hash"}
+        canon = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        if hashlib.sha256(canon.encode()).hexdigest() != m.get("manifest_hash"):
+            return "manifest hash does not match its contents"
+        if [r["action_index"] for r in m["skills"]] != list(range(5, 5 + len(m["skills"]))):
+            return "manifest action indices are not contiguous from 5"
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        return f"unreadable manifest ({type(e).__name__})"
+    return None
+
+
 def manifests(self):
     rows = []
     for lib in self.scan()["libraries"]:
@@ -1008,6 +1030,21 @@ def manifests(self):
             rows.append({"id": f"man:{self.rel(lib)}:{n}", "file": f"{self.rel(lib)}/manifests/{n}", "library": self.rel(lib), "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": m.get("tier"),
                          "skills": [{"name": s.get("name"), "skill_id": s.get("skill_id"), "version": s.get("version"), "origin": s.get("origin")} for s in m.get("skills") or [] if isinstance(s, dict)],
                          "action_space_size": m.get("action_space_size"), "api_version": m.get("api_version")})
+    for path in self.scan().get("mixed_manifests", []):
+        m, st = rj(path)
+        if not isinstance(m, dict) or m.get("tier") != "mixed":
+            continue                                    # a file with a mixed-looking name that is not a mixed-tier manifest
+        why = mixed_manifest_problem(m)                 # the recorded manifest_hash must match the content; never list an altered manifest
+        if why:
+            self.problems.append(f"{self.rel(path)} is not a valid mixed manifest: {why}")
+            continue
+        folder, n = os.path.dirname(path), os.path.basename(path)
+        skills = [s for s in m.get("skills") or [] if isinstance(s, dict)]
+        rows.append({"id": f"man:{self.rel(folder)}:{n}", "file": self.rel(path), "library": self.rel(folder),   # hybrid.library = the manifest's folder (MixedLibrary root)
+                     "manifest_hash": m.get("manifest_hash"), "production": m.get("production"), "tier": "mixed",
+                     "experimental": any(s.get("origin") == EXPERIMENTAL_ORIGIN or s.get("tier") == "experimental" for s in skills),
+                     "skills": [{"name": s.get("name"), "skill_id": s.get("skill_id"), "version": s.get("version"), "origin": s.get("origin")} for s in skills],
+                     "action_space_size": m.get("action_space_size"), "api_version": m.get("api_version")})
     return {"manifests": rows, "problems": self.problems[:30]}
 
 

@@ -301,7 +301,7 @@ def manifest_choices():
     names = capsets_mod.display_names(RUNS_DIR)
     base = os.path.relpath(RUNS_DIR, ROOT).replace(os.sep, "/")
     return [{"id": m["id"], "file": f"{base}/{m['file']}", "library": f"{base}/{m['library']}", "production": m["production"] is True,
-             "tier": m.get("tier"), "manifest_hash": m["manifest_hash"], "name": names.get(m["manifest_hash"]), "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
+             "tier": m.get("tier"), "experimental": m.get("tier") == "experimental" or bool(m.get("experimental")), "manifest_hash": m["manifest_hash"], "name": names.get(m["manifest_hash"]), "skills": [s["name"] or s["skill_id"] for s in m["skills"]]} for m in rows]
 
 
 def hybrid_sets(h, sets, errors):
@@ -323,7 +323,7 @@ def hybrid_sets(h, sets, errors):
                           "tick 'Allow non-production skills' to train with it. The run's metadata records the flag.")
         else:
             out.append("hybrid.allow_non_production=true")
-    if m["tier"] == "experimental" and allow:
+    if m.get("experimental") and allow:              # an experimental manifest, or a mixed one with experimental capabilities (HybridActionSpace.from_manifest)
         out.append("hybrid.allow_experimental=true")
     return {"manifest": m, "sets": out}
 
@@ -355,6 +355,13 @@ def apply_variant(variant, hybrid, sets, errors):
             errors.append(f"{label} uses no capability set; remove the capability set or choose a hybrid or skill-aware variant")
         return variant
     if not hybrid:
+        line = _set_value(sets, "hybrid.manifest")              # a loaded configuration can carry its manifest as a --set line instead
+        if isinstance(line, str) and line:
+            full = line if os.path.isabs(line) else os.path.join(ROOT, line)
+            if not os.path.isfile(full) and not os.path.isfile(line):
+                errors.append(f"{label} needs a capability set: the capability manifest {line} (the hybrid.manifest --set line) is not on "
+                              "this machine; add it and its library under runs/, or choose a capability set under Policy and capabilities")
+            return variant                                         # the --set lines make it a hybrid run; the classification check follows
         if not any("no skill manifest" in e for e in errors):
             errors.append(f"{label} needs a capability set (a frozen manifest): choose one under Policy and capabilities")
         return variant
@@ -377,6 +384,46 @@ def apply_variant(variant, hybrid, sets, errors):
         if variant == "hybrid_multi_step" and not (isinstance(steps, int) and not isinstance(steps, bool) and steps >= 2):
             errors.append("Multi-step Hybrid PPO needs an option duration: hybrid.max_option_steps of 2 or more (up to 200)")
     return variant
+
+
+INIT_KINDS = {"behaviour_cloning": ("behaviour_cloning", "behaviour-cloned weights"),
+              "action_expansion_bc": ("behaviour_cloning", "behaviour-cloned action-expansion weights"),
+              "action_expansion": ("action_expansion", "action-expansion warm-start weights"),
+              "ppo": ("ppo", "existing PPO weights")}
+_INIT_CACHE = {}
+
+
+def init_model_info(path):
+    """What a configured train.init_model is, for the training form: its path, and (from the artifact's own verified metadata, via
+    skillforge.lineage) whether it holds behaviour-cloned or PPO-trained weights, the run it came from and the PPO steps it carries.
+    None without train.init_model. Read only; the result is cached per file (path, size, mtime) because validation runs on every edit."""
+    if not path:
+        return None
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    if not os.path.exists(full):
+        full = os.path.abspath(path)                    # relative to the working directory, as skillforge.train resolves it
+    try:
+        st = os.stat(full)
+        key = (os.path.normcase(os.path.abspath(full)), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return {"path": path, "exists": False, "verified": False, "kind": None,
+                "label": "existing weights (file not found on this machine)", "reasons": [f"init_model file not found: {path}"]}
+    if key in _INIT_CACHE:
+        return dict(_INIT_CACHE[key], path=path)
+    stages, parent, reasons = lineage_mod.for_init_model(path)
+    leaf = stages[-1] if stages else {}
+    verified = bool(parent and parent.get("init_model_verified")) and not reasons
+    kind, label = INIT_KINDS.get(leaf.get("kind"), (None, "existing weights"))
+    ppo = [s for s in stages if s.get("ppo_steps") is not None]
+    out = {"path": path, "exists": True, "verified": verified, "kind": kind if verified else None,
+           "label": label if verified else "existing weights (origin not verified)",
+           "sha256": (parent or {}).get("init_model_sha256"), "source_run": (parent or {}).get("source_run") or (parent or {}).get("via_artifact"),
+           "source_checkpoint": (parent or {}).get("source_checkpoint"),
+           "ppo_steps": sum(int(s["ppo_steps"]) for s in ppo) if verified and len(ppo) == len(stages) else None,
+           "bc_samples": leaf.get("bc_samples") if verified and kind == "behaviour_cloning" else None,
+           "reasons": list(reasons)}
+    _INIT_CACHE[key] = out
+    return dict(out)
 
 
 def build_run(spec):
@@ -491,6 +538,7 @@ def build_run(spec):
             "experiment_type": "hybrid_ppo" if hybrid else "standard_ppo", "hybrid": hybrid,
             "variant": classification["variant"] if classification else variant, "classification": classification,
             "training_hash": hashes[0], "eval_hash": hashes[1], "_config": resolved,
+            "init_model": init_model_info(get_path(resolved, "train.init_model")) if resolved else None,
             "resolved": {"reward": resolved["reward"], "train": resolved["train"], "env": resolved["env"]} if resolved else None}
 
 
@@ -510,6 +558,7 @@ class Job:
         self.log_path = None
         self.proc = None
         self.stop_requested = False
+        self._launching = False
 
     def to_dict(self, tail=0):
         d = {"id": self.id, "kind": self.kind, "name": self.name, "command": self.command, "info": self.info,
@@ -528,9 +577,58 @@ START_LOCK = threading.Lock()
 EXCLUSIVE_HEAVY = True
 
 
+def _pid_alive(pid):
+    """Best-effort check that an OS process id still exists."""
+    if not pid:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not h:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                if ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+                    return code.value == STILL_ACTIVE
+                return False
+            finally:
+                ctypes.windll.kernel32.CloseHandle(h)
+        except Exception:
+            return True
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _terminate_proc(proc):
+    """Terminate a job subprocess (and its process tree on Windows so child processes cannot hang stdout)."""
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    if os.name == "nt" and proc.pid:
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
+
+
 def heavy_running(exclude=None):
     """The running heavy job of another queue (read without the queues' locks; statuses only change under START_LOCK or by the owning thread)."""
     for w in WORKERS:
+        w.reconcile_orphans()
         if w is not exclude and w.heavy:
             j = next((j for j in list(w.jobs) if j.status == "running"), None)
             if j is not None:
@@ -567,7 +665,38 @@ class Worker:
             self.paused = bool(paused)
             self.cond.notify_all()
 
+    def reconcile_orphans(self):
+        """Detect running jobs whose OS process no longer exists and transition them out of 'running'."""
+        now = time.time()
+        changed = False
+        with self.cond:
+            for j in self.jobs:
+                if j.status != "running":
+                    continue
+                if j.proc is not None:
+                    rc = j.proc.poll()
+                    if rc is not None or not _pid_alive(j.proc.pid):
+                        j.exit_code = rc
+                        j.status = "stopped" if j.stop_requested else "failed"
+                        if not j.stop_requested:
+                            j.error = "orphaned: process no longer exists"
+                        j.finished = now
+                        j.proc = None
+                        j.log.append(f"[lab] {j.status}: orphaned process reconciled")
+                        changed = True
+                elif not j._launching and j.started and (now - j.started) > 5.0:
+                    j.status = "stopped" if j.stop_requested else "failed"
+                    if not j.stop_requested:
+                        j.error = "orphaned: no active process"
+                    j.finished = now
+                    j.log.append(f"[lab] {j.status}: orphaned job reconciled")
+                    changed = True
+            if changed:
+                self.cond.notify_all()
+        return changed
+
     def remove(self, job_id):
+        self.reconcile_orphans()
         with self.cond:
             j = next((j for j in self.jobs if j.id == job_id), None)
             if j is None or j.status == "running":
@@ -597,24 +726,33 @@ class Worker:
             return before - len(self.jobs)
 
     def stop(self, job_id):
-        j = self.find(job_id)
-        if j is None or j.status != "running" or j.proc is None:
-            return False
-        j.stop_requested = True
-        try:
-            j.proc.terminate()                    # Windows: TerminateProcess; training uses DummyVecEnv (one process)
-        except OSError:
-            pass
+        with self.cond:
+            j = next((j for j in self.jobs if j.id == job_id), None)
+            if j is None or j.status != "running":
+                return False
+            j.stop_requested = True
+            proc = j.proc
+            if proc is None:
+                if not j._launching:
+                    j.status = "stopped"
+                    j.finished = time.time()
+                    self.cond.notify_all()
+                return True
+            if proc.poll() is not None or not _pid_alive(proc.pid):
+                j.exit_code = proc.poll()
+                j.status = "stopped"
+                j.finished = time.time()
+                j.proc = None
+                self.cond.notify_all()
+                return True
+        _terminate_proc(proc)
         return True
 
     def stop_all(self):
         for j in list(self.jobs):
             if j.status == "running" and j.proc is not None:
                 j.stop_requested = True
-                try:
-                    j.proc.terminate()
-                except OSError:
-                    pass
+                _terminate_proc(j.proc)
 
     def _next(self):
         with self.cond:
@@ -624,7 +762,7 @@ class Worker:
                     if j is not None:
                         with START_LOCK:
                             if not (self.heavy and EXCLUSIVE_HEAVY and heavy_running(exclude=self)):
-                                j.status, j.started = "running", time.time()
+                                j.status, j.started, j._launching = "running", time.time(), True
                                 return j
                 self.cond.wait(timeout=1.0)
 
@@ -634,8 +772,13 @@ class Worker:
             try:
                 self._run(job)
             except Exception as e:                       # never let the worker thread die
+                job._launching = False
                 job.status, job.error, job.finished = "failed", f"{type(e).__name__}: {e}", time.time()
                 console_mod.server_log("error", f"{self.kind} job {job.id} ({job.name}) could not run: {job.error}")
+            finally:
+                job._launching = False
+                with self.cond:
+                    self.cond.notify_all()
             if self.after_finish:
                 try:
                     self.after_finish(job)               # follow-up work; it can never change this job's own result
@@ -646,9 +789,15 @@ class Worker:
         if self.before_start:
             problem = self.before_start(job)
             if problem:
+                job._launching = False
                 job.status, job.error, job.finished = "failed", problem, time.time()
                 job.log.append(f"[lab] not started: {problem}")
                 return
+        if job.stop_requested:
+            job._launching = False
+            job.status, job.finished = "stopped", time.time()
+            job.log.append("[lab] stopped before launch")
+            return
         os.makedirs(LOG_DIR, exist_ok=True)
         job.log_path = os.path.join(LOG_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}_{job.kind}_{job.name}.log")
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
@@ -660,6 +809,7 @@ class Worker:
             job.proc = subprocess.Popen([sys.executable, *job.args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                         encoding="utf-8", errors="replace", bufsize=1)
+            job._launching = False
             for line in job.proc.stdout:
                 line = line.rstrip("\r\n")
                 job.log.append(line)
@@ -775,8 +925,8 @@ DISCOVERY = Worker("discovery", before_start=check_discovery_start, after_finish
 HEATMAP = Worker("heatmap")
 GAMES = Worker("games")                                # run replays for the Runs page's Games tab
 WORKERS = (TRAIN, REPLAY, EVALUATE, DISCOVERY, HEATMAP, GAMES)
-# the queues whose jobs the jobs API (stop, remove, move, log) and "clear finished" address; the Runs page reads GAMES itself
-JOB_WORKERS = (TRAIN, REPLAY, EVALUATE, DISCOVERY, HEATMAP)
+# Every queue is manageable through /api/jobs/<id>/<action> (remove, stop, up, down, log) by unique job ID.
+JOB_WORKERS = WORKERS
 
 
 @atexit.register
@@ -827,13 +977,18 @@ def run_info(name):
     hist = cached(os.path.join(d, "eval_history.csv"), read_history)
     status = run_status(name)
     done = summary["total_timesteps"] if summary else None
-    if done is None and status == "running":
+    if done is None:
+        # an active or incomplete run (no train_summary.json yet): the latest recorded PPO step count, from progress.csv (written after
+        # every PPO update) or the evaluation history, whichever is further. Provisional until train_summary.json finalizes it.
         prog = cached(os.path.join(d, "progress.csv"), read_progress)
-        done = prog["timesteps"] if prog else None
-    if done is None and hist and hist["rows"]:
-        done = hist["rows"][-1].get("timesteps")
+        recorded = [v for v in ((prog or {}).get("timesteps"), hist["rows"][-1].get("timesteps") if hist and hist["rows"] else None)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        done = int(max(recorded)) if recorded else None
     reward = cfg.get("reward") or {}
     lin = lineage_mod.for_run(d, current_steps=done)
+    lin_c = lineage_mod.compact(lin)
+    if lin_c is not None:
+        lin_c["provisional"] = summary is None          # current-run steps (and so cumulative PPO) are not final until training finishes
     return {
         "name": name, "status": status, "objective": reward.get("objective", meta.get("objective")),
         "weights": reward.get("weights"), "timesteps": get_path(cfg, "train.total_timesteps"), "timesteps_done": done,
@@ -845,7 +1000,7 @@ def run_info(name):
         "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),          # trained with --live (the Runs page polls only these)
         "classification": model_class.classify(cfg, meta),
         "collision_mode": config_mod.collision_mode(cfg) if cfg else (meta.get("collision_mode") or "legacy"),
-        "lineage": lineage_mod.compact(lin),
+        "lineage": lin_c,
     }
 
 
@@ -985,6 +1140,68 @@ def thinned(rows, limit):
     return [rows[i] for i in keep]
 
 
+def _replay_entry(policy, suite, episode, file, url, score, levels_cleared, pellets_per_level, steps, game_ticks, dots_final=None):
+    pellets_list = [p for p in (pellets_per_level or []) if isinstance(p, (int, float))]
+    pellets_total = sum(pellets_list) if pellets_list else dots_final
+    pellets_next = (
+        pellets_list[levels_cleared]
+        if isinstance(levels_cleared, int) and 0 <= levels_cleared < len(pellets_list)
+        else dots_final
+    )
+    duration_s = (game_ticks / 60.0) if game_ticks is not None else ((steps / 15.0) if steps is not None else None)
+    return {
+        "policy": policy,
+        "suite": suite,
+        "episode": episode,
+        "file": file,
+        "url": url,
+        "score": score,
+        "levels_cleared": levels_cleared,
+        "pellets_total": pellets_total,
+        "pellets_next_level": pellets_next,
+        "pellets_per_level": pellets_list,
+        "steps": steps,
+        "game_ticks": game_ticks,
+        "duration_s": duration_s,
+    }
+
+
+def run_replay_records(run_name):
+    """Existing recorded replay metadata for a run, reusing both runs/<run>/replays/ (game_files)
+    and the Lab replay catalogue (library._run_replays). Never generates replays or reruns evaluations."""
+    out = []
+    seen = set()
+    for r in game_files(run_name):
+        url = f"/replay.html?replay_url=/api/games/{urllib.parse.quote(run_name, safe='')}/{urllib.parse.quote(r['file'], safe='')}"
+        entry = _replay_entry(
+            r.get("policy"), r.get("suite"), r.get("episode"), r.get("file"), url,
+            r.get("score"), r.get("levels_cleared"), r.get("pellets_per_level"),
+            r.get("steps"), r.get("game_ticks"), r.get("dots_eaten_final_level"),
+        )
+        key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
+        if key not in seen:
+            seen.add(key)
+            out.append(entry)
+    try:
+        cat_replays = library()._run_replays(run_name)
+    except Exception:
+        cat_replays = []
+    for r in cat_replays:
+        ck = r.get("checkpoint")
+        policy = "final" if ck == "final" else (f"ckpt{ck}" if isinstance(ck, int) else (str(ck) if ck else None))
+        o = r.get("outcome") or {}
+        entry = _replay_entry(
+            policy, r.get("suite"), r.get("episode"), r.get("file"), r.get("url"),
+            o.get("score"), o.get("levels_cleared"), o.get("pellets_per_level"),
+            o.get("steps"), o.get("game_ticks"),
+        )
+        key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
+        if key not in seen:
+            seen.add(key)
+            out.append(entry)
+    return out
+
+
 def training_detail(name):
     """Everything the Runs page's Training tab shows for a run: its settings, evaluation history, PPO's own
     training statistics over time (progress.csv, thinned) and the training summary once it has finished."""
@@ -992,16 +1209,26 @@ def training_detail(name):
         raise ApiError(404, f"unknown run {name!r}")
     d = os.path.join(RUNS_DIR, name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
+    meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
     prog = cached(os.path.join(d, "progress.csv"), read_progress_history) or []
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
     info = run_info(name)
     full_lin = lineage_mod.for_run(d, current_steps=info.get("timesteps_done"))
+    if isinstance(full_lin, dict):
+        full_lin["provisional"] = summary is None
+    env_key = meta.get("environment") or "pacman"
+    env_label = (library_mod.ENVIRONMENTS.get(env_key) or {}).get("label") or env_key
     return {"run": info, "lineage": full_lin, "history": hist, "progress": thinned(prog, PROGRESS_POINTS),
             "progress_rows": len(prog), "summary": trimmed_summary(summary),
-            "n_envs": get_path(cfg, "train.n_envs"), "ent_coef": get_path(cfg, "ppo.ent_coef"),
+            "n_envs": get_path(cfg, "train.n_envs"),
+            "learning_rate": get_path(cfg, "ppo.learning_rate"),
+            "ent_coef": get_path(cfg, "ppo.ent_coef"),
+            "action_mask": config_mod.mask_mode(cfg) if cfg else meta.get("action_mask"),
+            "environment": env_label,
             "eval_freq": get_path(cfg, "eval.freq"),
             "suite_episodes": {s["name"]: s.get("episodes") for s in get_path(cfg, "eval.suites") or []},
+            "replays": run_replay_records(name),
             "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),
             "live": run_progress(name),
             "capabilities": capability_telemetry(d, cfg)}
@@ -1183,8 +1410,10 @@ def game_files(run):
             o, s = r.get("outcome") or {}, r.get("source") or {}
             out.append({"file": f, "policy": m.group(1), "suite": m.group(2), "pick": m.group(3) or "first",
                         "episode": int(m.group(4)), "rank": s.get("rank"), "of": s.get("of"),
-                        "score": o.get("score"), "steps": o.get("steps"), "deaths": o.get("deaths"),
-                        "levels_cleared": o.get("levels_cleared"), "pellets_per_level": o.get("pellets_per_level")})
+                        "score": o.get("score"), "steps": o.get("steps"), "game_ticks": o.get("game_ticks"),
+                        "deaths": o.get("deaths"), "levels_cleared": o.get("levels_cleared"),
+                        "pellets_per_level": o.get("pellets_per_level"),
+                        "dots_eaten_final_level": o.get("dots_eaten_final_level")})
     return sorted(out, key=lambda x: (x["policy"] != "final", x["policy"], x["suite"], x["pick"],
                                       x["rank"] if x["rank"] is not None else x["episode"], x["episode"]))
 
@@ -1374,7 +1603,7 @@ def form_settings(entry_id, replay_file=None, budget="original"):
     covered = {k for k, _ in ADVANCED} | {"train.total_timesteps", "train.seed"}
     cfg = config_mod.with_optional_sections(cfg)          # a config saved before mask/hybrid/features existed means their defaults
     current = library_mod.leaves(config_mod.load_config(None, []))
-    hybrid_spec = None
+    hybrid_spec = hybrid_unresolved = None
     if config_mod.is_hybrid(cfg):
         stored = cfg["hybrid"]
         man_hash = (e.get("hybrid") or {}).get("manifest_hash")
@@ -1383,8 +1612,18 @@ def form_settings(entry_id, replay_file=None, budget="original"):
             hybrid_spec = {"manifest": m["id"], "allow_non_production": bool(stored.get("allow_non_production"))}
             covered |= {f"hybrid.{k}" for k in stored if k not in PICKER_EXTRA_HYBRID_KEYS + ("max_option_steps",)}   # skill-observation options and the option duration stay as --set lines
         else:
-            notes.append(f"The skill manifest {stored.get('manifest')} is not on this machine; its settings are kept as --set lines and the "
-                         "run cannot start until the manifest and its library are present.")
+            path = str(stored.get("manifest") or "")
+            present = bool(path) and (os.path.isfile(path) or os.path.isfile(os.path.join(ROOT, path)))
+            hybrid_unresolved = {"manifest": stored.get("manifest"), "manifest_hash": man_hash, "present": present,
+                                 "variant": model_class.classify(cfg, None)["variant"]}
+            if present:
+                notes.append(f"The skill manifest {path} is not among the listed capability sets (Library › Skills › Manifests); its settings "
+                             "are kept as --set lines, which train with it exactly as stored. The form keeps the hybrid policy type: "
+                             "it never falls back to Standard PPO.")
+            else:
+                notes.append(f"The skill manifest {path} is not on this machine; its settings are kept as --set lines and the "
+                             "run cannot start until the manifest and its library are present. The form keeps the hybrid policy type: "
+                             "it never falls back to Standard PPO.")
     extra = []
     for k, v in library_mod.leaves(cfg).items():
         if k in covered or k.startswith("reward."):
@@ -1394,6 +1633,9 @@ def form_settings(entry_id, replay_file=None, budget="original"):
     objective = cfg["reward"]["objective"]
     spec = {"objective": objective, "timesteps": str(opt["timesteps"]), "seed": str(get_path(cfg, "train.seed")), "weights": weights,
             "advanced": advanced, "extra_sets": "\n".join(extra), "live": True, "hybrid": hybrid_spec}
+    if hybrid_unresolved:
+        spec["hybrid_unresolved"] = hybrid_unresolved
+        spec["variant"] = hybrid_unresolved["variant"]       # validation then names the missing manifest instead of building a Standard PPO run
     dn = default_name(objective, opt["timesteps"], get_path(cfg, "train.seed"), get_path(cfg, "env.noop_max") or 0)
     stem, _, seed_part = dn.rpartition("_seed")
     mask = get_path(cfg, "mask.mode") or "none"
@@ -1418,8 +1660,16 @@ def form_settings(entry_id, replay_file=None, budget="original"):
     elif replay and isinstance(replay.get("checkpoint"), int) and replay["checkpoint"] < (opt["timesteps"] or 0):
         notes.append(f"The replay was recorded from the {fmt_steps_py(replay['checkpoint'])} checkpoint of this {fmt_steps_py(opt['timesteps'])} "
                      f"training run; retraining for the full budget reproduces the experiment's settings, not that checkpoint.")
-    notes.append("Retraining starts a new model from scratch with these settings. Resuming a trained model is a different "
-                 "operation that needs compatible model files.")
+    init = plan.get("init_model")
+    if init:
+        # the original run's own initialization weights, exactly as configured: never this model's final weights
+        what = init["label"] + (f" from {init['source_run']}" if init.get("source_run") else "")
+        notes.append(f"Retraining starts a new run initialized from the original run's initialization weights, {init['path']} ({what}), as its "
+                     "configuration records; it does not start from this model's own final weights. Continuing this model is a different "
+                     "operation that needs compatible model files.")
+    else:
+        notes.append("Retraining starts a new model from scratch with these settings. Resuming a trained model is a different "
+                     "operation that needs compatible model files.")
     return {"spec": spec, "plan": plan, "budget": opt, "budget_options": options, "notes": notes,
             "reproduces_settings": same_hash and not unexpected, "training_hash_matches_original": same_hash,
             "original_training_hash": stored, "differences": differences,
@@ -1501,6 +1751,8 @@ def replay_of(train_job):
 
 
 def state():
+    for w in WORKERS:
+        w.reconcile_orphans()
     running = TRAIN.running()
     jobs = []
     for j in list(TRAIN.jobs):
@@ -1913,7 +2165,9 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ApiError(400, "a running job cannot be removed; stop it first")
                 return {"ok": True}
             if method == "POST" and action in ("up", "down"):
-                return {"ok": worker.move(job_id, -1 if action == "up" else 1)}
+                if not worker.move(job_id, -1 if action == "up" else 1):
+                    raise ApiError(400, f"cannot move job {job_id} {action}: already at the edge of its queue or not queued")
+                return {"ok": True}
         if parts and parts[0] == "library":
             return self._library_route(method, parts[1:], query)
         if parts and parts[0] == "skills":

@@ -246,9 +246,67 @@
         document.body.append(js);
     }
 
+    // ---- responsive navigation drawer (<= 900px) -------------------------------------------------------------------
+    // On desktop (> 900px) header.top is the fixed left sidebar. At <= 900px it becomes a compact top bar with a
+    // hamburger button on the left, SkillForge Lab branding, and the Terminal button on the right; the existing <nav>
+    // slides out from the left as a drawer with section headings, active-page highlighting, close button and backdrop.
+    function setupNavDrawer() {
+        const header = document.querySelector("header.top");
+        const nav = header?.querySelector("nav");
+        if (!header || !nav || header.querySelector(".nav-toggle")) return;
+        nav.id = nav.id || "sf-nav-drawer";
+
+        const toggle = node("button", "nav-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-label", "Open navigation menu");
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-controls", nav.id);
+        toggle.title = "Navigation menu";
+        const bars = node("span", "nav-toggle-bars");
+        bars.setAttribute("aria-hidden", "true");
+        bars.append(node("span"), node("span"), node("span"));
+        toggle.append(bars);
+        header.prepend(toggle);
+
+        const head = node("div", "nav-drawer-head");
+        const brandClone = node("span", "nav-drawer-brand");
+        brandClone.append(document.createTextNode("SkillForge "), node("span", "", "Lab"));
+        const closeBtn = node("button", "nav-close", "✕");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("aria-label", "Close navigation menu");
+        closeBtn.title = "Close menu (Esc)";
+        head.append(brandClone, closeBtn);
+        nav.prepend(head);
+
+        const backdrop = node("div", "nav-backdrop");
+        backdrop.setAttribute("aria-hidden", "true");
+        document.body.append(backdrop);
+
+        const mq = window.matchMedia("(max-width: 900px)");
+        const setDrawer = (open, restoreFocus = false) => {
+            const next = Boolean(open && mq.matches);
+            document.body.classList.toggle("nav-open", next);
+            toggle.setAttribute("aria-expanded", String(next));
+            if (!next && restoreFocus) toggle.focus();
+        };
+
+        toggle.addEventListener("click", () => setDrawer(!document.body.classList.contains("nav-open")));
+        closeBtn.addEventListener("click", () => setDrawer(false, true));
+        backdrop.addEventListener("click", () => setDrawer(false, true));
+        nav.addEventListener("click", (ev) => { if (ev.target.closest("a")) setDrawer(false); });
+        document.addEventListener("keydown", (ev) => {
+            if (ev.key === "Escape" && document.body.classList.contains("nav-open")) {
+                ev.preventDefault();
+                setDrawer(false, true);
+            }
+        });
+        mq.addEventListener("change", (ev) => { if (!ev.matches) setDrawer(false); });
+    }
+
     // ---- start -----------------------------------------------------------------------------------------------------
 
     function start() {
+        setupNavDrawer();
         setupTabs();
         setupHelpTips();
         if (document.querySelector(".tabbar[data-tabs], details.acc[data-tabpane], section.exp-sec[data-section]")) {
