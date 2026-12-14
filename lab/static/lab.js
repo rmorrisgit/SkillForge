@@ -10,14 +10,183 @@ let validateSeq = 0;
 // every reward term the form edits: the five core terms, then the optional ones of the Advanced reward configuration (skillforge/rewards.py)
 function rewardTerms() { return [...INFO.reward_terms, ...(INFO.optional_reward_terms || [])]; }
 
+function initMode() { return document.querySelector('input[name="init-mode"]:checked')?.value || "scratch"; }
+
+function collectBcPipeline() {
+    if (initMode() !== "bc") return null;
+    const val = (id) => $(id)?.value ?? "";
+    return {
+        demos_dir: val("bc-demos-dir").trim(),
+        demos: {
+            pairs: val("bc-demo-pairs"),
+            seed: val("bc-demo-seed"),
+            segment: val("bc-demo-segment"),
+            explore: val("bc-demo-explore"),
+            fresh_share: val("bc-demo-fresh-share"),
+            noop_max: val("bc-demo-noop-max"),
+            rollout_policy: val("bc-demo-rollout-policy"),
+            validation_mod: val("bc-demo-val-mod"),
+            validation_rem: val("bc-demo-val-rem"),
+            curriculum: {
+                enabled: !!$("bc-curr-enabled")?.checked,
+                probability: val("bc-curr-prob"),
+                weight_later: val("bc-curr-later"),
+                weight_danger: val("bc-curr-danger"),
+            },
+            planner: {
+                depth: val("bc-planner-depth"),
+                horizon: val("bc-planner-horizon"),
+                aggregation: val("bc-planner-agg"),
+            },
+            teacher: {
+                strategy: val("bc-teacher-strategy"),
+                priority: val("bc-teacher-priority"),
+            },
+        },
+        bc: {
+            epochs: val("bc-epochs"),
+            lr: val("bc-lr"),
+            batch_size: val("bc-batch-size"),
+            aux_prim_coef: val("bc-aux-prim-coef"),
+            label_smooth: val("bc-label-smooth"),
+            vf_coef: val("bc-vf-coef"),
+            max_grad_norm: val("bc-max-grad-norm"),
+            gamma: val("bc-gamma"),
+            seed: val("bc-seed"),
+            net_arch: val("bc-net-arch"),
+        },
+    };
+}
+
+function fillBcDefaults(pcfg) {
+    const p = pcfg || INFO.pipeline_defaults || {};
+    const d = p.demos || {}, cur = d.curriculum || {}, pl = d.planner || {}, te = d.teacher || {}, b = p.bc || {};
+    const set = (id, v) => { if ($(id) && v !== undefined && v !== null) $(id).value = Array.isArray(v) ? JSON.stringify(v) : String(v); };
+    set("bc-demo-pairs", d.pairs);
+    set("bc-demo-seed", d.seed);
+    set("bc-demo-segment", d.segment);
+    set("bc-demo-explore", d.explore);
+    set("bc-demo-fresh-share", d.fresh_share);
+    set("bc-demo-noop-max", d.noop_max);
+    set("bc-demo-rollout-policy", d.rollout_policy || "alternating");
+    set("bc-demo-val-mod", d.validation_mod);
+    set("bc-demo-val-rem", d.validation_rem);
+    if ($("bc-curr-enabled")) $("bc-curr-enabled").checked = cur.enabled !== false;
+    set("bc-curr-prob", cur.probability);
+    set("bc-curr-later", cur.weight_later);
+    set("bc-curr-danger", cur.weight_danger);
+    set("bc-planner-depth", pl.depth);
+    set("bc-planner-horizon", pl.horizon);
+    set("bc-planner-agg", pl.aggregation || "fixed");
+    set("bc-teacher-strategy", te.strategy || "priority");
+    if ($("bc-teacher-priority")) {
+        $("bc-teacher-priority").value = Array.isArray(te.priority) ? te.priority.join(", ") : (te.priority || "");
+    }
+    set("bc-epochs", b.epochs);
+    set("bc-lr", b.lr);
+    set("bc-batch-size", b.batch_size);
+    set("bc-aux-prim-coef", b.aux_prim_coef);
+    set("bc-label-smooth", b.label_smooth);
+    set("bc-vf-coef", b.vf_coef);
+    set("bc-max-grad-norm", b.max_grad_norm);
+    set("bc-gamma", b.gamma);
+    set("bc-seed", b.seed);
+    set("bc-net-arch", b.net_arch || [256, 256]);
+    if ($("bc-demos-dir")) $("bc-demos-dir").value = p.demos_dir || "";
+}
+
+function syncInitMode() {
+    const bcSupported = variantId() === "hybrid_single_step";
+    const bcRadio = $("init-bc-radio");
+    if (bcRadio) {
+        bcRadio.disabled = !bcSupported;
+        $("init-bc-choice")?.classList.toggle("disabled", !bcSupported);
+        if (!bcSupported && bcRadio.checked) {
+            document.querySelector('input[name="init-mode"][value="scratch"]').checked = true;
+        }
+    }
+    const mode = initMode();
+    if ($("init-bc-why")) {
+        $("init-bc-why").hidden = bcSupported;
+        $("init-bc-why").textContent = "Behaviour cloning requires Single-step Hybrid PPO with a capability set.";
+    }
+    if ($("init-existing-box")) $("init-existing-box").hidden = mode !== "existing";
+    if ($("bc-section")) $("bc-section").hidden = mode !== "bc";
+    if ($("bc-priority-wrap")) $("bc-priority-wrap").hidden = $("bc-teacher-strategy")?.value === "planner";
+    const m = selectedManifest();
+    if ($("bc-priority-hint")) {
+        $("bc-priority-hint").textContent = $("bc-teacher-strategy")?.value === "planner"
+            ? "Planner-only teacher: labels all states with the primitive planner."
+            : m ? `Manifest capabilities: ${m.skills.join(", ")}. Leave blank for manifest order, or list highest-priority first.`
+                : "Select a capability set under Policy and capabilities.";
+    }
+    const hint = $("run-init-hint");
+    if (hint) {
+        hint.textContent = mode === "bc" ? "BC → PPO pipeline" : mode === "existing" ? "new run from existing weights" : "new model from scratch";
+    }
+}
+
+function loadStrictV2Preset() {
+    const p = INFO.pipeline_defaults;
+    if (!p) return;
+    document.querySelector('input[name="ppo-type"][value="hybrid_single_step"]').checked = true;
+    onVariantChange();
+    const targetMan = p.hybrid?.manifest || "";
+    const m = INFO.manifests.find((x) => x.file === targetMan
+        || x.manifest_hash === "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a"
+        || (x.skills?.length === 3 && x.skills.some((s) => String(s).startsWith("pred_002"))));
+    if (m) $("manifest").value = m.id;
+    $("allow-nonprod").checked = !!p.hybrid?.allow_non_production;
+    if (p.pipeline?.objective && INFO.objectives.includes(p.pipeline.objective)) {
+        $("objective").value = p.pipeline.objective;
+        fillWeights();
+    }
+    $("timesteps").value = String(p.ppo?.total_timesteps ?? 50000);
+    $("seed").value = String(p.ppo?.seed ?? 1);
+    const setAdv = (k, v) => { const eln = $(`adv-${k}`); if (eln && v !== undefined) eln.value = typeof v === "string" ? JSON.stringify(v) : Array.isArray(v) ? JSON.stringify(v) : String(v); };
+    setAdv("env.collision_mode", p.pipeline?.collision_mode || "strict");
+    setAdv("mask.mode", p.pipeline?.mask_mode || "stationary");
+    setAdv("train.n_envs", p.ppo?.n_envs);
+    setAdv("train.checkpoint_freq", p.ppo?.checkpoint_freq);
+    setAdv("eval.freq", p.ppo?.eval_freq);
+    setAdv("eval.seed", p.ppo?.eval_seed);
+    setAdv("ppo.learning_rate", p.ppo?.learning_rate);
+    setAdv("ppo.n_steps", p.ppo?.n_steps);
+    setAdv("ppo.batch_size", p.ppo?.batch_size);
+    setAdv("ppo.n_epochs", p.ppo?.n_epochs);
+    setAdv("ppo.gamma", p.ppo?.gamma);
+    setAdv("ppo.gae_lambda", p.ppo?.gae_lambda);
+    setAdv("ppo.clip_range", p.ppo?.clip_range);
+    setAdv("ppo.ent_coef", p.ppo?.ent_coef);
+    setAdv("ppo.vf_coef", p.ppo?.vf_coef);
+    setAdv("ppo.max_grad_norm", p.ppo?.max_grad_norm);
+    setAdv("policy.net_arch", p.ppo?.net_arch);
+    setAdv("normalize.reward", p.ppo?.normalize_reward);
+    setAdv("env.noop_max", p.ppo?.noop_max);
+    setAdv("env.frame_skip", p.ppo?.frame_skip);
+    setAdv("env.max_episode_steps", p.ppo?.max_episode_steps);
+    fillBcDefaults(p);
+    document.querySelector('input[name="init-mode"][value="bc"]').checked = true;
+    showManifest();
+    syncInitMode();
+    nameAuto = true;
+    $("name").value = "";
+    markChanged();
+    validate();
+}
+
 function spec() {
     const weights = {}, advanced = {};
     for (const t of rewardTerms()) weights[t] = $(`w-${t}`).value;
     for (const a of INFO.advanced) advanced[a.key] = $(`adv-${a.key}`).value;
+    const mode = initMode();
     return {
         objective: $("objective").value, timesteps: $("timesteps").value, seed: $("seed").value,
         name: $("name").value.trim(), weights, advanced, extra_sets: extraSets(), live: $("live").checked,
         auto_replay: $("auto-replay").checked, hybrid: hybridSpec(), variant: variantId(),
+        init_mode: mode,
+        init_model_path: mode === "existing" ? ($("init-model-path")?.value || "").trim() : "",
+        bc_pipeline: collectBcPipeline(),
     };
 }
 
@@ -136,6 +305,7 @@ function showManifest() {
     }
     syncMask();
     showVariant();
+    syncInitMode();
 }
 
 // Hybrid PPO needs the stationary action mask (unavailable capabilities are masked). The server adds mask.mode="stationary" when the form
@@ -200,7 +370,7 @@ function fillSaved(selected) {
     const sel = $("saved");
     sel.replaceChildren(el("option", { value: "" }, "configs/default.toml"),
         ...INFO.saved_configs.map((c) => el("option", { value: c.name, title: c.command || "" },
-            `${c.name}${c.description ? " · " + c.description : ""}${c.policy_variant ? " · " + (MODEL_VARIANTS.find((v) => v.id === c.policy_variant)?.label || c.policy_variant) : ""}`)));
+            `${c.name}${c.description ? " · " + c.description : ""}${c.policy_variant ? " · " + (MODEL_VARIANTS.find((v) => v.id === c.policy_variant)?.label || c.policy_variant) : ""}${c.init_mode === "bc" ? " · BC → PPO" : ""}`)));
     if (selected) sel.value = selected;
 }
 
@@ -422,6 +592,23 @@ function buildForm() {
     fillWeights();
     fillManifests();
     fillSaved();
+    fillBcDefaults(INFO.pipeline_defaults);
+    if ($("init-model-select")) {
+        $("init-model-select").replaceChildren(
+            el("option", { value: "" }, "Custom path…"),
+            ...(INFO.init_models || []).map((m) => el("option", { value: m.path }, `${m.name} (${m.policy}, ${m.collision_mode}${m.source === "reference" ? ", reference" : ""})`))
+        );
+        $("init-model-select").addEventListener("change", () => {
+            if ($("init-model-select").value) $("init-model-path").value = $("init-model-select").value;
+            scheduleValidate();
+        });
+    }
+    document.querySelectorAll('input[name="init-mode"]').forEach((r) => r.addEventListener("change", () => {
+        syncInitMode(); scheduleValidate();
+    }));
+    $("bc-teacher-strategy")?.addEventListener("change", () => { syncInitMode(); scheduleValidate(); });
+    $("bc-load-preset")?.addEventListener("click", loadStrictV2Preset);
+    syncInitMode();
     document.querySelectorAll('input[name="ppo-type"]').forEach((r) => r.addEventListener("change", () => {
         onVariantChange(); absorbSwitchLines(); showManifest(); markChanged(); scheduleValidate();
     }));
@@ -432,6 +619,7 @@ function buildForm() {
 
     obj.addEventListener("change", () => { fillWeights(); scheduleValidate(); });
     $("reset-weights").addEventListener("click", () => { fillWeights(); scheduleValidate(); });
+    $("view-reward-impl")?.addEventListener("click", openRewardImplModal);
     document.querySelectorAll("[data-steps]").forEach((b) => b.addEventListener("click", () => {
         $("timesteps").value = b.dataset.steps; scheduleValidate();
     }));
@@ -446,6 +634,58 @@ function buildForm() {
     $("validate").addEventListener("click", () => validate());
     $("copy-command").addEventListener("click", () => lastPlan && copyText(lastPlan.command));
     $("add-queue").addEventListener("click", addToQueue);
+}
+
+let rewardImplModal = null;
+async function openRewardImplModal() {
+    if (rewardImplModal) return;
+    const trigger = $("view-reward-impl");
+    const close = () => {
+        if (!rewardImplModal) return;
+        const { back, onKey } = rewardImplModal;
+        rewardImplModal = null;
+        document.removeEventListener("keydown", onKey);
+        document.body.classList.remove("sk-modal-open");
+        back.remove();
+        trigger?.focus();
+    };
+    const closeBtn = el("button", { class: "sk-m-close", type: "button", "aria-label": "Close", title: "Close (Esc)", onclick: close }, "×");
+    const pathTag = el("span", { class: "tag mono" }, "skillforge/rewards.py");
+    const head = el("div", { class: "sk-m-head" },
+        el("div", { class: "sk-m-titles" },
+            el("h2", { id: "rew-impl-title" }, "Reward implementation", pathTag),
+            el("div", { class: "hint sk-m-sub" }, "Current reward implementation used for new training runs (read-only).")),
+        closeBtn);
+    const body = el("div", { class: "sk-m-body rew-modal-body" }, el("div", { class: "empty" }, "Loading current reward implementation…"));
+    const modal = el("div", { class: "sk-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "rew-impl-title" }, head, body);
+    const back = el("div", { class: "sk-backdrop", id: "reward-impl-modal" }, modal);
+    const onKey = (ev) => { if (ev.key === "Escape") close(); };
+    back.addEventListener("click", (ev) => { if (ev.target === back) close(); });
+    document.addEventListener("keydown", onKey);
+    document.body.classList.add("sk-modal-open");
+    document.body.append(back);
+    rewardImplModal = { back, onKey };
+    closeBtn.focus();
+
+    let data;
+    try {
+        data = await api("reward-source");
+    } catch (err) {
+        if (!rewardImplModal || rewardImplModal.back !== back) return;
+        body.replaceChildren(el("div", { class: "msg bad" }, err.message || "Could not load the current reward implementation."));
+        return;
+    }
+    if (!rewardImplModal || rewardImplModal.back !== back) return;
+    if (!data?.available || !data.source) {
+        body.replaceChildren(el("div", { class: "msg bad" }, data?.reason || "Current reward implementation is unavailable."));
+        return;
+    }
+    if (data.path) pathTag.textContent = data.path;
+    const lineCount = data.lines || String(data.source).replace(/\r\n/g, "\n").split("\n").length;
+    body.replaceChildren(sourceViewer(data.source, {
+        ariaLabel: "Current reward implementation (read only)",
+        note: `${lineCount} lines · read-only · current training implementation`,
+    }));
 }
 
 let vTimer = null;
@@ -521,16 +761,24 @@ function showEffective(plan) {
 // Model initialization (General): "Train from scratch" unless the configuration sets train.init_model; then the source weights and,
 // when the artifact's own metadata verifies it, whether they are behaviour-cloned or existing PPO weights (plan.init_model, server-side)
 function showInit(plan) {
-    const val = $("init-val"), detail = $("init-detail"), hint = $("run-init-hint");
-    if (!val || !plan || plan.resolved == null) return;      // settings that do not resolve: keep the last known initialization
+    const detail = $("init-detail"), hint = $("run-init-hint");
+    if (!detail || !plan) return;
+    if (plan.init_mode === "bc") {
+        const pv = plan.pipeline_preview || {};
+        detail.textContent = pv.manifest_hash
+            ? `Pipeline: ${fmt.int(pv.demos_pairs)} demos → ${pv.bc_epochs} BC epochs → ${fmt.steps(pv.ppo_timesteps)} PPO steps (${pv.collision_mode} collision mode, ${pv.n_capabilities} capabilities)`
+            : "";
+        detail.hidden = !detail.textContent;
+        if (hint) hint.textContent = "BC → PPO pipeline";
+        return;
+    }
+    if (plan.resolved == null) return;
     const init = plan.init_model;
     if (!init) {
-        val.textContent = "Train from scratch";
         detail.hidden = true; detail.textContent = "";
         if (hint) hint.textContent = "new model from scratch";
         return;
     }
-    val.textContent = "Initialize from existing weights";
     const kind = init.kind === "behaviour_cloning" ? "Behaviour-cloned weights" : init.kind === "ppo" ? "Existing PPO weights"
         : init.kind === "action_expansion" ? "Action-expansion warm-start weights" : null;
     const bits = [];
@@ -555,10 +803,18 @@ function showValidation(plan) {
     if (plan.name_queued) box.append(el("div", { class: "msg bad" }, `A run named ${plan.name} is already in the queue.`));
     if (plan.warnings?.length) box.append(el("div", { class: "msg warn" }, el("ul", {}, plan.warnings.map((e) => el("li", {}, e)))));
     if (plan.ok && !plan.name_queued) {
-        const w = plan.resolved.reward.weights;
-        const nonzero = Object.entries(w).filter(([, v]) => v !== 0).map(([k, v]) => `${k} ${v}`).join(" · ") || "all zero";
-        const kind = modelClassLabel(plan.classification) + (plan.hybrid ? ` with ${plan.hybrid.manifest.skills.length} capabilit${plan.hybrid.manifest.skills.length === 1 ? "y" : "ies"}` : "");
-        box.append(el("div", { class: "msg ok" }, `Valid: load_config accepted these settings. ${kind}. Weights: ${nonzero}.`));
+        if (plan.init_mode === "bc") {
+            const pv = plan.pipeline_preview || {};
+            const w = plan.resolved?.reward?.weights || {};
+            const nonzero = Object.entries(w).filter(([, v]) => v !== 0).map(([k, v]) => `${k} ${v}`).join(" · ") || "all zero";
+            box.append(el("div", { class: "msg ok" },
+                `Valid: BC → PPO pipeline ready. ${fmt.int(pv.demos_pairs)} demonstrations → ${pv.bc_epochs} BC epochs → ${fmt.steps(pv.ppo_timesteps)} PPO steps (${pv.n_capabilities} capabilities, ${pv.collision_mode} collision mode). Weights: ${nonzero}.`));
+        } else {
+            const w = plan.resolved.reward.weights;
+            const nonzero = Object.entries(w).filter(([, v]) => v !== 0).map(([k, v]) => `${k} ${v}`).join(" · ") || "all zero";
+            const kind = modelClassLabel(plan.classification) + (plan.hybrid ? ` with ${plan.hybrid.manifest.skills.length} capabilit${plan.hybrid.manifest.skills.length === 1 ? "y" : "ies"}` : "");
+            box.append(el("div", { class: "msg ok" }, `Valid: load_config accepted these settings. ${kind}. Weights: ${nonzero}.`));
+        }
     }
     $("command").querySelector("span").textContent = plan.command || "";
     $("add-queue").disabled = !(plan.ok && !plan.name_queued);
@@ -653,7 +909,7 @@ function renderQueue(jobs, paused) {
         // the running card's signature leaves out the log tail and the evaluation history it no longer shows, so it redraws only when its numbers change
         const p = job.progress;
         const sig = JSON.stringify(job.status === "running"
-            ? [job.id, job.name, job.status, job.info, p && [p.timesteps, p.total, p.fps, Math.round(p.elapsed || 0), p.eta_seconds && Math.round(p.eta_seconds)]]
+            ? [job.id, job.name, job.status, job.info, p && [p.stage, p.stage_current, p.stage_total, p.stage_detail, p.timesteps, p.total, p.fps, Math.round(p.elapsed || 0), p.eta_seconds && Math.round(p.eta_seconds)]]
             : [{ ...job, log_tail: undefined }, paused]);
         let c = jobCache.get(job.id);
         if (!c || c.sig !== sig) {
@@ -705,16 +961,26 @@ function renderJob(job, paused) {
 function renderRunning(job) {
     const p = job.progress || {};
     const has = (v) => v !== null && v !== undefined;
+    const isPipe = job.info?.init_mode === "bc" || !!p.stage;
+    let progressLabel = "Timesteps", progressVal = has(p.timesteps) ? `${fmt.int(p.timesteps)} / ${fmt.steps(p.total)}` : "starting…";
+    if (isPipe && (p.stage === "demos" || p.stage === "bc")) {
+        progressLabel = p.stage === "demos" ? "Demos" : "BC epochs";
+        progressVal = has(p.stage_current) && has(p.stage_total) ? `${fmt.int(p.stage_current)} / ${fmt.int(p.stage_total)}` : "starting…";
+    } else if (isPipe && (p.stage === "validation" || p.stage === "evaluation")) {
+        progressLabel = "Stage";
+        progressVal = p.stage_label || p.stage;
+    }
     return el("div", { class: "job running compact" },
-        el("div", { class: "head" }, el("span", { class: "badge running" }, "running"), el("span", { class: "name" }, job.name),
+        el("div", { class: "head" }, el("span", { class: "badge running" }, isPipe && p.stage_label ? `running · ${p.stage_label}` : "running"), el("span", { class: "name" }, job.name),
            el("span", { class: "meta" }, jobMeta(job)),
            el("a", { class: "btn small", href: `/runs.html?run=${encodeURIComponent(job.name)}&tab=training`,
                      title: "Progress, evaluations, learning curves and training health of this run (Runs › Training stats)" }, "Watch training"),
            jobButtons(job, "train")),
         el("div", { class: "progress" }, el("div", { style: `width:${(100 * (p.fraction || 0)).toFixed(1)}%` })),
+        isPipe && p.stage_detail ? el("div", { class: "hint", style: "margin-top:4px" }, `${p.stage_label}: ${p.stage_detail}`) : null,
         el("div", { class: "stats job-stats" },
-            stat("Timesteps", has(p.timesteps) ? `${fmt.int(p.timesteps)} / ${fmt.steps(p.total)}` : "starting…"),
-            stat("Steps / s", fmt.int(p.fps)),
+            stat(progressLabel, progressVal),
+            stat(isPipe && p.stage !== "ppo" ? "Stage" : "Steps / s", isPipe && p.stage !== "ppo" ? (p.stage_label || "—") : fmt.int(p.fps)),
             stat("Elapsed", fmt.dur(p.elapsed)),
             stat("ETA", has(p.eta_seconds) ? fmt.dur(p.eta_seconds) : "—")));
 }
@@ -786,7 +1052,16 @@ function applySpec(s) {
     // switch-on would make showManifest() turn a loaded Standard PPO model's masking off again
     maskAuto = false;
     if (!absorbSwitchLines()) syncStepsField();        // a loaded "hybrid.availability_only=true" or "hybrid.max_option_steps=K" line selects Skill-aware or Multi-step PPO
+    const mode = s.init_mode || (s.init_model_path ? "existing" : "scratch");
+    const mRadio = document.querySelector(`input[name="init-mode"][value="${mode}"]`);
+    if (mRadio) mRadio.checked = true;
+    if (mode === "existing" && $("init-model-path")) {
+        $("init-model-path").value = s.init_model_path || "";
+        if ($("init-model-select")) $("init-model-select").value = [...$("init-model-select").options].some((o) => o.value === s.init_model_path) ? s.init_model_path : "";
+    }
+    if (mode === "bc" && s.bc_pipeline) fillBcDefaults(s.bc_pipeline);
     showManifest();
+    syncInitMode();
     $("name").value = s.name;
     nameAuto = false;
     markChanged();

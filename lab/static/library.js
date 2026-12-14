@@ -12,7 +12,7 @@ let evalSuite = null;
 let chartMetrics = ["completion_rate", "first_level_fraction"];
 const params = new URLSearchParams(location.search);
 
-const SOURCE_LABEL = { bundled: "Bundled example", local: "Local", imported: "Imported" };
+const SOURCE_LABEL = { bundled: "Bundled example", reference: "Reference", local: "Local", imported: "Imported" };
 const STATUS_LABEL = { finished: "finished", running: "running", incomplete: "incomplete", replay_only: "replay only" };
 // What a Model Library entry is, from the artifacts it really has (never from its name): a complete model, a run still training, an incomplete run,
 // a replay-only example (a recording and settings, no weights) or a configuration-only package (settings, no trained model or recording).
@@ -127,7 +127,7 @@ function capsetName(c) {
 function renderTabs() {
     const counts = { all: ENTRIES.length };
     for (const s of Object.keys(SOURCE_LABEL)) counts[s] = ENTRIES.filter((e) => e.source === s).length;
-    const tabs = [["all", "All"], ["bundled", "Bundled examples"], ["local", "Local models"], ["imported", "Imported"]].filter(([k]) => k !== "bundled" || counts.bundled);   // no bundled examples, no tab
+    const tabs = [["all", "All"], ["bundled", "Bundled examples"], ["reference", "Reference runs"], ["local", "Local models"], ["imported", "Imported"]].filter(([k]) => (k !== "bundled" || counts.bundled) && (k !== "reference" || counts.reference));   // no bundled examples or reference runs, no tab
     $("tabs").replaceChildren(...tabs.map(([k, label]) => el("button", {
         class: `small chip-btn${tab === k ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(tab === k),
         onclick: () => { tab = k; renderList(); renderTabs(); } }, `${label} (${counts[k] || 0})`)));
@@ -244,6 +244,7 @@ function runOf(e) { return e.source === "local" && RUN_NAMES.has(e.name) ? e.nam
 function runUrl(e) { return `/runs.html?run=${encodeURIComponent(runOf(e))}&tab=training`; }
 function noRunReason(e) {
     if (e.source === "imported") return "An imported package has no local training run. Its recorded training and evaluation are under Recorded training and evaluation below.";
+    if (e.source === "reference") return "A reference run is tracked in reference_runs/ and read-only here; it is not one of this machine's training runs.";
     if (e.source === "bundled") return "A bundled example has no local training run. What it ships is under Recorded training and evaluation below.";
     return `runs/${e.name} has no configuration (config.json), so it is not listed on Runs.`;
 }
@@ -785,6 +786,20 @@ function provenanceBody(e) {
         ["Location", e.folder],
     ];
     const parts = [kv(rows)];
+    const pipe = e.pipeline;
+    if (pipe && typeof pipe === "object") {
+        const presentList = Object.values(pipe.present_artifacts || {});
+        const pipeRows = [
+            ["Demonstrations", pipe.demos_pairs != null ? `${fmt.int(pipe.demos_pairs)} pairs${pipe.demos_validation_pairs != null ? ` (${fmt.int(pipe.demos_validation_pairs)} validation)` : ""}${pipe.demos_reused ? " · reused" : ""}` : null],
+            ["BC samples (separate)", pipe.bc_samples != null ? `${fmt.int(pipe.bc_samples)} samples${pipe.bc_validation_samples != null ? ` (${fmt.int(pipe.bc_validation_samples)} validation)` : ""} · never counted as PPO steps` : null],
+            ["Selected BC epoch", pipe.bc_best_epoch != null ? `epoch ${pipe.bc_best_epoch}${pipe.bc_epochs ? ` of ${pipe.bc_epochs}` : ""}` : null],
+            ["BC validation accuracy", pipe.bc_val_acc != null ? `${(100 * pipe.bc_val_acc).toFixed(1)}% joint${pipe.bc_val_acc5 != null ? ` · ${(100 * pipe.bc_val_acc5).toFixed(1)}% primitive` : ""}` : null],
+            ["BC validation loss", pipe.bc_val_nll != null ? `${pipe.bc_val_nll} joint NLL${pipe.bc_val_nll5 != null ? ` · ${pipe.bc_val_nll5} primitive NLL` : ""}` : null],
+            ["Teacher", pipe.teacher ? `${pipe.teacher.strategy || "priority"}${pipe.teacher.priority_labels?.length ? ` (${pipe.teacher.priority_labels.join(" > ")} > planner)` : ""}` : null],
+            ["Intermediate artifacts", presentList.length ? presentList.join(", ") : null],
+        ];
+        parts.push(sub("Behaviour cloning → PPO pipeline", kv(pipeRows)));
+    }
     const lin = e.lineage;
     if (lin && typeof lin === "object") {
         const parent = lin.parent;

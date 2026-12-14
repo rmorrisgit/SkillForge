@@ -1,0 +1,30 @@
+{
+ "action_space_size": 6,
+ "api_version": "2",
+ "language": "skillforge-restricted-python-1",
+ "manifest_hash": "b8f88bdc8ec02a3b97e1f2e9e2020bc894fb7fa04996ff6e42d00a14caf88d69",
+ "n_primitive": 5,
+ "primitive_actions": [
+  "noop",
+  "up",
+  "down",
+  "left",
+  "right"
+ ],
+ "production": false,
+ "schema": 1,
+ "skill_information": "skill API 2 state: exact frightened time left per ghost, speeds, scatter/chase clock, maze distances; features_v2 has none of the timers. A skill's availability mask can therefore carry timing information to the policy.",
+ "skills": [
+  {
+   "acceptance_mode": "reward-aligned-v1",
+   "action_index": 5,
+   "name": "ra_safe_pellet_0_s1",
+   "origin": "llm_experimental",
+   "profile": null,
+   "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+   "skill_id": "exp_001",
+   "version": 1
+  }
+ ],
+ "tier": "experimental"
+}

@@ -83,7 +83,8 @@ def _resolve_path(path, root=None):
     cand = os.path.abspath(os.path.join(base, path))
     if os.path.exists(cand):
         return cand
-    return os.path.abspath(path)
+    from skillforge.skills.library import bundled_location
+    return bundled_location(path, base) or os.path.abspath(path)      # a runs/ path that is not here: its bundled copy under capabilities/
 
 
 def _parse_discrete(val):

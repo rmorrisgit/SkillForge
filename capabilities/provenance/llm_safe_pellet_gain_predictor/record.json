@@ -1,0 +1,1609 @@
+{
+ "acceptance": {
+  "evaluator_version": "4",
+  "evidence_level": "development",
+  "mode": "predictive_dev",
+  "profile": null,
+  "protocol_hash": "ee023430bac3d400"
+ },
+ "api_version": "2",
+ "applicability": "danger_near",
+ "capability_kind": "predictive",
+ "description": "Predicts the future pellets eaten while avoiding losing a life.",
+ "evaluation": {
+  "accepted": true,
+  "behaviour_fingerprint": "8190008f35924f03",
+  "candidate_id": "0_s3",
+  "config": {
+   "acceptance": {
+    "death_rate_slack": 0.1,
+    "floor_max_death_rate_ratio": 3.0,
+    "floor_min_pellet_ratio": 0.5,
+    "floor_min_score_ratio": 0.5,
+    "floor_min_survival_ratio": 0.5,
+    "max_completion_drop": 0.15,
+    "max_death_rate_ratio": 1.25,
+    "max_error_rate": 0.0,
+    "max_extra_game_over_rate": 0.25,
+    "max_masked_rate": 0.0,
+    "max_mean_steps": 8000,
+    "max_stationary_increase_pct": 5.0,
+    "min_coverage_floor": 0.1,
+    "min_effect_floor": 0.3,
+    "min_gameplay_episodes": 8,
+    "min_margin_over_random": 0.2,
+    "min_measured_states": 15,
+    "min_pellet_ratio": 0.9,
+    "min_score_ratio": 0.9,
+    "min_situation_states": 20,
+    "min_skill_usage": 0.01,
+    "min_success_fraction": 0.6,
+    "min_survival_ratio": 0.9,
+    "min_usage_episode_fraction": 0.5,
+    "mode": "global",
+    "ppo_relative": {
+     "horizon_tolerance": 0.1,
+     "max_death_increase_ub": 0.1,
+     "max_skill_only_death_rate": 0.2,
+     "min_branched": 60,
+     "min_distinct_rate": 0.1,
+     "min_episodes": 12,
+     "min_net_benefit": 0.1,
+     "min_net_benefit_lb": 0.0,
+     "min_net_benefit_vs_random": 0.0,
+     "min_pellet_advantage_lb": 0.0,
+     "min_score_advantage_lb": 0.0,
+     "secondary_max_death_increase_ub": 0.1,
+     "secondary_min_net_benefit": 0.0
+    },
+    "spec_horizon_tolerance": 0.1,
+    "spec_max_death_increase_ub": 0.1,
+    "spec_max_library_agreement": 0.95,
+    "spec_max_skill_only_death_rate": 0.2,
+    "spec_min_branched": 60,
+    "spec_min_distinct_rate": 0.1,
+    "spec_min_episodes": 12,
+    "spec_min_library_states": 30,
+    "spec_min_net_benefit": 0.1,
+    "spec_min_net_benefit_lb": 0.0,
+    "spec_min_net_benefit_vs_random": 0.0,
+    "spec_min_score_advantage_lb": 0.0
+   },
+   "config_hash": "626ca79e54b2e6a2",
+   "predictive": {
+    "advice_horizon": 60,
+    "advice_max_states": 120,
+    "gameplay": {
+     "episodes": 8,
+     "max_steps": 3000,
+     "noop_max": 30,
+     "seed": 303
+    },
+    "library": "runs/pgd3/disc_predictive_c4_safe_looping",
+    "max_action_share": 0.9,
+    "max_horizon": 60,
+    "max_sim_steps": 1200,
+    "min_distinct_actions": 2,
+    "protocol": "strategic",
+    "states_per_set": 300
+   }
+  },
+  "diagnostics": {
+   "dev_advice": {
+    "benefit": 3,
+    "branched": 5,
+    "continuation": "controller",
+    "delayed_deltas": {
+     "dangerous_near_power_pellet": 0.0,
+     "end_isolated_pellets": 0.8,
+     "end_pellets_remaining": 73.2,
+     "end_safe_tiles": 13.2,
+     "ghosts_eaten": 0.0,
+     "level_cleared": 0.0,
+     "power_pellets_eaten": 0.0
+    },
+    "harm": 0,
+    "horizon": 60,
+    "life_lost_delta": -0.6,
+    "neutral": 2,
+    "note": "diagnostic only; the capability's planner also simulates the controller, so this is not independent evidence",
+    "pellets_delta": 6.2,
+    "same_as_controller": 27
+   }
+  },
+  "evaluator_version": "4",
+  "evidence": {
+   "dev": {
+    "applicable_in_situation": 32,
+    "measured_states": 32,
+    "situation_states": 37,
+    "states": 300
+   }
+  },
+  "failed_requirements": [],
+  "failure_examples": [
+   {
+    "action": 0,
+    "capability_future": {
+     "end_safe_tiles": 18,
+     "ghosts_eaten": 0,
+     "lead_steps_used": 20,
+     "life_lost": false,
+     "pellets_eaten": 0
+    },
+    "controller_future": {
+     "end_safe_tiles": 12,
+     "ghosts_eaten": 0,
+     "life_lost": false,
+     "pellets_eaten": 4
+    },
+    "effect": -4.0,
+    "situation": "player tile (12, 8) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+    "state": 250
+   },
+   {
+    "action": 0,
+    "capability_future": {
+     "end_safe_tiles": 12,
+     "ghosts_eaten": 0,
+     "lead_steps_used": 7,
+     "life_lost": false,
+     "pellets_eaten": 21
+    },
+    "controller_future": {
+     "end_safe_tiles": 34,
+     "ghosts_eaten": 0,
+     "life_lost": false,
+     "pellets_eaten": 23
+    },
+    "effect": -2.0,
+    "situation": "player tile (11, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+    "state": 191
+   },
+   {
+    "action": 0,
+    "capability_future": {
+     "end_safe_tiles": 34,
+     "ghosts_eaten": 0,
+     "lead_steps_used": 4,
+     "life_lost": false,
+     "pellets_eaten": 21
+    },
+    "controller_future": {
+     "end_safe_tiles": 38,
+     "ghosts_eaten": 0,
+     "life_lost": false,
+     "pellets_eaten": 23
+    },
+    "effect": -2.0,
+    "situation": "player tile (12, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+    "state": 192
+   }
+  ],
+  "feedback": "Stage reached: dev_gameplay. ACCEPTED into the predictive tier (development evidence).\n- PASS structural_validation: value 0 (threshold  no issues)\n- PASS dev:execution_reliable: value 0 (threshold  error rate <= 0.0)\n- PASS dev:legal_actions: value 0 (threshold  masked-action rate <= 0.0) returned an action the primitive action mask forbids\n- PASS dev:deterministic: value 0 (threshold == 0) same state gave different results\n- PASS dev:bounded_cost: value 312.9 (threshold  mean interpreter steps <= 8000)\n- PASS dev:sufficient_evidence: value {'situation_states': 37, 'measured': 32} (threshold >= {'situation_states': 20, 'measured': 15}) too few states in the declared situation (or too few where the skill applied) to judge the objective\n- PASS dev:coverage: value 0.8648648648648649 (threshold >= 0.3) share of states in the declared situation where the skill returned a usable action\n- PASS dev:objective_effect: value 7.71875 (threshold >= 1.0) mean safe_pellet_gain where the skill applies\n- PASS dev:margin_over_random: value 8.496875 (threshold >= 0.5) improvement over a random legal first action (then the same continuation), in safe_pellet_gain units\n- PASS dev:success_fraction: value 0.7 (threshold >= 0.6) of the states where the capability's simulated future differs from the controller's, the share where it is better\n- PASS dev:decisive_evidence: value 10 (threshold >= 10) states where the two simulated futures differ (identical futures carry no evidence either way)\n- PASS dev:non_degenerate: value {'distinct_actions': 4, 'largest_share': 0.75} (threshold  {'distinct_actions': 2, 'largest_share': 0.9}) a capability that (nearly) always returns one action is a primitive behind a gate\n- PASS dev_game:matched_scenarios: value {'episodes': 8, 'same_starts': True} (threshold >= {'episodes': 8, 'same_starts': True}) candidate and reference must play the same starts, enough of them\n- PASS dev_game:survival: value 1.392 (threshold >= 0.9) mean steps survived 3000 vs 2155 (truncated: 1.00 vs 0.12)\n- PASS dev_game:death_rate: value 0.083 (threshold <= 1.695) deaths per 1000 steps vs 1.28 baseline\n- PASS dev_game:game_over_rate: value -0.875 (threshold <= 0.25) extra episodes that ended in game over before the time limit\n- PASS dev_game:score: value 1.309 (threshold >= 0.9) mean game score 10254 vs 7831\n- PASS dev_game:pellets: value 1.278 (threshold >= 0.9) mean pellets eaten 858 vs 672\n- PASS dev_game:level_completion: value -0.125 (threshold <= 0.15) drop in first-level completion (1.00 vs 0.88)\n- PASS dev_game:stationary: value -0.066 (threshold <= 5.0) extra % of steps standing still against a wall\n- PASS dev_game:skill_usage: value {'steps': 0.312, 'episodes': 1.0} (threshold >= {'steps': 0.01, 'episodes': 0.5}) share of steps the skill acted, and of episodes in which it acted\nDevelopment states 300, in situation 37, the capability acted in 32; mean interpreter steps 312.890; errors 0\nStrategic measurement of safe_pellet_gain: capability plays up to 20 steps (mean 9.344 used), then 'controller' to 60 steps, vs the controller's own move then the same continuation. Measured states 32: better 7, worse 3, identical futures 22; mean 7.719 vs random first action -0.778.\nAdvice diagnostic (60 steps, controller afterwards) on 5 states where it differs from the controller: benefit 3, harm 0, neutral 2; mean life-lost change -0.600, pellet change 6.200; same action as the controller in 27 states.\nGameplay (8 matched episodes): steps 3000 vs controller 2155, score 10254 vs 7831, pellets 858 vs 672, capability acted on 0.312 of steps.\nExample (state 250): player tile (12, 8) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s); action 0, metric effect -4.0; capability future {'life_lost': False, 'pellets_eaten': 0, 'ghosts_eaten': 0, 'end_safe_tiles': 18, 'lead_steps_used': 20}, controller future {'life_lost': False, 'pellets_eaten': 4, 'ghosts_eaten': 0, 'end_safe_tiles': 12}\nExample (state 191): player tile (11, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s); action 0, metric effect -2.0; capability future {'life_lost': False, 'pellets_eaten': 21, 'ghosts_eaten': 0, 'end_safe_tiles': 12, 'lead_steps_used': 7}, controller future {'life_lost': False, 'pellets_eaten': 23, 'ghosts_eaten': 0, 'end_safe_tiles': 34}\nExample (state 192): player tile (12, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s); action 0, metric effect -2.0; capability future {'life_lost': False, 'pellets_eaten': 21, 'ghosts_eaten': 0, 'end_safe_tiles': 34, 'lead_steps_used': 4}, controller future {'life_lost': False, 'pellets_eaten': 23, 'ghosts_eaten': 0, 'end_safe_tiles': 38}",
+  "last_stage": "dev_gameplay",
+  "objective": {
+   "adjustments": [],
+   "description": "With ghosts near, keep eating pellets while staying alive: progress that is not paid for with a life.",
+   "metric": "safe_pellet_gain",
+   "min_coverage": 0.3,
+   "min_effect": 1.0,
+   "name": "safe_looping",
+   "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+   "situation": "danger_near",
+   "weakness": "Human-directed strategic target (safe looping); measured by safe_pellet_gain in situation danger_near (strategic protocol)."
+  },
+  "profile": {
+   "basis": "predictive tier, development evidence only",
+   "kind": "predictive_development"
+  },
+  "protocol": {
+   "config_hash": "626ca79e54b2e6a2",
+   "evaluator_version": "4",
+   "evidence_level": "development",
+   "mode": "predictive_dev",
+   "note": "development pools only; no held-out pool and no confirmatory seed is used; strategic metrics are measured on simulated futures (skillforge/predictive/strategic.py)",
+   "predictive_evaluator_version": "p1",
+   "protocol_hash": "ee023430bac3d400",
+   "seeds": {
+    "gameplay": 303,
+    "scenarios": 101
+   },
+   "spec": {
+    "advice_horizon": 60,
+    "gameplay": {
+     "episodes": 8,
+     "max_steps": 3000,
+     "noop_max": 30,
+     "seed": 303
+    },
+    "max_action_share": 0.9,
+    "min_distinct_actions": 2,
+    "states_per_set": 300
+   },
+   "strategic": {
+    "compatible": {
+     "escape_room_gain": [
+      "danger_near",
+      "near_tunnel",
+      "mode_change_soon",
+      "ghost_in_house"
+     ],
+     "ghost_eat_gain": [
+      "power_pellet_close_danger",
+      "frightened_present",
+      "frightened_ending"
+     ],
+     "safe_pellet_gain": [
+      "any",
+      "danger_near",
+      "scatter_phase",
+      "mode_change_soon",
+      "near_tunnel",
+      "ghost_in_house",
+      "endgame"
+     ],
+     "stranded_pellet_reduction": [
+      "any",
+      "scatter_phase",
+      "endgame"
+     ],
+     "survival_gain": [
+      "danger_near",
+      "near_tunnel",
+      "mode_change_soon",
+      "ghost_in_house",
+      "power_pellet_close_danger"
+     ]
+    },
+    "life_pellets": 30,
+    "max_measured_states": 150,
+    "metrics": {
+     "escape_room_gain": {
+      "commit": 20,
+      "continuation": "controller",
+      "horizon": 40,
+      "margin_floor": 0.5,
+      "min_effect_floor": 1.0
+     },
+     "ghost_eat_gain": {
+      "commit": 30,
+      "continuation": "hunt",
+      "horizon": 90,
+      "margin_floor": 0.05,
+      "min_effect_floor": 0.1
+     },
+     "safe_pellet_gain": {
+      "commit": 20,
+      "continuation": "controller",
+      "horizon": 60,
+      "margin_floor": 0.5,
+      "min_effect_floor": 1.0
+     },
+     "stranded_pellet_reduction": {
+      "commit": 20,
+      "continuation": "controller",
+      "horizon": 60,
+      "margin_floor": 0.2,
+      "min_effect_floor": 0.3
+     },
+     "survival_gain": {
+      "commit": 20,
+      "continuation": "controller",
+      "horizon": 60,
+      "margin_floor": 0.03,
+      "min_effect_floor": 0.05
+     }
+    },
+    "min_decisive_states": 10,
+    "situations": [
+     "any",
+     "danger_near",
+     "endgame",
+     "frightened_ending",
+     "frightened_present",
+     "ghost_in_house",
+     "mode_change_soon",
+     "near_tunnel",
+     "power_pellet_close_danger",
+     "scatter_phase"
+    ],
+    "success_fraction_over": "decisive states (value != 0)",
+    "version": "s1"
+   }
+  },
+  "requirements": [
+   {
+    "detail": "",
+    "name": "structural_validation",
+    "op": null,
+    "passed": true,
+    "threshold": "no issues",
+    "value": 0
+   },
+   {
+    "detail": "",
+    "name": "dev:execution_reliable",
+    "op": null,
+    "passed": true,
+    "threshold": "error rate <= 0.0",
+    "value": 0
+   },
+   {
+    "detail": "returned an action the primitive action mask forbids",
+    "name": "dev:legal_actions",
+    "op": null,
+    "passed": true,
+    "threshold": "masked-action rate <= 0.0",
+    "value": 0
+   },
+   {
+    "detail": "same state gave different results",
+    "name": "dev:deterministic",
+    "op": "==",
+    "passed": true,
+    "threshold": 0,
+    "value": 0
+   },
+   {
+    "detail": "",
+    "name": "dev:bounded_cost",
+    "op": null,
+    "passed": true,
+    "threshold": "mean interpreter steps <= 8000",
+    "value": 312.9
+   },
+   {
+    "detail": "too few states in the declared situation (or too few where the skill applied) to judge the objective",
+    "name": "dev:sufficient_evidence",
+    "op": ">=",
+    "passed": true,
+    "threshold": {
+     "measured": 15,
+     "situation_states": 20
+    },
+    "value": {
+     "measured": 32,
+     "situation_states": 37
+    }
+   },
+   {
+    "detail": "share of states in the declared situation where the skill returned a usable action",
+    "name": "dev:coverage",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.3,
+    "value": 0.8648648648648649
+   },
+   {
+    "detail": "mean safe_pellet_gain where the skill applies",
+    "name": "dev:objective_effect",
+    "op": ">=",
+    "passed": true,
+    "threshold": 1.0,
+    "value": 7.71875
+   },
+   {
+    "detail": "improvement over a random legal first action (then the same continuation), in safe_pellet_gain units",
+    "name": "dev:margin_over_random",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.5,
+    "value": 8.496875
+   },
+   {
+    "detail": "of the states where the capability's simulated future differs from the controller's, the share where it is better",
+    "name": "dev:success_fraction",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.6,
+    "value": 0.7
+   },
+   {
+    "detail": "states where the two simulated futures differ (identical futures carry no evidence either way)",
+    "name": "dev:decisive_evidence",
+    "op": ">=",
+    "passed": true,
+    "threshold": 10,
+    "value": 10
+   },
+   {
+    "detail": "a capability that (nearly) always returns one action is a primitive behind a gate",
+    "name": "dev:non_degenerate",
+    "op": null,
+    "passed": true,
+    "threshold": {
+     "distinct_actions": 2,
+     "largest_share": 0.9
+    },
+    "value": {
+     "distinct_actions": 4,
+     "largest_share": 0.75
+    }
+   },
+   {
+    "detail": "candidate and reference must play the same starts, enough of them",
+    "name": "dev_game:matched_scenarios",
+    "op": ">=",
+    "passed": true,
+    "threshold": {
+     "episodes": 8,
+     "same_starts": true
+    },
+    "value": {
+     "episodes": 8,
+     "same_starts": true
+    }
+   },
+   {
+    "detail": "mean steps survived 3000 vs 2155 (truncated: 1.00 vs 0.12)",
+    "name": "dev_game:survival",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.9,
+    "value": 1.392
+   },
+   {
+    "detail": "deaths per 1000 steps vs 1.28 baseline",
+    "name": "dev_game:death_rate",
+    "op": "<=",
+    "passed": true,
+    "threshold": 1.695,
+    "value": 0.083
+   },
+   {
+    "detail": "extra episodes that ended in game over before the time limit",
+    "name": "dev_game:game_over_rate",
+    "op": "<=",
+    "passed": true,
+    "threshold": 0.25,
+    "value": -0.875
+   },
+   {
+    "detail": "mean game score 10254 vs 7831",
+    "name": "dev_game:score",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.9,
+    "value": 1.309
+   },
+   {
+    "detail": "mean pellets eaten 858 vs 672",
+    "name": "dev_game:pellets",
+    "op": ">=",
+    "passed": true,
+    "threshold": 0.9,
+    "value": 1.278
+   },
+   {
+    "detail": "drop in first-level completion (1.00 vs 0.88)",
+    "name": "dev_game:level_completion",
+    "op": "<=",
+    "passed": true,
+    "threshold": 0.15,
+    "value": -0.125
+   },
+   {
+    "detail": "extra % of steps standing still against a wall",
+    "name": "dev_game:stationary",
+    "op": "<=",
+    "passed": true,
+    "threshold": 5.0,
+    "value": -0.066
+   },
+   {
+    "detail": "share of steps the skill acted, and of episodes in which it acted",
+    "name": "dev_game:skill_usage",
+    "op": ">=",
+    "passed": true,
+    "threshold": {
+     "episodes": 0.5,
+     "steps": 0.01
+    },
+    "value": {
+     "episodes": 1.0,
+     "steps": 0.312
+    }
+   }
+  ],
+  "scenarios": {
+   "dev_seed": 101,
+   "mask_mode": "stationary",
+   "states_per_set": 300,
+   "stride": 3
+  },
+  "simulator": {
+   "cache_hits": 0,
+   "contexts": 27337,
+   "rollouts": 31267,
+   "shared_rollouts": 7624,
+   "sim_steps": 577827
+  },
+  "source_sha256": "8a1a8434c996e09c7bd3dfedfab8308557c3ef82c9efea8f192f3b576003f801",
+  "stages": {
+   "dev": {
+    "action_hist": [
+     24,
+     2,
+     2,
+     4,
+     0
+    ],
+    "applicable": 32,
+    "better_states": 7,
+    "coverage": 0.8648648648648649,
+    "decisive_states": 10,
+    "determinism_checked": 120,
+    "determinism_mismatches": 0,
+    "error_counts": [],
+    "error_examples": [],
+    "errors": 0,
+    "examples": [
+     {
+      "action": 0,
+      "capability_future": {
+       "end_safe_tiles": 18,
+       "ghosts_eaten": 0,
+       "lead_steps_used": 20,
+       "life_lost": false,
+       "pellets_eaten": 0
+      },
+      "controller_future": {
+       "end_safe_tiles": 12,
+       "ghosts_eaten": 0,
+       "life_lost": false,
+       "pellets_eaten": 4
+      },
+      "effect": -4.0,
+      "situation": "player tile (12, 8) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+      "state": 250
+     },
+     {
+      "action": 0,
+      "capability_future": {
+       "end_safe_tiles": 12,
+       "ghosts_eaten": 0,
+       "lead_steps_used": 7,
+       "life_lost": false,
+       "pellets_eaten": 21
+      },
+      "controller_future": {
+       "end_safe_tiles": 34,
+       "ghosts_eaten": 0,
+       "life_lost": false,
+       "pellets_eaten": 23
+      },
+      "effect": -2.0,
+      "situation": "player tile (11, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+      "state": 191
+     },
+     {
+      "action": 0,
+      "capability_future": {
+       "end_safe_tiles": 34,
+       "ghosts_eaten": 0,
+       "lead_steps_used": 4,
+       "life_lost": false,
+       "pellets_eaten": 21
+      },
+      "controller_future": {
+       "end_safe_tiles": 38,
+       "ghosts_eaten": 0,
+       "life_lost": false,
+       "pellets_eaten": 23
+      },
+      "effect": -2.0,
+      "situation": "player tile (12, 5) facing right, nearest dangerous ghost 5 steps away, 0 frightened ghost(s)",
+      "state": 192
+     }
+    ],
+    "fingerprint": "8190008f35924f03",
+    "label": "dev",
+    "lead_errors": 0,
+    "masked_actions": 0,
+    "max_steps": 890,
+    "mean_effect": 7.71875,
+    "mean_effect_baseline": 0.0,
+    "mean_effect_random_legal": -0.778125,
+    "mean_lead_steps": 9.34375,
+    "mean_steps": 312.89,
+    "measured_states": 32,
+    "measurement": {
+     "commit": 20,
+     "continuation": "controller",
+     "horizon": 60,
+     "margin_floor": 0.5,
+     "max_measured_states": 150,
+     "metric": "safe_pellet_gain",
+     "min_effect_floor": 1.0,
+     "success_fraction_over": "decisive states"
+    },
+    "situation_states": 37,
+    "states": 300,
+    "success_fraction": 0.7,
+    "usable_in_situation": 32,
+    "worse_states": 3
+   },
+   "dev_gameplay": {
+    "action_safety": {
+     "controller": {
+      "actions": 17240,
+      "onto_danger": 99
+     },
+     "skill": {
+      "actions": 7493,
+      "onto_danger": 1375
+     }
+    },
+    "baseline": {
+     "completion_rate": 0.875,
+     "deaths_per_1000_steps": 1.2761020881670533,
+     "episodes": 8,
+     "game_over_rate": 0.875,
+     "pellets_mean": 671.625,
+     "score_mean": 7831.25,
+     "skill_masked_rate": 0.0,
+     "skill_usage": 0.0,
+     "stationary_pct_mean": 0.06554103596051607,
+     "steps_mean": 2155.0,
+     "truncated_rate": 0.125,
+     "usage_episode_fraction": 0.0
+    },
+    "death_summary": {
+     "baseline": {
+      "deaths": 22,
+      "episodes": 8,
+      "median_danger_distance_at_death": 1.0,
+      "skill_acted_in_window": 0,
+      "skill_chose_last_action": 0,
+      "steps": 17240
+     },
+     "with_skill": {
+      "deaths": 2,
+      "episodes": 8,
+      "median_danger_distance_at_death": 1.0,
+      "skill_acted_in_window": 0,
+      "skill_chose_last_action": 0,
+      "steps": 24000
+     }
+    },
+    "deaths": {
+     "baseline": [
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 0,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "house"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 12,
+       "pellets_left": 180,
+       "score": 640,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 185,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 0,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 12,
+       "pellets_left": 77,
+       "score": 1710,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 512,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 2,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 0,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 1,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 2,
+       "noop_start": 12,
+       "pellets_left": 38,
+       "score": 5140,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 1464,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 1,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 6,
+       "pellets_left": 98,
+       "score": 1740,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 382,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 1,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 3,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 6,
+       "pellets_left": 152,
+       "score": 9760,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2601,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 2,
+       "episode": 1,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 3,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 6,
+       "pellets_left": 77,
+       "score": 10550,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2829,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 2,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 3,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 27,
+       "pellets_left": 150,
+       "score": 9180,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2712,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 3,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "house"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 12,
+       "pellets_left": 180,
+       "score": 640,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 185,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 3,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 12,
+       "pellets_left": 77,
+       "score": 1710,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 512,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 2,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 3,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 1,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 2,
+       "noop_start": 12,
+       "pellets_left": 38,
+       "score": 5140,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 1464,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 4,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 14,
+       "pellets_left": 152,
+       "score": 920,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 268,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 4,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 14,
+       "pellets_left": 67,
+       "score": 2050,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 498,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 4,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 14,
+       "pellets_left": 4,
+       "score": 3160,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 825,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 5,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 25,
+       "pellets_left": 54,
+       "score": 1980,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 577,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 2,
+       "episode": 5,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 1,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 25,
+       "pellets_left": 28,
+       "score": 5080,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 1469,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 0,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 5,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "scatter",
+        "scatter",
+        "scatter",
+        "scatter"
+       ],
+       "level": 2,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 0,
+       "noop_start": 25,
+       "pellets_left": 119,
+       "score": 7330,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 1997,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 6,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 98,
+       "score": 1740,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 380,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 6,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 3,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 152,
+       "score": 9760,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2599,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 2,
+       "episode": 6,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 3,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 77,
+       "score": 10550,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2827,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 7,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 98,
+       "score": 1740,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 380,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 7,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 3,
+       "lives_before": 2,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 152,
+       "score": 9760,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2599,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 2,
+       "episode": 7,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 3,
+       "lives_before": 1,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 8,
+       "pellets_left": 77,
+       "score": 10550,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 2827,
+       "window": 8
+      }
+     ],
+     "with_skill": [
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 2,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "leave_house"
+       ],
+       "level": 1,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 27,
+       "pellets_left": 147,
+       "score": 4010,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 1148,
+       "window": 8
+      },
+      {
+       "action": 0,
+       "action_differs": false,
+       "controller_action": 0,
+       "danger_distance": 1,
+       "dangerous_within_2_manhattan": 1,
+       "episode": 5,
+       "frightened_ghosts": 0,
+       "ghost_modes": [
+        "chase",
+        "chase",
+        "chase",
+        "chase"
+       ],
+       "level": 0,
+       "lives_before": 3,
+       "min_danger_distance_in_window": 1,
+       "noop_start": 25,
+       "pellets_left": 28,
+       "score": 2240,
+       "skill_acted_at_death_step": false,
+       "skill_steps_in_window": 0,
+       "step": 744,
+       "window": 8
+      }
+     ]
+    },
+    "per_episode": {
+     "baseline": [
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 1,
+       "masked_steps": 0,
+       "noop_start": 12,
+       "pellets": 450,
+       "score": 5140,
+       "skill_steps": 0,
+       "stationary_pct": 0.0,
+       "steps": 1465,
+       "truncated": false
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 6,
+       "pellets": 900,
+       "score": 10560,
+       "skill_steps": 0,
+       "stationary_pct": 0.1413427561837456,
+       "steps": 2830,
+       "truncated": false
+      },
+      {
+       "deaths": 1,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 27,
+       "pellets": 920,
+       "score": 10200,
+       "skill_steps": 0,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 1,
+       "masked_steps": 0,
+       "noop_start": 12,
+       "pellets": 450,
+       "score": 5140,
+       "skill_steps": 0,
+       "stationary_pct": 0.0,
+       "steps": 1465,
+       "truncated": false
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 0,
+       "masked_steps": 0,
+       "noop_start": 14,
+       "pellets": 240,
+       "score": 3160,
+       "skill_steps": 0,
+       "stationary_pct": 0.0,
+       "steps": 826,
+       "truncated": false
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 2,
+       "masked_steps": 0,
+       "noop_start": 25,
+       "pellets": 613,
+       "score": 7330,
+       "skill_steps": 0,
+       "stationary_pct": 0.1001001001001001,
+       "steps": 1998,
+       "truncated": false
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 8,
+       "pellets": 900,
+       "score": 10560,
+       "skill_steps": 0,
+       "stationary_pct": 0.14144271570014144,
+       "steps": 2828,
+       "truncated": false
+      },
+      {
+       "deaths": 3,
+       "game_over": true,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 8,
+       "pellets": 900,
+       "score": 10560,
+       "skill_steps": 0,
+       "stationary_pct": 0.14144271570014144,
+       "steps": 2828,
+       "truncated": false
+      }
+     ],
+     "with_skill": [
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 12,
+       "pellets": 882,
+       "score": 10780,
+       "skill_steps": 872,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 6,
+       "pellets": 844,
+       "score": 9800,
+       "skill_steps": 948,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 1,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 27,
+       "pellets": 874,
+       "score": 11660,
+       "skill_steps": 1063,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 12,
+       "pellets": 882,
+       "score": 10780,
+       "skill_steps": 872,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 14,
+       "pellets": 891,
+       "score": 10270,
+       "skill_steps": 873,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 1,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 25,
+       "pellets": 806,
+       "score": 9140,
+       "skill_steps": 969,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 8,
+       "pellets": 844,
+       "score": 9800,
+       "skill_steps": 948,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      },
+      {
+       "deaths": 0,
+       "game_over": false,
+       "levels": 3,
+       "masked_steps": 0,
+       "noop_start": 8,
+       "pellets": 844,
+       "score": 9800,
+       "skill_steps": 948,
+       "stationary_pct": 0.0,
+       "steps": 3000,
+       "truncated": true
+      }
+     ]
+    },
+    "protocol": "matched starts; skill where usable, pathfinding baseline elsewhere vs baseline alone",
+    "seed": 303,
+    "with_skill": {
+     "completion_rate": 1.0,
+     "deaths_per_1000_steps": 0.08333333333333333,
+     "episodes": 8,
+     "game_over_rate": 0.0,
+     "pellets_mean": 858.375,
+     "score_mean": 10253.75,
+     "skill_masked_rate": 0.0,
+     "skill_usage": 0.3122083333333333,
+     "stationary_pct_mean": 0.0,
+     "steps_mean": 3000.0,
+     "truncated_rate": 1.0,
+     "usage_episode_fraction": 1.0
+    }
+   },
+   "structural": {
+    "passed": true,
+    "simulation": {
+     "continuation": "controller",
+     "horizon": 20
+    }
+   }
+  },
+  "status": "accepted",
+  "tier": "predictive",
+  "version": 3
+ },
+ "identity": {
+  "library_id": "lib-4b337db569074b5f",
+  "ref": "lib-4b337db569074b5f/pred_001@v1"
+ },
+ "language": "skillforge-restricted-python-1",
+ "lineage": {
+  "derivation": "new",
+  "parent": null
+ },
+ "name": "safe_pellet_gain_predictor",
+ "objective": {
+  "adjustments": [],
+  "description": "With ghosts near, keep eating pellets while staying alive: progress that is not paid for with a life.",
+  "metric": "safe_pellet_gain",
+  "min_coverage": 0.3,
+  "min_effect": 1.0,
+  "name": "safe_looping",
+  "rationale": "States the intended strategic outcome, measured on simulated futures; it does not say how to achieve it.",
+  "situation": "danger_near",
+  "weakness": "Human-directed strategic target (safe looping); measured by safe_pellet_gain in situation danger_near (strategic protocol)."
+ },
+ "origin": "llm_predictive",
+ "origin_class": "llm_predictive",
+ "provenance": {
+  "agents": {
+   "programmer": {
+    "model": "qwen2.5-coder:7b",
+    "model_digest": "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364",
+    "settings": {
+     "endpoint": "http://127.0.0.1:11434",
+     "keep_alive": "10m",
+     "max_retries": 1,
+     "max_tokens": 2048,
+     "model": "qwen2.5-coder:7b",
+     "num_ctx": 20480,
+     "seed": 1,
+     "temperature": 0.4,
+     "timeout_s": 900.0
+    }
+   }
+  },
+  "backend": "direct",
+  "base_candidate": null,
+  "discovery_run_dir": "runs/pgd3/disc_predictive_c4_safe_looping/discovery/20261212-182345-57d3ee",
+  "generation_seconds_total": 20.223,
+  "input_class": "human_objective",
+  "knowledge_bundle": "KP4",
+  "knowledge_bundle_sha256": "8693aa1300eb93bfba56d481ceba583395645c8ae73f03c3fdc798589be87276",
+  "knowledge_sources": [],
+  "objective_catalogue_id": null,
+  "objective_source": "fixed",
+  "origin": "llm",
+  "programmer_calls_for_candidate": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "provider": "ollama",
+  "revision_history": [
+   {
+    "failed": [],
+    "last_stage": "dev_gameplay",
+    "sha256": "8a1a8434c996",
+    "status": "accepted",
+    "version": 3
+   }
+  ],
+  "run_id": "20261212-182345-57d3ee",
+  "search": "independent",
+  "skill_class": "pure_llm",
+  "source_normalization": {
+   "llm_source_sha256": "058609983fef7b18804bc63df4f421c8611aba2a82cb1a303889a8dfdf972a13",
+   "none_guard": 1,
+   "version": "none_guard-v1"
+  }
+ },
+ "schema": 1,
+ "sha256": "8a1a8434c996e09c7bd3dfedfab8308557c3ef82c9efea8f192f3b576003f801",
+ "signature": "danger_near/safe_pellet_gain",
+ "simulation": {
+  "continuation": "controller",
+  "horizon": 20
+ },
+ "skill_id": "pred_001",
+ "status": "experimental",
+ "tier": "predictive",
+ "version": 1
+}

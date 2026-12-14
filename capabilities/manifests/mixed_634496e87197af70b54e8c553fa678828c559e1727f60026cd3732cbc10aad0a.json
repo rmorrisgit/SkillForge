@@ -1,0 +1,63 @@
+{
+ "action_space_size": 8,
+ "api_version": "2",
+ "language": "skillforge-restricted-python-1",
+ "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a",
+ "n_primitive": 5,
+ "primitive_actions": [
+  "noop",
+  "up",
+  "down",
+  "left",
+  "right"
+ ],
+ "production": false,
+ "schema": 1,
+ "skill_information": "skill API 2 state: exact frightened time left per ghost, speeds, scatter/chase clock, maze distances; features_v2 has none of the timers. A skill's availability mask can therefore carry timing information to the policy.",
+ "skills": [
+  {
+   "acceptance_mode": "reward-aligned-v1",
+   "action_index": 5,
+   "evidence_level": "training_ready_experimental",
+   "library": "runs/ra_experimental_library",
+   "name": "ra_safe_pellet_0_s1",
+   "origin": "llm_experimental",
+   "profile": null,
+   "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+   "skill_id": "exp_001",
+   "tier": "experimental",
+   "version": 1
+  },
+  {
+   "acceptance_mode": "human_reference",
+   "action_index": 6,
+   "evidence_level": "none",
+   "library": "runs/scratch/safe_looping_h60_library",
+   "library_id": "lib-3ffd30c20d024828",
+   "name": "safe_looping_h60",
+   "origin": "human_reference",
+   "profile": "predictive",
+   "ref": "lib-3ffd30c20d024828/pred_001@v1",
+   "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+   "skill_id": "pred_001",
+   "tier": "predictive",
+   "version": 1
+  },
+  {
+   "acceptance_mode": "human_reference",
+   "action_index": 7,
+   "evidence_level": "none",
+   "library": "runs/scratch/abstain_escape_h40_library",
+   "library_id": "lib-ce20eb79905c412f",
+   "name": "abstain_escape_h40",
+   "origin": "human_reference",
+   "profile": "predictive",
+   "ref": "lib-ce20eb79905c412f/pred_002@v1",
+   "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+   "skill_id": "pred_002",
+   "tier": "predictive",
+   "version": 1
+  }
+ ],
+ "tier": "mixed"
+}

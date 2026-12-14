@@ -133,14 +133,54 @@ def portable_provenance(obj, root=REPO_ROOT):
     return portable_path(obj, root)
 
 
+LOCATIONS_FILE = ("capabilities", "locations.json")
+
+
+def _location_aliases(root):
+    """{historical repository-relative path: bundled path} from capabilities/locations.json (empty when absent or unreadable)."""
+    path = os.path.join(root, *LOCATIONS_FILE)
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        return {}
+    hit = _ALIAS_CACHE.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = (json.load(f) or {}).get("aliases") or {}
+        data = {str(k).strip("/"): str(v).strip("/") for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+    except (OSError, ValueError, AttributeError):
+        data = {}
+    _ALIAS_CACHE[path] = (mtime, data)
+    return data
+
+
+_ALIAS_CACHE = {}
+
+
+def bundled_location(rel, root=REPO_ROOT):
+    """The bundled copy (capabilities/...) of a historical repository-relative path (runs/...), or None. The longest recorded prefix wins."""
+    parts = [p for p in re.split(r"[\\/]+", rel or "") if p and p != "."]
+    aliases = _location_aliases(root)
+    for n in range(len(parts), 0, -1):
+        target = aliases.get("/".join(parts[:n]))
+        if target:
+            p = os.path.join(root, *target.split("/"), *parts[n:])
+            return p if os.path.exists(p) else None
+    return None
+
+
 def resolve_path(value, root=REPO_ROOT):
     """A provenance path on this machine: repository-relative paths join the repository root; an absolute path from another machine
-    (older records) is re-rooted at its 'runs' segment when that exists here. Returns None for a path that cannot be resolved."""
+    (older records) is re-rooted at its 'runs' segment when that exists here. A path under runs/ that is not on this machine (a fresh checkout)
+    resolves to its bundled copy under capabilities/ when capabilities/locations.json names one; a local copy always wins.
+    Returns None for a path that cannot be resolved."""
     if not isinstance(value, str) or not value:
         return None
     if not _ABS.match(value):
         p = os.path.join(root, *value.replace("\\", "/").split("/"))
-        return p if os.path.exists(p) else None
+        return p if os.path.exists(p) else bundled_location(value, root)
     if os.path.exists(value):
         return value
     parts = re.split(r"[\\/]+", value)
@@ -148,6 +188,7 @@ def resolve_path(value, root=REPO_ROOT):
         p = os.path.join(root, *parts[parts.index("runs"):])
         if os.path.exists(p):
             return p
+        return bundled_location("/".join(parts[parts.index("runs"):]), root)
     return None
 
 
@@ -761,6 +802,8 @@ def verify_manifest(manifest):
 
 
 def load_manifest(path):
+    if isinstance(path, (str, os.PathLike)) and not os.path.exists(path):
+        path = resolve_path(os.fspath(path)) or path        # a recorded runs/ manifest that is not on this machine: its bundled copy (capabilities/locations.json)
     m = _read_json(path)
     verify_manifest(m)
     return m

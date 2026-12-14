@@ -38,7 +38,8 @@ def hybrid_unsupported(cfg):
         return None
     hy = cfg.get("hybrid") or {}
     root = config_mod.ROOT
-    path = lambda p: p if os.path.isabs(p) else os.path.join(root, p)
+    from skillforge.skills.library import resolve_path
+    path = lambda p: p if os.path.isabs(p) else (resolve_path(p, root) or os.path.join(root, p))     # a bundled capability copy counts as on this machine
     if not hy.get("manifest") or not os.path.exists(path(hy["manifest"])) or not os.path.isdir(path(hy.get("library") or "")):
         return ("a hybrid run (PPO picks moves and capabilities) whose capability manifest or library is not on this machine "
                 f"({hy.get('manifest')!r}); its games cannot be replayed here")

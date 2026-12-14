@@ -258,14 +258,29 @@ def collision_mode(cfg):
 def training_hash(cfg):
     train = {k: v for k, v in cfg["train"].items() if k not in ("seed", "checkpoint_freq")}
     if train.get("init_model"):                                       # a warm start is identified by the weights' content, not their path
-        train["init_model"] = file_sha256(train["init_model"])[:16]
+        init_p = train["init_model"]
+        if not os.path.exists(init_p):
+            norm = str(init_p).replace("\\", "/")
+            if norm.startswith("runs/"):
+                ref_cand = os.path.join("reference_runs", norm[len("runs/"):])
+                if os.path.exists(ref_cand):
+                    init_p = ref_cand
+                else:
+                    ref_root = os.path.join(ROOT, "reference_runs", norm[len("runs/"):])
+                    if os.path.exists(ref_root):
+                        init_p = ref_root
+        train["init_model"] = file_sha256(init_p)[:16]
     parts = {"env": cfg["env"], "reward": cfg["reward"], "ppo": cfg["ppo"], "policy": cfg["policy"],
              "normalize": cfg["normalize"], "train": train}
     if mask_mode(cfg) != "none":
         parts["mask"] = cfg["mask"]
     # hybrid and timer features hash only when used, so every earlier run keeps its hash
     if cfg.get("hybrid", {}).get("manifest"):
-        with open(cfg["hybrid"]["manifest"], encoding="utf-8") as f:
+        from skillforge.skills.library import resolve_path
+        mpath = cfg["hybrid"]["manifest"]
+        if not os.path.exists(mpath):                  # a recorded runs/ path on a fresh checkout reads its bundled copy (capabilities/locations.json)
+            mpath = resolve_path(mpath) or mpath
+        with open(mpath, encoding="utf-8") as f:
             parts["hybrid"] = {"manifest_hash": json.load(f)["manifest_hash"], "allow_non_production": bool(cfg["hybrid"].get("allow_non_production"))}
         for k in sorted(OPTIONAL_KEYS["hybrid"] - {"max_option_steps"}):   # hashed only when set, so earlier hashes are unchanged
             if cfg["hybrid"].get(k):

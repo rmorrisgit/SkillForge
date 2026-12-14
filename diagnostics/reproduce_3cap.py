@@ -1,8 +1,9 @@
 """Reproducibility setup and lightweight verification for the 3-capability Hybrid PPO experiment
 (`runs/bcft_3cap_abstain_escape_h40_bc_p80_200k_s1`).
 
-Materializes the three git-ignored local capability libraries and their frozen manifests from the
-tracked, hash-pinned sources in `configs/capabilities/hybrid_3cap/` using SkillForge's existing
+The three capabilities are bundled in `capabilities/libraries/` and resolve from there on a fresh checkout (see
+capabilities/README.md); installation does not run this script. `setup-libraries` is optional: it re-creates local
+copies under runs/ (which then take precedence) from the tracked, hash-pinned sources using SkillForge's existing
 library/manifest infrastructure — preserving exact capability code, SHA-256 hashes, and honest
 provenance (`exp_001` as `llm_experimental`; `pred_001` and `pred_002` as `human_reference`).
 
@@ -33,7 +34,7 @@ from skillforge.skills.library import (
 from skillforge.skills.runtime import compile_skill
 from skillforge.train import load_experiment
 
-TRACKED_DIR = os.path.join(ROOT, "configs", "capabilities", "hybrid_3cap")
+TRACKED_DIR = os.path.join(ROOT, "capabilities", "libraries")        # the one canonical copy of the capability implementations
 
 CAPABILITY_SPECS = (
     {
@@ -93,9 +94,14 @@ EXPECTED_MANIFEST_HASHES = {
 }
 
 
+def bundled_skill_dir(spec):
+    """The tracked version folder of a capability inside the bundled library (capabilities/libraries/<library>/skills/<id>/v<N>)."""
+    return os.path.join(TRACKED_DIR, spec["rel_lib"].rsplit("/", 1)[-1], "skills", spec["skill_id"], f"v{spec['version']}")
+
+
 def _read_tracked(spec):
-    src_path = os.path.join(TRACKED_DIR, f"{spec['stem']}.skill.py")
-    rec_path = os.path.join(TRACKED_DIR, f"{spec['stem']}.record.json")
+    src_path = os.path.join(bundled_skill_dir(spec), "skill.py")
+    rec_path = os.path.join(bundled_skill_dir(spec), "record.json")
     with open(src_path, encoding="utf-8", newline="") as f:
         src = normalize_source(f.read())
     with open(rec_path, encoding="utf-8") as f:

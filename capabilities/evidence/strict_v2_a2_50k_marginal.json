@@ -1,0 +1,2760 @@
+{
+ "note": "gameplay only; fresh games are the standard evaluation, curriculum starts are reported separately",
+ "games": 5,
+ "seeds": [
+  10000,
+  20000,
+  30000
+ ],
+ "results": {
+  "strict_v2_a2_joint_auxprim_15k_50k_s1": {
+   "available": {
+    "fresh": {
+     "det@10000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 7.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 2104.0,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5089,
+       "2": 5396,
+       "3": 5181,
+       "4": 5159,
+       "5": 6035,
+       "6": 4710,
+       "7": 5501
+      },
+      "pellets_mean": 1804.2,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1653,
+      "reversals_per_100": 3.81,
+      "repeats_per_100": 9.13,
+      "lives_lost": 2.6,
+      "score": 20378.0,
+      "steps": 8721.0,
+      "capability": {
+       "available_share": 0.4698,
+       "enabled_available_share": 0.4698,
+       "selection_rate": 0.4691,
+       "step_share": 0.4691,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1268,
+        "7": 15859,
+        "6": 3327
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0587,
+         "raw_available_share": 0.0587,
+         "selections": 1268,
+         "selection_rate": 0.0291,
+         "chosen_when_available": 0.4953,
+         "step_share": 0.0291
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3595,
+         "raw_available_share": 0.3595,
+         "selections": 3327,
+         "selection_rate": 0.0763,
+         "chosen_when_available": 0.2122,
+         "step_share": 0.0763
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3637,
+         "raw_available_share": 0.3637,
+         "selections": 15859,
+         "selection_rate": 0.3637,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3637
+        }
+       }
+      }
+     },
+     "det@20000": {
+      "games": 5,
+      "max_level_reached": 10,
+      "mean_levels_cleared": 8.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 5423.0,
+      "no_death_games": 1,
+      "clear_ticks_by_level": {
+       "1": 5297,
+       "2": 5285,
+       "3": 4895,
+       "4": 4787,
+       "5": 5059,
+       "6": 5023,
+       "7": 5061,
+       "8": 4816,
+       "9": 5924
+      },
+      "pellets_mean": 2105.4,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.149,
+      "reversals_per_100": 3.89,
+      "repeats_per_100": 8.85,
+      "lives_lost": 1.4,
+      "score": 23922.0,
+      "steps": 9746.2,
+      "capability": {
+       "available_share": 0.4836,
+       "enabled_available_share": 0.4836,
+       "selection_rate": 0.4829,
+       "step_share": 0.4829,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1430,
+        "7": 18347,
+        "6": 3756
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0615,
+         "raw_available_share": 0.0615,
+         "selections": 1430,
+         "selection_rate": 0.0293,
+         "chosen_when_available": 0.4775,
+         "step_share": 0.0293
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3805,
+         "raw_available_share": 0.3805,
+         "selections": 3756,
+         "selection_rate": 0.0771,
+         "chosen_when_available": 0.2026,
+         "step_share": 0.0771
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3765,
+         "raw_available_share": 0.3765,
+         "selections": 18347,
+         "selection_rate": 0.3765,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3765
+        }
+       }
+      }
+     },
+     "det@30000": {
+      "games": 5,
+      "max_level_reached": 9,
+      "mean_levels_cleared": 7.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 2963.8,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4496,
+       "2": 5428,
+       "3": 4663,
+       "4": 4791,
+       "5": 4842,
+       "6": 4662,
+       "7": 4861,
+       "8": 5095
+      },
+      "pellets_mean": 1939.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1266,
+      "reversals_per_100": 3.73,
+      "repeats_per_100": 7.98,
+      "lives_lost": 2.2,
+      "score": 21934.0,
+      "steps": 8490.6,
+      "capability": {
+       "available_share": 0.4622,
+       "enabled_available_share": 0.4622,
+       "selection_rate": 0.4616,
+       "step_share": 0.4616,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1110,
+        "7": 15353,
+        "6": 3133
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0588,
+         "raw_available_share": 0.0588,
+         "selections": 1110,
+         "selection_rate": 0.0261,
+         "chosen_when_available": 0.4447,
+         "step_share": 0.0261
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3654,
+         "raw_available_share": 0.3654,
+         "selections": 3133,
+         "selection_rate": 0.0738,
+         "chosen_when_available": 0.202,
+         "step_share": 0.0738
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3616,
+         "raw_available_share": 0.3616,
+         "selections": 15353,
+         "selection_rate": 0.3616,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3616
+        }
+       }
+      }
+     },
+     "sto@10000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 5.8,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 0.8
+      },
+      "first_death_steps": 4625.4,
+      "no_death_games": 1,
+      "clear_ticks_by_level": {
+       "1": 5923,
+       "2": 5353,
+       "3": 5120,
+       "4": 5259,
+       "5": 6856,
+       "6": 5434,
+       "7": 5602
+      },
+      "pellets_mean": 1641.8,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1675,
+      "reversals_per_100": 5.45,
+      "repeats_per_100": 10.91,
+      "lives_lost": 1.8,
+      "score": 19330.0,
+      "steps": 8372.2,
+      "capability": {
+       "available_share": 0.4804,
+       "enabled_available_share": 0.4804,
+       "selection_rate": 0.4585,
+       "step_share": 0.4585,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1333,
+        "7": 14828,
+        "6": 3032
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0648,
+         "raw_available_share": 0.0648,
+         "selections": 1333,
+         "selection_rate": 0.0318,
+         "chosen_when_available": 0.4913,
+         "step_share": 0.0318
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3678,
+         "raw_available_share": 0.3678,
+         "selections": 3032,
+         "selection_rate": 0.0724,
+         "chosen_when_available": 0.1969,
+         "step_share": 0.0724
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3692,
+         "raw_available_share": 0.3692,
+         "selections": 14828,
+         "selection_rate": 0.3542,
+         "chosen_when_available": 0.9596,
+         "step_share": 0.3542
+        }
+       }
+      }
+     },
+     "sto@20000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 4.8,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 0.8,
+       "4": 0.8
+      },
+      "first_death_steps": 2475.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5704,
+       "2": 5748,
+       "3": 5819,
+       "4": 6117,
+       "5": 6704,
+       "6": 5986,
+       "7": 5561
+      },
+      "pellets_mean": 1387.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.2026,
+      "reversals_per_100": 5.58,
+      "repeats_per_100": 11.85,
+      "lives_lost": 2.8,
+      "score": 16470.0,
+      "steps": 7294.6,
+      "capability": {
+       "available_share": 0.4699,
+       "enabled_available_share": 0.4699,
+       "selection_rate": 0.4494,
+       "step_share": 0.4494,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1171,
+        "7": 12479,
+        "6": 2741
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0645,
+         "raw_available_share": 0.0645,
+         "selections": 1171,
+         "selection_rate": 0.0321,
+         "chosen_when_available": 0.4975,
+         "step_share": 0.0321
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3596,
+         "raw_available_share": 0.3596,
+         "selections": 2741,
+         "selection_rate": 0.0752,
+         "chosen_when_available": 0.209,
+         "step_share": 0.0752
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3558,
+         "raw_available_share": 0.3558,
+         "selections": 12479,
+         "selection_rate": 0.3421,
+         "chosen_when_available": 0.9616,
+         "step_share": 0.3421
+        }
+       }
+      }
+     },
+     "sto@30000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 6.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 0.8,
+       "4": 0.8
+      },
+      "first_death_steps": 2303.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5569,
+       "2": 5673,
+       "3": 5710,
+       "4": 6616,
+       "5": 5896,
+       "6": 5320,
+       "7": 5516
+      },
+      "pellets_mean": 1623.2,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1815,
+      "reversals_per_100": 5.59,
+      "repeats_per_100": 11.47,
+      "lives_lost": 2.6,
+      "score": 18640.0,
+      "steps": 8419.8,
+      "capability": {
+       "available_share": 0.4585,
+       "enabled_available_share": 0.4585,
+       "selection_rate": 0.4392,
+       "step_share": 0.4392,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1439,
+        "7": 14239,
+        "6": 2811
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0652,
+         "raw_available_share": 0.0652,
+         "selections": 1439,
+         "selection_rate": 0.0342,
+         "chosen_when_available": 0.5244,
+         "step_share": 0.0342
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3367,
+         "raw_available_share": 0.3367,
+         "selections": 2811,
+         "selection_rate": 0.0668,
+         "chosen_when_available": 0.1983,
+         "step_share": 0.0668
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3512,
+         "raw_available_share": 0.3512,
+         "selections": 14239,
+         "selection_rate": 0.3382,
+         "chosen_when_available": 0.9631,
+         "step_share": 0.3382
+        }
+       }
+      }
+     }
+    },
+    "curriculum_starts": {}
+   },
+   "without_5_ra_safe_pellet_0_s1": {
+    "fresh": {
+     "det@10000": {
+      "games": 5,
+      "max_level_reached": 9,
+      "mean_levels_cleared": 7.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 5039.8,
+      "no_death_games": 1,
+      "clear_ticks_by_level": {
+       "1": 4696,
+       "2": 4384,
+       "3": 5917,
+       "4": 5396,
+       "5": 5499,
+       "6": 4873,
+       "7": 6108,
+       "8": 5962
+      },
+      "pellets_mean": 1950.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.156,
+      "reversals_per_100": 2.88,
+      "repeats_per_100": 8.29,
+      "lives_lost": 2.0,
+      "score": 24148.0,
+      "steps": 9264.0,
+      "capability": {
+       "available_share": 0.4715,
+       "enabled_available_share": 0.4378,
+       "selection_rate": 0.4376,
+       "step_share": 0.4376,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 16644,
+        "6": 3627
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0703,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3602,
+         "raw_available_share": 0.3602,
+         "selections": 3627,
+         "selection_rate": 0.0783,
+         "chosen_when_available": 0.2174,
+         "step_share": 0.0783
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3593,
+         "raw_available_share": 0.3593,
+         "selections": 16644,
+         "selection_rate": 0.3593,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3593
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     },
+     "det@20000": {
+      "games": 5,
+      "max_level_reached": 9,
+      "mean_levels_cleared": 7.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 4544.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4940,
+       "2": 4558,
+       "3": 6043,
+       "4": 6011,
+       "5": 5272,
+       "6": 4987,
+       "7": 5418,
+       "8": 5516
+      },
+      "pellets_mean": 1895.2,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1789,
+      "reversals_per_100": 2.89,
+      "repeats_per_100": 7.89,
+      "lives_lost": 2.6,
+      "score": 23280.0,
+      "steps": 9189.0,
+      "capability": {
+       "available_share": 0.4783,
+       "enabled_available_share": 0.4476,
+       "selection_rate": 0.4474,
+       "step_share": 0.4474,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 16900,
+        "6": 3656
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0661,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3607,
+         "raw_available_share": 0.3607,
+         "selections": 3656,
+         "selection_rate": 0.0796,
+         "chosen_when_available": 0.2206,
+         "step_share": 0.0796
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3678,
+         "raw_available_share": 0.3678,
+         "selections": 16900,
+         "selection_rate": 0.3678,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3678
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     },
+     "det@30000": {
+      "games": 5,
+      "max_level_reached": 9,
+      "mean_levels_cleared": 7.2,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 6366.0,
+      "no_death_games": 2,
+      "clear_ticks_by_level": {
+       "1": 5329,
+       "2": 5119,
+       "3": 5542,
+       "4": 5926,
+       "5": 5009,
+       "6": 5462,
+       "7": 5666,
+       "8": 5523
+      },
+      "pellets_mean": 1940.8,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1732,
+      "reversals_per_100": 3.05,
+      "repeats_per_100": 8.34,
+      "lives_lost": 1.4,
+      "score": 23448.0,
+      "steps": 9717.2,
+      "capability": {
+       "available_share": 0.4918,
+       "enabled_available_share": 0.4614,
+       "selection_rate": 0.4614,
+       "step_share": 0.4614,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 18394,
+        "6": 4022
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0686,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3777,
+         "raw_available_share": 0.3777,
+         "selections": 4022,
+         "selection_rate": 0.0828,
+         "chosen_when_available": 0.2191,
+         "step_share": 0.0828
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3786,
+         "raw_available_share": 0.3786,
+         "selections": 18394,
+         "selection_rate": 0.3786,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3786
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     },
+     "sto@10000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 4.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 0.6,
+       "3": 0.6,
+       "4": 0.6
+      },
+      "first_death_steps": 2404.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 7285,
+       "2": 6782,
+       "3": 6640,
+       "4": 6142,
+       "5": 5863,
+       "6": 6154,
+       "7": 6349
+      },
+      "pellets_mean": 1210.8,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.2427,
+      "reversals_per_100": 4.83,
+      "repeats_per_100": 12.31,
+      "lives_lost": 2.2,
+      "score": 14820.0,
+      "steps": 7267.0,
+      "capability": {
+       "available_share": 0.5128,
+       "enabled_available_share": 0.4599,
+       "selection_rate": 0.4425,
+       "step_share": 0.4425,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 13194,
+        "6": 2886
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0903,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3743,
+         "raw_available_share": 0.3743,
+         "selections": 2886,
+         "selection_rate": 0.0794,
+         "chosen_when_available": 0.2122,
+         "step_share": 0.0794
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3759,
+         "raw_available_share": 0.3759,
+         "selections": 13194,
+         "selection_rate": 0.3631,
+         "chosen_when_available": 0.9659,
+         "step_share": 0.3631
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     },
+     "sto@20000": {
+      "games": 5,
+      "max_level_reached": 6,
+      "mean_levels_cleared": 4.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 0.8
+      },
+      "first_death_steps": 2555.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5640,
+       "2": 6501,
+       "3": 6119,
+       "4": 7146,
+       "5": 8173
+      },
+      "pellets_mean": 1162.2,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.2178,
+      "reversals_per_100": 4.37,
+      "repeats_per_100": 11.66,
+      "lives_lost": 3.0,
+      "score": 13834.0,
+      "steps": 6604.6,
+      "capability": {
+       "available_share": 0.5198,
+       "enabled_available_share": 0.4653,
+       "selection_rate": 0.4479,
+       "step_share": 0.4479,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 12168,
+        "6": 2622
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0923,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3791,
+         "raw_available_share": 0.3791,
+         "selections": 2622,
+         "selection_rate": 0.0794,
+         "chosen_when_available": 0.2095,
+         "step_share": 0.0794
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3813,
+         "raw_available_share": 0.3813,
+         "selections": 12168,
+         "selection_rate": 0.3685,
+         "chosen_when_available": 0.9663,
+         "step_share": 0.3685
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     },
+     "sto@30000": {
+      "games": 5,
+      "max_level_reached": 6,
+      "mean_levels_cleared": 4.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 0.6
+      },
+      "first_death_steps": 2424.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 6290,
+       "2": 6860,
+       "3": 6117,
+       "4": 5587,
+       "5": 7323
+      },
+      "pellets_mean": 1189.4,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.2122,
+      "reversals_per_100": 4.45,
+      "repeats_per_100": 11.69,
+      "lives_lost": 3.0,
+      "score": 14350.0,
+      "steps": 6715.0,
+      "capability": {
+       "available_share": 0.5204,
+       "enabled_available_share": 0.4721,
+       "selection_rate": 0.4546,
+       "step_share": 0.4546,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "7": 12449,
+        "6": 2814
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0867,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3923,
+         "raw_available_share": 0.3923,
+         "selections": 2814,
+         "selection_rate": 0.0838,
+         "chosen_when_available": 0.2137,
+         "step_share": 0.0838
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.384,
+         "raw_available_share": 0.384,
+         "selections": 12449,
+         "selection_rate": 0.3708,
+         "chosen_when_available": 0.9655,
+         "step_share": 0.3708
+        }
+       },
+       "disabled_actions": [
+        5
+       ]
+      }
+     }
+    },
+    "curriculum_starts": {}
+   },
+   "without_6_safe_looping_h60": {
+    "fresh": {
+     "det@10000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 6.0,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 0.8
+      },
+      "first_death_steps": 2036.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4943,
+       "2": 5652,
+       "3": 4459,
+       "4": 5200,
+       "5": 5436,
+       "6": 4392,
+       "7": 4637
+      },
+      "pellets_mean": 1595.8,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.126,
+      "reversals_per_100": 3.87,
+      "repeats_per_100": 8.51,
+      "lives_lost": 3.0,
+      "score": 19246.0,
+      "steps": 7052.4,
+      "capability": {
+       "available_share": 0.4569,
+       "enabled_available_share": 0.3759,
+       "selection_rate": 0.3759,
+       "step_share": 0.3759,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1019,
+        "7": 12236
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0575,
+         "raw_available_share": 0.0575,
+         "selections": 1019,
+         "selection_rate": 0.0289,
+         "chosen_when_available": 0.5025,
+         "step_share": 0.0289
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3533,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.347,
+         "raw_available_share": 0.347,
+         "selections": 12236,
+         "selection_rate": 0.347,
+         "chosen_when_available": 1.0,
+         "step_share": 0.347
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     },
+     "det@20000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 4.8,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 0.8,
+       "3": 0.8,
+       "4": 0.8
+      },
+      "first_death_steps": 2660.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5105,
+       "2": 5340,
+       "3": 4472,
+       "4": 4719,
+       "5": 5387,
+       "6": 4913,
+       "7": 4637
+      },
+      "pellets_mean": 1378.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1469,
+      "reversals_per_100": 4.46,
+      "repeats_per_100": 9.51,
+      "lives_lost": 3.0,
+      "score": 16724.0,
+      "steps": 6276.4,
+      "capability": {
+       "available_share": 0.4418,
+       "enabled_available_share": 0.366,
+       "selection_rate": 0.366,
+       "step_share": 0.366,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1143,
+        "7": 10342
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0623,
+         "raw_available_share": 0.0623,
+         "selections": 1143,
+         "selection_rate": 0.0364,
+         "chosen_when_available": 0.585,
+         "step_share": 0.0364
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3329,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3296,
+         "raw_available_share": 0.3296,
+         "selections": 10342,
+         "selection_rate": 0.3296,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3296
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     },
+     "det@30000": {
+      "games": 5,
+      "max_level_reached": 7,
+      "mean_levels_cleared": 5.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 2846.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 6895,
+       "2": 4990,
+       "3": 4782,
+       "4": 4906,
+       "5": 5049,
+       "6": 4470
+      },
+      "pellets_mean": 1532.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1832,
+      "reversals_per_100": 4.35,
+      "repeats_per_100": 9.01,
+      "lives_lost": 3.0,
+      "score": 18328.0,
+      "steps": 7120.4,
+      "capability": {
+       "available_share": 0.4558,
+       "enabled_available_share": 0.3819,
+       "selection_rate": 0.3819,
+       "step_share": 0.3819,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1200,
+        "7": 12396
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0588,
+         "raw_available_share": 0.0588,
+         "selections": 1200,
+         "selection_rate": 0.0337,
+         "chosen_when_available": 0.5736,
+         "step_share": 0.0337
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3419,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3482,
+         "raw_available_share": 0.3482,
+         "selections": 12396,
+         "selection_rate": 0.3482,
+         "chosen_when_available": 1.0,
+         "step_share": 0.3482
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     },
+     "sto@10000": {
+      "games": 5,
+      "max_level_reached": 3,
+      "mean_levels_cleared": 1.6,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 0.6,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 1031.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 7278,
+       "2": 5378
+      },
+      "pellets_mean": 581.0,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.2327,
+      "reversals_per_100": 6.57,
+      "repeats_per_100": 13.22,
+      "lives_lost": 3.0,
+      "score": 6954.0,
+      "steps": 3043.2,
+      "capability": {
+       "available_share": 0.3995,
+       "enabled_available_share": 0.3375,
+       "selection_rate": 0.3303,
+       "step_share": 0.3303,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 632,
+        "7": 4394
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0668,
+         "raw_available_share": 0.0668,
+         "selections": 632,
+         "selection_rate": 0.0415,
+         "chosen_when_available": 0.6214,
+         "step_share": 0.0415
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.2864,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.293,
+         "raw_available_share": 0.293,
+         "selections": 4394,
+         "selection_rate": 0.2888,
+         "chosen_when_available": 0.9854,
+         "step_share": 0.2888
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     },
+     "sto@20000": {
+      "games": 5,
+      "max_level_reached": 6,
+      "mean_levels_cleared": 2.8,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 0.8,
+       "3": 0.6,
+       "4": 0.2
+      },
+      "first_death_steps": 1650.6,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5931,
+       "2": 5556,
+       "3": 5158,
+       "4": 4468,
+       "5": 4672
+      },
+      "pellets_mean": 889.6,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1677,
+      "reversals_per_100": 5.67,
+      "repeats_per_100": 10.93,
+      "lives_lost": 3.0,
+      "score": 10240.0,
+      "steps": 4424.4,
+      "capability": {
+       "available_share": 0.4138,
+       "enabled_available_share": 0.3516,
+       "selection_rate": 0.3448,
+       "step_share": 0.3448,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 867,
+        "7": 6761
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0664,
+         "raw_available_share": 0.0664,
+         "selections": 867,
+         "selection_rate": 0.0392,
+         "chosen_when_available": 0.5902,
+         "step_share": 0.0392
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.2928,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3094,
+         "raw_available_share": 0.3094,
+         "selections": 6761,
+         "selection_rate": 0.3056,
+         "chosen_when_available": 0.9879,
+         "step_share": 0.3056
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     },
+     "sto@30000": {
+      "games": 5,
+      "max_level_reached": 4,
+      "mean_levels_cleared": 1.6,
+      "completion_by_level": {
+       "1": 0.6,
+       "2": 0.6,
+       "3": 0.4,
+       "4": 0.0
+      },
+      "first_death_steps": 1043.6,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5401,
+       "2": 6041,
+       "3": 5036
+      },
+      "pellets_mean": 619.4,
+      "first_level_fraction": 0.975,
+      "stagnant_share": 0.1715,
+      "reversals_per_100": 5.76,
+      "repeats_per_100": 11.53,
+      "lives_lost": 3.0,
+      "score": 7170.0,
+      "steps": 3103.0,
+      "capability": {
+       "available_share": 0.4202,
+       "enabled_available_share": 0.3529,
+       "selection_rate": 0.345,
+       "step_share": 0.345,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 527,
+        "7": 4825
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0635,
+         "raw_available_share": 0.0635,
+         "selections": 527,
+         "selection_rate": 0.034,
+         "chosen_when_available": 0.535,
+         "step_share": 0.034
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3097,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": true,
+         "available_share": 0.3154,
+         "raw_available_share": 0.3154,
+         "selections": 4825,
+         "selection_rate": 0.311,
+         "chosen_when_available": 0.9861,
+         "step_share": 0.311
+        }
+       },
+       "disabled_actions": [
+        6
+       ]
+      }
+     }
+    },
+    "curriculum_starts": {}
+   },
+   "without_7_abstain_escape_h40": {
+    "fresh": {
+     "det@10000": {
+      "games": 5,
+      "max_level_reached": 7,
+      "mean_levels_cleared": 5.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 1.0,
+       "4": 1.0
+      },
+      "first_death_steps": 1883.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4426,
+       "2": 5491,
+       "3": 5449,
+       "4": 4930,
+       "5": 4964,
+       "6": 6181
+      },
+      "pellets_mean": 1501.6,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1733,
+      "reversals_per_100": 2.51,
+      "repeats_per_100": 6.8,
+      "lives_lost": 3.0,
+      "score": 17968.0,
+      "steps": 6710.2,
+      "capability": {
+       "available_share": 0.4686,
+       "enabled_available_share": 0.4027,
+       "selection_rate": 0.3948,
+       "step_share": 0.3948,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1695,
+        "6": 11552
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0505,
+         "raw_available_share": 0.0505,
+         "selections": 1695,
+         "selection_rate": 0.0505,
+         "chosen_when_available": 1.0,
+         "step_share": 0.0505
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3755,
+         "raw_available_share": 0.3755,
+         "selections": 11552,
+         "selection_rate": 0.3443,
+         "chosen_when_available": 0.9168,
+         "step_share": 0.3443
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3726,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     },
+     "det@20000": {
+      "games": 5,
+      "max_level_reached": 7,
+      "mean_levels_cleared": 4.6,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 0.8,
+       "4": 0.8
+      },
+      "first_death_steps": 1503.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4823,
+       "2": 5699,
+       "3": 4966,
+       "4": 4709,
+       "5": 4684,
+       "6": 5479
+      },
+      "pellets_mean": 1275.2,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1562,
+      "reversals_per_100": 2.69,
+      "repeats_per_100": 7.05,
+      "lives_lost": 3.0,
+      "score": 15176.0,
+      "steps": 5520.2,
+      "capability": {
+       "available_share": 0.442,
+       "enabled_available_share": 0.3849,
+       "selection_rate": 0.3768,
+       "step_share": 0.3768,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1366,
+        "6": 9035
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0495,
+         "raw_available_share": 0.0495,
+         "selections": 1366,
+         "selection_rate": 0.0495,
+         "chosen_when_available": 1.0,
+         "step_share": 0.0495
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.357,
+         "raw_available_share": 0.357,
+         "selections": 9035,
+         "selection_rate": 0.3273,
+         "chosen_when_available": 0.9169,
+         "step_share": 0.3273
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3477,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     },
+     "det@30000": {
+      "games": 5,
+      "max_level_reached": 8,
+      "mean_levels_cleared": 5.4,
+      "completion_by_level": {
+       "1": 1.0,
+       "2": 1.0,
+       "3": 0.8,
+       "4": 0.8
+      },
+      "first_death_steps": 3628.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4873,
+       "2": 5319,
+       "3": 4782,
+       "4": 4700,
+       "5": 5010,
+       "6": 5908,
+       "7": 3785
+      },
+      "pellets_mean": 1480.8,
+      "first_level_fraction": 1.0,
+      "stagnant_share": 0.1572,
+      "reversals_per_100": 2.33,
+      "repeats_per_100": 6.77,
+      "lives_lost": 3.0,
+      "score": 17048.0,
+      "steps": 6430.0,
+      "capability": {
+       "available_share": 0.4529,
+       "enabled_available_share": 0.3949,
+       "selection_rate": 0.3869,
+       "step_share": 0.3869,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 1508,
+        "6": 10930
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.047,
+         "raw_available_share": 0.047,
+         "selections": 1508,
+         "selection_rate": 0.0469,
+         "chosen_when_available": 0.9974,
+         "step_share": 0.0469
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.3697,
+         "raw_available_share": 0.3697,
+         "selections": 10930,
+         "selection_rate": 0.34,
+         "chosen_when_available": 0.9195,
+         "step_share": 0.34
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.3567,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     },
+     "sto@10000": {
+      "games": 5,
+      "max_level_reached": 2,
+      "mean_levels_cleared": 0.4,
+      "completion_by_level": {
+       "1": 0.4,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 619.2,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 6802
+      },
+      "pellets_mean": 282.6,
+      "first_level_fraction": 0.99,
+      "stagnant_share": 0.1805,
+      "reversals_per_100": 5.87,
+      "repeats_per_100": 13.08,
+      "lives_lost": 3.0,
+      "score": 3370.0,
+      "steps": 1410.8,
+      "capability": {
+       "available_share": 0.3717,
+       "enabled_available_share": 0.3168,
+       "selection_rate": 0.2569,
+       "step_share": 0.2569,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 411,
+        "6": 1401
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0756,
+         "raw_available_share": 0.0756,
+         "selections": 411,
+         "selection_rate": 0.0583,
+         "chosen_when_available": 0.7711,
+         "step_share": 0.0583
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.2623,
+         "raw_available_share": 0.2623,
+         "selections": 1401,
+         "selection_rate": 0.1986,
+         "chosen_when_available": 0.7573,
+         "step_share": 0.1986
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.2695,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     },
+     "sto@20000": {
+      "games": 5,
+      "max_level_reached": 3,
+      "mean_levels_cleared": 0.4,
+      "completion_by_level": {
+       "1": 0.2,
+       "2": 0.2,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 693.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 4470,
+       "2": 6079
+      },
+      "pellets_mean": 320.6,
+      "first_level_fraction": 0.939,
+      "stagnant_share": 0.1611,
+      "reversals_per_100": 5.76,
+      "repeats_per_100": 12.48,
+      "lives_lost": 3.0,
+      "score": 3662.0,
+      "steps": 1540.6,
+      "capability": {
+       "available_share": 0.3497,
+       "enabled_available_share": 0.295,
+       "selection_rate": 0.243,
+       "step_share": 0.243,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 445,
+        "6": 1427
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0726,
+         "raw_available_share": 0.0726,
+         "selections": 445,
+         "selection_rate": 0.0578,
+         "chosen_when_available": 0.7961,
+         "step_share": 0.0578
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.2464,
+         "raw_available_share": 0.2464,
+         "selections": 1427,
+         "selection_rate": 0.1853,
+         "chosen_when_available": 0.7518,
+         "step_share": 0.1853
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.2522,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     },
+     "sto@30000": {
+      "games": 5,
+      "max_level_reached": 3,
+      "mean_levels_cleared": 0.6,
+      "completion_by_level": {
+       "1": 0.4,
+       "2": 0.2,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 635.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {
+       "1": 5510,
+       "2": 5398
+      },
+      "pellets_mean": 374.0,
+      "first_level_fraction": 0.995,
+      "stagnant_share": 0.1459,
+      "reversals_per_100": 4.28,
+      "repeats_per_100": 9.1,
+      "lives_lost": 3.0,
+      "score": 4340.0,
+      "steps": 1730.4,
+      "capability": {
+       "available_share": 0.3737,
+       "enabled_available_share": 0.3225,
+       "selection_rate": 0.2617,
+       "step_share": 0.2617,
+       "mean_duration": 1.0,
+       "selections_by_capability": {
+        "5": 409,
+        "6": 1855
+       },
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": true,
+         "available_share": 0.0591,
+         "raw_available_share": 0.0591,
+         "selections": 409,
+         "selection_rate": 0.0473,
+         "chosen_when_available": 0.8004,
+         "step_share": 0.0473
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": true,
+         "available_share": 0.2834,
+         "raw_available_share": 0.2834,
+         "selections": 1855,
+         "selection_rate": 0.2144,
+         "chosen_when_available": 0.7565,
+         "step_share": 0.2144
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.2795,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        7
+       ]
+      }
+     }
+    },
+    "curriculum_starts": {}
+   },
+   "removed": {
+    "fresh": {
+     "det@10000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 480.0,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 228.0,
+      "first_level_fraction": 0.934,
+      "stagnant_share": 0.0616,
+      "reversals_per_100": 0.9,
+      "repeats_per_100": 2.05,
+      "lives_lost": 3.0,
+      "score": 2568.0,
+      "steps": 799.2,
+      "capability": {
+       "available_share": 0.2085,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0643,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1096,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1336,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     },
+     "det@20000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 422.8,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 224.2,
+      "first_level_fraction": 0.919,
+      "stagnant_share": 0.0822,
+      "reversals_per_100": 1.07,
+      "repeats_per_100": 4.05,
+      "lives_lost": 3.0,
+      "score": 2466.0,
+      "steps": 800.2,
+      "capability": {
+       "available_share": 0.2029,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0702,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1022,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1245,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     },
+     "det@30000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 355.4,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 212.4,
+      "first_level_fraction": 0.87,
+      "stagnant_share": 0.0698,
+      "reversals_per_100": 0.95,
+      "repeats_per_100": 3.13,
+      "lives_lost": 3.0,
+      "score": 2452.0,
+      "steps": 676.6,
+      "capability": {
+       "available_share": 0.1558,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0627,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0579,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0975,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     },
+     "sto@10000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 168.6,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 158.4,
+      "first_level_fraction": 0.649,
+      "stagnant_share": 0.0419,
+      "reversals_per_100": 2.93,
+      "repeats_per_100": 7.84,
+      "lives_lost": 3.0,
+      "score": 1816.0,
+      "steps": 586.6,
+      "capability": {
+       "available_share": 0.2823,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1367,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1227,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1347,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     },
+     "sto@20000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 321.6,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 184.0,
+      "first_level_fraction": 0.754,
+      "stagnant_share": 0.1084,
+      "reversals_per_100": 3.78,
+      "repeats_per_100": 11.14,
+      "lives_lost": 3.0,
+      "score": 1976.0,
+      "steps": 782.6,
+      "capability": {
+       "available_share": 0.2957,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1165,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1449,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1694,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     },
+     "sto@30000": {
+      "games": 5,
+      "max_level_reached": 1,
+      "mean_levels_cleared": 0.0,
+      "completion_by_level": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0
+      },
+      "first_death_steps": 399.6,
+      "no_death_games": 0,
+      "clear_ticks_by_level": {},
+      "pellets_mean": 209.6,
+      "first_level_fraction": 0.859,
+      "stagnant_share": 0.0789,
+      "reversals_per_100": 2.63,
+      "repeats_per_100": 9.59,
+      "lives_lost": 3.0,
+      "score": 2296.0,
+      "steps": 859.6,
+      "capability": {
+       "available_share": 0.2299,
+       "enabled_available_share": 0.0,
+       "selection_rate": 0.0,
+       "step_share": 0.0,
+       "mean_duration": null,
+       "selections_by_capability": {},
+       "per_capability": {
+        "5": {
+         "action_index": 5,
+         "action_name": "exp_001@v1",
+         "skill_id": "exp_001",
+         "version": 1,
+         "name": "ra_safe_pellet_0_s1",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1235,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "6": {
+         "action_index": 6,
+         "action_name": "pred_001@v1",
+         "skill_id": "pred_001",
+         "version": 1,
+         "name": "safe_looping_h60",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.0786,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        },
+        "7": {
+         "action_index": 7,
+         "action_name": "pred_002@v1",
+         "skill_id": "pred_002",
+         "version": 1,
+         "name": "abstain_escape_h40",
+         "enabled": false,
+         "available_share": 0.0,
+         "raw_available_share": 0.1047,
+         "selections": 0,
+         "selection_rate": 0.0,
+         "chosen_when_available": null,
+         "step_share": 0.0
+        }
+       },
+       "disabled_actions": [
+        5,
+        6,
+        7
+       ]
+      }
+     }
+    },
+    "curriculum_starts": {}
+   }
+  }
+ },
+ "ablate_marginal": true,
+ "capabilities": {
+  "strict_v2_a2_joint_auxprim_15k_50k_s1": [
+   {
+    "action_index": 5,
+    "action_name": "exp_001@v1",
+    "skill_id": "exp_001",
+    "version": 1,
+    "name": "ra_safe_pellet_0_s1",
+    "origin": "llm_experimental",
+    "tier": "experimental"
+   },
+   {
+    "action_index": 6,
+    "action_name": "pred_001@v1",
+    "skill_id": "pred_001",
+    "version": 1,
+    "name": "safe_looping_h60",
+    "origin": "human_reference",
+    "tier": "predictive"
+   },
+   {
+    "action_index": 7,
+    "action_name": "pred_002@v1",
+    "skill_id": "pred_002",
+    "version": 1,
+    "name": "abstain_escape_h40",
+    "origin": "human_reference",
+    "tier": "predictive"
+   }
+  ]
+ },
+ "lineage": {
+  "strict_v2_a2_joint_auxprim_15k_50k_s1": {
+   "schema": "skillforge-lineage/1",
+   "status": "complete",
+   "reconstructed": false,
+   "current_ppo_steps": 51200,
+   "inherited_ppo_steps": 0,
+   "cumulative_ppo_steps": 51200,
+   "parent": {
+    "init_model_path": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k/model.zip",
+    "init_model_sha256": "fc0e2c0189d0baa0b47364cf7c9f621d3e75c181a68b3e33e59c55070cb2830c",
+    "init_model_verified": true,
+    "source_run": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k",
+    "source_checkpoint": "final",
+    "source_checkpoint_steps": 0,
+    "source_model_file": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k/model.zip",
+    "source_model_sha256": "fc0e2c0189d0baa0b47364cf7c9f621d3e75c181a68b3e33e59c55070cb2830c"
+   },
+   "behaviour_cloning": {
+    "stages": 1,
+    "total_samples": 15000,
+    "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+    "details": [
+     {
+      "stage_index": 0,
+      "kind": "behaviour_cloning",
+      "samples": 15000,
+      "run": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k",
+      "validation_samples": 1427,
+      "teacher": "strict_joint_hybrid_bc(priority, aux=0.5, eps=0.08)",
+      "planner_sim_steps_per_decision": 137.8
+     }
+    ]
+   },
+   "predictive_simulation": {
+    "note": "Predictive simulator steps are inference-time lookahead steps, never counted as PPO environment steps.",
+    "uses_predictive_capabilities": true,
+    "current_run_mean_interpreter_steps": 2102.0
+   },
+   "capabilities": [
+    {
+     "action_index": 5,
+     "skill_id": "exp_001",
+     "version": 1,
+     "name": "ra_safe_pellet_0_s1",
+     "origin": "llm_experimental",
+     "tier": "experimental",
+     "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+     "acceptance_mode": "reward-aligned-v1"
+    },
+    {
+     "action_index": 6,
+     "skill_id": "pred_001",
+     "version": 1,
+     "name": "safe_looping_h60",
+     "origin": "human_reference",
+     "tier": "predictive",
+     "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+     "ref": "lib-3ffd30c20d024828/pred_001@v1",
+     "acceptance_mode": "human_reference"
+    },
+    {
+     "action_index": 7,
+     "skill_id": "pred_002",
+     "version": 1,
+     "name": "abstain_escape_h40",
+     "origin": "human_reference",
+     "tier": "predictive",
+     "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+     "ref": "lib-ce20eb79905c412f/pred_002@v1",
+     "acceptance_mode": "human_reference"
+    }
+   ],
+   "stages": [
+    {
+     "kind": "behaviour_cloning",
+     "run": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k",
+     "checkpoint": "final",
+     "model_file": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k/model.zip",
+     "model_sha256": "fc0e2c0189d0baa0b47364cf7c9f621d3e75c181a68b3e33e59c55070cb2830c",
+     "verified": true,
+     "ppo_steps": 0,
+     "action_space": 5,
+     "bc_samples": 15000,
+     "validation_samples": 1427,
+     "epochs": 12,
+     "best_epoch": 6,
+     "teacher": "strict_joint_hybrid_bc(priority, aux=0.5, eps=0.08)",
+     "planner_sim_steps_per_decision": 137.8,
+     "capabilities": []
+    },
+    {
+     "kind": "ppo",
+     "experiment_type": "hybrid_ppo",
+     "run": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1",
+     "checkpoint": "final",
+     "model_file": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1/model.zip",
+     "model_sha256": "53607c04a108a19838d4ec980b5081f35a313c4832558ea2fccfe341e6a5246c",
+     "verified": true,
+     "ppo_steps": 51200,
+     "objective": "profile_combined",
+     "seed": 1,
+     "action_space": 8,
+     "capabilities": [
+      {
+       "action_index": 5,
+       "skill_id": "exp_001",
+       "version": 1,
+       "name": "ra_safe_pellet_0_s1",
+       "origin": "llm_experimental",
+       "tier": "experimental",
+       "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+       "acceptance_mode": "reward-aligned-v1"
+      },
+      {
+       "action_index": 6,
+       "skill_id": "pred_001",
+       "version": 1,
+       "name": "safe_looping_h60",
+       "origin": "human_reference",
+       "tier": "predictive",
+       "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+       "ref": "lib-3ffd30c20d024828/pred_001@v1",
+       "acceptance_mode": "human_reference"
+      },
+      {
+       "action_index": 7,
+       "skill_id": "pred_002",
+       "version": 1,
+       "name": "abstain_escape_h40",
+       "origin": "human_reference",
+       "tier": "predictive",
+       "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+       "ref": "lib-ce20eb79905c412f/pred_002@v1",
+       "acceptance_mode": "human_reference"
+      }
+     ],
+     "collision_mode": "strict"
+    }
+   ],
+   "unknown_reasons": []
+  }
+ },
+ "seconds": 749
+}

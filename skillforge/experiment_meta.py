@@ -269,13 +269,28 @@ def validate_experiment(replay):
         err("experiment.config must be the resolved configuration")
         return errors, warnings
     try:
-        th, eh = config_mod.training_hash(cfg), config_mod.eval_hash(cfg)
+        eh = config_mod.eval_hash(cfg)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        err("experiment.config is not a complete SkillForge configuration (its hashes cannot be computed)")
+        return errors, warnings
+    th_missing_init = None
+    try:
+        th = config_mod.training_hash(cfg)
+    except OSError as exc:
+        init_p = (cfg.get("train") or {}).get("init_model")
+        if init_p and not os.path.exists(init_p):
+            th = None
+            th_missing_init = init_p
+            warnings.append(f"experiment: train.init_model {init_p!r} is not on this machine, so training_hash cannot be recomputed here (evaluation hash still verified)")
+        else:
+            err(f"experiment.config training_hash could not be computed: {exc}")
+            return errors, warnings
     except (KeyError, TypeError, ValueError, AttributeError):
         err("experiment.config is not a complete SkillForge configuration (its hashes cannot be computed)")
         return errors, warnings
     h = exp.get("hashes") if isinstance(exp.get("hashes"), dict) else {}
     rec = h.get("recomputed") if isinstance(h.get("recomputed"), dict) else {}
-    if rec.get("training") != th or rec.get("evaluation") != eh:
+    if (th is not None and rec.get("training") != th) or rec.get("evaluation") != eh:
         err("experiment.hashes.recomputed does not match the embedded configuration")
     unsup = unsupported_sections(cfg)
     schema = exp.get("config_schema") if isinstance(exp.get("config_schema"), dict) else {}
@@ -285,12 +300,16 @@ def validate_experiment(replay):
         warnings.append(f"experiment: the configuration has sections {', '.join(unsup)} that this version's skillforge.config does not "
                         "know; the training hash is not verifiable here (the evaluation hash still is)")
     for name, got, label in (("training", th, "training_hash"), ("evaluation", eh, "eval_hash")):
+        if got is None and th_missing_init and name == "training":
+            continue
         stored = h.get(name)
         if stored is None:
             warnings.append(f"experiment: no stored {label} to compare with (meta.json missing or older)")
         elif stored != got and not (unsup and name == "training"):
             err(f"experiment: the embedded configuration hashes to {got}, but the run stored {label} {stored}")
     for key, want, label in (("training_hash", th, "training"), ("eval_hash", eh, "evaluation")):
+        if want is None and th_missing_init and key == "training_hash":
+            continue
         if src.get(key) is not None and src[key] != want and not (unsup and key == "training_hash"):
             err(f"experiment: source.{key} {src[key]} differs from the embedded configuration's {label} hash {want}")
     ee = exp.get("engine") if isinstance(exp.get("engine"), dict) else {}

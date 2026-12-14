@@ -1,0 +1,107 @@
+{
+  "schema": "skillforge-hybrid-pipeline/1",
+  "collision_mode": "strict",
+  "action_space_size": 8,
+  "n_capabilities": 3,
+  "pairs": 15000,
+  "trajectories": 16,
+  "validation_pairs": 1427,
+  "seed": 9980,
+  "segment": 1000,
+  "explore": 0.1,
+  "fresh_share": 0.4,
+  "noop_max": 30,
+  "rollout_policy": "alternating",
+  "wall_seconds": 27.5,
+  "manifest": "runs/scratch/exp001_h60_abstain_escape_h40_mixed/mixed_manifest.json",
+  "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a",
+  "objective": "profile_combined",
+  "planner": {
+    "depth": 1,
+    "horizon": 64,
+    "aggregation": "fixed"
+  },
+  "teacher": {
+    "strategy": "priority",
+    "priority_indices": [
+      7,
+      5,
+      6
+    ],
+    "priority_labels": [
+      "pred_002@v1",
+      "exp_001@v1",
+      "pred_001@v1"
+    ]
+  },
+  "planner_sim_steps_per_decision": 137.8,
+  "lives_lost": 8,
+  "levels_cleared": 11,
+  "explored_steps": 1456,
+  "starts": {
+    "close_calls": 1314,
+    "fresh": 7000,
+    "later_levels": 1000,
+    "level1_early": 3000,
+    "level1_late": 686,
+    "level1_mid": 2000
+  },
+  "capability_avail_rates": {
+    "5": 0.0597,
+    "6": 0.2488,
+    "7": 0.2576
+  },
+  "overlap_histogram": {
+    "5": {
+      "count": 548,
+      "share": 0.0365
+    },
+    "5,6": {
+      "count": 41,
+      "share": 0.0027
+    },
+    "5,6,7": {
+      "count": 235,
+      "share": 0.0157
+    },
+    "5,7": {
+      "count": 71,
+      "share": 0.0047
+    },
+    "6": {
+      "count": 805,
+      "share": 0.0537
+    },
+    "6,7": {
+      "count": 2651,
+      "share": 0.1767
+    },
+    "7": {
+      "count": 907,
+      "share": 0.0605
+    },
+    "none": {
+      "count": 9742,
+      "share": 0.6495
+    }
+  },
+  "pairwise_agreement": {
+    "c5_vs_c6": 0.529,
+    "c5_vs_c7": 0.7255,
+    "c5_vs_planner": 0.5486,
+    "c6_vs_c7": 0.8108,
+    "c6_vs_planner": 0.1348,
+    "c7_vs_planner": 0.1685
+  },
+  "label_priority_hist": [
+    32,
+    2587,
+    2103,
+    2538,
+    2482,
+    589,
+    805,
+    3864
+  ],
+  "demos_sha256": "5206172f8a818850f29e4049a9ac589968e15fe4b8a28c87d78759417e11ed47"
+}

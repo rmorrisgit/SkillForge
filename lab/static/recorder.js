@@ -15,7 +15,8 @@
         try { RUNS = (await api("runs")).runs; } catch { return; }
         const sel = $("rp-run"), keep = sel.value;
         const usable = RUNS.filter((r) => r.has_model || r.checkpoints.length);
-        sel.replaceChildren(...(usable.length ? usable.map((r) => el("option", { value: r.name }, `${r.name}${r.status !== "finished" ? ` (${r.status})` : ""}`))
+        sel.replaceChildren(...(usable.length ? usable.map((r) => el("option", { value: r.name },
+            `${r.name}${r.source === "reference" ? " (reference)" : ""}${r.status !== "finished" ? ` (${r.status})` : ""}`))
             : [el("option", { value: "" }, "no runs with a model yet")]));
         if (keep && usable.some((r) => r.name === keep)) sel.value = keep;
         fillRun();

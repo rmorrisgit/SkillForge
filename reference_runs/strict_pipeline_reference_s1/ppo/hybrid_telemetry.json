@@ -1,0 +1,101 @@
+{
+  "steps": 51200,
+  "episodes": 15,
+  "primitive_steps_spent": 51200,
+  "commitment": {
+    "skill_runs": 8054,
+    "skill_steps": 20555,
+    "mean_run_length": 2.552148000993295,
+    "max_run_length": 49,
+    "run_length_histogram": {
+      "1": 4857,
+      "2-4": 1942,
+      "5-9": 903,
+      "10-19": 319,
+      "20+": 33
+    },
+    "reselect_rate_when_available": 0.8152471631668189,
+    "per_skill": {
+      "exp_001@v1": {
+        "runs": 1935,
+        "mean_run_length": 1.0248062015503876,
+        "max_run_length": 3,
+        "reselect_rate_when_available": 0.7619047619047619
+      },
+      "pred_001@v1": {
+        "runs": 2352,
+        "mean_run_length": 1.4447278911564625,
+        "max_run_length": 15,
+        "reselect_rate_when_available": 0.32789968652037615
+      },
+      "pred_002@v1": {
+        "runs": 3767,
+        "mean_run_length": 4.028139102734271,
+        "max_run_length": 49,
+        "reselect_rate_when_available": 0.9442099163976492
+      }
+    }
+  },
+  "actions": [
+    {
+      "name": "noop",
+      "chosen": 722,
+      "chosen_rate": 0.0141015625,
+      "available_rate": 0.98099609375,
+      "chosen_when_available": 0.014374738686363908
+    },
+    {
+      "name": "up",
+      "chosen": 8164,
+      "chosen_rate": 0.159453125,
+      "available_rate": 0.98982421875,
+      "chosen_when_available": 0.16109236567414512
+    },
+    {
+      "name": "down",
+      "chosen": 6509,
+      "chosen_rate": 0.12712890625,
+      "available_rate": 0.99236328125,
+      "chosen_when_available": 0.12810722509791572
+    },
+    {
+      "name": "left",
+      "chosen": 7666,
+      "chosen_rate": 0.1497265625,
+      "available_rate": 0.993125,
+      "chosen_when_available": 0.1507630585273757
+    },
+    {
+      "name": "right",
+      "chosen": 7584,
+      "chosen_rate": 0.148125,
+      "available_rate": 0.99271484375,
+      "chosen_when_available": 0.14921203297460012
+    },
+    {
+      "name": "exp_001@v1",
+      "chosen": 1983,
+      "chosen_rate": 0.03873046875,
+      "available_rate": 0.0690625,
+      "chosen_when_available": 0.5608031674208145
+    },
+    {
+      "name": "pred_001@v1",
+      "chosen": 3398,
+      "chosen_rate": 0.0663671875,
+      "available_rate": 0.31423828125,
+      "chosen_when_available": 0.21120019889365405
+    },
+    {
+      "name": "pred_002@v1",
+      "chosen": 15174,
+      "chosen_rate": 0.2963671875,
+      "available_rate": 0.3138671875,
+      "chosen_when_available": 0.9442439327940262
+    }
+  ],
+  "skill_selection_rate": 0.40146484375,
+  "never_chosen_skills": [],
+  "mean_interpreter_steps": 2112.76626953125,
+  "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a"
+}

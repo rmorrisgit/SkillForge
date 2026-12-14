@@ -1,0 +1,668 @@
+{
+  "total_timesteps": 100352,
+  "wall_seconds": 2907.1,
+  "steps_per_second": 34.5,
+  "steps_per_second_excluding_eval": 294.1,
+  "eval_seconds": 2565.9,
+  "first_eval_completion_timesteps": {
+    "det_fixed": 100352,
+    "sto_fixed": 100352,
+    "det_noop30": 100352
+  },
+  "first_eval_reliable_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": 100352,
+    "det_noop30": 100352
+  },
+  "training_episodes": {
+    "episodes": 10,
+    "episodes_clearing_a_level": 10,
+    "level_clears": [
+      {
+        "timesteps": 34088,
+        "levels_cleared": 3,
+        "score": 9910
+      },
+      {
+        "timesteps": 49640,
+        "levels_cleared": 4,
+        "score": 14780
+      },
+      {
+        "timesteps": 51160,
+        "levels_cleared": 4,
+        "score": 13520
+      },
+      {
+        "timesteps": 54472,
+        "levels_cleared": 5,
+        "score": 16070
+      },
+      {
+        "timesteps": 55912,
+        "levels_cleared": 5,
+        "score": 16670
+      },
+      {
+        "timesteps": 69704,
+        "levels_cleared": 1,
+        "score": 5340
+      },
+      {
+        "timesteps": 80000,
+        "levels_cleared": 7,
+        "score": 22720
+      },
+      {
+        "timesteps": 80000,
+        "levels_cleared": 7,
+        "score": 23590
+      },
+      {
+        "timesteps": 80000,
+        "levels_cleared": 8,
+        "score": 24970
+      },
+      {
+        "timesteps": 99520,
+        "levels_cleared": 4,
+        "score": 13400
+      }
+    ]
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 29260.0,
+        "median": 29260,
+        "std": 0.0,
+        "min": 29260,
+        "max": 29260
+      },
+      "levels_cleared": {
+        "mean": 9.0,
+        "median": 9,
+        "std": 0.0,
+        "min": 9,
+        "max": 9
+      },
+      "completion_rate": 1.0,
+      "episodes_completing_first_level": 1,
+      "first_level_fraction": {
+        "mean": 1.0,
+        "median": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 237.0,
+        "median": 244.0,
+        "std": 21.0,
+        "min": 174,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 5459.0,
+        "median": 5459,
+        "std": 0.0,
+        "min": 5459,
+        "max": 5459
+      },
+      "level_clear_ticks": {
+        "mean": 4719.555555555556,
+        "median": 4489,
+        "std": 584.6091022804347,
+        "min": 4192,
+        "max": 6012
+      },
+      "deaths": {
+        "mean": 2.0,
+        "median": 2,
+        "std": 0.0,
+        "min": 2,
+        "max": 2
+      },
+      "steps": {
+        "mean": 10000.0,
+        "median": 10000,
+        "std": 0.0,
+        "min": 10000,
+        "max": 10000
+      },
+      "truncated_rate": 1.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 19581.333333333332,
+        "median": 21040.0,
+        "std": 5021.161707104133,
+        "min": 8200,
+        "max": 26440
+      },
+      "levels_cleared": {
+        "mean": 6.1,
+        "median": 7.0,
+        "std": 1.8681541692269403,
+        "min": 2,
+        "max": 8
+      },
+      "completion_rate": 1.0,
+      "episodes_completing_first_level": 30,
+      "first_level_fraction": {
+        "mean": 1.0,
+        "median": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 235.04225352112675,
+        "median": 244,
+        "std": 30.176991182017748,
+        "min": 30,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 5363.633333333333,
+        "median": 5394.0,
+        "std": 580.1027198311998,
+        "min": 4471,
+        "max": 7177
+      },
+      "level_clear_ticks": {
+        "mean": 5454.868852459016,
+        "median": 5300,
+        "std": 736.7187363312573,
+        "min": 3968,
+        "max": 8128
+      },
+      "deaths": {
+        "mean": 2.3333333333333335,
+        "median": 3.0,
+        "std": 0.9067647005823629,
+        "min": 0,
+        "max": 3
+      },
+      "steps": {
+        "mean": 8212.366666666667,
+        "median": 8956.0,
+        "std": 2190.0802189772767,
+        "min": 3045,
+        "max": 10000
+      },
+      "truncated_rate": 0.43333333333333335,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 26789.333333333332,
+        "median": 29265.0,
+        "std": 4672.31843473404,
+        "min": 4960,
+        "max": 29990
+      },
+      "levels_cleared": {
+        "mean": 8.433333333333334,
+        "median": 9.0,
+        "std": 1.4533486237727762,
+        "min": 1,
+        "max": 9
+      },
+      "completion_rate": 1.0,
+      "episodes_completing_first_level": 30,
+      "first_level_fraction": {
+        "mean": 1.0,
+        "median": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 237.32862190812722,
+        "median": 244,
+        "std": 20.76746896852896,
+        "min": 95,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 5790.766666666666,
+        "median": 5459.0,
+        "std": 782.3726172497489,
+        "min": 4463,
+        "max": 7148
+      },
+      "level_clear_ticks": {
+        "mean": 4867.150197628458,
+        "median": 4643,
+        "std": 716.4098521481274,
+        "min": 3886,
+        "max": 7148
+      },
+      "deaths": {
+        "mean": 1.9333333333333333,
+        "median": 2.0,
+        "std": 0.3590109871423003,
+        "min": 1,
+        "max": 3
+      },
+      "steps": {
+        "mean": 9738.6,
+        "median": 10000.0,
+        "std": 1407.6820805849593,
+        "min": 2158,
+        "max": 10000
+      },
+      "truncated_rate": 0.9666666666666667,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  },
+  "hybrid_training": {
+    "steps": 100352,
+    "episodes": 18,
+    "primitive_steps_spent": 100352,
+    "commitment": {
+      "skill_runs": 15640,
+      "skill_steps": 43319,
+      "mean_run_length": 2.769757033248082,
+      "max_run_length": 43,
+      "run_length_histogram": {
+        "1": 8800,
+        "2-4": 4123,
+        "5-9": 1951,
+        "10-19": 647,
+        "20+": 119
+      },
+      "reselect_rate_when_available": 0.8305527215987517,
+      "per_skill": {
+        "exp_001@v1": {
+          "runs": 3171,
+          "mean_run_length": 1.033112582781457,
+          "max_run_length": 3,
+          "reselect_rate_when_available": 0.7553956834532374
+        },
+        "pred_001@v1": {
+          "runs": 4846,
+          "mean_run_length": 1.5373503920759388,
+          "max_run_length": 26,
+          "reselect_rate_when_available": 0.3718937446443873
+        },
+        "pred_002@v1": {
+          "runs": 7623,
+          "mean_run_length": 4.275613275613275,
+          "max_run_length": 43,
+          "reselect_rate_when_available": 0.9535993889631469
+        }
+      }
+    },
+    "actions": [
+      {
+        "name": "noop",
+        "chosen": 2321,
+        "chosen_rate": 0.02312858737244898,
+        "available_rate": 0.9829599808673469,
+        "chosen_when_available": 0.023529531031406502
+      },
+      {
+        "name": "up",
+        "chosen": 14896,
+        "chosen_rate": 0.1484375,
+        "available_rate": 0.9905034279336735,
+        "chosen_when_available": 0.14986066258211853
+      },
+      {
+        "name": "down",
+        "chosen": 10188,
+        "chosen_rate": 0.10152264030612244,
+        "available_rate": 0.9939612563775511,
+        "chosen_when_available": 0.10213943416277345
+      },
+      {
+        "name": "left",
+        "chosen": 15478,
+        "chosen_rate": 0.1542370854591837,
+        "available_rate": 0.993034518494898,
+        "chosen_when_available": 0.1553189567800267
+      },
+      {
+        "name": "right",
+        "chosen": 14150,
+        "chosen_rate": 0.14100366709183673,
+        "available_rate": 0.9936822385204082,
+        "chosen_when_available": 0.14190015844682002
+      },
+      {
+        "name": "exp_001@v1",
+        "chosen": 3276,
+        "chosen_rate": 0.03264508928571429,
+        "available_rate": 0.062330596301020405,
+        "chosen_when_available": 0.5237410071942447
+      },
+      {
+        "name": "pred_001@v1",
+        "chosen": 7450,
+        "chosen_rate": 0.07423867984693877,
+        "available_rate": 0.33584781568877553,
+        "chosen_when_available": 0.2210485713437973
+      },
+      {
+        "name": "pred_002@v1",
+        "chosen": 32593,
+        "chosen_rate": 0.3247867506377551,
+        "available_rate": 0.3403818558673469,
+        "chosen_when_available": 0.95418350020493
+      }
+    ],
+    "skill_selection_rate": 0.43167051977040816,
+    "never_chosen_skills": [],
+    "mean_interpreter_steps": 2203.522610411352,
+    "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a"
+  },
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 100352,
+    "inherited_ppo_steps": 51200,
+    "cumulative_ppo_steps": 151552,
+    "parent": {
+      "init_model_path": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1/model.zip",
+      "init_model_sha256": "53607c04a108a19838d4ec980b5081f35a313c4832558ea2fccfe341e6a5246c",
+      "init_model_verified": true,
+      "source_run": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1",
+      "source_checkpoint": "final",
+      "source_checkpoint_steps": 51200,
+      "source_model_file": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1/model.zip",
+      "source_model_sha256": "53607c04a108a19838d4ec980b5081f35a313c4832558ea2fccfe341e6a5246c"
+    },
+    "behaviour_cloning": {
+      "stages": 1,
+      "total_samples": 15000,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": [
+        {
+          "stage_index": 0,
+          "kind": "behaviour_cloning",
+          "samples": 15000,
+          "run": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k",
+          "validation_samples": 1427,
+          "teacher": "strict_joint_hybrid_bc(priority, aux=0.5, eps=0.08)",
+          "planner_sim_steps_per_decision": 137.8
+        }
+      ]
+    },
+    "predictive_simulation": {
+      "note": "Predictive simulator steps are inference-time lookahead steps, never counted as PPO environment steps.",
+      "uses_predictive_capabilities": true,
+      "current_run_mean_interpreter_steps": 2203.5
+    },
+    "capabilities": [
+      {
+        "action_index": 5,
+        "skill_id": "exp_001",
+        "version": 1,
+        "name": "ra_safe_pellet_0_s1",
+        "origin": "llm_experimental",
+        "tier": "experimental",
+        "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+        "acceptance_mode": "reward-aligned-v1"
+      },
+      {
+        "action_index": 6,
+        "skill_id": "pred_001",
+        "version": 1,
+        "name": "safe_looping_h60",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+        "ref": "lib-3ffd30c20d024828/pred_001@v1",
+        "acceptance_mode": "human_reference"
+      },
+      {
+        "action_index": 7,
+        "skill_id": "pred_002",
+        "version": 1,
+        "name": "abstain_escape_h40",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+        "ref": "lib-ce20eb79905c412f/pred_002@v1",
+        "acceptance_mode": "human_reference"
+      }
+    ],
+    "stages": [
+      {
+        "kind": "behaviour_cloning",
+        "run": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k",
+        "checkpoint": "final",
+        "model_file": "runs/scratch/strict_v2_exp/S2_joint_auxprim_15k/model.zip",
+        "model_sha256": "fc0e2c0189d0baa0b47364cf7c9f621d3e75c181a68b3e33e59c55070cb2830c",
+        "verified": true,
+        "ppo_steps": 0,
+        "action_space": 8,
+        "bc_samples": 15000,
+        "validation_samples": 1427,
+        "epochs": 12,
+        "best_epoch": 6,
+        "teacher": "strict_joint_hybrid_bc(priority, aux=0.5, eps=0.08)",
+        "planner_sim_steps_per_decision": 137.8,
+        "capabilities": [
+          {
+            "action_index": 5,
+            "skill_id": "exp_001",
+            "version": 1,
+            "name": "ra_safe_pellet_0_s1",
+            "origin": "llm_experimental",
+            "tier": "experimental",
+            "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+            "acceptance_mode": "reward-aligned-v1"
+          },
+          {
+            "action_index": 6,
+            "skill_id": "pred_001",
+            "version": 1,
+            "name": "safe_looping_h60",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+            "ref": "lib-3ffd30c20d024828/pred_001@v1",
+            "acceptance_mode": "human_reference"
+          },
+          {
+            "action_index": 7,
+            "skill_id": "pred_002",
+            "version": 1,
+            "name": "abstain_escape_h40",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+            "ref": "lib-ce20eb79905c412f/pred_002@v1",
+            "acceptance_mode": "human_reference"
+          }
+        ]
+      },
+      {
+        "kind": "ppo",
+        "experiment_type": "hybrid_ppo",
+        "run": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1",
+        "checkpoint": "final",
+        "model_file": "runs/strict_v2_a2_joint_auxprim_15k_50k_s1/model.zip",
+        "model_sha256": "53607c04a108a19838d4ec980b5081f35a313c4832558ea2fccfe341e6a5246c",
+        "verified": true,
+        "ppo_steps": 51200,
+        "objective": "profile_combined",
+        "seed": 1,
+        "action_space": 8,
+        "capabilities": [
+          {
+            "action_index": 5,
+            "skill_id": "exp_001",
+            "version": 1,
+            "name": "ra_safe_pellet_0_s1",
+            "origin": "llm_experimental",
+            "tier": "experimental",
+            "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+            "acceptance_mode": "reward-aligned-v1"
+          },
+          {
+            "action_index": 6,
+            "skill_id": "pred_001",
+            "version": 1,
+            "name": "safe_looping_h60",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+            "ref": "lib-3ffd30c20d024828/pred_001@v1",
+            "acceptance_mode": "human_reference"
+          },
+          {
+            "action_index": 7,
+            "skill_id": "pred_002",
+            "version": 1,
+            "name": "abstain_escape_h40",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+            "ref": "lib-ce20eb79905c412f/pred_002@v1",
+            "acceptance_mode": "human_reference"
+          }
+        ],
+        "collision_mode": "strict"
+      },
+      {
+        "kind": "ppo",
+        "experiment_type": "hybrid_ppo",
+        "run": "runs/strict_v2_a2_joint_auxprim_15k_plus100k_s1",
+        "checkpoint": "final",
+        "model_file": "runs/strict_v2_a2_joint_auxprim_15k_plus100k_s1/model.zip",
+        "model_sha256": "510db7c9a9d1d4ef09e0d3528addcb46e1d144e1313ac83fefc2137aa4a3632a",
+        "verified": true,
+        "ppo_steps": 100352,
+        "objective": "profile_combined",
+        "seed": 1,
+        "action_space": 8,
+        "capabilities": [
+          {
+            "action_index": 5,
+            "skill_id": "exp_001",
+            "version": 1,
+            "name": "ra_safe_pellet_0_s1",
+            "origin": "llm_experimental",
+            "tier": "experimental",
+            "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+            "acceptance_mode": "reward-aligned-v1"
+          },
+          {
+            "action_index": 6,
+            "skill_id": "pred_001",
+            "version": 1,
+            "name": "safe_looping_h60",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+            "ref": "lib-3ffd30c20d024828/pred_001@v1",
+            "acceptance_mode": "human_reference"
+          },
+          {
+            "action_index": 7,
+            "skill_id": "pred_002",
+            "version": 1,
+            "name": "abstain_escape_h40",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+            "ref": "lib-ce20eb79905c412f/pred_002@v1",
+            "acceptance_mode": "human_reference"
+          }
+        ],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}

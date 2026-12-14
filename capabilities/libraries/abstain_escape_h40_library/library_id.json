@@ -1,0 +1,6 @@
+{
+ "format": "skillforge-library-id/1",
+ "library_id": "lib-ce20eb79905c412f",
+ "created": "2026-12-13T13:12:11-0400",
+ "note": "the identity of this library; capability references are <library_id>/<skill_id>@v<N>"
+}

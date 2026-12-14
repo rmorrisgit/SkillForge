@@ -299,10 +299,11 @@
     async function loadBoard() {
         try {
             const lib = await api("library");
-            const all = (lib.entries || []).filter((e) => ["local", "bundled", "imported"].includes(e.source));
-            // a bundled example is a copy of a run's recorded results; when that run is in runs/ (with its model), only the run is listed
+            const all = (lib.entries || []).filter((e) => ["local", "reference", "bundled", "imported"].includes(e.source));
+            // a bundled example or reference run is skipped when a local run of the same name exists in runs/ (no duplicates)
             const localNames = new Set(all.filter((e) => e.source === "local").map((e) => e.name));
-            lb.entries = all.filter((e) => !(e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name)));
+            lb.entries = all.filter((e) => !((e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name))
+                                             || (e.source === "reference" && localNames.has(e.name))));
         } catch (err) { lb.error = `Library not readable: ${err.message}`; lb.loaded = false; renderBoard(); return; }
         const evaluated = lb.entries.filter((e) => e.artifacts?.evaluation_history || e.artifacts?.training_summary).map(entryKey);
         lb.compare = {};

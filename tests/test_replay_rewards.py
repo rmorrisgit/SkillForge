@@ -128,7 +128,48 @@ class ReplayRewardsFrontendTests(unittest.TestCase):
         self.assertLess(i_rew, i_rep)
         self.assertIn("Reward Design", msrc)
         self.assertIn("distinct from realized episode rewards", msrc)
-        self.assertIn("/api/library/reward-source", msrc)
+        self.assertNotIn("Reward implementation", msrc)
+        self.assertNotIn("/api/library/reward-source", msrc)
+
+    def test_current_reward_source_endpoint_and_training_page_modal(self):
+        import hashlib
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        from lab import server as lab_server
+
+        disk_path = os.path.join(ROOT, "skillforge", "rewards.py")
+        with open(disk_path, "rb") as f:
+            disk_raw = f.read()
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), lab_server.Handler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/reward-source", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(data["available"])
+            self.assertEqual(data["path"], "skillforge/rewards.py")
+            self.assertEqual(data["source"], disk_raw.decode("utf-8"))
+            self.assertEqual(data["sha256"], hashlib.sha256(disk_raw).hexdigest())
+            self.assertEqual(data["lines"], len(data["source"].replace("\r\n", "\n").split("\n")))
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/experiments.html", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                exp_html = resp.read().decode("utf-8")
+            self.assertIn('id="view-reward-impl"', exp_html)
+            self.assertIn("View reward implementation", exp_html)
+            self.assertIn('<script src="skillview.js"></script>', exp_html)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        for rel in ("skillview.js", "lab.js"):
+            p = os.path.join(ROOT, "lab", "static", rel)
+            chk = subprocess.run(["node", "--check", p], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"node --check failed for {rel}: {chk.stderr}")
 
     def test_library_reward_source_endpoint(self):
         import threading

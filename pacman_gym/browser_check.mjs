@@ -78,7 +78,7 @@ try {
             await js(`(() => { const t = document.getElementById('timeline'); t.value = ${Math.floor(n / 2)}; t.dispatchEvent(new Event('input')); })()`);
             const mid = await text("hud");
             const bars = await js("document.querySelectorAll('#probs .bar').length");
-            const training = await js("document.querySelector('#replay-meta .training')?.textContent ?? 'none'");
+            const training = await js("document.querySelector('#replay-meta .ab-recorded')?.textContent ?? 'none'");
             const second = await runToEnd();
             console.log(`${label} ${f}: recording verified=${verified}, playback end=${first.end || "none"}, ` +
                 `after seek to ${Math.floor(n / 2)}=${second.end || "none"}, telemetry bars=${bars}`);

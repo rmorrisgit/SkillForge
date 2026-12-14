@@ -1,0 +1,65 @@
+{
+ "acceptance": {
+  "evidence_level": "training_ready_experimental",
+  "mode": "reward-aligned-v1",
+  "profile": null,
+  "protocol_hash": "ada34d2f60c3a510"
+ },
+ "api_version": "2",
+ "description": "Qwen reactive dangerous-ghost avoidance",
+ "language": "skillforge-restricted-python-1",
+ "name": "qwen_danger_avoid",
+ "objective": {
+  "name": "qwen_danger_avoid"
+ },
+ "origin": "llm_experimental",
+ "provenance": {
+  "discovery_run": "runs/stage2/lib/reactive_guided_qwen_01_dangerous_ghost_avoidance_s1/discovery/20261211-005452-e9a06f",
+  "input_class": "human_objective_research_guided",
+  "model": "qwen2.5-coder:7b",
+  "prior_acceptance": "none (development-only candidate)",
+  "provider": "ollama"
+ },
+ "qualification": {
+  "development_screen": {
+   "evidence_level": "training_ready_experimental",
+   "failed": [
+    "return_gain",
+    "beats_random"
+   ]
+  },
+  "evidence_level": "training_ready_experimental",
+  "failures": [],
+  "qualified": true,
+  "reliability": {
+   "action_hist": [
+    0,
+    249,
+    217,
+    216,
+    315
+   ],
+   "determinism_checked": 100,
+   "determinism_mismatches": 0,
+   "error_kinds": {},
+   "errors": 0,
+   "largest_action_share": 0.316,
+   "masked": 0,
+   "max_steps": 3845,
+   "mean_steps": 1624.8,
+   "passed": true,
+   "states": 1500,
+   "usable": 997,
+   "usable_rate": 0.6647
+  },
+  "source_sha256": "d8d81101cd45310fad02c32822759f82f4239d1c7eeb52c2d6f5dc6c7bf919ad",
+  "spec": "reward-aligned-v1",
+  "spec_hash": "ada34d2f60c3a510"
+ },
+ "schema": 1,
+ "sha256": "d8d81101cd45310fad02c32822759f82f4239d1c7eeb52c2d6f5dc6c7bf919ad",
+ "skill_id": "exp_002",
+ "status": "experimental",
+ "tier": "experimental",
+ "version": 1
+}

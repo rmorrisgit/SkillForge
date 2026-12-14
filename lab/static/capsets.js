@@ -202,13 +202,13 @@ const CapSets = (() => {
         SK().head(d.name, d.description || "", el("span", { class: `badge ${d.production ? "done" : "stopped"}` }, d.production ? "production" : "non-production"),
             el("span", { class: `badge ${d.integrity.ok ? "done" : "failed"}` }, d.integrity.ok ? "integrity verified" : "integrity check failed"), el("span", { class: `badge ${d.in_use ? "running" : ""}` }, d.in_use ? "in use" : "unused"));
         renderTabs(d);
-        const why = d.in_use ? `Cannot be archived or deleted: ${d.reasons.length} reference${d.reasons.length === 1 ? "" : "s"} (see Used by).` : "";
+        const why = d.bundled ? "A bundled set is tracked in capabilities/ and read-only here." : d.in_use ? `Cannot be archived or deleted: ${d.reasons.length} reference${d.reasons.length === 1 ? "" : "s"} (see Used by).` : "";
         const warn = [d.integrity.ok ? "" : "Its integrity check failed: do not train with it.", d.api_compatible ? "" : `Skill API ${d.api_version ?? "?"}; this checkout uses ${d.current_api_version}.`, d.production ? "" : "Non-production: Training applies the explicit non-production opt-in."].filter(Boolean).join(" ");
         const train = el("a", { class: "btn primary-link cs-configure", id: "cs-train", href: d.training_url, "aria-label": `Configure training with ${d.name}: opens Training with this capability set loaded. Nothing is started.`,
             title: `Opens Training with this capability set selected; Training runs its own compatibility checks. Nothing is queued or started.${warn ? " " + warn : ""}` }, "Configure training");
-        const arch = el("button", { class: "small", type: "button", id: "cs-m-archive", disabled: d.in_use, title: why || "Move this unused set to the archive (reversible)",
+        const arch = el("button", { class: "small", type: "button", id: "cs-m-archive", disabled: d.in_use || d.bundled, title: why || "Move this unused set to the archive (reversible)",
             onclick: () => WS.preview("archive", { ids: [d.id] }, { base: "capsets", entriesLabel: "Skills", onDone: async () => { SK().close(); await refreshAll(); } }) }, "Archive\u2026");
-        const del = el("button", { class: "small danger", type: "button", id: "cs-m-delete", disabled: d.in_use, title: why || "Delete this unused set permanently (needs a typed confirmation)",
+        const del = el("button", { class: "small danger", type: "button", id: "cs-m-delete", disabled: d.in_use || d.bundled, title: why || "Delete this unused set permanently (needs a typed confirmation)",
             onclick: () => WS.preview("delete", { ids: [d.id] }, { base: "capsets", entriesLabel: "Skills", onDone: async () => { SK().close(); await refreshAll(); } }) }, "Permanent delete\u2026");
         SK().foot(train, arch, del);
         renderBody(d);
