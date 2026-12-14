@@ -1144,7 +1144,23 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
     renderList();
     document.body.dataset.replayList = "ok";
     document.body.dataset.replaysLoaded = String(entries.length);
-    if (select || !playingFile) await selectReplay();
+    if (select) {
+        if (want && !entries.some((e) => e.file === want)) {
+            if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(want)) {
+                try {
+                    const r = await fetch(REPLAY_DIR + want, { cache: "no-cache" });
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    await openReplay(await r.text(), want, false);
+                } catch (e) {
+                    showOpenError(`${want}: cannot load requested replay: ${e.message}`);
+                }
+            } else {
+                showOpenError(`${want}: requested replay not found`);
+            }
+        } else {
+            await selectReplay();
+        }
+    }
     enrichList();                                    // in the background: the selected replay is already playing
 }
 
@@ -1154,7 +1170,7 @@ root.addEventListener("sfv:reload", (ev) => {
     const open = ev.detail && ev.detail.open;
     listLoaded = true;                                // before setMode, so switching mode does not load the list a second time
     if (mode !== "replay") setMode("replay");
-    loadList(open ? { want: open, select: true } : { want: null, select: false });
+    loadList(open ? { want: open, select: true } : { want: null, select: !player });
 });
 
 async function selectReplay() {
@@ -1171,13 +1187,18 @@ async function selectReplay() {
     await openReplay(text, f, true);
 }
 
-// ?replay_url=/api/library/replay/<experiment>/<file>.json opens a replay of an imported Library experiment (served by the
-// Lab server, same origin; any other value is ignored). It is checked like any other replay file before it plays.
+// ?replay_url=/api/library/replay/<experiment>/<file>.json or /api/games/<run>/<file>.json opens a replay served by
+// the Lab server (same origin). It is checked like any other replay file before it plays; invalid or missing URLs show
+// an error instead of silently falling back to another recording.
 async function openUrlParam() {
     const u = new URLSearchParams(location.search).get("replay_url");
-    if (!u || !/^\/api\/library\/replay\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
+    if (!u) return;
+    if (!/^\/api\/(?:library\/replay|games)\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) {
+        showOpenError(`${u}: unsupported replay URL`);
+        return;
+    }
     try {
-        const r = await fetch(u);
+        const r = await fetch(u, { cache: "no-cache" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         await openReplay(await r.text(), u.split("/").pop());
     } catch (e) {
@@ -1309,7 +1330,11 @@ function setMode(m) {
     if (onLanding) {
         markSplashSeen();
     } else if (m === "replay") {
-        if (!listLoaded) { listLoaded = true; loadList().then(openUrlParam); }
+        if (!listLoaded) {
+            listLoaded = true;
+            const hasReplayUrl = Boolean(new URLSearchParams(location.search).get("replay_url"));
+            loadList({ select: !hasReplayUrl }).then(openUrlParam);
+        }
         startLoop();
     } else if (m === "baseline") {
         ensureBaseline().then(() => { if (mode === "baseline") { drawBaseline(); startLoop(); } });

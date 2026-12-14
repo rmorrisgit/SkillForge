@@ -805,7 +805,7 @@ const Games = (function () {
         // the chosen point, or the final model (or the latest checkpoint of a run that did not finish)
         if (!pts.some((p) => p.policy === GAME_POINT)) {
             const fallback = (pts.find((p) => p.policy === "final") || pts[pts.length - 1])?.policy || "final";
-            if (fallback !== GAME_POINT) { GAME_POINT = fallback; updateUrl(); }
+            if (fallback !== GAME_POINT) { GAME_POINT = fallback; Training.setPoint(GAME_POINT); updateUrl(); }
         }
         renderPoints();
         const point = pts.find((p) => p.policy === GAME_POINT), key = keyOf(run, GAME_POINT);
@@ -832,6 +832,7 @@ const Games = (function () {
     function show(policy, tab) {
         if (policy !== GAME_POINT) Heat.clear();            // the old model's heatmap is not drawn while the new one's is looked up
         GAME_POINT = policy;
+        Training.setPoint(GAME_POINT);
         updateUrl();
         const want = tab || (TAB === "training" ? "room" : TAB);
         if (want !== TAB) setTab(want);                     // applyTab refreshes
@@ -860,6 +861,7 @@ const Games = (function () {
         reset() {
             clearTimeout(pollTimer); clearBoards(); status(null); state = null; $("point-row").hidden = true;
             if (resets++) GAME_POINT = "final";
+            Training.setPoint(GAME_POINT);
         },
     };
 })();
@@ -1007,22 +1009,29 @@ function renderSummary(data) {
     $("bar").style.width = `${(100 * (total ? Math.min(1, steps / total) : 0)).toFixed(1)}%`;
     const last20 = eps.slice(-20);
     const sum = (k) => s.envs.reduce((a, e) => a + (e[k] || 0), 0);
-    $("stats").replaceChildren(
+    const finished = Boolean(s.finished || data.status === "finished");
+    const tiles = [
         stat("Timesteps", `${fmt.int(steps)}${total ? " / " + fmt.steps(total) : ""}`),
         stat("Steps / s", fmt.int(fps)),
         stat("Elapsed", fmt.dur(elapsed)),
-        stat("ETA", has(eta) ? fmt.dur(eta) : "—"),
+    ];
+    if (!finished) tiles.push(stat("ETA", has(eta) ? fmt.dur(eta) : "—"));
+    tiles.push(
         stat("Episodes finished", fmt.int(sum("episodes_done"))),
         stat("Mean score, last 20", fmt.int(mean(last20.map((e) => e[1])))),
         stat("Levels cleared", fmt.int(sum("levels_cleared"))),
         stat("Deaths", fmt.int(sum("deaths"))));
+    $("stats").replaceChildren(...tiles);
     const live = data.status === "running" ? liveState(p, data.age) : null;
-    let badge;
-    if (s.finished || data.status === "finished") badge = el("span", { class: "badge finished" }, "finished");
-    else if (live) badge = el("span", { class: `badge ${live.cls}` }, live.text);
-    else badge = el("span", { class: "badge stopped" }, data.status === "running" ? "training" : "stopped");
-    $("run-badge").replaceChildren(badge);
-    $("tr-live").textContent = live ? live.line : s.finished || data.status === "finished" ? "Training finished: these are the run's final numbers." : "";
+    const badgeSlot = $("run-badge");
+    if (badgeSlot) {
+        let badge;
+        if (finished) badge = el("span", { class: "badge finished" }, "finished");
+        else if (live) badge = el("span", { class: `badge ${live.cls}` }, live.text);
+        else badge = el("span", { class: "badge stopped" }, data.status === "running" ? "training" : "stopped");
+        badgeSlot.replaceChildren(badge);
+    }
+    $("tr-live").textContent = live ? live.line : "";
 }
 
 // hybrid runs: how often PPO picks each move and skill, recently (last few thousand steps of all games) and in total
@@ -1101,6 +1110,7 @@ async function loadRuns() {
     const following = $("follow").checked && TAB === "training";
     const pick = (following && running) ? running.name : has(RUN) ? RUN : has(want) ? want : runs[0]?.name;
     $("empty").style.display = runs.length ? "none" : "";
+    $("run-overview").style.display = runs.length ? "" : "none";
     $("summary").style.display = runs.length ? "" : "none";
     $("empty").innerHTML = "No runs yet. Start one from the <a href='/'>Lab</a> or with <code>python -m skillforge.train</code>.";
     const status = runs.find((r) => r.name === pick)?.status;
@@ -1109,7 +1119,7 @@ async function loadRuns() {
         renderRunList();
         if (status !== runStatus) { runStatus = status; Games.refresh(); Training.reload(); }     // e.g. training just finished
     }
-    if (!LIVE || LIVE.finished || status !== "running") $("run-badge").replaceChildren(runBadge(status));
+    if (!LIVE || LIVE.finished || status !== "running") $("run-badge")?.replaceChildren(runBadge(status));
     return runs;
 }
 let runStatus = null;
@@ -1119,6 +1129,7 @@ let urlRunTaken = false;           // the address's ?run= has been honoured once
 // The rows are drawn from RUNS (/api/runs: name, status, timesteps, classification), so no run data is copied anywhere else.
 
 let runFilter = "all";               // "all", a policy variant id (MODEL_VARIANTS in common.js), or "none" (runs with no classification)
+let runStatusFilter = "all";         // "all", "running", "finished", or "incomplete"
 let runListSig = "", runRevealed = null;
 
 function runVariant(r) { return r.classification?.variant || "none"; }
@@ -1143,11 +1154,14 @@ function fillRunFilter() {
 
 function renderRunList() {
     fillRunFilter();
-    const list = $("run-list"), shown = RUNS.filter((r) => runFilter === "all" || runVariant(r) === runFilter);
+    const list = $("run-list");
+    const shown = RUNS.filter((r) =>
+        (runFilter === "all" || runVariant(r) === runFilter)
+        && (runStatusFilter === "all" || r.status === runStatusFilter));
     const hidden = RUN && RUNS.some((r) => r.name === RUN) && !shown.some((r) => r.name === RUN);
     $("run-count").textContent = !RUNS.length ? "" : (shown.length === RUNS.length ? `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}` : `${shown.length} of ${RUNS.length} runs`)
-        + (hidden ? " · the selected run is not of this type" : "");
-    const sig = JSON.stringify([runFilter, RUN, shown.map((r) => [r.name, r.status, r.timesteps, r.timesteps_done, runVariant(r)])]);
+        + (hidden ? " · the selected run is hidden by the active filters" : "");
+    const sig = JSON.stringify([runFilter, runStatusFilter, RUN, shown.map((r) => [r.name, r.status, r.timesteps, r.timesteps_done, runVariant(r)])]);
     if (sig === runListSig) return;                              // nothing visible changed: keep scroll position and focus
     runListSig = sig;
     const scroll = list.scrollTop, focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : null;
@@ -1156,7 +1170,7 @@ function renderRunList() {
         el("span", { class: "rn" }, r.name),
         el("span", { class: "rp" }, modelClassBadge(r.classification)),
         el("span", { class: "rs", title: "training timesteps" }, runSteps(r)),
-        runBadge(r.status))) : [el("div", { class: "run-list-empty" }, RUNS.length ? "No runs of this policy type." : "No runs yet.")]));
+        runBadge(r.status))) : [el("div", { class: "run-list-empty" }, RUNS.length ? "No runs match the current filters." : "No runs yet.")]));
     list.scrollTop = scroll;
     if (focused) [...list.querySelectorAll(".run-row")].find((b) => b.dataset.run === focused)?.focus();
     const on = list.querySelector(".run-row.on");
@@ -1190,8 +1204,8 @@ function selectRun(name) {
     if (!name) Heat.sync(null, null);                           // no run at all: nothing to show a heatmap of
     renderRunList();
     runStatus = RUNS.find((r) => r.name === name)?.status ?? null;
-    const cls = RUNS.find((r) => r.name === name)?.classification, slot = $("run-class");      // the run's policy variant, next to the selector
-    if (slot) slot.replaceChildren(...(cls ? [modelClassBadge(cls), " ", el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(cls))] : []));
+    const cls = RUNS.find((r) => r.name === name)?.classification, slot = $("run-class");
+    if (slot) slot.replaceChildren(...(cls ? [el("span", { class: "variant-obs-exec" }, modelClassObserveExecute(cls))] : []));
     LIVE = null; lastWritten = null; lastCurve = 0;
     $("skills-panel").hidden = true;
     $("curve-panel").hidden = true;
@@ -1256,6 +1270,7 @@ async function poll() {
 }
 
 $("run-filter").addEventListener("change", () => { runFilter = $("run-filter").value; renderRunList(); });
+$("run-status-filter").addEventListener("change", () => { runStatusFilter = $("run-status-filter").value; renderRunList(); });
 $("run-list").addEventListener("keydown", (e) => {              // Up/Down/Home/End move between rows (Tab, Enter and Space work as on any button)
     const rows = [...$("run-list").querySelectorAll(".run-row")], i = rows.indexOf(document.activeElement);
     const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[e.key];

@@ -9,7 +9,8 @@ const Training = (function () {
     const REFRESH_MS = 5000;                 // while the tab is open and the run is training
     const STEPS_PER_S = 15;                  // game steps per second of real play (frame_skip 4 at 60 frames/s)
 
-    let run = null, data = null, timer = null, open = false;
+    let run = null, data = null, replays = [], libraryId = null, libraryEntry = null, replayToken = 0, replaysLoading = false, timer = null, open = false, point = "final";
+    let browserOpen = false, replaySort = { key: "score", dir: "desc" };
     let suite = localStorage.getItem(STORE + "suite") || "sto_fixed";
 
     // ---- metrics ----------------------------------------------------------------------------------------------------
@@ -127,35 +128,52 @@ const Training = (function () {
         return [{ name: run, color: RUN_COLORS[0], points: points(data.history.rows, key).map((p) => ({ ...p, y: p.y === null ? null : p.y * scale })) }];
     }
 
+    function statTile(k, v, sub = "", title = "") {
+        return el("div", { class: "stat", title },
+            el("div", { class: "k" }, k),
+            el("div", { class: "v" }, v),
+            sub ? el("div", { class: "sub" }, sub) : null);
+    }
+
     function renderTiles() {
         if (data.has_live && typeof LIVE !== "undefined" && LIVE) return;     // runs.js shows the live tiles (from the same server numbers)
         // while this Lab trains the run, data.live is the server's live_progress (the Training page's queue numbers); else the run's files
         const p = data.progress[data.progress.length - 1] || {}, info = data.run, L = data.live;
         const total = (L && L.total) || info.timesteps, done = L && L.timesteps !== null && L.timesteps !== undefined ? L.timesteps : info.timesteps_done ?? p.timesteps;
         $("bar").style.width = `${(100 * (total && done ? Math.min(1, done / total) : 0)).toFixed(1)}%`;
+        const finished = info.status === "finished";
         const eta = L ? L.eta_seconds : info.status === "running" && p.fps && total ? (total - done) / p.fps : null;
-        const s = data.summary;
+        const s = data.summary, te = s?.training_episodes;
         const live = typeof liveState === "function" ? liveState(L, null) : null;
-        if (live) { $("run-badge").replaceChildren(el("span", { class: `badge ${live.cls}` }, live.text)); $("tr-live").textContent = live.line; }
-        else $("tr-live").textContent = info.status === "finished" ? "Training finished: these are the run's final numbers." : "";
+        if (live) { $("run-badge")?.replaceChildren(el("span", { class: `badge ${live.cls}` }, live.text)); $("tr-live").textContent = live.line; }
+        else $("tr-live").textContent = "";
         const lin = data.lineage || info.lineage;
         const tiles = [];
         if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete")) {
+            // verified inherited PPO steps + this run's recorded PPO steps; provisional until train_summary.json finalizes the current run
             const cumVal = lin.status === "complete" && lin.cumulative_ppo_steps != null
                 ? `${fmt.int(lin.cumulative_ppo_steps)} steps`
-                : `unknown (lineage ${lin.status || "unknown"})`;
-            const inhTxt = lin.status === "complete" && lin.inherited_ppo_steps != null ? ` (${fmt.steps(lin.inherited_ppo_steps)} inherited)` : "";
-            tiles.push(stat("Cumulative PPO", `${cumVal}${inhTxt}`));
+                : lin.status === "complete" ? "unknown (current-run steps not recorded yet)" : `unknown (lineage ${lin.status || "unknown"})`;
+            const inhTxt = lin.status === "complete" && lin.inherited_ppo_steps != null ? `${fmt.steps(lin.inherited_ppo_steps)} inherited` : "";
+            const state = lin.status === "complete" && lin.cumulative_ppo_steps != null ? (lin.provisional ? "provisional" : "final") : "";
+            tiles.push(statTile("Cumulative PPO", cumVal, [inhTxt, state].filter(Boolean).join(" · ")));
         }
-        tiles.push(stat("Current run", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""} steps`));
+        tiles.push(statTile("Current run", `${fmt.int(done)}${total ? " / " + fmt.steps(total) : ""} steps`));
+        tiles.push(statTile(
+            "Steps / s",
+            fmt.int(L ? L.fps : s?.steps_per_second ?? p.fps),
+            !L && s?.steps_per_second_excluding_eval ? `${fmt.int(s.steps_per_second_excluding_eval)} excl. eval` : ""));
+        tiles.push(statTile(
+            "Elapsed",
+            fmt.dur(L ? L.elapsed : s?.wall_seconds ?? p.elapsed),
+            !L && s?.eval_seconds ? `${fmt.dur(s.eval_seconds)} evaluating` : ""));
+        if (!finished) tiles.push(statTile("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)));
         tiles.push(
-            stat("Steps / s", fmt.int(L ? L.fps : s?.steps_per_second ?? p.fps)),
-            stat("Elapsed", fmt.dur(L ? L.elapsed : s?.wall_seconds ?? p.elapsed)),
-            stat("ETA", eta === null || eta === undefined ? "—" : fmt.dur(eta)),
-            stat("Training episodes", fmt.int(s?.training_episodes?.episodes)),
-            stat("Mean training reward", fmt.int(p.ep_rew_mean)),
-            stat("Evaluations", fmt.int(data.history.rows.length)),
-            stat("Checkpoints", fmt.int(info.checkpoints.length)));
+            statTile("Training episodes", fmt.int(te?.episodes),
+                te ? `${fmt.int(te.episodes_clearing_a_level)} cleared a level` : ""),
+            statTile("Mean training reward", fmt.int(p.ep_rew_mean)),
+            statTile("Evaluations", fmt.int(data.history.rows.length)),
+            statTile("Checkpoints", fmt.int(info.checkpoints.length)));
         $("stats").replaceChildren(...tiles);
     }
 
@@ -168,6 +186,22 @@ const Training = (function () {
 
     function renderLearning() {
         const rows = data.history.rows;
+        const reward = data.progress.filter((r) => typeof r.ep_rew_mean === "number").map((r) => ({ x: r.timesteps, y: r.ep_rew_mean }));
+        const empty = !rows.length && !reward.length;
+        $("tr-learning-charts").hidden = empty;
+        $("tr-learning-empty").hidden = !empty;
+        if (empty) {
+            $("tr-learning-note").textContent = "";
+            $("tr-learning-empty").textContent = data.run.status === "running"
+                ? "Waiting for the first evaluation checkpoint or PPO reward update."
+                : "No evaluation checkpoints or training reward history recorded for this run.";
+            return;
+        }
+        $("tr-learning-note").textContent = !rows.length
+            ? "No evaluation checkpoints yet · showing training reward"
+            : rows.length === 1
+                ? `1 checkpoint (${suiteLabel(suite, data.suite_episodes?.[suite])}) · trend curves appear after 2+ checkpoints`
+                : `${rows.length} checkpoints · ${suiteLabel(suite, data.suite_episodes?.[suite])}`;
         chart("tr-score", { title: "Game score", help: `Mean points per evaluation game (${suite})`, min: 0,
                             format: (v) => fmt.int(v), series: series("score") });
         const lvl = [{ name: "pellets eaten (level 1)", color: RUN_COLORS[0], points: points(rows, "first_level_fraction").map((p) => ({ ...p, y: p.y === null ? null : 100 * p.y })) },
@@ -179,7 +213,6 @@ const Training = (function () {
                                 { name: "lives lost", color: RUN_COLORS[3], points: points(rows, "deaths") },
                                 { name: "levels cleared", color: RUN_COLORS[2], points: points(rows, "levels_cleared") }] });
         // PPO's own episode reward (progress.csv): shaped by the objective, so not comparable across objectives and not the game score
-        const reward = data.progress.filter((r) => typeof r.ep_rew_mean === "number").map((r) => ({ x: r.timesteps, y: r.ep_rew_mean }));
         chart("tr-reward", { title: "Training reward", help: "Mean episode reward in training, shaped by the objective: not the game score, not comparable across objectives",
                              format: (v) => fmt.num(v, 0), series: [{ name: "ep_rew_mean", color: RUN_COLORS[0], points: reward }] });
     }
@@ -187,18 +220,22 @@ const Training = (function () {
     function renderStuck() {
         const rows = data.history.rows, last = rows[rows.length - 1];
         const box = $("tr-stuck-facts");
-        if (!last) { box.replaceChildren(el("span", { class: "hint" }, "No evaluation yet.")); }
-        else {
-            const still = last[`${suite}_stationary_pct`], longest = last[`${suite}_longest_stop`], deaths = last[`${suite}_stall_deaths`];
-            const first = rows[0][`${suite}_stationary_pct`];
-            const trend = rows.length > 1 && typeof first === "number" && typeof still === "number"
-                ? ` (${still <= first ? "down" : "up"} from ${first.toFixed(1)}% at ${fmt.steps(rows[0].timesteps)})` : "";
-            box.replaceChildren(
-                el("span", {}, "Standing still ", el("b", {}, typeof still === "number" ? `${still.toFixed(1)}%` : "—"), ` of steps${trend}`),
-                el("span", {}, "longest stop ", el("b", {}, typeof longest === "number" ? `${fmt.int(longest)} steps` : "—"),
-                   typeof longest === "number" ? ` (${fmt.num(longest / STEPS_PER_S, 1)} s)` : ""),
-                el("span", {}, "lives lost after a stall ", el("b", {}, typeof deaths === "number" ? fmt.num(deaths, 2) : "—"), " per game"));
+        $("tr-stuck-charts").hidden = !last;
+        if (!last) {
+            box.replaceChildren(el("span", { class: "hint" }, data.run.status === "running"
+                ? "Waiting for the first evaluation checkpoint."
+                : "No evaluation checkpoints recorded for this run."));
+            return;
         }
+        const still = last[`${suite}_stationary_pct`], longest = last[`${suite}_longest_stop`], deaths = last[`${suite}_stall_deaths`];
+        const first = rows[0][`${suite}_stationary_pct`];
+        const trend = rows.length > 1 && typeof first === "number" && typeof still === "number"
+            ? ` (${still <= first ? "down" : "up"} from ${first.toFixed(1)}% at ${fmt.steps(rows[0].timesteps)})` : "";
+        box.replaceChildren(
+            el("span", {}, "Standing still ", el("b", {}, typeof still === "number" ? `${still.toFixed(1)}%` : "—"), ` of steps${trend}`),
+            el("span", {}, "longest stop ", el("b", {}, typeof longest === "number" ? `${fmt.int(longest)} steps` : "—"),
+               typeof longest === "number" ? ` (${fmt.num(longest / STEPS_PER_S, 1)} s)` : ""),
+            el("span", {}, "lives lost after a stall ", el("b", {}, typeof deaths === "number" ? fmt.num(deaths, 2) : "—"), " per game"));
         chart("tr-still", { title: "Standing still", help: "Share of steps stopped against a wall", min: 0,
                             format: (v) => `${fmt.num(v, 1)}%`, series: series("stationary_pct") });
         chart("tr-stalls", { title: "Lives lost after a stall", help: "Per game: caught while standing still", min: 0,
@@ -275,12 +312,43 @@ const Training = (function () {
             }) : el("tr", {}, el("td", { colspan: head.length, class: "hint" }, "No evaluation yet."))));
     }
 
-    function fillSelects() {
-        const suites = data.run.suites.length ? data.run.suites : ["sto_fixed"];
-        if (!suites.includes(suite)) suite = suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
-        // readable labels; the option values stay the evaluation protocol ids (det_fixed, sto_fixed, det_noop30) that name the data columns
-        $("tr-suite").replaceChildren(...suites.map((s) => el("option", { value: s, title: s }, suiteLabel(s, data.suite_episodes?.[s]))));
-        $("tr-suite").value = suite;
+    const PROTOCOLS = ["det_fixed", "sto_fixed", "det_noop30"];
+
+    function suiteState(s) {
+        const rows = data.history?.rows || [];
+        const configured = (data.run?.suites || []).includes(s);
+        const running = data.run?.status === "running";
+        const recordedCount = rows.filter((r) =>
+            [r[`${s}_score`], r[`${s}_completion_rate`], r[`${s}_first_level_fraction`]]
+                .some((v) => v !== "" && v !== undefined && v !== null)
+        ).length;
+        if (recordedCount > 0) return { kind: "ready", configured, running, recordedCount };
+        if (configured && running) return { kind: "pending", configured, running, recordedCount: 0 };
+        return { kind: "unavailable", configured, running, recordedCount: 0 };
+    }
+
+    function selectSuite(next) {
+        if (!next || next === suite) return;
+        suite = next;
+        localStorage.setItem(STORE + "suite", suite);
+        render();
+    }
+
+    function syncSuite() {
+        const configured = data.run.suites || [];
+        const cols = data.history?.columns || [];
+        const fromCols = [...new Set(cols.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
+        const extra = [...new Set([...configured, ...fromCols])].filter((s) => !PROTOCOLS.includes(s));
+        const allSuites = [...PROTOCOLS, ...extra];
+        const states = new Map(allSuites.map((s) => [s, suiteState(s)]));
+        const ready = allSuites.filter((s) => states.get(s).kind === "ready");
+        const pending = allSuites.filter((s) => states.get(s).kind === "pending");
+        const cur = states.get(suite);
+        if (!cur || cur.kind === "unavailable") {
+            if (ready.length) suite = ready.includes("sto_fixed") ? "sto_fixed" : ready[0];
+            else if (pending.length) suite = pending.includes("sto_fixed") ? "sto_fixed" : pending[0];
+            else suite = configured.includes("sto_fixed") ? "sto_fixed" : (configured[0] || "sto_fixed");
+        }
     }
 
     // hybrid runs: what PPO did with its capabilities at each evaluation (hybrid_eval.jsonl): how often it started one, how much of the game
@@ -347,45 +415,366 @@ const Training = (function () {
         box.replaceChildren(...parts);
     }
 
-    // The latest completed evaluation, every protocol side by side (formerly in the Training page's queue card). It says the step it was
-    // measured at, so it never reads as the current state of a run that is still training. The selected protocol's row is marked.
+    // The latest completed evaluation, every protocol side by side. Clicking a row selects that protocol for the verdict,
+    // episode highlights, and charts below.
     function renderLatest() {
         const rows = data.history.rows, last = rows[rows.length - 1], cols = data.history.columns || [];
         const fromCols = [...new Set(cols.filter((c) => c.endsWith("_completion_rate")).map((c) => c.replace(/_completion_rate$/, "")))];
         const suites = fromCols.length ? fromCols : data.run.suites;
         const running = data.run.status === "running";
         if (!last) {
-            const first = data.eval_freq ? ` The first comes at ${fmt.steps(data.eval_freq)} steps.` : "";
+            const first = data.eval_freq ? ` The first evaluation is scheduled at ${fmt.steps(data.eval_freq)} steps.` : "";
             $("tr-latest-note").textContent = "";
-            $("tr-latest").replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "hint" }, `No evaluation yet.${running ? first : ""}`))));
+            $("tr-latest").replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "hint tr-empty-cell" },
+                running ? `No evaluation completed yet.${first}` : "No evaluations were recorded for this run."))));
             return;
         }
         const at = `${fmt.int(last.timesteps)} steps`;
-        $("tr-latest-note").textContent = last.label === "final" ? `final model, evaluated at ${at}`
-            : `evaluated at ${at}${running ? " · training has continued since" : ""}`;
-        // the aggregate over all of a protocol's games (formerly also in the Model Library): mean ± spread, the best game, survival and speed
+        $("tr-latest-note").textContent = (last.label === "final" ? `final model, evaluated at ${at}`
+            : `evaluated at ${at}${running ? " · training has continued since" : ""}`) + (suites.length > 1 ? " · click a row to filter charts" : "");
         const v = (s, k) => last[`${s}_${k}`];
         const has = (x) => x !== null && x !== undefined && x !== "";
         const head = [["Evaluation protocol"], ["Level completion rate"], ["Pellet fraction", "share of level 1's pellets eaten (mean); pellets per level below"],
                       ["Game score", "mean ± standard deviation; the best game below"], ["Deaths", "lives lost per game, of 3"], ["Levels cleared", "mean per game"],
                       ["Survival", "mean agent steps per game"], ["Level 1 clear time", "mean game ticks, over the games that cleared level 1"]];
+        const moveFocus = (idx, delta) => {
+            const next = suites[(idx + delta + suites.length) % suites.length];
+            selectSuite(next);
+            $("tr-latest").querySelector(`tr[data-suite="${next}"]`)?.focus();
+        };
         $("tr-latest").replaceChildren(
             el("thead", {}, el("tr", {}, head.map(([h, t], i) => el("th", { class: i ? "num" : "", title: t || "" }, h)))),
-            el("tbody", {}, suites.map((s) => el("tr", { class: s === suite ? "sel" : "", title: s === suite ? "the protocol the charts below use" : "" },
-                el("td", {}, suiteLabel(s, data.suite_episodes?.[s]), " ", el("code", { class: "hint" }, s)),
-                el("td", { class: "num" }, fmt.pct(v(s, "completion_rate"), 0)),
-                el("td", { class: "num" }, fmt.pct(v(s, "first_level_fraction")),
-                   has(v(s, "pellets_per_level")) ? el("div", { class: "hint" }, `${fmt.num(v(s, "pellets_per_level"), 0)} per level`) : null),
-                el("td", { class: "num" }, fmt.int(v(s, "score")), has(v(s, "score_std")) ? ` ± ${fmt.int(v(s, "score_std"))}` : "",
-                   has(v(s, "score_max")) ? el("div", { class: "hint" }, `best ${fmt.int(v(s, "score_max"))}`) : null),
-                el("td", { class: "num" }, fmt.num(v(s, "deaths"), 2)),
-                el("td", { class: "num" }, fmt.num(v(s, "levels_cleared"), 2)),
-                el("td", { class: "num" }, has(v(s, "steps")) ? `${fmt.int(v(s, "steps"))} steps` : "—"),
-                el("td", { class: "num" }, has(v(s, "first_level_clear_ticks")) ? `${fmt.int(v(s, "first_level_clear_ticks"))} ticks` : el("span", { class: "hint" }, "not cleared"))))));
+            el("tbody", {}, suites.map((s, idx) => {
+                const selected = s === suite;
+                const tip = `${SUITE_HELP[s] ? SUITE_HELP[s] + " · " : ""}${selected ? "Selected protocol for verdict and charts" : "Click to select this protocol for verdict and charts"}`;
+                return el("tr", {
+                    class: "tr-proto-row" + (selected ? " sel" : ""),
+                    "data-suite": s,
+                    tabindex: 0,
+                    "aria-selected": String(selected),
+                    title: tip,
+                    onclick: () => selectSuite(s),
+                    onkeydown: (e) => {
+                        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectSuite(s); }
+                        else if (e.key === "ArrowDown") { e.preventDefault(); moveFocus(idx, 1); }
+                        else if (e.key === "ArrowUp") { e.preventDefault(); moveFocus(idx, -1); }
+                    },
+                },
+                    el("td", {}, el("span", { class: "tr-proto-dot", "aria-hidden": "true" }), suiteLabel(s, data.suite_episodes?.[s]), " ", el("code", { class: "hint" }, s)),
+                    el("td", { class: "num" }, fmt.pct(v(s, "completion_rate"), 0)),
+                    el("td", { class: "num" }, fmt.pct(v(s, "first_level_fraction")),
+                       has(v(s, "pellets_per_level")) ? el("div", { class: "hint" }, `${fmt.num(v(s, "pellets_per_level"), 0)} per level`) : null),
+                    el("td", { class: "num" }, fmt.int(v(s, "score")), has(v(s, "score_std")) ? ` ± ${fmt.int(v(s, "score_std"))}` : "",
+                       has(v(s, "score_max")) ? el("div", { class: "hint" }, `best ${fmt.int(v(s, "score_max"))}`) : null),
+                    el("td", { class: "num" }, fmt.num(v(s, "deaths"), 2)),
+                    el("td", { class: "num" }, fmt.num(v(s, "levels_cleared"), 2)),
+                    el("td", { class: "num" }, has(v(s, "steps")) ? `${fmt.int(v(s, "steps"))} steps` : "—"),
+                    el("td", { class: "num" }, has(v(s, "first_level_clear_ticks")) ? `${fmt.int(v(s, "first_level_clear_ticks"))} ticks` : el("span", { class: "hint" }, "not cleared")));
+            })));
     }
 
-    // What the training summary adds to the tiles (formerly in the Model Library): time spent evaluating, throughput without it, and the
-    // training episodes that cleared a level. Only for a run that has finished (train_summary.json); a running run shows the live tiles.
+    function normalizePolicy(ck, file = "") {
+        if (ck === "final") return "final";
+        if (typeof ck === "number" && Number.isFinite(ck)) return `ckpt${ck}`;
+        if (typeof ck === "string" && ck) {
+            if (ck === "final") return "final";
+            if (/^ckpt\d+$/.test(ck)) return ck;
+            if (/^\d+$/.test(ck)) return `ckpt${ck}`;
+            return ck;
+        }
+        if (typeof file === "string") {
+            if (/(?:^|[_/])final(?:[_.]|$)/.test(file)) return "final";
+            const m = /(?:^|[_/])ckpt(\d+)(?:[_.]|$)/.exec(file);
+            if (m) return `ckpt${m[1]}`;
+        }
+        return null;
+    }
+
+    function buildReplayRecord(r, runName, kind) {
+        const isCat = kind === "catalogue";
+        const o = isCat ? (r.outcome || {}) : r;
+        const pelletsList = Array.isArray(o.pellets_per_level) ? o.pellets_per_level.filter((p) => typeof p === "number") : [];
+        const lc = typeof o.levels_cleared === "number" ? o.levels_cleared : null;
+        const dotsFinal = typeof o.dots_eaten_final_level === "number" ? o.dots_eaten_final_level : null;
+        const pelletsTotal = pelletsList.length ? pelletsList.reduce((a, b) => a + b, 0)
+            : (typeof o.pellets_total === "number" ? o.pellets_total : dotsFinal);
+        const pelletsNext = lc !== null && lc >= 0 && lc < pelletsList.length ? pelletsList[lc] : dotsFinal;
+        const steps = typeof o.steps === "number" ? o.steps : null;
+        const ticks = typeof o.game_ticks === "number" ? o.game_ticks : null;
+        const durationS = ticks !== null ? ticks / 60 : (steps !== null ? steps / 15 : null);
+        const policy = normalizePolicy(isCat ? r.checkpoint : r.policy, r.file);
+        const url = isCat
+            ? (r.url || (r.file ? `/replay.html?replay=${encodeURIComponent(r.file)}` : null))
+            : (r.file ? `/replay.html?replay_url=/api/games/${encodeURIComponent(runName)}/${encodeURIComponent(r.file)}` : null);
+        return {
+            policy,
+            suite: r.suite || null,
+            episode: r.episode ?? null,
+            file: r.file || null,
+            url,
+            score: typeof o.score === "number" ? o.score : null,
+            levels_cleared: lc,
+            pellets_total: pelletsTotal,
+            pellets_next_level: pelletsNext,
+            pellets_per_level: pelletsList,
+            steps,
+            game_ticks: ticks,
+            duration_s: durationS,
+        };
+    }
+
+    function renderLibraryLink() {
+        const slot = $("run-library-link");
+        if (!slot) return;
+        slot.replaceChildren(libraryId
+            ? el("a", {
+                class: "btn small",
+                href: `/library.html?id=${encodeURIComponent(libraryId)}`,
+                title: "Open this run's model entry in the Model Library",
+            }, "Open in Model Library")
+            : el("button", {
+                type: "button",
+                class: "small",
+                disabled: true,
+                title: replaysLoading ? "Checking Model Library…" : "No matching entry in the Model Library for this run",
+            }, "Open in Model Library"));
+    }
+
+    async function loadReplays(want, mine) {
+        replaysLoading = true;
+        renderLibraryLink();
+        const [entry, games] = await Promise.all([
+            api(`library/${encodeURIComponent("local:" + want)}`).catch(() => null),
+            api(`games/${encodeURIComponent(want)}`).catch(() => null),
+        ]);
+        if (mine !== replayToken || want !== run) return;
+        libraryId = entry?.id || null;
+        libraryEntry = entry || null;
+        const merged = [], seen = new Set();
+        const add = (rec) => {
+            const key = `${rec.policy}|${rec.suite}|${rec.episode}|${rec.score}|${rec.steps}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            merged.push(rec);
+        };
+        for (const r of (games?.files || [])) add(buildReplayRecord(r, want, "game"));
+        for (const r of (entry?.replays || [])) add(buildReplayRecord(r, want, "catalogue"));
+        replays = merged;
+        replaysLoading = false;
+        renderLibraryLink();
+        if (data) { renderRunMeta(); renderHighlights(); }
+    }
+
+    function activeReplays() {
+        return Array.isArray(data?.replays) && data.replays.length ? data.replays : replays;
+    }
+
+    function targetPoint() {
+        const list = activeReplays();
+        const p = normalizePolicy(point) || "final";
+        if (p !== "final") return p;
+        if (data.run?.status !== "finished" && !list.some((r) => normalizePolicy(r.policy, r.file) === "final")) {
+            const ckpts = data.run?.checkpoints || [];
+            if (ckpts.length) return `ckpt${ckpts[ckpts.length - 1]}`;
+        }
+        return "final";
+    }
+
+    function pointLabel(p) {
+        if (!p || p === "final") return "final model";
+        const m = /^ckpt(\d+)$/.exec(p);
+        return m ? `${fmt.steps(Number(m[1]))} checkpoint` : p;
+    }
+
+    function pickBestScore(list) {
+        let best = null;
+        for (const r of list) {
+            if (typeof r.score !== "number") continue;
+            if (!best
+                || r.score > best.score
+                || (r.score === best.score && (r.levels_cleared ?? -1) > (best.levels_cleared ?? -1))
+                || (r.score === best.score && (r.levels_cleared ?? -1) === (best.levels_cleared ?? -1) && (r.pellets_total ?? -1) > (best.pellets_total ?? -1))) {
+                best = r;
+            }
+        }
+        return best;
+    }
+
+    function pickHighestLevel(list) {
+        let best = null;
+        for (const r of list) {
+            if (typeof r.levels_cleared !== "number") continue;
+            const lc = r.levels_cleared, blc = best ? best.levels_cleared : -1;
+            const pn = r.pellets_next_level ?? -1, bpn = best ? (best.pellets_next_level ?? -1) : -1;
+            const sc = r.score ?? -Infinity, bsc = best ? (best.score ?? -Infinity) : -Infinity;
+            if (!best || lc > blc || (lc === blc && pn > bpn) || (lc === blc && pn === bpn && sc > bsc)) {
+                best = r;
+            }
+        }
+        return best;
+    }
+
+    function replayMetaNodes(rep) {
+        const tagParts = [];
+        if (rep.suite) tagParts.push(rep.suite);
+        if (rep.episode !== null && rep.episode !== undefined) tagParts.push(`ep ${rep.episode + 1}`);
+        const epTag = tagParts.length ? el("span", { title: SUITE_HELP[rep.suite] || "" }, tagParts.join(" · ")) : null;
+        const link = rep.url
+            ? el("a", { class: "btn small", href: rep.url, target: "_blank", rel: "noopener",
+                title: "Open this recorded replay in the replay viewer" }, "Watch replay")
+            : null;
+        return [epTag, link].filter(Boolean);
+    }
+
+    function hlCard(title, badges, rep, tilesFn, emptyText, combined = false) {
+        const head = el("div", { class: "tr-hl-head" },
+            el("h3", {}, title),
+            ...badges.map((b) => el("span", { class: "badge tr-ach" }, b)),
+            el("span", { class: "right hint" }, ...(rep ? replayMetaNodes(rep) : [])));
+        const body = rep
+            ? el("div", { class: "stats tr-hl-stats" + (combined ? " combined" : "") }, ...tilesFn(rep))
+            : el("div", { class: "hint" }, emptyText);
+        return el("div", { class: "tr-hl-card" }, head, el("div", { class: "tr-hl-body" }, body));
+    }
+
+    function sortReplays(list) {
+        const mul = replaySort.dir === "asc" ? 1 : -1;
+        const num = (v) => (typeof v === "number" ? v : -Infinity);
+        return [...list].sort((a, b) => {
+            let d = 0;
+            if (replaySort.key === "level") {
+                d = num(a.levels_cleared) - num(b.levels_cleared);
+                if (!d) d = num(a.pellets_next_level) - num(b.pellets_next_level);
+                if (!d) d = num(a.score) - num(b.score);
+            } else if (replaySort.key === "duration") {
+                d = num(a.duration_s) - num(b.duration_s);
+                if (!d) d = num(a.steps) - num(b.steps);
+                if (!d) d = num(a.score) - num(b.score);
+            } else {
+                d = num(a.score) - num(b.score);
+                if (!d) d = num(a.levels_cleared) - num(b.levels_cleared);
+                if (!d) d = num(a.pellets_total) - num(b.pellets_total);
+            }
+            return d * mul;
+        });
+    }
+
+    function setReplaySort(key) {
+        if (replaySort.key === key) replaySort.dir = replaySort.dir === "desc" ? "asc" : "desc";
+        else replaySort = { key, dir: "desc" };
+        if (data) renderHighlights();
+    }
+
+    function renderReplayBrowser(matching) {
+        const box = $("tr-hl-browser");
+        if (!browserOpen || !matching.length) {
+            box.hidden = true;
+            box.replaceChildren();
+            return;
+        }
+        box.hidden = false;
+        const durText = (r) => r.duration_s !== null && r.duration_s !== undefined ? fmt.dur(r.duration_s) : "—";
+        const durTitle = (r) => r.steps !== null && r.steps !== undefined ? `${fmt.int(r.steps)} steps` : "";
+        const pelTitle = (r) => Array.isArray(r.pellets_per_level) && r.pellets_per_level.length
+            ? `Per level: ${r.pellets_per_level.join(", ")}` : "";
+        const arrow = (k) => replaySort.key === k ? (replaySort.dir === "desc" ? " ↓" : " ↑") : "";
+        const sortBtn = (k, label) => el("button", {
+            type: "button",
+            class: "small tr-sort-btn" + (replaySort.key === k ? " on" : ""),
+            onclick: () => setReplaySort(k),
+        }, `${label}${arrow(k)}`);
+        const sorted = sortReplays(matching);
+        const head = [
+            ["Protocol", false],
+            ["Episode", false],
+            ["Score", true, "score"],
+            ["Level reached", true, "level"],
+            ["Pellets", true],
+            ["Duration", true, "duration"],
+            ["", false],
+        ];
+        box.replaceChildren(
+            el("div", { class: "tr-hl-sortbar" },
+                el("span", { class: "hint" }, "Sort by"),
+                sortBtn("score", "Score"),
+                sortBtn("level", "Level reached"),
+                sortBtn("duration", "Duration")),
+            el("div", { class: "table-wrap tr-hl-table-wrap" },
+                el("table", { class: "data compact tr-hl-table" },
+                    el("thead", {}, el("tr", {}, head.map(([lbl, isNum, sortKey]) =>
+                        el("th", {
+                            class: (isNum ? "num" : "") + (sortKey ? " sortable" : ""),
+                            onclick: sortKey ? () => setReplaySort(sortKey) : null,
+                            title: sortKey ? `Sort by ${lbl.toLowerCase()}` : "",
+                        }, sortKey ? `${lbl}${arrow(sortKey)}` : lbl)))),
+                    el("tbody", {}, sorted.map((r) => el("tr", {},
+                        el("td", { title: SUITE_HELP[r.suite] || "" }, r.suite ? el("code", {}, r.suite) : "—"),
+                        el("td", {}, r.episode !== null && r.episode !== undefined ? `ep ${r.episode + 1}` : "—"),
+                        el("td", { class: "num" }, r.score !== null && r.score !== undefined ? fmt.int(r.score) : "—"),
+                        el("td", { class: "num", title: r.levels_cleared !== null && r.levels_cleared !== undefined ? `${fmt.int(r.levels_cleared)} cleared` : "" },
+                            r.levels_cleared !== null && r.levels_cleared !== undefined ? `Level ${fmt.int(r.levels_cleared + 1)}` : "—"),
+                        el("td", { class: "num", title: pelTitle(r) },
+                            r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—"),
+                        el("td", { class: "num", title: durTitle(r) }, durText(r)),
+                        el("td", { class: "num" }, r.url
+                            ? el("a", { class: "btn small", href: r.url, target: "_blank", rel: "noopener",
+                                title: "Open this recorded replay in the replay viewer" }, "Watch replay")
+                            : el("span", { class: "hint" }, "—"))))))));
+    }
+
+    function renderHighlights() {
+        const pt = targetPoint(), ptLbl = pointLabel(pt);
+        const list = activeReplays();
+        const matching = list.filter((r) => normalizePolicy(r.policy, r.file) === pt);
+        $("tr-hl-point").textContent = ptLbl;
+        const countBtn = $("tr-hl-count");
+        const loadingOnly = replaysLoading && !matching.length;
+        const countLabel = loadingOnly ? "Loading replays…" : `${matching.length} recorded replay${matching.length === 1 ? "" : "s"}`;
+        if (!matching.length) browserOpen = false;
+        countBtn.disabled = !matching.length;
+        countBtn.setAttribute("aria-expanded", String(browserOpen && matching.length > 0));
+        countBtn.textContent = matching.length ? `${countLabel} ${browserOpen ? "▴" : "▾"}` : countLabel;
+        countBtn.title = matching.length ? "Click to browse and sort all recorded replays for this checkpoint" : `No recorded replays for ${ptLbl}`;
+
+        const emptyText = loadingOnly ? "Loading recorded replays…" : `No recorded replay for ${ptLbl}.`;
+        const durText = (r) => r.duration_s !== null && r.duration_s !== undefined ? fmt.dur(r.duration_s) : "—";
+        const durTitle = (r) => r.steps !== null && r.steps !== undefined ? `${fmt.int(r.steps)} steps` : "";
+        const pelTitle = (r) => Array.isArray(r.pellets_per_level) && r.pellets_per_level.length
+            ? `Per level: ${r.pellets_per_level.join(", ")}` : "";
+        const bestScore = pickBestScore(matching);
+        const highestLevel = pickHighestLevel(matching);
+        const sameReplay = Boolean(bestScore && highestLevel && (bestScore === highestLevel || (bestScore.url && bestScore.url === highestLevel.url)));
+        const grid = $("tr-highlights");
+        grid.classList.toggle("single", sameReplay);
+        if (sameReplay) {
+            grid.replaceChildren(hlCard("Best recorded game", ["Best Score", "Highest Level"], bestScore, (r) => [
+                statTile("Score", fmt.int(r.score)),
+                statTile("Level reached", r.levels_cleared !== null && r.levels_cleared !== undefined ? `Level ${fmt.int(r.levels_cleared + 1)}` : "—",
+                    r.levels_cleared !== null && r.levels_cleared !== undefined ? `${fmt.int(r.levels_cleared)} cleared` : ""),
+                statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—",
+                    r.pellets_next_level !== null && r.pellets_next_level !== undefined ? `${fmt.int(r.pellets_next_level)} on L${r.levels_cleared + 1}` : "", pelTitle(r)),
+                statTile("Duration", durText(r), "", durTitle(r)),
+            ], emptyText, true));
+        } else {
+            grid.replaceChildren(
+                hlCard("Best Score", [], bestScore, (r) => [
+                    statTile("Score", fmt.int(r.score)),
+                    statTile("Levels cleared", r.levels_cleared !== null && r.levels_cleared !== undefined ? fmt.int(r.levels_cleared) : "—"),
+                    statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—", "", pelTitle(r)),
+                    statTile("Duration", durText(r), "", durTitle(r)),
+                ], emptyText),
+                hlCard("Highest Level", [], highestLevel, (r) => [
+                    statTile("Levels cleared", fmt.int(r.levels_cleared), `Level ${fmt.int(r.levels_cleared + 1)} reached`),
+                    statTile("Score", r.score !== null && r.score !== undefined ? fmt.int(r.score) : "—"),
+                    statTile("Pellets collected", r.pellets_total !== null && r.pellets_total !== undefined ? fmt.int(r.pellets_total) : "—",
+                        r.pellets_next_level !== null && r.pellets_next_level !== undefined ? `${fmt.int(r.pellets_next_level)} on L${r.levels_cleared + 1}` : "", pelTitle(r)),
+                    statTile("Duration", durText(r), "", durTitle(r)),
+                ], emptyText));
+        }
+        renderReplayBrowser(matching);
+    }
+
+    // Lineage and milestone notes under the summary tiles (elapsed, throughput, and episode counts are consolidated into the tiles above).
     function renderFacts() {
         const s = data.summary, t = s?.training_episodes, box = $("tr-facts");
         const lin = data.lineage || data.run?.lineage;
@@ -394,7 +783,9 @@ const Training = (function () {
         if (lin && (lin.inherited_ppo_steps > 0 || lin.status !== "complete" || lin.behaviour_cloning?.stages)) {
             if (lin.status === "complete" && lin.inherited_ppo_steps > 0) {
                 const par = lin.parent?.source_run ? ` from ${lin.parent.source_run} (${lin.parent.source_checkpoint === "final" ? "final" : "ckpt " + fmt.int(lin.parent.source_checkpoint)})` : "";
-                bits.push(`Cumulative PPO: ${lin.cumulative_ppo_steps != null ? fmt.int(lin.cumulative_ppo_steps) + " steps" : "unknown"} (Inherited PPO: ${fmt.int(lin.inherited_ppo_steps)} steps${par})`);
+                const cur = lin.current_ppo_steps != null ? ` + current run ${fmt.int(lin.current_ppo_steps)} steps${lin.provisional ? " recorded so far" : ""}` : "";
+                const state = lin.cumulative_ppo_steps == null ? "" : lin.provisional ? " · provisional: the run has not finished, so this is not a finalized training total" : " · final";
+                bits.push(`Cumulative PPO: ${lin.cumulative_ppo_steps != null ? fmt.int(lin.cumulative_ppo_steps) + " steps" : "unknown (current-run steps not recorded yet)"} (Inherited PPO: ${fmt.int(lin.inherited_ppo_steps)} steps${par}${cur})${state}`);
             } else if (lin.status && lin.status !== "complete") {
                 bits.push(`Cumulative PPO: unknown (lineage ${lin.status}${lin.unknown_reasons?.length ? `: ${lin.unknown_reasons[0]}` : ""})`);
             }
@@ -402,22 +793,55 @@ const Training = (function () {
                 bits.push(`BC (separate): ${fmt.int(lin.behaviour_cloning.total_samples)} samples across ${lin.behaviour_cloning.stages} stage${lin.behaviour_cloning.stages === 1 ? "" : "s"}`);
             }
         }
-        if (s) {
-            if (s.wall_seconds) bits.push(`Training took ${fmt.dur(s.wall_seconds)}${s.eval_seconds ? `, ${fmt.dur(s.eval_seconds)} of it evaluating` : ""}`);
-            if (s.steps_per_second) bits.push(`${fmt.int(s.steps_per_second)} steps/s${s.steps_per_second_excluding_eval ? ` (${fmt.int(s.steps_per_second_excluding_eval)} excluding evaluation)` : ""}`);
-            if (t) bits.push(`${fmt.int(t.episodes)} training episodes, ${fmt.int(t.episodes_clearing_a_level)} cleared a level`,
-                             t.first_level_clear_timesteps ? `first level cleared in training at ${fmt.int(t.first_level_clear_timesteps)} steps` : "no level cleared in training");
+        if (t) {
+            bits.push(t.first_level_clear_timesteps ? `First level cleared in training at ${fmt.int(t.first_level_clear_timesteps)} steps` : "No level cleared in training");
         }
         box.replaceChildren(...bits.flatMap((b, i) => [i ? el("span", { class: "sep" }, " · ") : null, el("span", {}, b)]).filter(Boolean));
     }
 
+    function renderRunMeta() {
+        const titleEl = $("run-title"), cfgEl = $("run-config");
+        if (!titleEl || !cfgEl) return;
+        const info = data?.run || {};
+        titleEl.textContent = info.name || run || "";
+        const le = libraryEntry;
+        const envBase = data?.environment || (le?.environment === "pacman" ? "Pac-Man" : le?.environment) || "Pac-Man";
+        const cm = info.collision_mode;
+        const envTxt = cm ? `${envBase} (${cm})` : envBase;
+        const policyTxt = info.classification ? modelClassLabel(info.classification) : null;
+        const seed = info.seed ?? le?.seed;
+        const obj = info.objective ?? le?.objective;
+        const mask = data?.action_mask ?? le?.action_mask;
+        const lr = data?.learning_rate ?? le?.training?.learning_rate;
+        const ent = data?.ent_coef ?? le?.training?.ent_coef;
+        const fmtRate = (v) => (v === null || v === undefined || v === "") ? null : String(v);
+        const line1 = [
+            `Environment: ${envTxt}`,
+            policyTxt ? `Policy: ${policyTxt}` : null,
+            seed !== null && seed !== undefined ? `Seed: ${seed}` : null,
+        ].filter(Boolean).join(" · ");
+        const line2 = [
+            obj ? `Objective: ${obj}` : null,
+            mask ? `Action mask: ${mask}` : null,
+        ].filter(Boolean).join(" · ");
+        const line3 = [
+            fmtRate(lr) ? `Learning rate: ${fmtRate(lr)}` : null,
+            fmtRate(ent) ? `Entropy coef: ${fmtRate(ent)}` : null,
+        ].filter(Boolean).join(" · ");
+        const lines = [line1, line2, line3].filter(Boolean);
+        cfgEl.replaceChildren(...lines.map((t) => el("div", { class: "run-config-line" }, t)));
+    }
+
     function render() {
-        if (!data || !open) return;
-        fillSelects();
+        if (!data) return;
+        syncSuite();
+        renderRunMeta();
+        renderHighlights();
         renderTiles();
         renderFacts();
-        renderLatest();
         renderVerdict();
+        if (!open) return;
+        renderLatest();
         renderLearning();
         renderStuck();
         renderHealth();
@@ -429,7 +853,7 @@ const Training = (function () {
 
     async function load() {
         clearTimeout(timer);
-        if (!run || !open) return;
+        if (!run) return;
         const want = run;
         try {
             const d = await api(`training/${encodeURIComponent(want)}`);
@@ -439,18 +863,37 @@ const Training = (function () {
             $("tr-verdict").replaceChildren(el("span", { class: "hint" }, `Cannot load the training data: ${e.message}`));
             return;
         }
+        if (Array.isArray(data.replays) && data.replays.length) {
+            replays = data.replays;
+            replaysLoading = false;
+        }
         render();
         if (data.run.status === "running") timer = setTimeout(load, REFRESH_MS);
     }
 
-    $("tr-suite").addEventListener("change", () => { suite = $("tr-suite").value; localStorage.setItem(STORE + "suite", suite); render(); });
+    $("tr-hl-count").addEventListener("click", () => {
+        if ($("tr-hl-count").disabled) return;
+        browserOpen = !browserOpen;
+        if (data) renderHighlights();
+    });
 
     return {
         // runs.js: the selected run changed
-        setRun(name) { if (name === run) return; run = name; data = null; usageFor = null; load(); },
+        setRun(name) {
+            if (name === run) return;
+            run = name; data = null; replays = []; libraryId = null; libraryEntry = null; browserOpen = false; usageFor = null;
+            if ($("run-title")) $("run-title").textContent = name || "";
+            if ($("run-config")) $("run-config").replaceChildren();
+            const mine = ++replayToken;
+            if (name) loadReplays(name, mine);
+            else { replaysLoading = false; renderLibraryLink(); }
+            load();
+        },
+        // runs.js: the selected checkpoint/model changed
+        setPoint(next) { const p = next || "final"; if (p === point) return; point = p; if (data) renderHighlights(); },
         // runs.js: the Training tab was opened or closed
-        setOpen(on) { open = on; if (on) { if (data) render(); load(); } else clearTimeout(timer); },
+        setOpen(on) { open = on; if (on) { if (data) render(); else if (run) load(); } },
         // runs.js: the run's status changed (e.g. training just finished): reload now instead of at the next refresh
-        reload() { if (open) load(); },
+        reload() { load(); },
     };
 })();

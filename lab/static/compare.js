@@ -60,7 +60,7 @@ function renderRuns() {
             el("td", { class: "num", title: r.lineage && (r.lineage.inherited_ppo_steps > 0 || r.lineage.status !== "complete")
                 ? `Current run: ${fmt.int(r.timesteps_done)} steps · Inherited PPO: ${r.lineage.inherited_ppo_steps != null ? fmt.int(r.lineage.inherited_ppo_steps) + " steps" : "unknown"} · Cumulative PPO: ${r.lineage.cumulative_ppo_steps != null ? fmt.int(r.lineage.cumulative_ppo_steps) + " steps" : "unknown"}${r.lineage.bc_samples ? ` · BC samples (separate): ${fmt.int(r.lineage.bc_samples)}` : ""}` : "" },
                 r.lineage && r.lineage.status === "complete" && r.lineage.inherited_ppo_steps > 0 && r.lineage.cumulative_ppo_steps != null
-                    ? [el("div", {}, `Cumulative PPO: ${fmt.steps(r.lineage.cumulative_ppo_steps)}`),
+                    ? [el("div", {}, `Cumulative PPO: ${fmt.steps(r.lineage.cumulative_ppo_steps)}${r.lineage.provisional ? " (provisional)" : ""}`),
                        el("div", { class: "hint" }, `Current run: ${r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`}`)]
                     : [r.status === "finished" || r.status === "replay_only" ? fmt.steps(r.status === "finished" ? r.timesteps_done : r.timesteps) : `${fmt.steps(r.timesteps_done)} / ${fmt.steps(r.timesteps)}`,
                        r.lineage && r.lineage.status && r.lineage.status !== "complete"

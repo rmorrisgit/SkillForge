@@ -518,7 +518,34 @@ function showEffective(plan) {
     }
 }
 
+// Model initialization (General): "Train from scratch" unless the configuration sets train.init_model; then the source weights and,
+// when the artifact's own metadata verifies it, whether they are behaviour-cloned or existing PPO weights (plan.init_model, server-side)
+function showInit(plan) {
+    const val = $("init-val"), detail = $("init-detail"), hint = $("run-init-hint");
+    if (!val || !plan || plan.resolved == null) return;      // settings that do not resolve: keep the last known initialization
+    const init = plan.init_model;
+    if (!init) {
+        val.textContent = "Train from scratch";
+        detail.hidden = true; detail.textContent = "";
+        if (hint) hint.textContent = "new model from scratch";
+        return;
+    }
+    val.textContent = "Initialize from existing weights";
+    const kind = init.kind === "behaviour_cloning" ? "Behaviour-cloned weights" : init.kind === "ppo" ? "Existing PPO weights"
+        : init.kind === "action_expansion" ? "Action-expansion warm-start weights" : null;
+    const bits = [];
+    bits.push(`Source: ${init.path}`);
+    if (kind) bits.push(`${kind}${init.source_run ? ` from ${init.source_run}${init.source_checkpoint && init.source_checkpoint !== "final" ? ` (checkpoint ${fmt.int(init.source_checkpoint)})` : ""}` : ""} (verified from its metadata)`);
+    else bits.push(init.exists === false ? "The file is not on this machine, so its origin cannot be verified" : "Origin not verified: whether these are behaviour-cloned or PPO weights is unknown");
+    if (init.kind === "behaviour_cloning" && init.bc_samples != null) bits.push(`${fmt.int(init.bc_samples)} BC samples (not PPO steps)`);
+    if (init.ppo_steps != null && init.ppo_steps > 0) bits.push(`carries ${fmt.int(init.ppo_steps)} PPO steps`);
+    detail.textContent = bits.join(" · ");
+    detail.hidden = false;
+    if (hint) hint.textContent = "new run from existing weights";
+}
+
 function showValidation(plan) {
+    showInit(plan);
     const box = $("validation");
     box.innerHTML = "";
     document.querySelectorAll("#new-run .has-error").forEach((n) => n.classList.remove("has-error"));
@@ -706,7 +733,8 @@ function recordReplayUrl(run, checkpoint) {
 
 // ---- loading settings from the experiment library --------------------------------------------------------------
 // Fills the form from a stored experiment configuration. It never queues or starts anything: the user reviews and edits
-// the settings, then presses Add to queue. Retraining always starts a new model from scratch.
+// the settings, then presses Add to queue. Retraining always starts a new run: from scratch, or from the train.init_model weights the
+// stored configuration names (never the loaded model's own final weights).
 
 let loadedCtx = null;       // the /api/library/settings answer the form was last filled from
 
@@ -740,8 +768,18 @@ function applySpec(s) {
     $("extra-sets").value = s.extra_sets || "";
     $("live").checked = s.live !== false;
     const hy = s.hybrid && INFO.manifests.some((m) => m.id === s.hybrid.manifest) ? s.hybrid : null;
-    document.querySelector(`input[name="ppo-type"][value="${hy ? "hybrid_single_step" : "standard"}"]`).checked = true;
+    // a hybrid configuration whose capability manifest cannot be resolved here keeps its hybrid policy type (validation then names the
+    // missing manifest); it never falls back to Standard PPO
+    const unresolved = !hy && (s.hybrid_unresolved || s.hybrid) ? (s.hybrid_unresolved || { manifest: s.hybrid.manifest, variant: "hybrid_single_step" }) : null;
+    const kind = hy ? "hybrid_single_step" : unresolved ? unresolved.variant || "hybrid_single_step" : "standard";
+    const radio = document.querySelector(`input[name="ppo-type"][value="${kind}"]`) || document.querySelector('input[name="ppo-type"][value="hybrid_single_step"]');
+    radio.checked = true;
     if (hy) { $("manifest").value = hy.manifest; $("allow-nonprod").checked = !!hy.allow_non_production; }
+    else if (unresolved) {
+        $("manifest").value = "";
+        toast(unresolved.present ? `Capability manifest ${unresolved.manifest} is not among the listed capability sets; its --set lines keep it`
+                                 : `Capability manifest ${unresolved.manifest} is not available here; this hybrid run cannot be queued until it is present`);
+    }
     for (const [, id] of HY_SWITCHES) $(id).checked = false;
     $("hy-option-steps").value = "1";
     // a loaded mask.mode is the configuration's own choice, never the Lab's automatic Hybrid PPO one: without this, an earlier automatic

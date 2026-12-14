@@ -52,7 +52,7 @@
 
         <section class="panel" id="new-run">
             <h2><span id="run-kind">New training run</span>
-                <span class="right hint" title="Resuming a trained model from a checkpoint is not supported by skillforge.train; loading settings always trains a new model">new model from scratch</span></h2>
+                <span class="right hint" id="run-init-hint" title="Resuming a trained model from a checkpoint is not supported by skillforge.train; loading settings always trains a new model">new model from scratch</span></h2>
             <div class="row saved-row">
                 <label class="field"><span class="lbl">Start from <small>defaults, or a saved configuration in configs/experiments/</small></span>
                     <select id="saved"><option value="">configs/default.toml</option></select></label>
@@ -97,12 +97,13 @@
                 <div class="exp-summary hint" id="exp-summary"></div>
                 <div class="info-row">
                     <span class="lbl">Model initialization</span>
-                    <span class="info-val">Train from scratch</span>
+                    <span class="info-val" id="init-val">Train from scratch</span>
                     <span class="help-tip"><button type="button" class="help-btn" aria-label="About model initialization" aria-describedby="tip-init" aria-expanded="false">i</button>
-                        <span class="help-pop" role="tooltip" id="tip-init"><p>Every training run starts with fresh model weights.</p>
-                            <p>Loading a configuration restores settings only.</p>
-                            <p>Resuming or fine-tuning existing models is not currently supported.</p></span></span>
+                        <span class="help-pop" role="tooltip" id="tip-init"><p>A run starts with fresh model weights unless its configuration sets train.init_model; then it starts from those weights, and the training hash covers their content.</p>
+                            <p>Loading a configuration restores its settings, including the initialization weights it was trained from; it never substitutes the loaded model's own final weights.</p>
+                            <p>Resuming a run from a checkpoint is not currently supported.</p></span></span>
                 </div>
+                <div class="hint" id="init-detail" hidden style="overflow-wrap:anywhere"></div>
             </div>
             </section>
 

@@ -333,13 +333,16 @@ function toolbar(e) {
                              : tbOff("Analyze weaknesses", w.why, "analyze-weaknesses"); })());
 
     const opts = replay?.budget_options || e.budget_options || [];
+    // a model trained from train.init_model weights retrains from those same weights (its configuration names them), not from scratch
+    const fromInit = !!(e.lineage?.parent_run || e.lineage?.stage_count > 1);
+    const newModel = fromInit ? "a new run initialized from the original run's recorded initialization weights (not this model's own final weights)" : "a new model from scratch";
     let retrain;
     if (unsup.length) retrain = tbOff("Retrain with these settings", unsupWhy);
     else if (!e.has_config || !opts.length) retrain = tbOff("Retrain with these settings", "Needs the model's configuration; model weights are not needed.");
-    else if (opts.length === 1) retrain = tbLink("Retrain with these settings", loadQ(opts[0].key), { title: `${opts[0].label}. Trains a new model from scratch; nothing is queued until you add it.${opts[0].note ? " " + opts[0].note : ""}` });
+    else if (opts.length === 1) retrain = tbLink("Retrain with these settings", loadQ(opts[0].key), { title: `${opts[0].label}. Trains ${newModel}; nothing is queued until you add it.${opts[0].note ? " " + opts[0].note : ""}` });
     else {
         const sel = el("select", { "aria-label": "training budget for the retrain", title: "Training budget" }, opts.map((o) => el("option", { value: o.key, title: o.note || "" }, o.label)));
-        const go = tbLink("Retrain", loadQ(opts[0].key), { title: "Retrain with these settings: trains a new model from scratch with the chosen budget; nothing is queued until you add it" });
+        const go = tbLink("Retrain", loadQ(opts[0].key), { title: `Retrain with these settings: trains ${newModel} with the chosen budget; nothing is queued until you add it` });
         sel.addEventListener("change", () => { go.href = loadQ(sel.value); });
         retrain = el("span", { class: "tb-combo" }, sel, go);
     }

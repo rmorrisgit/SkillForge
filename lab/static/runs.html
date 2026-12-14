@@ -32,33 +32,68 @@
     <div class="page-head">
         <h1>Runs</h1>
     </div>
-    <section class="panel" id="jobs-panel">
-        <h2>Jobs
-            <span class="right">
-                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" class="switch" role="switch" id="q-train"> Pause training queue</label>
-                <label class="hint" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-left:10px"><input type="checkbox" class="switch" role="switch" id="q-discovery"> Pause discovery queue</label>
-            </span></h2>
-        <div class="table-wrap"><table class="data compact" id="jobs-table"></table></div>
-        <div class="ws-queues" id="queue-finished"></div>
-    </section>
-
-    <section class="panel">
-        <div class="controls">
-            <div class="run-picker">
-                <div class="run-picker-head">
-                    <label class="inline" for="run-filter">Show
+    <div class="runs-top-row">
+        <section class="panel" id="run-picker-panel">
+            <h2>Training runs
+                <span class="right run-picker-head">
+                    <label class="inline" for="run-filter">Policy type
                         <select id="run-filter" title="Only list runs of one policy type"></select></label>
+                    <label class="inline" for="run-status-filter">Status
+                        <select id="run-status-filter" title="Only list runs with one status">
+                            <option value="all">All statuses</option>
+                            <option value="running">Training</option>
+                            <option value="finished">Finished</option>
+                            <option value="incomplete">Incomplete</option>
+                        </select></label>
                     <span class="hint" id="run-count"></span>
-                </div>
+                </span></h2>
+            <div class="run-picker">
                 <div class="run-list" id="run-list" role="group" aria-label="Runs"></div>
             </div>
-            <div class="run-side">
-                <span id="run-class" title="the policy variant of this run, from its configuration"></span>
-                <span id="run-badge"></span>
+        </section>
+        <section class="panel" id="jobs-panel">
+            <h2>Jobs
+                <span class="right">
+                    <label class="hint jobs-switch"><input type="checkbox" class="switch" role="switch" id="q-train"> Pause training queue</label>
+                    <label class="hint jobs-switch"><input type="checkbox" class="switch" role="switch" id="q-discovery"> Pause discovery queue</label>
+                    <!-- disabled until the run list shows a training job (runs.js setFollowAvailable); its on/off choice is kept meanwhile -->
+                    <label class="hint jobs-switch tr-follow disabled" title="No active training job."
+                           data-title="While this tab is open, switch to the run that is training now. Heatmaps and the Training room keep the run and model you chose.">
+                        <input type="checkbox" class="switch" role="switch" id="follow" checked disabled> Follow active training</label>
+                    <span id="tr-terminal"></span>
+                </span></h2>
+            <div class="msg err" id="jobs-error" hidden></div>
+            <div class="table-wrap"><table class="data compact" id="jobs-table"></table></div>
+            <div class="ws-queues" id="queue-finished"></div>
+        </section>
+    </div>
+
+    <div class="run-overview" id="run-overview">
+        <section class="panel" id="run-info-panel">
+            <h2>Run information <span class="right" id="run-library-link"></span></h2>
+            <div class="run-summary" id="run-summary">
+                <div class="run-title" id="run-title"></div>
+                <div class="run-config" id="run-config"></div>
+                <div class="run-summary-head">
+                    <span id="run-class" title="the policy capability description of this run, from its configuration"></span>
+                </div>
+                <div class="progress"><div id="bar" style="width:0%"></div></div>
+                <div class="stats live-stats" id="stats"></div>
+                <div class="tr-live hint" id="tr-live"></div>
+                <div class="tr-facts" id="tr-facts" title="From the run's train_summary.json, written when training finishes"></div>
             </div>
-        </div>
-        <div id="empty" class="empty" style="display:none"></div>
-    </section>
+        </section>
+        <section class="panel" id="tr-highlights-panel" aria-label="Replay highlights">
+            <h2>Replay highlights
+                <span class="right">
+                    <span class="hint" id="tr-hl-point"></span>
+                    <button type="button" class="small tr-hl-count-btn" id="tr-hl-count" aria-expanded="false" aria-controls="tr-hl-browser" disabled>0 recorded replays</button>
+                </span></h2>
+            <div class="tr-highlights" id="tr-highlights"></div>
+            <div class="tr-hl-browser" id="tr-hl-browser" hidden></div>
+        </section>
+    </div>
+    <section class="panel empty" id="empty" style="display:none"></section>
 
     <div id="summary" class="tab-shell">
             <div class="subtabs" role="tablist" aria-label="Runs page view">
@@ -104,33 +139,18 @@
             </div>
 
     <div id="pane-training" data-pane="training" role="tabpanel">
-    <section class="panel" id="tr-glance">
-        <div class="tr-verdict" id="tr-verdict"></div>
-        <div class="progress"><div id="bar" style="width:0%"></div></div>
-        <div class="stats live-stats" id="stats"></div>
-        <div class="tr-live hint" id="tr-live"></div>
-        <div class="tr-facts" id="tr-facts" title="From the run's train_summary.json, written when training finishes"></div>
-        <div class="tr-controls">
-            <label class="inline" title="Which evaluation protocol the charts, the verdict and the tables below use">Evaluation
-                <select id="tr-suite"></select></label>
-            <span class="spacer" style="flex:1"></span>
-            <!-- disabled until the run list shows a training job (runs.js setFollowAvailable); its on/off choice is kept meanwhile -->
-            <label class="inline tr-follow disabled" title="No active training job."
-                   data-title="While this tab is open, switch to the run that is training now. Heatmaps and the Training room keep the run and model you chose.">
-                <input type="checkbox" class="switch" role="switch" id="follow" checked disabled> Follow active training</label>
-            <span id="tr-terminal"></span>
-        </div>
-    </section>
-
     <section class="panel" id="tr-latest-panel">
-        <h2 title="The most recent completed evaluation of this run, for every protocol: a checkpoint result, not the current state of training">Latest evaluation
+        <h2 title="The most recent completed evaluation of this run, for every protocol. Click a protocol row to filter the verdict and charts below.">Latest evaluation
             <span class="right hint" id="tr-latest-note"></span></h2>
         <div class="table-wrap"><table class="data compact" id="tr-latest"></table></div>
+        <div class="tr-verdict" id="tr-verdict"></div>
     </section>
 
-    <section class="panel">
-        <h2 title="Evaluation games played at each checkpoint (not the training games)">Is it learning?</h2>
-        <div class="tr-charts">
+    <section class="panel" id="tr-learning-panel">
+        <h2 title="Evaluation games played at each checkpoint (not the training games)">Learning curves
+            <span class="right hint" id="tr-learning-note"></span></h2>
+        <div class="hint tr-empty-note" id="tr-learning-empty" hidden></div>
+        <div class="tr-charts" id="tr-learning-charts">
             <div id="tr-score"></div>
             <div id="tr-level"></div>
             <div id="tr-lives"></div>
@@ -138,10 +158,10 @@
         </div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="tr-stuck-panel">
         <h2 title="A stall is at least 5 steps in a row stopped against a wall. A little is normal; a lot, or deaths at the end of stalls, means the policy freezes and gets caught.">Is it getting stuck?</h2>
         <div class="tr-stuck" id="tr-stuck-facts"></div>
-        <div class="tr-charts">
+        <div class="tr-charts" id="tr-stuck-charts">
             <div id="tr-still"></div>
             <div id="tr-stalls"></div>
         </div>
