@@ -84,6 +84,8 @@ Re-running it skips completed steps; `python bootstrap.py --rebuild` forces both
 .\.venv\Scripts\python -m skillforge.discovery run --help
 ```
 
+Bad input stops a command before any work starts, with the usage line and one message saying what was wrong (for example `argument --timesteps: must be a whole number of at least 1, got -5`, `run folder not found: ...`, or `--set 'ppo.learning_rate=abc': this setting must be a number`). Missing or damaged files end the same way instead of with a Python traceback; set `SKILLFORGE_DEBUG=1` to see the full traceback.
+
 Every setting is in `configs\default.toml` and can be overridden with `--set section.key=value`. The full reference (run folder layout, evaluation suites and metrics, observations, masking, live view, heatmaps, replays) is [docs/TRAINING.md](docs/TRAINING.md).
 
 ## Discovery prerequisites

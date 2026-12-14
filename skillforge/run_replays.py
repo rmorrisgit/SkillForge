@@ -20,6 +20,7 @@ import argparse, json, os, sys
 
 from skillforge import config as config_mod
 from skillforge import replay as replay_mod
+from skillforge import cli_util
 
 REPLAYS_DIR = "replays"                  # under runs/<run>/
 DEFAULT_GAMES = 8
@@ -100,10 +101,10 @@ def record_games(run_dir, suite_name="sto_fixed", games=DEFAULT_GAMES, checkpoin
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("run")
+    p.add_argument("run", type=cli_util.run_dir, help="run directory written by skillforge.train")
     p.add_argument("--suite", default="sto_fixed")
-    p.add_argument("--games", type=int, default=DEFAULT_GAMES, help=f"how many games (default {DEFAULT_GAMES})")
-    p.add_argument("--checkpoint", type=int, help="timestep of a checkpoint (default: final model)")
+    p.add_argument("--games", type=cli_util.positive_int, default=DEFAULT_GAMES, help=f"how many games (default {DEFAULT_GAMES})")
+    p.add_argument("--checkpoint", type=cli_util.positive_int, help="timestep of a checkpoint (default: final model)")
     p.add_argument("--pick", choices=PICKS, default="spread",
                    help="spread: best to worst game at evenly spaced ranks (default); first: the first N games")
     a = p.parse_args(argv)
@@ -137,4 +138,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli_util.run(main, "python -m skillforge.run_replays"))
