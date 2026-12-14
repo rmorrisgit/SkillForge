@@ -104,7 +104,7 @@ try {
             (await js("!document.getElementById('replay-file') && !document.getElementById('mode-baseline') && !document.getElementById('replays').textContent.toLowerCase().includes('open a replay file')")) === true);
         const options = await js("document.getElementById('replay-select').options.length");
         check(`${L}: the replay list is loaded`, options >= Math.min(5, replayFiles.length), String(options));
-        check(`${L}: metadata, training line, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .training') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('replay-action').textContent.startsWith('next action'))()`)) === true);
+        check(`${L}: About panel with the recorded game, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .ab-recorded .ab-stat.big') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('replay-action').textContent.startsWith('next action'))()`)) === true);
         check(`${L}: Next Action box has label, description, uses "no option" instead of "noop", and keeps stable height`,
             (await js(`(() => {
                 const lbl = document.querySelector('#probs-box .probs-label')?.textContent?.trim();
@@ -251,8 +251,8 @@ try {
             const metaTxt = await text("replay-meta");
             check(`${L}: replay sidebar distinguishes Cumulative PPO from Current run`,
                 rowTxt.includes(`Cumulative PPO: ${cumStr} steps`) && rowTxt.includes(`Current run: ${curStr} steps`), rowTxt.slice(0, 140));
-            check(`${L}: replay metadata shows Cumulative PPO and Current run`,
-                metaTxt.includes(`Cumulative PPO: ${cumStr} steps`) && metaTxt.includes(`Current run: ${curStr} steps`), metaTxt.slice(0, 160));
+            check(`${L}: the About panel shows Cumulative PPO steps (verified lineage)`,
+                metaTxt.includes("Cumulative PPO") && metaTxt.includes(`${cumStr} steps`), metaTxt.slice(0, 200));
         }
 
         // ---- a skill (hybrid) replay, when this checkout has one -------------------------------------------------------------

@@ -1,0 +1,27 @@
+{
+ "schema": 1,
+ "next_id": 4,
+ "skills": [
+  {
+   "skill_id": "exp_001",
+   "name": "qwen_nav_endgame",
+   "latest_version": 1,
+   "origin": "llm_experimental",
+   "signature": "experimental"
+  },
+  {
+   "skill_id": "exp_002",
+   "name": "qwen_danger_avoid",
+   "latest_version": 1,
+   "origin": "llm_experimental",
+   "signature": "experimental"
+  },
+  {
+   "skill_id": "exp_003",
+   "name": "chase_edible",
+   "latest_version": 1,
+   "origin": "llm_experimental",
+   "signature": "experimental"
+  }
+ ]
+}

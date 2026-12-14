@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "next_id": 3,
+ "skills": [
+  {
+   "skill_id": "pred_002",
+   "name": "abstain_escape_h40",
+   "latest_version": 1,
+   "origin": "human_reference",
+   "signature": "predictive"
+  }
+ ]
+}

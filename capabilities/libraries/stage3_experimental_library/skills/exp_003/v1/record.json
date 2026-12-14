@@ -1,0 +1,66 @@
+{
+ "acceptance": {
+  "evidence_level": "training_ready_experimental",
+  "mode": "reward-aligned-v1",
+  "profile": null,
+  "protocol_hash": "ada34d2f60c3a510"
+ },
+ "api_version": "2",
+ "description": "Qwen reactive frightened-ghost chase within 8 steps (specialist pilot; not PPO-relative accepted)",
+ "language": "skillforge-restricted-python-1",
+ "name": "chase_edible",
+ "objective": {
+  "name": "chase_edible"
+ },
+ "origin": "llm_experimental",
+ "provenance": {
+  "candidate_record": "runs/diagnostics/ablation/critic_seed2/skills/skill_001/v1/record.json",
+  "discovery_run": "runs/diagnostics/ablation/critic_seed2/discovery/20261207-222250-af3585",
+  "model": "qwen2.5-coder:7b",
+  "model_digest": "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364",
+  "prior_acceptance": "specialist protocol 0fd9204c94866b42 (controller-relative pilot); NOT PPO-relative accepted",
+  "provider": "ollama"
+ },
+ "qualification": {
+  "development_screen": {
+   "evidence_level": "training_ready_experimental",
+   "failed": [
+    "return_gain",
+    "safety"
+   ]
+  },
+  "evidence_level": "training_ready_experimental",
+  "failures": [],
+  "qualified": true,
+  "reliability": {
+   "action_hist": [
+    0,
+    28,
+    16,
+    37,
+    40
+   ],
+   "determinism_checked": 100,
+   "determinism_mismatches": 0,
+   "error_kinds": {},
+   "errors": 0,
+   "largest_action_share": 0.331,
+   "masked": 0,
+   "max_steps": 1835,
+   "mean_steps": 462.8,
+   "passed": true,
+   "states": 1500,
+   "usable": 121,
+   "usable_rate": 0.0807
+  },
+  "source_sha256": "8d026f6732c9207c9e14627a2f4e2140f28bd02d3f8304c0a599d3e2d74b4137",
+  "spec": "reward-aligned-v1",
+  "spec_hash": "ada34d2f60c3a510"
+ },
+ "schema": 1,
+ "sha256": "8d026f6732c9207c9e14627a2f4e2140f28bd02d3f8304c0a599d3e2d74b4137",
+ "skill_id": "exp_003",
+ "status": "experimental",
+ "tier": "experimental",
+ "version": 1
+}

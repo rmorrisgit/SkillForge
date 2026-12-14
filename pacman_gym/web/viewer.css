@@ -99,10 +99,18 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .workspace-link:hover, .sfv .workspace-link:focus-visible { background: #fff; border-color: #fff; color: #000; }
 .sfv .workspace-link[hidden] { display: none; }
 
-/* ---- live arcade scoreboard HUD ------------------------------------------------------------------------------------------ */
-.sfv #hud {
-  max-width: 820px; margin: 0 auto 10px; padding: 7px 16px;
+/* ---- self-contained game viewport panel (integrated HUD header + renderer stage + status footer) ------------------------- */
+.sfv .game-viewport {
+  width: 100%; max-width: 960px; margin: 0 auto;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.sfv .game-viewport-header {
+  padding: 7px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  min-height: 32px;
+}
+.sfv #hud {
+  margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 18px;
   font: 12.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
@@ -116,43 +124,81 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .hud-over { color: #000; background: var(--red); border-radius: 3px; padding: 0 6px; font-weight: bold; font-size: 11px; }
 
-/* ---- three-column responsive workstation: Replays | Arcade Stage + Research Deck | Activity ------------------------------ */
+/* ---- three-column responsive workstation: About | Arcade Stage + Playback Deck | Heatmap & Activity ---------------------- */
 .sfv #main {
   display: grid;
-  grid-template-columns: clamp(270px, 21vw, 360px) minmax(540px, 1fr) clamp(280px, 22vw, 390px);
+  grid-template-columns: clamp(270px, 21vw, 360px) minmax(600px, 1fr) clamp(280px, 22vw, 390px);
   column-gap: 20px; align-items: start;
 }
-.sfv #replays { grid-column: 1; grid-row: 1; justify-self: stretch; width: 100%; }
+.sfv #left-col { grid-column: 1; grid-row: 1; justify-self: stretch; width: 100%; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .sfv #stage { grid-column: 2; grid-row: 1; min-width: 0; }
 .sfv #right-col { grid-column: 3; grid-row: 1; justify-self: stretch; width: 100%; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .sfv #right-col[hidden] { display: none; }
-.sfv #replays, .sfv #activity, .sfv #heat-row {
+.sfv #replays, .sfv #about-panel, .sfv #activity, .sfv #heat-row {
   margin-top: 0; text-align: left; border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); min-width: 0; overflow: hidden;
 }
-.sfv #activity[hidden], .sfv #replays[hidden] { display: none; }
+.sfv #activity[hidden], .sfv #replays[hidden], .sfv #about-panel[hidden] { display: none; }
+
+/* On wide public screens, place Replays in the far-left page margin (~20px outer spacing) without affecting main content alignment */
+@media (min-width: 1720px) {
+  .sfv:not(.in-lab) #viewer-shell {
+    max-width: min(1760px, calc(100% - 2 * clamp(248px, 15vw, 312px)));
+  }
+  .sfv:not(.in-lab) #replays {
+    position: fixed;
+    left: 20px;
+    top: calc(var(--sf-nav-h, 52px) + 12px);
+    width: clamp(220px, 13.5vw, 280px);
+    z-index: 20;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+}
 
 @media (max-width: 1279px) and (min-width: 1152px) {
-  .sfv #main { grid-template-columns: 248px minmax(520px, 1fr) 260px; column-gap: 14px; }
+  .sfv #main { grid-template-columns: 240px minmax(560px, 1fr) 250px; column-gap: 14px; }
 }
 @media (max-width: 1151px) {
   .sfv #main { grid-template-columns: minmax(0, 1fr); }
   .sfv #stage { grid-column: 1; grid-row: 1; }
-  .sfv #replays { grid-column: 1; grid-row: 2; }
+  .sfv #left-col { grid-column: 1; grid-row: 2; }
   .sfv #right-col { grid-column: 1; grid-row: 3; }
-  .sfv #replays, .sfv #right-col { justify-self: center; width: 100%; max-width: 760px; margin: 14px auto 0; }
+  .sfv #left-col, .sfv #right-col { justify-self: center; width: 100%; max-width: 760px; margin: 14px auto 0; }
   .sfv #replay-list { max-height: min(44vh, 360px); }
 }
 
-/* ---- arcade cabinet board frame ------------------------------------------------------------------------------------------ */
+/* ---- arcade cabinet board frame inside game viewport --------------------------------------------------------------------- */
+.sfv .game-viewport-stage {
+  display: flex; align-items: center; justify-content: center;
+  padding: 14px 16px 6px; background: #000;
+}
 .sfv .board-wrap {
+  position: relative;
   display: block; width: min(518px, 100%); margin: 0 auto; padding: 6px; background: #000;
-  border: 1px solid #22306a; border-radius: 8px;
+  border: 1px solid #22306a; border-radius: 8px; overflow: hidden;
   box-shadow: 0 0 32px rgba(38, 72, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 0, 0.08);
   line-height: 0; cursor: pointer;
 }
+.sfv .board-wrap.is-idle {
+  border-color: transparent;
+  box-shadow: none;
+  background: #000;
+  cursor: default;
+}
+.sfv .viewport-idle {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 20px; text-align: center; pointer-events: none; background: #000;
+  font: bold 12px/1.6 var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--muted);
+}
+.sfv .viewport-idle::before { content: "> "; color: var(--dim); }
+.sfv .viewport-idle[hidden] { display: none; }
+.sfv .game-viewport-status {
+  padding: 2px 16px 12px; background: #000;
+}
+.sfv .game-viewport-status:empty { display: none; }
 /* lives under the maze: the board frame's width, inset by its border + padding (7px) so the discs share the maze's left edge and scale */
-.sfv .lives-row { display: block; width: min(518px, 100%); margin: 6px auto 0; padding: 0 7px; line-height: 0; background: transparent; }
+.sfv .lives-row { display: block; width: min(518px, 100%); margin: 0 auto; padding: 0 7px; line-height: 0; background: transparent; }
 @media (min-width: 1620px) {
   .sfv:not(.in-lab) .board-wrap, .sfv:not(.in-lab) .lives-row { width: min(574px, 100%); }
 }
@@ -176,13 +222,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #inspector-grid {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start;
 }
-@media (min-width: 1400px) {
-  .sfv:not(.in-lab) #inspector-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-}
-@media (min-width: 1680px) {
-  .sfv.in-lab #inspector-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-}
-.sfv #dossier-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sfv #dossier-col { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-width: 0; }
 .sfv #probs-box {
   width: 100%; margin: 0; padding: 11px 13px; min-width: 0;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
@@ -359,23 +399,39 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 
 /* model dossier & provenance card */
 .sfv #replay-meta {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+  background: transparent; border: 0; border-radius: 0; padding: 0;
   font-size: 12px; overflow-wrap: anywhere;
 }
 .sfv #replay-meta:empty { display: none; }
-.sfv #replay-meta div { margin: 3px 0; }
-.sfv #replay-meta .title { color: #fff; font-size: 13px; font-weight: bold; margin: 0 0 6px; }
-.sfv #replay-meta .lineage {
-  color: var(--yellow); font-weight: bold; background: rgba(255, 255, 0, 0.06);
-  border-left: 3px solid var(--yellow); border-radius: 0 4px 4px 0; padding: 5px 8px; margin: 6px 0;
+/* About panel: model facts, then the recorded game's final result (the stats are the recording's, not the playback's) */
+.sfv #replay-meta .ab-head { margin: 0 0 6px; }
+.sfv #replay-meta .ab-title { color: #fff; font-size: 13px; font-weight: bold; overflow-wrap: anywhere; }
+.sfv #replay-meta .ab-sub { color: var(--dim); font-size: 11px; margin-top: 1px; }
+.sfv #replay-meta .ab-facts { display: flex; flex-direction: column; gap: 3px; }
+.sfv #replay-meta .ab-fact { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; min-width: 0; }
+.sfv #replay-meta .ab-k { color: var(--muted); font-size: 11px; flex: none; }
+.sfv #replay-meta .ab-v { color: var(--ink); font-size: 12px; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.sfv #replay-meta .ab-icons { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; vertical-align: middle; }
+.sfv #replay-meta .ab-ico {
+  display: inline-flex; align-items: center; justify-content: center; padding: 2px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--status-border, var(--border-hi));
 }
-.sfv #replay-meta .lineage.warn {
-  color: var(--amber); background: rgba(255, 184, 77, 0.08); border-left-color: var(--amber); font-weight: normal;
+.sfv #replay-meta .ab-recorded {
+  margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2);
 }
-.sfv #replay-meta .policy { color: var(--violet); }
-.sfv #replay-meta .training {
-  font-size: 11px; color: var(--dim); margin-top: 6px; padding-top: 6px; border-top: 1px solid #161d3a;
+.sfv #replay-meta .ab-rhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.sfv #replay-meta .ab-rhead b { color: var(--yellow); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.sfv #replay-meta .ab-note { color: var(--dim); font-size: 10px; }
+.sfv #replay-meta .ab-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.sfv #replay-meta .ab-stat { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.sfv #replay-meta .ab-stat-v { color: var(--yellow); font-size: 22px; font-weight: bold; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sfv #replay-meta .ab-stat-k { color: var(--muted); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
+.sfv #replay-meta .ab-model-link {
+  display: block; margin-top: 10px; padding: 6px 10px; text-align: center; font-size: 12px; font-weight: bold;
+  color: #000; background: var(--yellow); border-radius: 5px; text-decoration: none;
 }
+.sfv #replay-meta .ab-model-link[hidden] { display: none; }
+.sfv #replay-meta .ab-model-link:hover, .sfv #replay-meta .ab-model-link:focus-visible { filter: brightness(1.1); outline: 2px solid var(--cyan); outline-offset: 1px; }
 .sfv #replay-extra { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .sfv #replay-extra:empty { display: none; }
 .sfv #replay-verify, .sfv #replay-result {
@@ -386,12 +442,12 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #replay-verify.ok, .sfv #replay-result.ok { border-color: rgba(29, 240, 152, 0.35); background: rgba(29, 240, 152, 0.05); }
 .sfv #replay-verify.bad, .sfv #replay-result.bad { border-color: rgba(255, 85, 102, 0.45); background: rgba(255, 85, 102, 0.08); }
 
-/* ---- left sidebar: arcade replay catalogue ------------------------------------------------------------------------------- */
-.sfv #rl-head, .sfv #act-head {
+/* ---- left sidebar: arcade replay catalogue & About panel ----------------------------------------------------------------- */
+.sfv #rl-head, .sfv #about-head, .sfv #act-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 7px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
 }
-.sfv #rl-head b, .sfv #act-head b { color: var(--yellow); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+.sfv #rl-head b, .sfv #about-head b, .sfv #act-head b { color: var(--yellow); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
 .sfv #rl-count {
   color: var(--muted); font-size: 11px; background: #161d3a; border: 1px solid var(--border);
   border-radius: 10px; padding: 0 7px; font-variant-numeric: tabular-nums;
@@ -409,6 +465,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #replay-list, .sfv #act-feed {
   max-height: min(76vh, 720px); overflow-y: auto; position: relative;
   scrollbar-width: thin; scrollbar-color: #2b3563 var(--surface);
+}
+@media (min-width: 1152px) {
+  .sfv:not(.in-lab) #replay-list { max-height: min(55vh, 540px); }
 }
 .sfv #replay-list::-webkit-scrollbar, .sfv #act-feed::-webkit-scrollbar { width: 6px; }
 .sfv #replay-list::-webkit-scrollbar-track, .sfv #act-feed::-webkit-scrollbar-track { background: var(--surface); }
@@ -676,17 +735,45 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .lb-foot-hint { font-size: 11px; color: var(--dim); }
 
 /* ---- inside the Lab page (.in-lab) --------------------------------------------------------------------------------------- */
-.sfv.in-lab { border-radius: 6px; padding: 12px 14px 20px; background: var(--bg); }
-.sfv.in-lab #main {
-  grid-template-columns: clamp(235px, 20vw, 310px) minmax(480px, 1fr) clamp(250px, 21vw, 330px);
-  column-gap: 16px;
+.sfv.in-lab {
+  position: relative;
+  border-radius: 6px; padding: 12px 14px 20px; background: var(--bg);
+  container: lab-viewer / inline-size;
 }
-@media (max-width: 1279px) {
+.sfv.in-lab #viewer-shell { width: 100%; max-width: 1632px; margin: 0 auto; }
+.sfv.in-lab #main {
+  grid-template-columns: clamp(235px, 22cqi, 310px) minmax(560px, 960px) clamp(250px, 23cqi, 330px);
+  column-gap: 16px;
+  justify-content: center;
+}
+.sfv.in-lab #stage { grid-column: 2; grid-row: 1; }
+.sfv.in-lab #left-col { grid-column: 1; grid-row: 1; justify-self: stretch; width: 100%; max-width: none; margin: 0; }
+.sfv.in-lab #right-col { grid-column: 3; grid-row: 1; justify-self: stretch; width: 100%; max-width: none; margin: 0; }
+@container lab-viewer (min-width: 1580px) {
+  .sfv.in-lab #viewer-shell {
+    max-width: min(1632px, calc(100% - 2 * clamp(228px, 14.8cqi, 304px)));
+  }
+  .sfv.in-lab #main {
+    grid-template-columns: clamp(210px, 16cqi, 310px) minmax(560px, 960px) clamp(220px, 17cqi, 330px);
+  }
+  .sfv.in-lab #replays {
+    position: absolute;
+    left: 14px;
+    top: 12px;
+    width: clamp(210px, 13.5cqi, 280px);
+    z-index: 5;
+  }
+  .sfv.in-lab #replay-list { max-height: min(55vh, 540px); }
+}
+@container lab-viewer (max-width: 1180px) {
+  .sfv.in-lab .board-wrap, .sfv.in-lab .lives-row { width: min(462px, 100%); }
+}
+@container lab-viewer (max-width: 1100px) {
   .sfv.in-lab #main { grid-template-columns: minmax(0, 1fr); }
   .sfv.in-lab #stage { grid-column: 1; grid-row: 1; }
-  .sfv.in-lab #replays { grid-column: 1; grid-row: 2; }
+  .sfv.in-lab #left-col { grid-column: 1; grid-row: 2; }
   .sfv.in-lab #right-col { grid-column: 1; grid-row: 3; }
-  .sfv.in-lab #replays, .sfv.in-lab #right-col { justify-self: center; width: 100%; max-width: 760px; margin: 14px auto 0; }
+  .sfv.in-lab #left-col, .sfv.in-lab #right-col { justify-self: center; width: 100%; max-width: 760px; margin: 14px auto 0; }
   .sfv.in-lab #replay-list { max-height: min(44vh, 360px); }
 }
 
@@ -695,6 +782,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv:not(.in-lab) #viewer-shell { padding: 44px 10px 24px; }
   .sfv a#brand-splash { top: 10px; left: 10px; }
   .sfv .workspace-link { top: 8px; right: 10px; padding: 3px 9px; font-size: 11px; }
+  .sfv .game-viewport-header { padding: 6px 10px; }
+  .sfv .game-viewport-stage { padding: 10px 8px 4px; }
+  .sfv .game-viewport-status { padding: 2px 8px 10px; }
   .sfv #controls { gap: 5px; }
   .sfv .ctrl-speed { margin-left: 0; }
   .sfv .lb-head, .sfv .lb-filters, .sfv .lb-foot { padding-left: 10px; padding-right: 10px; }

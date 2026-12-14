@@ -700,9 +700,10 @@ export function mountLeaderboard(host, opts = {}) {
             const r = await fetch("/api/library");
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const lib = await r.json();
-            const all = (lib.entries || []).filter((e) => ["local", "bundled", "imported"].includes(e.source));
+            const all = (lib.entries || []).filter((e) => ["local", "reference", "bundled", "imported"].includes(e.source));
             const localNames = new Set(all.filter((e) => e.source === "local").map((e) => e.name));
-            lb.entries = all.filter((e) => !(e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name)));
+            lb.entries = all.filter((e) => !((e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name))
+                                             || (e.source === "reference" && localNames.has(e.name))));
         } catch (err) {
             lb.error = `Leaderboard unavailable: ${err.message}`;
             lb.loaded = false;

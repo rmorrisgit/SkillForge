@@ -95,16 +95,130 @@
                     </label>
                 </div>
                 <div class="exp-summary hint" id="exp-summary"></div>
-                <div class="info-row">
-                    <span class="lbl">Model initialization</span>
-                    <span class="info-val" id="init-val">Train from scratch</span>
-                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About model initialization" aria-describedby="tip-init" aria-expanded="false">i</button>
-                        <span class="help-pop" role="tooltip" id="tip-init"><p>A run starts with fresh model weights unless its configuration sets train.init_model; then it starts from those weights, and the training hash covers their content.</p>
-                            <p>Loading a configuration restores its settings, including the initialization weights it was trained from; it never substitutes the loaded model's own final weights.</p>
-                            <p>Resuming a run from a checkpoint is not currently supported.</p></span></span>
+                <div class="field" id="init-mode-field">
+                    <div class="lbl-row"><span class="lbl" id="init-mode-lbl">Model initialization</span>
+                        <span class="help-tip"><button type="button" class="help-btn" aria-label="About model initialization" aria-describedby="tip-init" aria-expanded="false">i</button>
+                            <span class="help-pop" role="tooltip" id="tip-init"><p><b>Train from scratch</b> starts PPO with fresh weights.</p>
+                                <p><b>Initialize from existing model weights</b> sets <code>train.init_model</code> to start PPO from an existing model's weights.</p>
+                                <p><b>Behaviour cloning</b> runs the consolidated <code>skillforge.hybrid_pipeline</code> (demonstration collection → joint BC → Hybrid PPO) for Single-step Hybrid PPO with any compatible capability set.</p></span></span></div>
+                    <div class="choice-list" id="init-mode" role="radiogroup" aria-labelledby="init-mode-lbl">
+                        <div class="choice"><label><input type="radio" name="init-mode" value="scratch" checked> <b>Train from scratch</b></label></div>
+                        <div class="choice"><label><input type="radio" name="init-mode" value="existing"> <b>Initialize from existing model weights</b></label></div>
+                        <div class="choice" id="init-bc-choice"><label><input type="radio" name="init-mode" value="bc" id="init-bc-radio"> <b>Behaviour cloning</b></label></div>
+                    </div>
+                    <div class="hint" id="init-bc-why" hidden></div>
+                </div>
+                <div id="init-existing-box" hidden style="margin-top:6px">
+                    <div class="row col">
+                        <label class="field"><span class="lbl">Existing model <small>runs/ or reference_runs/</small></span>
+                            <select id="init-model-select"><option value="">Custom path…</option></select></label>
+                        <label class="field"><span class="lbl">Model weights path <small>train.init_model</small></span>
+                            <input type="text" id="init-model-path" spellcheck="false" autocomplete="off" placeholder="runs/<name>/model.zip"></label>
+                    </div>
                 </div>
                 <div class="hint" id="init-detail" hidden style="overflow-wrap:anywhere"></div>
             </div>
+            </section>
+
+            <!-- Behaviour cloning (shown when Model initialization = Behaviour cloning) -->
+            <section class="exp-sec" data-section="Behaviour cloning" id="bc-section" hidden>
+              <h3 class="exp-sec-title"><span>Behaviour cloning (BC → PPO pipeline)</span>
+                <button class="small" type="button" id="bc-load-preset" title="Load the validated strict_v2 reference preset (configs/hybrid_bc_ppo_strict_v2.toml)">Load strict v2 preset</button></h3>
+              <div class="acc-body">
+                <div class="hint" style="margin-bottom:10px">Runs <code>skillforge.hybrid_pipeline</code>: Validation → Demonstration collection → Behaviour cloning → PPO training → Evaluation. Works with any compatible capability manifest.</div>
+                <div class="row col">
+                    <label class="field"><span class="lbl">Demonstration count <small>demos.pairs</small></span>
+                        <input type="number" id="bc-demo-pairs" min="16" step="500"></label>
+                    <label class="field"><span class="lbl">Demonstration seed <small>demos.seed</small></span>
+                        <input type="number" id="bc-demo-seed" min="0" step="1"></label>
+                </div>
+                <div class="row col">
+                    <label class="field"><span class="lbl">Teacher strategy <small>demos.teacher.strategy</small></span>
+                        <select id="bc-teacher-strategy">
+                            <option value="priority">priority (capability fallback to planner)</option>
+                            <option value="planner">planner (primitive planner only)</option>
+                        </select></label>
+                    <label class="field" id="bc-priority-wrap"><span class="lbl">Capability priority <small>comma-separated; blank = manifest order</small></span>
+                        <input type="text" id="bc-teacher-priority" spellcheck="false" autocomplete="off" placeholder="manifest order"></label>
+                </div>
+                <div class="hint" id="bc-priority-hint" style="margin:-6px 0 10px"></div>
+                <div class="row col">
+                    <label class="field"><span class="lbl">BC epochs <small>bc.epochs</small></span>
+                        <input type="number" id="bc-epochs" min="1" step="1"></label>
+                    <label class="field"><span class="lbl">BC learning rate <small>bc.lr</small></span>
+                        <input type="number" id="bc-lr" min="0.000001" step="any"></label>
+                    <label class="field"><span class="lbl">BC batch size <small>bc.batch_size</small></span>
+                        <input type="number" id="bc-batch-size" min="1" step="16"></label>
+                </div>
+                <div class="row col">
+                    <label class="field"><span class="lbl">Auxiliary primitive loss <small>bc.aux_prim_coef</small></span>
+                        <input type="number" id="bc-aux-prim-coef" min="0" step="0.05"></label>
+                    <label class="field"><span class="lbl">Label smoothing <small>bc.label_smooth</small></span>
+                        <input type="number" id="bc-label-smooth" min="0" max="0.99" step="0.01"></label>
+                </div>
+                <div class="row col">
+                    <label class="field"><span class="lbl">Planner depth <small>demos.planner.depth</small></span>
+                        <input type="number" id="bc-planner-depth" min="1" max="5" step="1"></label>
+                    <label class="field"><span class="lbl">Planner horizon <small>demos.planner.horizon</small></span>
+                        <input type="number" id="bc-planner-horizon" min="4" max="512" step="4"></label>
+                </div>
+                <details class="advanced" id="bc-advanced">
+                    <summary>Advanced demonstration &amp; BC settings</summary>
+                    <div class="row col" style="margin-top:8px">
+                        <label class="field"><span class="lbl">Segment length <small>demos.segment</small></span>
+                            <input type="number" id="bc-demo-segment" min="1" step="50"></label>
+                        <label class="field"><span class="lbl">Exploration <small>demos.explore</small></span>
+                            <input type="number" id="bc-demo-explore" min="0" max="1" step="0.05"></label>
+                        <label class="field"><span class="lbl">Fresh share <small>demos.fresh_share</small></span>
+                            <input type="number" id="bc-demo-fresh-share" min="0" max="1" step="0.05"></label>
+                    </div>
+                    <div class="row col">
+                        <label class="field"><span class="lbl">Demo noop max <small>demos.noop_max</small></span>
+                            <input type="number" id="bc-demo-noop-max" min="0" step="1"></label>
+                        <label class="field"><span class="lbl">Rollout policy <small>demos.rollout_policy</small></span>
+                            <select id="bc-demo-rollout-policy">
+                                <option value="alternating">alternating</option>
+                                <option value="priority">priority</option>
+                                <option value="planner">planner</option>
+                            </select></label>
+                        <label class="field"><span class="lbl">Planner aggregation <small>demos.planner.aggregation</small></span>
+                            <input type="text" id="bc-planner-agg" spellcheck="false"></label>
+                    </div>
+                    <div class="row col">
+                        <label class="field"><span class="lbl">Val split mod <small>demos.validation_mod</small></span>
+                            <input type="number" id="bc-demo-val-mod" min="2" step="1"></label>
+                        <label class="field"><span class="lbl">Val split rem <small>demos.validation_rem</small></span>
+                            <input type="number" id="bc-demo-val-rem" min="0" step="1"></label>
+                        <label class="field"><span class="lbl">BC seed <small>bc.seed</small></span>
+                            <input type="number" id="bc-seed" min="0" step="1"></label>
+                    </div>
+                    <div class="check-row field" style="margin-top:4px">
+                        <label class="check"><input type="checkbox" class="switch" role="switch" id="bc-curr-enabled" checked> <span><b>Curriculum starts</b> <small>demos.curriculum.enabled</small></span></label>
+                    </div>
+                    <div class="row col">
+                        <label class="field"><span class="lbl">Curriculum prob <small>demos.curriculum.probability</small></span>
+                            <input type="number" id="bc-curr-prob" min="0" max="1" step="0.05"></label>
+                        <label class="field"><span class="lbl">Weight later <small>demos.curriculum.weight_later</small></span>
+                            <input type="number" id="bc-curr-later" min="0" step="1"></label>
+                        <label class="field"><span class="lbl">Weight danger <small>demos.curriculum.weight_danger</small></span>
+                            <input type="number" id="bc-curr-danger" min="0" step="1"></label>
+                    </div>
+                    <div class="row col">
+                        <label class="field"><span class="lbl">BC value loss <small>bc.vf_coef</small></span>
+                            <input type="number" id="bc-vf-coef" min="0" step="0.05"></label>
+                        <label class="field"><span class="lbl">BC grad clip <small>bc.max_grad_norm</small></span>
+                            <input type="number" id="bc-max-grad-norm" min="0.01" step="0.05"></label>
+                        <label class="field"><span class="lbl">BC gamma <small>bc.gamma</small></span>
+                            <input type="number" id="bc-gamma" min="0" max="1" step="0.005"></label>
+                    </div>
+                    <div class="row col">
+                        <label class="field"><span class="lbl">BC network <small>bc.net_arch</small></span>
+                            <input type="text" id="bc-net-arch" spellcheck="false" placeholder="[256, 256]"></label>
+                        <label class="field"><span class="lbl">Reuse demos folder <small>optional --demos-dir</small></span>
+                            <input type="text" id="bc-demos-dir" spellcheck="false" placeholder="optional: runs/<run>/demos"></label>
+                    </div>
+                </details>
+              </div>
             </section>
 
             <!-- Policy and capabilities -->
@@ -189,7 +303,7 @@
 
             <!-- Reward -->
             <section class="exp-sec" data-section="Reward objective and weights">
-              <h3 class="exp-sec-title"><span>Reward objective and weights</span><span class="tab-count"></span></h3>
+              <h3 class="exp-sec-title"><span>Reward objective and weights</span><span class="tab-count"></span><button class="small exp-sec-action" type="button" id="view-reward-impl" title="View the current skillforge/rewards.py implementation used for new training">View reward implementation</button></h3>
               <div class="acc-body">
                 <label class="field col">
                     <span class="lbl">Objective <small>reward preset from configs/default.toml</small></span>
@@ -359,6 +473,7 @@
 </main>
 
 <script src="common.js"></script>
+<script src="skillview.js"></script>
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="charts.js"></script>
 <script src="lab.js"></script>

@@ -30,7 +30,7 @@ HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_NAME, MAX_DESCRIPTION = 80, 600
 MAX_SCAN_BYTES = 2 * 2**20
 ACTIONS = ("archive", "restore", "delete")
-REASON_LABEL = {"model": "used by a trained model", "job": "named by a queued or running job", "config": "named by a saved training configuration",
+REASON_LABEL = {"bundled": "bundled, read-only", "model": "used by a trained model", "job": "named by a queued or running job", "config": "named by a saved training configuration",
                 "not_found": "not found", "not_applicable": "not applicable", "occupied": "name in use", "missing": "files missing", "unreadable": "unreadable"}
 
 
@@ -181,9 +181,10 @@ class CapabilitySets:
             out.append(("hash", True, "the recorded manifest hash matches the manifest's contents; action indices are contiguous"))
         except Exception as e:                                           # RegistrationError, KeyError, TypeError on a damaged manifest
             out.append(("hash", False, f"{type(e).__name__}: {e}"))
-        stem = os.path.basename(path)[:-5]
-        out.append(("file name", bool(declared) and stem.endswith(str(declared)),
-                    "the file name ends with the manifest hash" if declared and stem.endswith(str(declared)) else "the file name does not end with the recorded manifest hash"))
+        name_ok = skills_mod.manifest_name_ok(os.path.basename(path), data)
+        explicit = name_ok and not os.path.basename(path)[:-5].endswith(str(declared))
+        out.append(("file name", name_ok, ("the explicit mixed-manifest file name (its hash is verified against its contents above)" if explicit else "the file name ends with the manifest hash")
+                    if name_ok else "the file name does not end with the recorded manifest hash"))
         n_prim, size, skills = data.get("n_primitive"), data.get("action_space_size"), data.get("skills") or []
         out.append(("action space", isinstance(n_prim, int) and size == n_prim + len(skills), f"{size} actions = {n_prim} primitive + {len(skills)} skill(s)"
                     if isinstance(n_prim, int) and size == n_prim + len(skills) else f"action_space_size {size} does not equal n_primitive {n_prim} + {len(skills)} skill(s)"))
@@ -200,6 +201,10 @@ class CapabilitySets:
         meta = names.get(h) or {}
         from skillforge.skills.api import API_VERSION
         reasons = self.reasons_of(used)
+        in_use = bool(reasons)
+        bundled = bool(m.get("bundled"))
+        if bundled:                                       # tracked in the repository: the Lab never archives, deletes or edits it
+            reasons.append(_reason("bundled", "a bundled capability set (tracked in capabilities/); it is read-only in the Lab"))
         versions = [f"{s.get('skill_id')}@v{s.get('version')}" for s in m["skills"]]
         try:
             size = os.path.getsize(path)
@@ -210,7 +215,7 @@ class CapabilitySets:
                 "skills": m["skills"], "skill_count": len(m["skills"]), "versions": versions, "action_space_size": m.get("action_space_size"), "api_version": m.get("api_version"),
                 "api_compatible": str(m.get("api_version")) == str(API_VERSION), "current_api_version": API_VERSION,
                 "environment": {"id": "pacman", "label": L.ENVIRONMENTS["pacman"]["label"], "source": "assumed: manifests do not record an environment"},
-                "used": used, "in_use": bool(reasons), "protected": bool(reasons), "reasons": reasons,
+                "used": used, "in_use": in_use, "bundled": bundled, "protected": bool(reasons), "reasons": reasons,
                 "integrity": {"ok": all(c[1] for c in checks), "checks": [{"check": a, "ok": b, "text": c} for a, b, c in checks]}, "bytes": size,
                 "created": W._mtime(path)}
 
@@ -243,7 +248,7 @@ class CapabilitySets:
         checks = list(row["integrity"]["checks"])
         for s in d["skills"]:
             checks.append({"check": f"{s['skill_id']}@v{s['version']}", "ok": str(s["check"]).startswith("verified"), "text": s["check"]})
-        d.update({k: row[k] for k in ("name", "custom_name", "description", "used", "in_use", "reasons", "api_compatible", "current_api_version", "versions", "skill_count", "tier", "bytes")})
+        d.update({k: row[k] for k in ("name", "custom_name", "description", "used", "in_use", "bundled", "reasons", "api_compatible", "current_api_version", "versions", "skill_count", "tier", "bytes")})
         d["environment"] = row["environment"]
         d["integrity"] = {"ok": all(c["ok"] for c in checks), "checks": checks}
         d["file_sha256"] = file_sha

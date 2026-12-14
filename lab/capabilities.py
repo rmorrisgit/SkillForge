@@ -34,14 +34,39 @@ def libraries_found(runs_dir=None):
     return skills_mod.Catalogue(runs_dir=runs_dir).scan()["libraries"]
 
 
+def _lib_rel(path, runs_dir):
+    """Repository-relative path for bundled capabilities/, else runs/-relative path for local libraries."""
+    ap = os.path.abspath(path)
+    cap_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(runs_dir)), "capabilities"))
+    try:
+        if os.path.commonpath([ap, cap_root]) == cap_root:
+            return os.path.relpath(ap, os.path.dirname(os.path.abspath(runs_dir))).replace(os.sep, "/")
+    except ValueError:
+        pass
+    return _rel(ap, runs_dir)
+
+
 def _library(runs_dir, rel):
-    """The Library (or PredictiveLibrary) of a library directory given relative to runs/; refuses anything that is not a scanned library."""
+    """The Library (or PredictiveLibrary) of a scanned library directory (under runs/ or bundled capabilities/)."""
     from skillforge.skills.portable import _library as open_library
     runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
-    path = os.path.abspath(os.path.join(runs_dir, *str(rel or "").replace("\\", "/").removeprefix("runs/").split("/")))
-    if path not in libraries_found(runs_dir):
-        raise CapabilityError(f"no capability library {rel!r} under runs/", 404)
+    rel_s = str(rel or "").replace("\\", "/").strip("/")
+    found = [os.path.abspath(p) for p in libraries_found(runs_dir)]
+    if rel_s.startswith("capabilities/"):
+        path = os.path.abspath(os.path.join(os.path.dirname(runs_dir), *rel_s.split("/")))
+    else:
+        path = os.path.abspath(os.path.join(runs_dir, *rel_s.removeprefix("runs/").split("/")))
+    if path not in found:
+        raise CapabilityError(f"no capability library {rel!r}", 404)
     return open_library(path)
+
+
+def _is_bundled_library(path, runs_dir):
+    cap_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(runs_dir)), "capabilities"))
+    try:
+        return os.path.commonpath([os.path.abspath(path), cap_root]) == cap_root
+    except ValueError:
+        return False
 
 
 def overview(runs_dir=None):
@@ -50,8 +75,9 @@ def overview(runs_dir=None):
     from skillforge.skills.library import manifest_capabilities
     out, problems = [], []
     for root in libraries_found(runs_dir):
+        lrel = _lib_rel(root, runs_dir)
         try:
-            lib = _library(runs_dir, _rel(root, runs_dir))
+            lib = _library(runs_dir, lrel)
             skills = []
             for e in lib.skills():
                 versions = lib.versions(e["skill_id"])
@@ -67,16 +93,17 @@ def overview(runs_dir=None):
                 try:
                     with open(os.path.join(mdir, n), encoding="utf-8") as f:
                         m = json.load(f)
-                    manifests.append({"id": f"man:{_rel(root, runs_dir)}:{n}", "file": n, "manifest_hash": m.get("manifest_hash"), "production": m.get("production"),
+                    manifests.append({"id": f"man:{lrel}:{n}", "file": n, "manifest_hash": m.get("manifest_hash"), "production": m.get("production"),
                                       "library_id": m.get("library_id"), "capabilities": manifest_capabilities(m, lib)})
                 except (OSError, ValueError, KeyError) as ex:
-                    problems.append(f"{_rel(root, runs_dir)}/manifests/{n}: {ex}")
+                    problems.append(f"{lrel}/manifests/{n}: {ex}")
             imp = lib.import_record()
-            out.append({"library": _rel(root, runs_dir), "library_id": lib.library_id(), "kind": "predictive" if any(s["tier"] == "predictive" for s in skills) else "reactive",
+            out.append({"library": lrel, "library_id": lib.library_id(), "bundled": _is_bundled_library(root, runs_dir),
+                        "kind": "predictive" if any(s["tier"] == "predictive" for s in skills) else "reactive",
                         "imported": {k: imp.get(k) for k in ("imported_at", "source_library_id", "status", "exported_from")} if imp else None,
                         "skills": skills, "manifests": manifests})
         except Exception as ex:                                    # one unreadable library must not hide the others
-            problems.append(f"{_rel(root, runs_dir)}: {type(ex).__name__}: {ex}")
+            problems.append(f"{lrel}: {type(ex).__name__}: {ex}")
     return {"libraries": out, "problems": problems,
             "note": "Capability references are <library_id>/<skill_id>@v<N>; a library gets its identity the first time it registers, snapshots or exports."}
 
@@ -84,6 +111,8 @@ def overview(runs_dir=None):
 def build_manifest(body, runs_dir=None):
     """Freeze chosen versions of ONE library into a manifest (Library.snapshot). Body: {library, selection: ["id@vN", ...], allow_non_llm, mixed_origins}."""
     lib = _library(runs_dir, body.get("library"))
+    if _is_bundled_library(lib.root, runs_dir or RUNS_DIR):
+        raise CapabilityError("bundled capability libraries under capabilities/ are read-only", 403)
     sel = [str(x) for x in body.get("selection") or []]
     if not sel or not all(REF_RE.match(x) for x in sel):
         raise CapabilityError("choose at least one capability version (selection: ['<skill_id>@v<N>', ...])")
@@ -107,19 +136,40 @@ def build_manifest(body, runs_dir=None):
             "library_id": m.get("library_id"), "skills": [f"{r['skill_id']}@v{r['version']}" for r in m["skills"]], "action_space_size": m["action_space_size"]}
 
 
+def _reference_dir(runs_dir):
+    runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
+    return L.REFERENCE_DIR if runs_dir == os.path.abspath(RUNS_DIR) else os.path.join(os.path.dirname(runs_dir), "reference_runs")
+
+
+def _scan_model_runs(runs_dir=None):
+    """Yield (name, folder, source) for runs under runs/ then reference_runs/, without duplicates (local wins)."""
+    runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
+    ref_dir = _reference_dir(runs_dir)
+    seen = set()
+    for base, source in ((runs_dir, "local"), (ref_dir, "reference")):
+        if not os.path.isdir(base):
+            continue
+        for n in sorted(os.listdir(base)):
+            if n in seen or n[0] in "_." or not NAME_RE.match(n) or not os.path.isdir(os.path.join(base, n)):
+                continue
+            d = L.run_folder(base, n)
+            if os.path.isfile(os.path.join(d, "config.json")):
+                seen.add(n)
+                yield n, d, source
+
+
 def policy_runs(runs_dir=None):
     """Trained standard (5-action), masked PPO runs a capability can be evaluated against (selection_quality's --skill needs one)."""
-    runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
     out = []
-    for n in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
-        d = os.path.join(runs_dir, n)
-        cfg = L.read_json(os.path.join(d, "config.json")) if os.path.isfile(os.path.join(d, "config.json")) else None
+    for n, d, source in _scan_model_runs(runs_dir):
+        cfg = L.read_json(os.path.join(d, "config.json"))
         if not isinstance(cfg, dict) or (cfg.get("hybrid") or {}).get("manifest") or ((cfg.get("mask") or {}).get("mode") or "none") == "none":
             continue
-        ck = sorted(int(m.group(1)) for m in (re.fullmatch(r"model_(\d+)_steps\.zip", f) for f in os.listdir(os.path.join(d, "checkpoints"))
-                                              if os.path.isdir(os.path.join(d, "checkpoints"))) if m) if os.path.isdir(os.path.join(d, "checkpoints")) else []
+        cdir = os.path.join(d, "checkpoints")
+        ck = sorted(int(m.group(1)) for m in (re.fullmatch(r"model_(\d+)_steps\.zip", f) for f in (os.listdir(cdir) if os.path.isdir(cdir) else [])) if m)
         if os.path.isfile(os.path.join(d, "model.zip")) or ck:
-            out.append({"run": n, "objective": (cfg.get("reward") or {}).get("objective"), "has_model": os.path.isfile(os.path.join(d, "model.zip")), "checkpoints": ck})
+            out.append({"run": n, "source": source, "run_dir": _rel(d, ROOT), "objective": (cfg.get("reward") or {}).get("objective"),
+                        "has_model": os.path.isfile(os.path.join(d, "model.zip")), "checkpoints": ck})
     return out
 
 
@@ -139,25 +189,25 @@ def evaluation_plan(body, runs_dir=None):
     run = str(body.get("run") or "")
     runs = {r["run"]: r for r in policy_runs(runs_dir)}
     if run not in runs:
-        raise CapabilityError(f"{run!r} is not a trained standard masked PPO run under runs/ (a hybrid run is evaluated with its own manifest)")
+        raise CapabilityError(f"{run!r} is not a trained standard masked PPO run under runs/ or reference_runs/ (a hybrid run is evaluated with its own manifest)")
     ck = body.get("checkpoint")
     ck = None if ck in (None, "", "final") else int(ck)
     if ck is None and not runs[run]["has_model"]:
-        raise CapabilityError(f"runs/{run} has no final model; choose a checkpoint")
+        raise CapabilityError(f"{runs[run]['run_dir']} has no final model; choose a checkpoint")
     if ck is not None and ck not in runs[run]["checkpoints"]:
-        raise CapabilityError(f"runs/{run} has no checkpoint at {ck} steps")
+        raise CapabilityError(f"{runs[run]['run_dir']} has no checkpoint at {ck} steps")
     num = lambda k, d, lo, hi: max(lo, min(hi, int(body.get(k) or d)))
     lid = lib.library_id() or "unidentified"
     label = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{lid[-8:]}_{sid}_v{v}")
     out = _rel(os.path.join(runs_dir, *EVAL_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}_{label}_vs_{run}"[:150]), ROOT)
     skill_py = _rel(os.path.join(lib.skill_dir(sid, int(v)), "skill.py"), ROOT)
-    args = ["-m", "diagnostics.selection_quality", "--run", _rel(os.path.join(runs_dir, run), ROOT), "--skill", f"{label}={skill_py}", "--games", str(num("games", 12, 1, 200)),
+    args = ["-m", "diagnostics.selection_quality", "--run", runs[run]["run_dir"], "--skill", f"{label}={skill_py}", "--games", str(num("games", 12, 1, 200)),
             "--different-states", str(num("different_states", 60, 1, 1000)), "--seed", str(num("seed", 7811, 0, 2**31 - 1)), "--out", out]
     if ck is not None:
         args += ["--checkpoint", str(ck)]
     request = {"format": "skillforge-lab-capability-eval/1", "requested_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ref": (rec.get("identity") or {}).get("ref") or f"{lid}/{ref}",
                "library": _rel(lib.root, runs_dir), "skill_id": sid, "version": int(v), "sha256": rec.get("sha256"), "name": rec.get("name"), "origin": rec.get("origin"),
-               "policy_run": run, "checkpoint": ck, "label": label, "args": args,
+               "policy_run": run, "policy_source": runs[run]["source"], "checkpoint": ck, "label": label, "args": args,
                "note": "selection quality: the capability's action where it is available and differs from the policy's own, one step, then the same frozen policy; "
                        "it measures availability and advantage, never trains or promotes anything"}
     return {"args": args, "out": out, "request": request, "name": f"{label}_vs_{run}"}
@@ -165,18 +215,17 @@ def evaluation_plan(body, runs_dir=None):
 
 def hybrid_runs(runs_dir=None):
     """Trained Hybrid PPO runs (a manifest in config.json) with a model or checkpoints: selection_quality analyses their own capabilities."""
-    runs_dir = os.path.abspath(runs_dir or RUNS_DIR)
     out = []
-    for n in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
-        d = os.path.join(runs_dir, n)
-        cfg = L.read_json(os.path.join(d, "config.json")) if os.path.isfile(os.path.join(d, "config.json")) else None
+    for n, d, source in _scan_model_runs(runs_dir):
+        cfg = L.read_json(os.path.join(d, "config.json"))
         if not isinstance(cfg, dict) or not (cfg.get("hybrid") or {}).get("manifest"):
             continue
         cdir = os.path.join(d, "checkpoints")
         ck = sorted(int(m.group(1)) for m in (re.fullmatch(r"model_(\d+)_steps\.zip", f) for f in (os.listdir(cdir) if os.path.isdir(cdir) else [])) if m)
         if os.path.isfile(os.path.join(d, "model.zip")) or ck:
             hy = cfg.get("hybrid") or {}
-            out.append({"run": n, "objective": (cfg.get("reward") or {}).get("objective"), "has_model": os.path.isfile(os.path.join(d, "model.zip")), "checkpoints": ck,
+            out.append({"run": n, "source": source, "run_dir": _rel(d, ROOT), "objective": (cfg.get("reward") or {}).get("objective"),
+                        "has_model": os.path.isfile(os.path.join(d, "model.zip")), "checkpoints": ck,
                         "manifest": hy.get("manifest"), "options": [k for k in ("skill_obs", "skill_obs_outcomes", "availability_only") if hy.get(k)]})
     return out
 
@@ -188,20 +237,21 @@ def hybrid_analysis_plan(body, runs_dir=None):
     run = str(body.get("run") or "")
     runs = {r["run"]: r for r in hybrid_runs(runs_dir)}
     if run not in runs:
-        raise CapabilityError(f"{run!r} is not a trained Hybrid PPO run under runs/")
+        raise CapabilityError(f"{run!r} is not a trained Hybrid PPO run under runs/ or reference_runs/")
     ck = body.get("checkpoint")
     ck = None if ck in (None, "", "final") else int(ck)
     if ck is None and not runs[run]["has_model"]:
-        raise CapabilityError(f"runs/{run} has no final model; choose a checkpoint")
+        raise CapabilityError(f"{runs[run]['run_dir']} has no final model; choose a checkpoint")
     if ck is not None and ck not in runs[run]["checkpoints"]:
-        raise CapabilityError(f"runs/{run} has no checkpoint at {ck} steps")
+        raise CapabilityError(f"{runs[run]['run_dir']} has no checkpoint at {ck} steps")
     num = lambda k, d, lo, hi: max(lo, min(hi, int(body.get(k) or d)))
     out = _rel(os.path.join(runs_dir, *EVAL_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}_hybrid_{run}"[:150]), ROOT)
-    args = ["-m", "diagnostics.selection_quality", "--run", _rel(os.path.join(runs_dir, run), ROOT), "--games", str(num("games", 12, 1, 200)),
+    args = ["-m", "diagnostics.selection_quality", "--run", runs[run]["run_dir"], "--games", str(num("games", 12, 1, 200)),
             "--different-states", str(num("different_states", 60, 1, 1000)), "--seed", str(num("seed", 7811, 0, 2**31 - 1)), "--out", out]
     if ck is not None:
         args += ["--checkpoint", str(ck)]
-    request = {"format": "skillforge-lab-capability-eval/1", "requested_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ref": None, "policy_run": run, "checkpoint": ck,
+    request = {"format": "skillforge-lab-capability-eval/1", "requested_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ref": None,
+               "policy_run": run, "policy_source": runs[run]["source"], "checkpoint": ck,
                "kind": "hybrid_selection", "manifest": runs[run]["manifest"], "args": args,
                "note": "selection quality of a trained hybrid policy: its own capabilities, one step against its own primitive choice, and how often it selects "
                        "each where that helps or hurts; it measures, never trains or promotes anything"}

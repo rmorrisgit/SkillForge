@@ -1178,7 +1178,8 @@ def libraries(runs_dir=None):
     out = []
     for d in skills_mod.Catalogue(runs_dir=runs_dir).scan()["libraries"]:
         origins = sorted(_library_origins(d))
-        out.append({"library": rel(d), "origins": origins,
+        out.append({"library": rel(d), "origins": origins, "bundled": os.path.relpath(d, ROOT).replace(os.sep, "/").startswith("capabilities/"),   # bundled = tracked and read-only: never a target
+
                     "capability_kind": "predictive" if set(origins) & {"human_reference", "llm_predictive", "mock_predictive"} else "reactive"})
     return out
 

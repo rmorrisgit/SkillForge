@@ -1,1 +1,4 @@
 pacman.c/** linguist-vendored=true
+
+# bundled capabilities are hash-verified: never let line-ending conversion touch their bytes
+capabilities/** -text

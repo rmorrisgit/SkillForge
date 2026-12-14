@@ -1,0 +1,348 @@
+{
+  "experiment_type": "hybrid_ppo",
+  "author": "rmorrisgit",
+  "started": "2026-12-13T23:14:18",
+  "git_commit": "07cdb214f1c43a04c352feabdd2695e8296356bf",
+  "git_dirty": true,
+  "python": "3.13.17",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_count": 20,
+  "torch": "2.15.0+cpu",
+  "torch_threads": 12,
+  "stable_baselines3": "2.9.2",
+  "gymnasium": "1.4.0",
+  "numpy": "2.5.5",
+  "native_library_sha256": "c26adc4e5c4bee59dd7736855ed5267173ab933a21aa42d73ed3272632a6fc59",
+  "collision_mode": "strict",
+  "seed": 1,
+  "objective": "profile_combined",
+  "action_mask": "stationary",
+  "algorithm": "MaskablePPO",
+  "sb3_contrib": "2.9.2",
+  "training_hash": "6806f12bdbbcb807",
+  "eval_hash": "f0c55aeb063dd7cd",
+  "reward_configuration": {
+    "objective": "profile_combined",
+    "weights": {
+      "score": 0.0,
+      "pellet": 10.0,
+      "level_clear": 1000.0,
+      "step": -0.5,
+      "life_loss": -50.0,
+      "pellet_progress": 0.3,
+      "stagnation": -1.0,
+      "repetition": -0.5,
+      "region_clear": 15.0,
+      "pill_timing": 15.0,
+      "danger_margin": 10.0,
+      "escape_routes": 10.0,
+      "isolation": 10.0
+    },
+    "preset_weights": {
+      "score": 0.0,
+      "pellet": 10.0,
+      "level_clear": 1000.0,
+      "step": -0.5,
+      "life_loss": -50.0,
+      "pellet_progress": 0.3,
+      "stagnation": -1.0,
+      "repetition": -0.5,
+      "region_clear": 15.0,
+      "pill_timing": 15.0,
+      "danger_margin": 10.0,
+      "escape_routes": 10.0,
+      "isolation": 10.0
+    },
+    "custom": false,
+    "customized_terms": {},
+    "optional_terms": [
+      "pellet_progress",
+      "stagnation",
+      "repetition",
+      "region_clear",
+      "pill_timing",
+      "danger_margin",
+      "escape_routes",
+      "isolation"
+    ],
+    "terms_version": "reward-terms-v3",
+    "definitions": {
+      "score": "game points gained (dots, power pellets, ghosts, fruit)",
+      "pellet": "dots and power pellets eaten",
+      "level_clear": "levels completed",
+      "step": "1 per primitive environment step (negative weight = time cost)",
+      "life_loss": "lives lost (negative weight = penalty)",
+      "pellet_progress": "potential-based shaping toward the nearest remaining pellet (maze-path distance); no net reward for eating",
+      "stagnation": "1 per step once no pellet has been eaten for 50 steps (negative weight = penalty for pellet droughts)",
+      "repetition": "1 when Pac-Man enters a tile among his last 16 tiles without eating (negative = penalty for dithering)",
+      "region_clear": "maze regions (16 blocks of about 8 x 7 tiles) emptied of pellets this step (positive = reward clearing whole regions)",
+      "pill_timing": "frightened ghosts within 10 maze tiles at the moment a power pellet is eaten (0-4; positive = reward well-timed pellets)",
+      "danger_margin": "potential: -(8 - maze distance of the nearest dangerous ghost) / 8, clipped at 0; positive weight = shaping away from danger",
+      "escape_routes": "potential: share of tiles within 6 steps Pac-Man reaches before every dangerous ghost, minus 1 (0 without danger)",
+      "isolation": "potential: -(isolated pellets, no neighbouring pellet) / 20, at most 20; positive weight = shaping against leaving strays"
+    },
+    "per": "primitive environment step (every PPO variant; a capability option sums its primitive steps' rewards)"
+  },
+  "init_model": {
+    "path": "runs/strict_pipeline_reference_s1/bc/model.zip",
+    "sha256": "492318d5afe7fbf0e3f7b740b4080df46f71190a8b8049a8603801120e101acf"
+  },
+  "hybrid": {
+    "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a",
+    "action_space_size": 8,
+    "n_primitive": 5,
+    "mask_mode": "stationary",
+    "api_version": "2",
+    "steps_per_selection": 1,
+    "skill_information": "skill API 2 state: exact frightened time left per ghost, speeds, scatter/chase clock, maze distances; features_v2 has none of the timers. A skill's availability mask can therefore carry timing information to the policy.",
+    "action_map": [
+      "noop",
+      "up",
+      "down",
+      "left",
+      "right",
+      "exp_001@v1",
+      "pred_001@v1",
+      "pred_002@v1"
+    ],
+    "skills": [
+      {
+        "skill_id": "exp_001",
+        "version": 1,
+        "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+        "name": "ra_safe_pellet_0_s1",
+        "origin": "llm_experimental",
+        "tier": "experimental",
+        "acceptance_mode": "reward-aligned-v1",
+        "evidence_level": "training_ready_experimental",
+        "library": "runs/ra_experimental_library"
+      },
+      {
+        "skill_id": "pred_001",
+        "version": 1,
+        "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+        "name": "safe_looping_h60",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "acceptance_mode": "human_reference",
+        "evidence_level": "none",
+        "library": "runs/scratch/safe_looping_h60_library",
+        "library_id": "lib-3ffd30c20d024828",
+        "ref": "lib-3ffd30c20d024828/pred_001@v1"
+      },
+      {
+        "skill_id": "pred_002",
+        "version": 1,
+        "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+        "name": "abstain_escape_h40",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "acceptance_mode": "human_reference",
+        "evidence_level": "none",
+        "library": "runs/scratch/abstain_escape_h40_library",
+        "library_id": "lib-ce20eb79905c412f",
+        "ref": "lib-ce20eb79905c412f/pred_002@v1"
+      }
+    ],
+    "tier": "mixed",
+    "predictive": {
+      "skills": [
+        {
+          "skill_id": "exp_001",
+          "version": 1,
+          "horizon": 20,
+          "continuation": "controller"
+        },
+        {
+          "skill_id": "pred_001",
+          "version": 1,
+          "horizon": 60,
+          "continuation": "controller"
+        },
+        {
+          "skill_id": "pred_002",
+          "version": 1,
+          "horizon": 40,
+          "continuation": "controller"
+        }
+      ],
+      "max_sim_steps_per_decision": 1200,
+      "simulator": "native snapshot of the live env, private env copy"
+    }
+  },
+  "timer_features": false,
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 51200,
+    "inherited_ppo_steps": 0,
+    "cumulative_ppo_steps": 51200,
+    "parent": {
+      "init_model_path": "runs/strict_pipeline_reference_s1/bc/model.zip",
+      "init_model_sha256": "492318d5afe7fbf0e3f7b740b4080df46f71190a8b8049a8603801120e101acf",
+      "init_model_verified": true,
+      "source_run": "runs/strict_pipeline_reference_s1/bc",
+      "source_checkpoint": "final",
+      "source_checkpoint_steps": 0,
+      "source_model_file": "runs/strict_pipeline_reference_s1/bc/model.zip",
+      "source_model_sha256": "492318d5afe7fbf0e3f7b740b4080df46f71190a8b8049a8603801120e101acf"
+    },
+    "behaviour_cloning": {
+      "stages": 1,
+      "total_samples": 15000,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": [
+        {
+          "stage_index": 0,
+          "kind": "behaviour_cloning",
+          "samples": 15000,
+          "run": "runs/strict_pipeline_reference_s1/bc",
+          "validation_samples": 1427,
+          "teacher": "joint_hybrid_bc(collision=strict, strategy=priority, aux_prim=0.5, smooth=0.08)",
+          "planner_sim_steps_per_decision": 137.8
+        }
+      ]
+    },
+    "predictive_simulation": {
+      "note": "Predictive simulator steps are inference-time lookahead steps, never counted as PPO environment steps.",
+      "uses_predictive_capabilities": true,
+      "current_run_mean_interpreter_steps": 2112.8
+    },
+    "capabilities": [
+      {
+        "action_index": 5,
+        "skill_id": "exp_001",
+        "version": 1,
+        "name": "ra_safe_pellet_0_s1",
+        "origin": "llm_experimental",
+        "tier": "experimental",
+        "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+        "acceptance_mode": "reward-aligned-v1"
+      },
+      {
+        "action_index": 6,
+        "skill_id": "pred_001",
+        "version": 1,
+        "name": "safe_looping_h60",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+        "ref": "lib-3ffd30c20d024828/pred_001@v1",
+        "acceptance_mode": "human_reference"
+      },
+      {
+        "action_index": 7,
+        "skill_id": "pred_002",
+        "version": 1,
+        "name": "abstain_escape_h40",
+        "origin": "human_reference",
+        "tier": "predictive",
+        "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+        "ref": "lib-ce20eb79905c412f/pred_002@v1",
+        "acceptance_mode": "human_reference"
+      }
+    ],
+    "stages": [
+      {
+        "kind": "behaviour_cloning",
+        "run": "runs/strict_pipeline_reference_s1/bc",
+        "checkpoint": "final",
+        "model_file": "runs/strict_pipeline_reference_s1/bc/model.zip",
+        "model_sha256": "492318d5afe7fbf0e3f7b740b4080df46f71190a8b8049a8603801120e101acf",
+        "verified": true,
+        "ppo_steps": 0,
+        "action_space": 8,
+        "bc_samples": 15000,
+        "validation_samples": 1427,
+        "epochs": 12,
+        "best_epoch": 6,
+        "teacher": "joint_hybrid_bc(collision=strict, strategy=priority, aux_prim=0.5, smooth=0.08)",
+        "planner_sim_steps_per_decision": 137.8,
+        "capabilities": [
+          {
+            "action_index": 5,
+            "skill_id": "exp_001",
+            "version": 1,
+            "name": "ra_safe_pellet_0_s1",
+            "origin": "llm_experimental",
+            "tier": "experimental",
+            "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+            "acceptance_mode": "reward-aligned-v1"
+          },
+          {
+            "action_index": 6,
+            "skill_id": "pred_001",
+            "version": 1,
+            "name": "safe_looping_h60",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+            "ref": "lib-3ffd30c20d024828/pred_001@v1",
+            "acceptance_mode": "human_reference"
+          },
+          {
+            "action_index": 7,
+            "skill_id": "pred_002",
+            "version": 1,
+            "name": "abstain_escape_h40",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+            "ref": "lib-ce20eb79905c412f/pred_002@v1",
+            "acceptance_mode": "human_reference"
+          }
+        ]
+      },
+      {
+        "kind": "ppo",
+        "experiment_type": "hybrid_ppo",
+        "run": "runs/strict_pipeline_reference_s1/ppo",
+        "checkpoint": "final",
+        "model_file": "runs/strict_pipeline_reference_s1/ppo/model.zip",
+        "model_sha256": "f7ae18d4d4e788609f2e1315e803268f332703b8b70cfccb3def0530b22c9c6a",
+        "verified": true,
+        "ppo_steps": 51200,
+        "objective": "profile_combined",
+        "seed": 1,
+        "action_space": 8,
+        "capabilities": [
+          {
+            "action_index": 5,
+            "skill_id": "exp_001",
+            "version": 1,
+            "name": "ra_safe_pellet_0_s1",
+            "origin": "llm_experimental",
+            "tier": "experimental",
+            "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e",
+            "acceptance_mode": "reward-aligned-v1"
+          },
+          {
+            "action_index": 6,
+            "skill_id": "pred_001",
+            "version": 1,
+            "name": "safe_looping_h60",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f",
+            "ref": "lib-3ffd30c20d024828/pred_001@v1",
+            "acceptance_mode": "human_reference"
+          },
+          {
+            "action_index": 7,
+            "skill_id": "pred_002",
+            "version": 1,
+            "name": "abstain_escape_h40",
+            "origin": "human_reference",
+            "tier": "predictive",
+            "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52",
+            "ref": "lib-ce20eb79905c412f/pred_002@v1",
+            "acceptance_mode": "human_reference"
+          }
+        ],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}

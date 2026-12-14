@@ -141,11 +141,11 @@ class FusedSimulationParityTests(unittest.TestCase):
     def test_three_cap_hybrid_space_resolution_matches_unplanned_execution(self):
         from skillforge.predictive.simulator import SimContext
         from skillforge.skills.hybrid import HybridActionSpace
-        cap_dir = os.path.join(ROOT, "configs", "capabilities", "hybrid_3cap")
+        cap_dir = os.path.join(ROOT, "capabilities", "libraries")
         files = [
-            ("exp_001", 1, os.path.join(cap_dir, "exp_001_ra_safe_pellet_0_s1.skill.py")),
-            ("pred_001", 1, os.path.join(cap_dir, "pred_001_safe_looping_h60.skill.py")),
-            ("pred_002", 1, os.path.join(cap_dir, "pred_002_abstain_escape_h40.skill.py")),
+            ("exp_001", 1, os.path.join(cap_dir, "ra_experimental_library", "skills", "exp_001", "v1", "skill.py")),
+            ("pred_001", 1, os.path.join(cap_dir, "safe_looping_h60_library", "skills", "pred_001", "v1", "skill.py")),
+            ("pred_002", 1, os.path.join(cap_dir, "abstain_escape_h40_library", "skills", "pred_002", "v1", "skill.py")),
         ]
         entries = [(sid, v, open(p, encoding="utf-8").read()) for sid, v, p in files]
         space_opt = HybridActionSpace(entries, manifest_hash="test", mask_mode="stationary")

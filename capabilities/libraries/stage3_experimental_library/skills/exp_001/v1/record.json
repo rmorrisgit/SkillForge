@@ -1,0 +1,66 @@
+{
+ "acceptance": {
+  "evidence_level": "training_ready_experimental",
+  "mode": "reward-aligned-v1",
+  "profile": null,
+  "protocol_hash": "ada34d2f60c3a510"
+ },
+ "api_version": "2",
+ "description": "Qwen nav-v1 endgame cleanup (best dev_pcf, -0.013)",
+ "language": "skillforge-restricted-python-1",
+ "name": "qwen_nav_endgame",
+ "objective": {
+  "name": "qwen_nav_endgame"
+ },
+ "origin": "llm_experimental",
+ "provenance": {
+  "discovery_run": "runs/stage2/lib/nav_guided_qwen_05_endgame_cleanup_s1_indep_degrep2/discovery/20261211-020940-1c27cc",
+  "input_class": "human_objective_research_guided",
+  "model": "qwen2.5-coder:7b",
+  "prior_acceptance": "none (development-only candidate)",
+  "provider": "ollama"
+ },
+ "qualification": {
+  "development_screen": {
+   "evidence_level": "training_ready_experimental",
+   "failed": [
+    "return_gain",
+    "beats_random",
+    "safety"
+   ]
+  },
+  "evidence_level": "training_ready_experimental",
+  "failures": [],
+  "qualified": true,
+  "reliability": {
+   "action_hist": [
+    388,
+    15,
+    8,
+    6,
+    6
+   ],
+   "determinism_checked": 100,
+   "determinism_mismatches": 0,
+   "error_kinds": {},
+   "errors": 0,
+   "largest_action_share": 0.917,
+   "masked": 0,
+   "max_steps": 699,
+   "mean_steps": 204.3,
+   "passed": true,
+   "states": 1500,
+   "usable": 423,
+   "usable_rate": 0.282
+  },
+  "source_sha256": "29ec91aea38c50506a5c94121d343ad4db84ad45d4607697d54a8a5b5d5f85b9",
+  "spec": "reward-aligned-v1",
+  "spec_hash": "ada34d2f60c3a510"
+ },
+ "schema": 1,
+ "sha256": "29ec91aea38c50506a5c94121d343ad4db84ad45d4607697d54a8a5b5d5f85b9",
+ "skill_id": "exp_001",
+ "status": "experimental",
+ "tier": "experimental",
+ "version": 1
+}

@@ -590,7 +590,7 @@ function overview(d) {
     nodes.push(sectionBox("Evaluation summary", kvTable([["Evaluation protocol", d.protocol.label], ["Requirements met", req ? `${req.met} of ${req.total}` : null], ["Last stage reached", e.last_stage],
         ["Failed requirements", e.failed_requirements?.length ? e.failed_requirements.join(", ") : (req ? "none" : null)], ["Parameter optimization", d.optimization.label]]),
         el("div", { class: "hint" }, "The full stage-by-stage report is in the Evaluation results tab.")));
-    nodes.push(sectionBox("Registration", kvTable([["Registered", d.registered ? `yes: library ${d.library}, ${d.skill_id} v${d.version}` : "no"], ["Production eligible", d.production_eligible ? "yes (accepted, LLM-discovered through the registered provider)" : "no"],
+    nodes.push(sectionBox("Registration", kvTable([["Registered", d.registered ? `yes: library ${d.library}${String(d.library).startsWith("capabilities/") ? " (bundled, read-only)" : ""}, ${d.skill_id} v${d.version}` : "no"], ["Production eligible", d.production_eligible ? "yes (accepted, LLM-discovered through the registered provider)" : "no"],
         ["Capability sets holding it", d.manifests.length ? el("div", {}, d.manifests.map((m) => { const cs = CapSets.byId(m.manifest_hash);
             return el("div", {}, cs ? el("a", { href: `/skills.html?set=${encodeURIComponent(cs.id)}`, onclick: (ev) => { ev.preventDefault(); setTab("sets", true); CapSets.open(cs.id); } }, cs.name)
                 : el("span", { class: "mono" }, shortHash(m.manifest_hash, 14)), ` (${m.production ? "production" : "non-production"})`); })) : "none"]]),

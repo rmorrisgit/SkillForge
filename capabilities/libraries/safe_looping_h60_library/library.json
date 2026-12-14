@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "next_id": 2,
+ "skills": [
+  {
+   "skill_id": "pred_001",
+   "name": "safe_looping_h60",
+   "latest_version": 1,
+   "origin": "human_reference",
+   "signature": "predictive"
+  }
+ ]
+}

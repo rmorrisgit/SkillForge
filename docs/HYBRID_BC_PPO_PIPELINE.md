@@ -16,10 +16,11 @@ Prerequisites on a clean checkout:
 ```powershell
 # Build the strict-collision native core
 .\.venv\Scripts\python.exe pacman_gym\build.py --strict
-
-# Materialize the reference 3-capability libraries and mixed manifest
-.\.venv\Scripts\python.exe -m diagnostics.reproduce_3cap setup-libraries
 ```
+
+The reference 3-capability libraries and mixed manifest are tracked in `capabilities/` (see `capabilities/README.md`). The recorded
+`runs/...` locations in the configuration resolve to them automatically when `runs/` does not have a local copy, so nothing is
+materialized at install time. `python -m diagnostics.reproduce_3cap setup-libraries` is optional and only re-creates local copies under `runs/`.
 
 Validate dependencies without training:
 

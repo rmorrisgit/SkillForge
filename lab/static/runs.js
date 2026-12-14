@@ -623,7 +623,7 @@ const Games = (function () {
             pointLabel(p) + (busy(p) ? " · recording…" : !p.recorded ? " · not recorded" : !p.heatmap ? " · no heatmap" : ""))));
         $("games-point").value = GAME_POINT;
         const missing = pts.filter((p) => (!p.recorded || !p.heatmap) && !busy(p));
-        $("point-all").hidden = !missing.length || state.unsupported;
+        $("point-all").hidden = !missing.length || state.unsupported || state.read_only;
         $("point-all").textContent = `Record the ${missing.length} missing`;
         const p = pts.find((x) => x.policy === GAME_POINT), total = pts[pts.length - 1]?.steps;
         $("point-note").textContent = !p ? "" : p.policy === "final" ? "the model at the end of training"
@@ -643,6 +643,14 @@ const Games = (function () {
                         + (job.status === "queued" ? "Waiting for the replays before it to finish. " : "")
                         + "They appear here as soon as they are written."),
                     el("pre", { class: "log-tail" }, (job.log_tail || []).join("\n"))];
+        }
+        if (s.read_only) {
+            return [el("h2", {}, "Bundled reference run (read-only)"),
+                    el("div", { class: "hint" }, "Reference runs in reference_runs/ are read-only, so multi-game Training room replays are not generated into them. ",
+                       "See ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); setTab("training"); } }, "Training stats"),
+                       " for recorded evaluation results and representative replays, or use ",
+                       el("a", { href: `/replay.html?tab=record&run=${encodeURIComponent(run)}` }, "Replay › Record replay"),
+                       " to record a new replay locally.")];
         }
         if (s.unsupported && s.status !== "running") {
             return [el("h2", {}, "No replays for this run"),
@@ -979,6 +987,12 @@ document.addEventListener("keydown", (e) => {
 // ---- summary and learning curve ------------------------------------------------------------------------------------
 
 function stat(k, v) { return el("div", { class: "stat" }, el("div", { class: "k" }, k), el("div", { class: "v" }, v)); }
+function statLine(k, v, sub = "", title = "") {
+    return el("div", { class: "run-stat-row", title: title || null },
+        el("span", { class: "run-stat-k" }, `${k}: `),
+        el("span", { class: "run-stat-v" }, v),
+        sub ? el("span", { class: "run-stat-sub" }, ` (${sub})`) : null);
+}
 
 function mean(xs) { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; }
 
@@ -1010,18 +1024,21 @@ function renderSummary(data) {
     const last20 = eps.slice(-20);
     const sum = (k) => s.envs.reduce((a, e) => a + (e[k] || 0), 0);
     const finished = Boolean(s.finished || data.status === "finished");
-    const tiles = [
-        stat("Timesteps", `${fmt.int(steps)}${total ? " / " + fmt.steps(total) : ""}`),
-        stat("Steps / s", fmt.int(fps)),
-        stat("Elapsed", fmt.dur(elapsed)),
+    const progressStats = [
+        statLine("Timesteps", `${fmt.int(steps)}${total ? " / " + fmt.steps(total) : ""}`),
+        statLine("Steps / s", fmt.int(fps)),
+        statLine("Elapsed", fmt.dur(elapsed)),
     ];
-    if (!finished) tiles.push(stat("ETA", has(eta) ? fmt.dur(eta) : "—"));
-    tiles.push(
-        stat("Episodes finished", fmt.int(sum("episodes_done"))),
-        stat("Mean score, last 20", fmt.int(mean(last20.map((e) => e[1])))),
-        stat("Levels cleared", fmt.int(sum("levels_cleared"))),
-        stat("Deaths", fmt.int(sum("deaths"))));
-    $("stats").replaceChildren(...tiles);
+    if (!finished) progressStats.push(statLine("ETA", has(eta) ? fmt.dur(eta) : "—"));
+    const gameplayStats = [
+        statLine("Episodes finished", fmt.int(sum("episodes_done"))),
+        statLine("Mean score, last 20", fmt.int(mean(last20.map((e) => e[1])))),
+        statLine("Levels cleared", fmt.int(sum("levels_cleared"))),
+        statLine("Deaths", fmt.int(sum("deaths"))),
+    ];
+    $("stats").replaceChildren(
+        el("div", { class: "run-stats-col" }, ...progressStats),
+        el("div", { class: "run-stats-col" }, ...gameplayStats));
     const live = data.status === "running" ? liveState(p, data.age) : null;
     const badgeSlot = $("run-badge");
     if (badgeSlot) {
@@ -1189,14 +1206,14 @@ function renderRunList() {
     const hidden = RUN && RUNS.some((r) => r.name === RUN) && !shown.some((r) => r.name === RUN);
     $("run-count").textContent = !RUNS.length ? "" : (shown.length === RUNS.length ? `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}` : `${shown.length} of ${RUNS.length} runs`)
         + (hidden ? " · the selected run is hidden by the active filters" : "");
-    const sig = JSON.stringify([runFilter, runStatusFilter, RUN, shown.map((r) => [r.name, r.status, r.timesteps, r.timesteps_done, runVariant(r)])]);
+    const sig = JSON.stringify([runFilter, runStatusFilter, RUN, shown.map((r) => [r.name, r.source, r.status, r.timesteps, r.timesteps_done, runVariant(r)])]);
     if (sig === runListSig) return;                              // nothing visible changed: keep scroll position and focus
     runListSig = sig;
     const scroll = list.scrollTop, focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : null;
     list.replaceChildren(...(shown.length ? shown.map((r) => el("button", { type: "button", class: "run-row" + (r.name === RUN ? " on" : ""), "data-run": r.name,
-            title: r.name, "aria-current": r.name === RUN ? "true" : null, onclick: () => chooseRun(r.name) },
+            title: r.source === "reference" ? `${r.name} (bundled reference run, read-only)` : r.name, "aria-current": r.name === RUN ? "true" : null, onclick: () => chooseRun(r.name) },
         el("span", { class: "rn" }, r.name),
-        el("span", { class: "rp" }, modelClassBadge(r.classification)),
+        el("span", { class: "rp" }, modelClassBadge(r.classification), r.source === "reference" ? el("span", { class: "tag", style: "margin-left:4px" }, "reference") : null),
         el("span", { class: "rs", title: "training timesteps" }, runSteps(r)),
         runBadge(r.status))) : [el("div", { class: "run-list-empty" }, RUNS.length ? "No runs match the current filters." : "No runs yet.")]));
     list.scrollTop = scroll;
