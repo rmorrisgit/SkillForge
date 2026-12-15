@@ -1968,17 +1968,6 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   color: var(--sf-ink);
 }
 
-.sf-detail-actions {
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--sf-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .sf-set-hero-text {
   margin-bottom: 16px;
 }
@@ -2419,11 +2408,6 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 
   :is(#discoveries-root, #models-root) .sf-meta-value.mono {
     font-size: 12px;
-  }
-
-  :is(#discoveries-root, #models-root) .sf-detail-actions {
-    margin-top: 14px;
-    padding-top: 12px;
   }
 
   :is(#discoveries-root, #models-root) .sf-set-list {
