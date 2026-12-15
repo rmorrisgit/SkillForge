@@ -429,8 +429,9 @@ try {
         await click("sfv-lb-tab-agg");
         await sleep(250);
         const aggTxt = await js("document.getElementById('leaderboard-section').textContent");
-        check("Leaderboard Aggregate view shows AGGREGATE scope and cumulative/current steps, without engine labels or compare boxes",
-            aggTxt.includes("AGGREGATE") && !aggTxt.includes("LEGACY") && !aggTxt.includes("STRICT") && (aggTxt.includes("Cumulative PPO") || aggTxt.includes("current run")) &&
+        const hasScopeTag = await js("!!document.querySelector('#sfv-lb-table .lb-scope')");
+        check("Leaderboard Aggregate view shows cumulative/current steps, without scope tags, engine labels or compare boxes",
+            !hasScopeTag && !aggTxt.includes("LEGACY") && !aggTxt.includes("STRICT") && (aggTxt.includes("Cumulative PPO") || aggTxt.includes("current run")) &&
             (await js("!document.getElementById('sfv-lb-engine') && !document.querySelector('#sfv-lb-table input[type=checkbox]') && !document.getElementById('sfv-lb-compare')")) === true);
         // pages of 5 or 10 rows
         const pageOk = JSON.parse(await js(`JSON.stringify((() => {
