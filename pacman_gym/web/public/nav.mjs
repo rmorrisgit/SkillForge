@@ -117,6 +117,15 @@ export function mountPublicNav(root, { active = "", env = DEFAULT_ENVIRONMENT_ID
     right.appendChild(globalThis.SFTheme.createToggleButton({ id: "sf-theme-toggle", className: "sf-theme-btn", size: 16 }));
   }
 
+  // the public-only deployment (lab/server.py --public marks its pages <html data-sf-public="1">) has no Lab: no link, and no probe for one
+  if (document.documentElement.dataset.sfPublic === "1") {
+    try { localStorage.removeItem(LAB_FLAG_KEY); } catch { /* ignore */ }
+    inner.append(left, right);
+    nav.appendChild(inner);
+    root.replaceChildren(nav);
+    return;
+  }
+
   const ws = document.createElement("a");
   ws.id = "to-workspace";
   ws.className = "sf-workspace-btn workspace-link";

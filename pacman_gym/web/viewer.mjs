@@ -69,9 +69,6 @@ const VIEWER_MARKUP = `
       <div id="viewport-idle" class="viewport-idle" hidden>Select a replay to watch.</div>
     </div>
   </div>
-  <footer class="game-viewport-status" data-slot="status">
-    <div class="lives-row"><canvas id="lives" width="224" height="12" role="img" aria-label="lives"></canvas></div>
-  </footer>
 </section>
 <div id="baseline-panel" hidden>Pathfinding baseline driving pacman_core.wasm. Each step holds an action for 4 ticks (15 steps/s at real-time speed).
   <label><input id="fast" type="checkbox"> 10x speed</label></div>
@@ -189,7 +186,6 @@ const canvas = document.getElementById("c");
 // canvas, then copied to the visible canvas with nearest-neighbour scaling at the canvas's real device-pixel size, so the browser never
 // rescales it and every game pixel has hard edges at any viewport size or browser zoom.
 const BOARD_W = 224, BOARD_H = 248;
-const LIVES_H = 12;
 const boardFrame = document.createElement("canvas");             // not "frame": that name is the animation loop below
 boardFrame.width = BOARD_W; boardFrame.height = BOARD_H;
 const ctx = boardFrame.getContext("2d");
@@ -237,52 +233,16 @@ function measureCanvas(entry) {
     const w = Math.max(1, rawW), h = Math.max(1, rawH);
     if (!deviceSize || deviceSize[0] !== w || deviceSize[1] !== h) { deviceSize = [w, h]; present(); }
 }
-// ---- lives indicator under the maze: one Pac-Man disc (same mask, colour and scale as on the board) per remaining life, drawn in game
-// pixels (224 x 12, the maze's width) and copied to the screen the same nearest-neighbour way. Redrawn from the observation by draw().
-const livesCanvas = document.getElementById("lives");
-const livesFrame = document.createElement("canvas");
-livesFrame.width = BOARD_W; livesFrame.height = LIVES_H;
-const livesCtx = livesFrame.getContext("2d"), livesScreen = livesCanvas.getContext("2d");
-let livesShown = null, livesDevice = null;
-function presentLives() {
-    const [w, h] = livesDevice || fallbackDeviceSize(livesCanvas, BOARD_W, LIVES_H);
-    if (livesCanvas.width !== w || livesCanvas.height !== h) { livesCanvas.width = w; livesCanvas.height = h; }
-    livesScreen.imageSmoothingEnabled = false;
-    livesScreen.drawImage(livesFrame, 0, 0, w, h);
-}
-function drawLives(lives) {
-    const n = Math.max(0, Math.min(13, lives | 0));                       // 13 discs fill the maze width
-    if (n === livesShown) return;
-    livesShown = n;
-    livesCtx.fillStyle = "#000"; livesCtx.fillRect(0, 0, livesFrame.width, livesFrame.height);
-    for (let i = 0; i < n; i++) fillMask(ACTOR_MASK, 6 + 16 * i, 6, "#ff0", livesCtx);   // first disc flush with the maze's left edge
-    livesCanvas.setAttribute("aria-label", `${n} ${n === 1 ? "life" : "lives"}`);
-    presentLives();
-}
-function measureLives(entry) {
-    const dpr = window.devicePixelRatio || 1;
-    const box = entry?.devicePixelContentBoxSize?.[0];
-    const r = livesCanvas.getBoundingClientRect();
-    const scaledW = Math.round(r.width * dpr), scaledH = Math.round(r.height * dpr);
-    const rawW = box && Math.abs(box.inlineSize - scaledW) <= 2 ? box.inlineSize : scaledW;
-    const rawH = box && Math.abs(box.blockSize - scaledH) <= 2 ? box.blockSize : scaledH;
-    if (rawW <= 0 || rawH <= 0) return;
-    const w = Math.max(1, rawW), h = Math.max(1, rawH);
-    if (!livesDevice || livesDevice[0] !== w || livesDevice[1] !== h) { livesDevice = [w, h]; presentLives(); }
-}
 if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver((entries) => measureCanvas(entries[0]));
     try { ro.observe(canvas, { box: "device-pixel-content-box" }); } catch { ro.observe(canvas); }
-    const lro = new ResizeObserver((entries) => measureLives(entries[0]));
-    try { lro.observe(livesCanvas, { box: "device-pixel-content-box" }); } catch { lro.observe(livesCanvas); }
 }
-window.addEventListener("resize", () => { measureCanvas(null); measureLives(null); });  // browser zoom changes devicePixelRatio (also seen by the observer)
-// Self-contained game viewport slots: header (HUD metrics), stage (environment renderer), and footer (game-specific status).
+window.addEventListener("resize", () => { measureCanvas(null); });  // browser zoom changes devicePixelRatio (also seen by the observer)
+// Self-contained game viewport slots: header (HUD metrics), and stage (environment renderer).
 const gameViewport = {
     root: document.getElementById("game-viewport"),
     hud: document.getElementById("hud"),
     stage: document.querySelector("#game-viewport [data-slot='renderer']"),
-    status: document.querySelector("#game-viewport [data-slot='status']"),
 };
 const hud = gameViewport.hud;
 const $ = (id) => document.getElementById(id);
@@ -290,6 +250,8 @@ const GHOST_COLORS = ["#f00", "#fbb", "#0ff", "#fb5"];
 const BONUS_COLOR = "#0f8";
 const STEP_MS = 1000 / 15;
 const REPLAY_DIR = new URL("replays/", import.meta.url).href;   // pacman_gym/web/replays/index.json lists the replays
+// the public-only deployment marks its page <html data-sf-public="1"> (lab/server.py): public wording, and nothing links into the Lab
+const PUBLIC_SITE = document.documentElement.dataset.sfPublic === "1";
 let obs = null, done = false, games = 1, best = 0, acc = 0, last = performance.now();
 // Standalone homepage shows the splash screen once per browser session (sessionStorage) and again on explicit page reload,
 // unless bypassed by a direct replay link (?replay=, ?replay_url=), ?mode=replay, ?mode=baseline, or returning from the Lab.
@@ -316,7 +278,6 @@ function drawIdleCanvas() {
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 224, 248);
     canvas.dataset.bonusActive = "0";
     present();
-    drawLives(0);
     canvas.closest(".board-wrap")?.classList.add("is-idle");
     const idleEl = $("viewport-idle");
     if (idleEl) idleEl.hidden = false;
@@ -347,7 +308,6 @@ function draw(o, overlay = null) {
     o.ghosts.forEach((g, i) => circle(g.x, g.y, g.state === 4 ? "#fff" : g.frightened ? "#22f" : GHOST_COLORS[i]));
     circle(o.pacman.x, o.pacman.y, "#ff0");
     present();
-    drawLives(o.lives);
 }
 
 let lastHudKey = "";
@@ -717,7 +677,8 @@ function renderFeed(k) {
     } else {
         $("act-empty").textContent = count === 0 ? (entries.length === 0 ? "nothing of this kind in this replay" : "nothing yet: entries appear as the replay reaches them") : "";
     }
-    if (actStick && rows.childElementCount !== before) box.scrollTop = box.scrollHeight;
+    // while following, stay at the bottom after every render, also when rows only grew taller (a grouped row extending) without a new row
+    if (actStick && (rows.childElementCount !== before || box.scrollHeight - box.scrollTop - box.clientHeight > 1)) box.scrollTop = box.scrollHeight;
     $("act-latest").hidden = actStick || count === 0;
     document.body.dataset.activityMode = feedMode;
     document.body.dataset.activityShown = String(count);
@@ -752,12 +713,22 @@ $("act-toggle").addEventListener("click", () => {
     renderedK = -1; renderActivity();
 });
 try { if (localStorage.getItem("skillforge.activity.collapsed") === "1") { $("activity").classList.add("collapsed"); $("act-toggle").textContent = "show"; $("act-toggle").setAttribute("aria-expanded", "false"); } } catch { /* ignore */ }
+// Following the latest entry (actStick) switches OFF only when the user scrolls UP away from the bottom, and back ON whenever the feed is at
+// the bottom. A scroll event that is not an upward move (layout shifts from rows growing or being trimmed, our own scroll to the bottom) never
+// switches it off, which is what used to lose the "follow" state after "jump to latest".
+let feedLastTop = 0;
 $("act-feed").addEventListener("scroll", () => {
     const box = $("act-feed");
-    actStick = box.scrollHeight - box.scrollTop - box.clientHeight < 30;         // following the latest entry until the user scrolls back
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 30) actStick = true;
+    else if (box.scrollTop < feedLastTop) actStick = false;
+    feedLastTop = box.scrollTop;
     $("act-latest").hidden = actStick || feed.end === 0;
 });
-$("act-latest").addEventListener("click", () => { actStick = true; feed.expanded = false; renderedK = -1; renderActivity(); const box = $("act-feed"); box.scrollTop = box.scrollHeight; $("act-latest").hidden = true; });
+$("act-latest").addEventListener("click", () => {
+    actStick = true; feed.expanded = false; renderedK = -1; renderActivity();
+    const box = $("act-feed"); box.scrollTop = box.scrollHeight; feedLastTop = box.scrollTop;
+    $("act-latest").hidden = true;
+});
 $("act-earlier").addEventListener("click", () => {
     if (!analysis || feed.start === 0) { syncEarlierButton(); return; }
     // the same entries the feed shows (Rewards: the reward events, not the move list)
@@ -1415,10 +1386,12 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
     }
     if (entries.length === 0) {
         sel.hidden = true;
-        $("replay-list").replaceChildren(el("div", "afoot", "No replays yet. Record one from a trained model."));
+        // the public deployment has no Lab to record from: say only that there is nothing to watch yet
+        $("replay-list").replaceChildren(el("div", "afoot", PUBLIC_SITE ? "No replays have been published yet." : "No replays yet. Record one from a trained model."));
         $("rl-count").textContent = "0";
-        $("replay-meta").textContent = "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
-            "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
+        $("replay-meta").textContent = PUBLIC_SITE ? "No replays have been published yet. Check back soon."
+            : "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
+              "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
         return;
@@ -1568,7 +1541,8 @@ try {
 
 const hasLab = Boolean(heat !== null || root.classList.contains("in-lab"));
 const rewardStore = createRewardStore({
-    hasLab,
+    // the public deployment has no training stack to reconstruct shaped rewards with: rewards are computed in the browser (core terms) instead
+    hasLab: hasLab && !PUBLIC_SITE,
     onChange: () => {
         if (feed.mode === "rewards") resetFeed();
         renderedK = -1;
@@ -1597,7 +1571,7 @@ function watchReplayUrl(u) {
     (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
 }
 leaderboard = mountLeaderboard($("leaderboard-section"), {
-    hasLab, inLab: root.classList.contains("in-lab"),
+    hasLab, inLab: root.classList.contains("in-lab"), publicSite: PUBLIC_SITE,
     onWatchFile: watchReplayFile,
     onWatchUrl: watchReplayUrl,
     getActiveFile: () => listFile,

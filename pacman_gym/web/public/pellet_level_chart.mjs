@@ -64,7 +64,7 @@ async function drawBars(host, rows, n) {
       data: {
         labels: rows.map((r) => `Level ${r.level}`),
         datasets: [{
-          data: rows.map((r) => 100 * r.mean), backgroundColor: getComputedStyle(document.documentElement).getPropertyValue("--sf-chart-bar").trim() || c.line, borderWidth: 0,
+          data: rows.map((r) => 100 * r.mean), backgroundColor: c.line, borderWidth: 0,         // c.line = --sf-chart-line, the cyan of the other charts
           borderSkipped: "bottom", borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 64, categoryPercentage: 0.72,
         }],
       },

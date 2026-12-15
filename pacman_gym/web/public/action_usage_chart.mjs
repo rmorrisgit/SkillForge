@@ -97,7 +97,7 @@ function palette() {
     caps: [1, 2, 3, 4, 5, 6].map((i) => v(`--sf-act-cap-${i}`, "#35f6e6")),
     prim: Object.fromEntries(PRIMITIVES.map((k) => [k, v(`--sf-act-${k}`, "#ff6a00")])),
     primShade: PRIMITIVES.map((_, i) => v(`--sf-act-shade-${i + 1}`, "#ff6a00")),
-    primGroup: v("--sf-act-primitive", "#6c7cff"),
+    primGroup: v("--sf-act-primitive", "#808898"),
   };
 }
 

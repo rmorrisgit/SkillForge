@@ -150,6 +150,15 @@ function aggregateRow(e, c, suite) {
     return null;
 }
 
+// a same-site page other than the three public ones (Replays, Models, Discoveries): a Lab page, which the public deployment does not serve
+const PUBLIC_PAGES = new Set(["/", "/index.html", "/models", "/models.html", "/discoveries", "/discoveries.html"]);
+function isLabPage(url) {
+    try {
+        const u = new URL(url, location.href);
+        return u.origin === location.origin && !PUBLIC_PAGES.has(u.pathname);
+    } catch { return true; }
+}
+
 function gameRowsFor(e, gamesMap) {
     const out = [];
     for (const r of e.replays || []) {
@@ -171,7 +180,7 @@ function gameRowsFor(e, gamesMap) {
             rowId: `tr:${e.name}:${g.file}`,
             kind: "game", e, suite: g.suite || null,
             checkpoint: g.policy === "final" ? "final" : Number(String(g.policy).replace(/^ckpt/, "")) || g.policy,
-            episode: g.episode ?? null, origin: "games", file: null,
+            episode: g.episode ?? null, origin: "games", file: null, gameFile: g.file || null,
             url: `/runs.html?run=${encodeURIComponent(e.name)}&tab=room&model=${encodeURIComponent(g.policy)}`,
             title: g.file || "", engineMode: entryEngineMode(e), lineage: normalizeLineage(e),
             evalHash: e?.hashes?.evaluation || null,
@@ -232,7 +241,9 @@ function entriesFromReplays(listEntries, replayDataMap) {
 }
 
 export function mountLeaderboard(host, opts = {}) {
-    const { hasLab = false, inLab = false, onWatchFile = null, onWatchUrl = null, getActiveFile = () => null } = opts;
+    // publicSite: the public-only deployment (lab/server.py --public). Its server answers 404 for every Lab page, so no row links into the Lab:
+    // a recorded game opens in the viewer above, and a row whose only link is a Lab page has no Watch button.
+    const { hasLab = false, inLab = false, publicSite = false, onWatchFile = null, onWatchUrl = null, getActiveFile = () => null } = opts;
     const saved = (() => { try { return JSON.parse(localStorage.getItem(LB_STORE)) || {}; } catch { return {}; } })();
     const state = {
         view: saved.view === "games" ? "games" : (hasLab ? (saved.view || "aggregate") : "games"),
@@ -362,7 +373,12 @@ export function mountLeaderboard(host, opts = {}) {
     }
 
     function matchingReplay(row) {
-        if (row.kind === "game") return { file: row.file, url: row.url, origin: row.origin, title: row.title };
+        if (row.kind === "game") {
+            // a recorded game (/api/games): in the Lab it is played in the Runs page's Training room; on the public site it opens in the viewer
+            const watchUrl = publicSite && row.origin === "games" && row.gameFile
+                ? `/api/games/${encodeURIComponent(row.e.name)}/${encodeURIComponent(row.gameFile)}` : null;
+            return { file: row.file, url: publicSite && row.origin === "games" ? null : row.url, watchUrl, origin: row.origin, title: row.title };
+        }
         const list = row.e.replays || [];
         const exact = list.find((x) => x.suite === row.suite && (x.checkpoint === row.checkpoint
             || (x.checkpoint == null && row.at !== null && x.timesteps === row.at)));
@@ -376,11 +392,23 @@ export function mountLeaderboard(host, opts = {}) {
             onWatchFile(rep.file);
             return;
         }
+        if (rep.watchUrl && onWatchUrl) {                   // public site: a recorded game's JSON, opened in the viewer
+            onWatchUrl(rep.watchUrl);
+            return;
+        }
         if (rep.url && rep.url.includes("replay_url=") && onWatchUrl) {
             const m = rep.url.match(/replay_url=([^&]+)/);
             if (m) { onWatchUrl(decodeURIComponent(m[1])); return; }
         }
-        if (rep.url) window.location.href = rep.url;
+        if (rep.url && !(publicSite && isLabPage(rep.url))) window.location.href = rep.url;
+    }
+
+    // whether a row can be opened at all: on the public site a link that only leads to a Lab page cannot
+    function watchable(rep) {
+        if (!rep) return false;
+        if (rep.origin === "games") return Boolean(rep.watchUrl);
+        if (!publicSite || rep.file) return true;
+        return Boolean(rep.url && (rep.url.includes("replay_url=") || !isLabPage(rep.url)));
     }
 
     function stepsCell(lin) {
@@ -534,14 +562,15 @@ export function mountLeaderboard(host, opts = {}) {
                 ),
             );
             const actionCell = el("td", { class: "lb-c-act" },
-                rep && rep.origin !== "games"
+                watchable(rep)
                     ? el("button", {
                         type: "button",
                         class: `lb-watch-btn${isActive ? " active" : ""}`,
                         title: rep.title || (rep.file ? `Watch ${rep.file}` : "Open replay"),
                         onclick: () => openRowReplay(rep),
                     }, isActive ? "Playing" : "Watch")
-                    : el("span", { class: "lb-na", title: rep ? "Played in the Lab's Training room" : NR }, rep ? "—" : "no replay"),
+                    : el("span", { class: "lb-na", title: rep ? (publicSite ? "No replay is published for this row" : "Played in the Lab's Training room") : NR },
+                        rep && !publicSite ? "—" : "no replay"),
             );
             const rank = first + idx;
             const rankCls = rank === 0 ? "lb-rank r1" : rank === 1 ? "lb-rank r2" : rank === 2 ? "lb-rank r3" : "lb-rank";
