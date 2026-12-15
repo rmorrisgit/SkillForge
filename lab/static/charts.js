@@ -518,3 +518,35 @@ function drawScatter(container, opts) {
         },
     });
 }
+
+// Re-apply CSS theme colours to all live Chart.js instances whenever the user toggles light/dark mode.
+document.addEventListener("sf:theme", () => {
+    if (!chartsAvailable()) return;
+    const { color, tooltip } = chartTheme(false);
+    const muted = color("--muted"), ink = color("--ink"), panel = color("--panel"), line = color("--line"), strong = color("--line-strong");
+    for (const box of document.querySelectorAll(".chart")) {
+        const ch = box._chart;
+        if (!ch) continue;
+        const scales = ch.options?.scales || {};
+        for (const sc of Object.values(scales)) {
+            if (sc?.ticks) sc.ticks.color = sc.type === "category" ? ink : muted;
+            if (sc?.title) sc.title.color = muted;
+            if (sc?.grid && sc.grid.color) sc.grid.color = line;
+            if (sc?.border && sc.border.color) sc.border.color = strong;
+        }
+        if (ch.options?.plugins?.tooltip) {
+            Object.assign(ch.options.plugins.tooltip, {
+                backgroundColor: tooltip.backgroundColor,
+                borderColor: tooltip.borderColor,
+                titleColor: tooltip.titleColor,
+                bodyColor: tooltip.bodyColor,
+            });
+        }
+        for (const ds of ch.data?.datasets || []) {
+            if (ds.pointBorderColor && typeof ds.pointBorderColor === "string") ds.pointBorderColor = panel;
+            if (ch.config?.type === "scatter" && typeof ds.borderColor === "string") ds.borderColor = panel;
+            if (ch.config?.type === "doughnut" && typeof ds.borderColor === "string") ds.borderColor = panel;
+        }
+        ch.update("none");
+    }
+});

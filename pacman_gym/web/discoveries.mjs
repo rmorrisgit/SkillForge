@@ -539,15 +539,16 @@ function renderCapabilitiesView() {
     el("div", { class: "sf-icon-grid", id: "sf-icon-grid", role: "listbox", "aria-label": "Capabilities" })
   );
 
+  const codeHost = el("div", { id: "sf-code-host", class: "sf-code-full" });
+
   const detailPane = el(
     "section",
     { class: "sf-detail-pane", "aria-label": "Selected capability" },
-    el("div", { id: "sf-selected-host" })
+    el("div", { id: "sf-selected-host" }),
+    codeHost
   );
 
-  const codeHost = el("div", { id: "sf-code-host", class: "sf-code-full" });
-
-  host.replaceChildren(el("div", { class: "sf-rpg-layout" }, spellbook, detailPane), codeHost);
+  host.replaceChildren(el("div", { class: "sf-rpg-layout" }, spellbook, detailPane));
   renderIconGrid();
 }
 
@@ -644,7 +645,7 @@ async function selectCapability(id, { pushUrl = true } = {}) {
     if (lightEntry) renderSelectedCard(lightEntry, state.evalLevelCache.get(id));
     if (codeHost) {
       codeHost.replaceChildren(
-        el("section", { class: "sf-panel", style: "margin-bottom:0;" }, el("h2", {}, "Implementation"), el("div", { class: "sf-note" }, "Loading source…"))
+        el("section", { class: "sf-impl-section" }, el("h2", {}, "Implementation"), el("div", { class: "sf-note" }, "Loading source…"))
       );
     }
     try {
@@ -711,7 +712,7 @@ function renderSelectedCard(d, evidenceLevel = null) {
 
   const actions = el(
     "div",
-    { style: "margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--sf-border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;" },
+    { class: "sf-detail-actions" },
     el(
       "a",
       { class: "sf-btn sf-btn-accent", href: `/skills.html?id=${encodeURIComponent(d.id)}` },
@@ -741,7 +742,7 @@ function renderCodeSection(d, code) {
     host.replaceChildren(
       el(
         "section",
-        { class: "sf-panel", style: "margin-bottom:0;" },
+        { class: "sf-impl-section" },
         el("h2", {}, "Implementation"),
         el("div", { class: "sf-note" }, "No source code is recorded for this capability.")
       )
@@ -806,7 +807,7 @@ function renderCodeSection(d, code) {
   host.replaceChildren(
     el(
       "section",
-      { class: "sf-panel", style: "margin-bottom:0;" },
+      { class: "sf-impl-section" },
       el(
         "div",
         { class: "sf-code-toolbar" },
@@ -1001,8 +1002,8 @@ function renderCapsetDetail(s) {
 
   const modelSection = el(
     "div",
-    { style: "margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--sf-border);" },
-    el("h3", { style: "margin: 0 0 8px; font-size: 14px; color: var(--sf-ink-2);" }, "Associated Trained Models"),
+    { class: "sf-set-section" },
+    el("h3", { class: "sf-set-section-title" }, "Associated Trained Models"),
     models.length
       ? el(
           "div",
@@ -1032,7 +1033,7 @@ function renderCapsetDetail(s) {
 
   const actions = el(
     "div",
-    { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border); display: flex; align-items: center; gap: 10px;" },
+    { class: "sf-detail-actions" },
     el(
       "a",
       { class: "sf-btn sf-btn-accent", href: `/skills.html?set=${encodeURIComponent(s.id)}` },
@@ -1046,15 +1047,15 @@ function renderCapsetDetail(s) {
       { class: "sf-selected-card", style: "margin-bottom:0;" },
       el(
         "div",
-        { class: "sf-cap-hero-text", style: "margin-bottom: 16px;" },
-        el("h2", { style: "margin: 0 0 6px; font-size: clamp(20px, 2.3vw, 26px);" }, s.name || s.id),
+        { class: "sf-cap-hero-text sf-set-hero-text" },
+        el("h2", {}, s.name || s.id),
         el("p", { class: "sf-cap-hero-desc" }, capsetSummaryDescription(s))
       ),
       el("div", { class: "sf-meta-list" }, metaItems),
       el(
         "div",
-        { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);" },
-        el("h3", { style: "margin: 0; font-size: 14px; color: var(--sf-ink-2);" }, "Included Capabilities"),
+        { class: "sf-set-section" },
+        el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Included Capabilities"),
         el("div", { class: "sf-set-caps-grid" }, capButtons)
       ),
       modelSection,

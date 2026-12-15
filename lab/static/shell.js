@@ -303,10 +303,25 @@
         mq.addEventListener("change", (ev) => { if (!ev.matches) setDrawer(false); });
     }
 
+    function attachThemeToggle() {
+        const side = document.querySelector("header.top");
+        if (!side || side.querySelector(".side-theme") || !window.SFTheme?.createToggleButton) return;
+        const btn = window.SFTheme.createToggleButton({
+            id: "side-theme-toggle",
+            className: "side-theme",
+            size: 15,
+            showLabel: true,
+        });
+        const spacer = side.querySelector(".spacer");
+        if (spacer) spacer.after(btn);
+        else side.append(btn);
+    }
+
     // ---- start -----------------------------------------------------------------------------------------------------
 
     function start() {
         setupNavDrawer();
+        attachThemeToggle();
         setupTabs();
         setupHelpTips();
         if (document.querySelector(".tabbar[data-tabs], details.acc[data-tabpane], section.exp-sec[data-section]")) {

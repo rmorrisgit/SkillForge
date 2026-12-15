@@ -67,7 +67,6 @@ const FILTERS = [
   { key: "all", label: "All", match: () => true },
   { key: "hybrid", label: "Hybrid PPO", match: (e) => Boolean(e.hybrid) },
   { key: "standard", label: "Standard PPO", match: (e) => !e.hybrid && (e.classification?.variant || "standard") === "standard" },
-  { key: "strict", label: "Strict engine", match: (e) => e.collision_mode === "strict" },
 ];
 
 const state = {
@@ -317,7 +316,6 @@ function renderModelList() {
 
   const cards = matched.map((m) => {
     const isSel = m.id === state.selectedId;
-    const isStrict = m.collision_mode === "strict";
     const steps = m.lineage?.cumulative_ppo_steps ?? m.timesteps_done ?? m.training_budget;
     const skills = m.hybrid?.skills || [];
 
@@ -348,8 +346,7 @@ function renderModelList() {
       el(
         "div",
         { class: "sf-set-card-head" },
-        el("span", { class: "sf-set-card-name" }, m.name),
-        el("span", { class: `sf-set-prod-tag ${isStrict ? "prod" : "nonprod"}` }, isStrict ? "Strict" : "Legacy")
+        el("span", { class: "sf-set-card-name" }, m.name)
       ),
       icons.length ? el("div", { class: "sf-set-icons-row" }, icons) : null,
       el(
@@ -403,14 +400,13 @@ async function selectModel(id, { pushUrl = true } = {}) {
 
 // ---- Training lineage ---------------------------------------------------------------------------------------------------
 
-const sectionStyle = "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);";
 const fmtInt = (n) => Number(n).toLocaleString("en-US");
 const fmtFrac = (v, digits = 3) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : null);
 
 function buildLineageSection(m, detail) {
-  const heading = el("h3", { style: "margin: 0 0 10px; font-size: 14px; color: var(--sf-ink-2);" }, "Training Lineage");
+  const heading = el("h3", { class: "sf-set-section-title" }, "Training Lineage");
   if (detail === undefined) {
-    return el("div", { style: sectionStyle, id: "sf-model-lineage" }, heading, el("div", { class: "sf-note" }, "Loading training lineage…"));
+    return el("div", { class: "sf-set-section", id: "sf-model-lineage" }, heading, el("div", { class: "sf-note" }, "Loading training lineage…"));
   }
   const L = trainingLineage(m, detail, state.models);
   const bc = L.pipeline;
@@ -468,10 +464,10 @@ function buildLineageSection(m, detail) {
     params.rows.length && params.note ? el("div", { class: "sf-note", style: "margin-top: 8px;" }, params.note) : null
   );
 
-  const sub = (text) => el("div", { style: "margin: 12px 0 6px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--sf-ink-3, #939dba);" }, text);
+  const sub = (text) => el("div", { class: "sf-lineage-sub" }, text);
   return el(
     "div",
-    { style: sectionStyle, id: "sf-model-lineage" },
+    { class: "sf-set-section", id: "sf-model-lineage" },
     heading,
     sub("PPO environment steps"),
     el("div", { class: "sf-meta-list" }, ppo),
@@ -502,8 +498,8 @@ function renderModelDetail(m, compareRun, detail) {
   if (compareRun === undefined) {
     evalSection = el(
       "div",
-      { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);" },
-      el("h3", { style: "margin: 0 0 8px; font-size: 14px; color: var(--sf-ink-2);" }, "Evaluation Summary"),
+      { class: "sf-set-section" },
+      el("h3", { class: "sf-set-section-title" }, "Evaluation Summary"),
       el("div", { class: "sf-note" }, "Loading evaluation metrics…")
     );
   } else {
@@ -521,8 +517,8 @@ function renderModelDetail(m, compareRun, detail) {
       });
       evalSection = el(
         "div",
-        { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);" },
-        el("h3", { style: "margin: 0 0 10px; font-size: 14px; color: var(--sf-ink-2);" }, "Final Evaluation"),
+        { class: "sf-set-section" },
+        el("h3", { class: "sf-set-section-title" }, "Final Evaluation"),
         el(
           "div",
           { class: "sf-table-wrap" },
@@ -542,8 +538,8 @@ function renderModelDetail(m, compareRun, detail) {
   const capSection = skills.length
     ? el(
         "div",
-        { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);" },
-        el("h3", { style: "margin: 0; font-size: 14px; color: var(--sf-ink-2);" }, "Capabilities Used"),
+        { class: "sf-set-section" },
+        el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Capabilities Used"),
         el(
           "div",
           { class: "sf-set-caps-grid" },
@@ -574,8 +570,8 @@ function renderModelDetail(m, compareRun, detail) {
   const replays = replaysForModel(m);
   const replaySection = el(
     "div",
-    { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border);" },
-    el("h3", { style: "margin: 0 0 8px; font-size: 14px; color: var(--sf-ink-2);" }, "Recorded Replays"),
+    { class: "sf-set-section" },
+    el("h3", { class: "sf-set-section-title" }, "Recorded Replays"),
     replays.length
       ? el(
           "div",
@@ -594,7 +590,7 @@ function renderModelDetail(m, compareRun, detail) {
 
   const actions = el(
     "div",
-    { style: "margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border); display: flex; align-items: center; gap: 10px;" },
+    { class: "sf-detail-actions" },
     el("a", { class: "sf-btn sf-btn-accent", href: `/library.html?id=${encodeURIComponent(m.id)}` }, "Open in Model Library →")
   );
 
@@ -602,7 +598,7 @@ function renderModelDetail(m, compareRun, detail) {
     el(
       "section",
       { class: "sf-selected-card", style: "margin-bottom:0;" },
-      el("h2", { style: "margin: 0 0 14px; font-size: clamp(20px, 2.3vw, 26px); overflow-wrap: anywhere;" }, m.name),
+      el("h2", { class: "sf-model-detail-title" }, m.name),
       el("div", { class: "sf-meta-list" }, metaItems),
       buildLineageSection(m, detail),
       evalSection,
@@ -622,7 +618,7 @@ function buildRewardDesignSection(m) {
   const headerRow = el(
     "div",
     { class: "sf-rew-head" },
-    el("h3", { style: "margin: 0; font-size: 14px; color: var(--sf-ink-2);" }, "Reward Design"),
+    el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Reward Design"),
     objective ? el("span", { class: "sf-rew-obj mono" }, objective) : null
   );
 
