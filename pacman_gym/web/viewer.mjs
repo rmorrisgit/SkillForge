@@ -250,6 +250,8 @@ const GHOST_COLORS = ["#f00", "#fbb", "#0ff", "#fb5"];
 const BONUS_COLOR = "#0f8";
 const STEP_MS = 1000 / 15;
 const REPLAY_DIR = new URL("replays/", import.meta.url).href;   // pacman_gym/web/replays/index.json lists the replays
+// the public-only deployment marks its page <html data-sf-public="1"> (lab/server.py): public wording, and nothing links into the Lab
+const PUBLIC_SITE = document.documentElement.dataset.sfPublic === "1";
 let obs = null, done = false, games = 1, best = 0, acc = 0, last = performance.now();
 // Standalone homepage shows the splash screen once per browser session (sessionStorage) and again on explicit page reload,
 // unless bypassed by a direct replay link (?replay=, ?replay_url=), ?mode=replay, ?mode=baseline, or returning from the Lab.
@@ -1384,10 +1386,12 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
     }
     if (entries.length === 0) {
         sel.hidden = true;
-        $("replay-list").replaceChildren(el("div", "afoot", "No replays yet. Record one from a trained model."));
+        // the public deployment has no Lab to record from: say only that there is nothing to watch yet
+        $("replay-list").replaceChildren(el("div", "afoot", PUBLIC_SITE ? "No replays have been published yet." : "No replays yet. Record one from a trained model."));
         $("rl-count").textContent = "0";
-        $("replay-meta").textContent = "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
-            "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
+        $("replay-meta").textContent = PUBLIC_SITE ? "No replays have been published yet. Check back soon."
+            : "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
+              "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
         return;
@@ -1537,7 +1541,8 @@ try {
 
 const hasLab = Boolean(heat !== null || root.classList.contains("in-lab"));
 const rewardStore = createRewardStore({
-    hasLab,
+    // the public deployment has no training stack to reconstruct shaped rewards with: rewards are computed in the browser (core terms) instead
+    hasLab: hasLab && !PUBLIC_SITE,
     onChange: () => {
         if (feed.mode === "rewards") resetFeed();
         renderedK = -1;
@@ -1566,7 +1571,7 @@ function watchReplayUrl(u) {
     (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
 }
 leaderboard = mountLeaderboard($("leaderboard-section"), {
-    hasLab, inLab: root.classList.contains("in-lab"),
+    hasLab, inLab: root.classList.contains("in-lab"), publicSite: PUBLIC_SITE,
     onWatchFile: watchReplayFile,
     onWatchUrl: watchReplayUrl,
     getActiveFile: () => listFile,

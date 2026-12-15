@@ -48,6 +48,7 @@ from lab import workspace as workspace_mod          # noqa: E402
 from lab import capsets as capsets_mod              # noqa: E402
 from lab import console as console_mod              # noqa: E402
 from lab import model_class                          # noqa: E402
+from lab import public_mode                          # noqa: E402
 from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
@@ -55,6 +56,10 @@ LOG_DIR = os.path.join(LAB_DIR, "logs")
 RUNS_DIR = os.path.join(ROOT, "runs")
 WEB_DIR = os.path.join(ROOT, "pacman_gym", "web")
 HOST, DEFAULT_PORT = "127.0.0.1", 8002
+# Public-only deployment (lab/public_mode.py): SKILLFORGE_PUBLIC=1 or `--public`. Read for every request, so tests can switch it.
+PUBLIC_MODE = public_mode.enabled()
+PUBLIC_PAGE_FILES = {"/": "index.html", "/index.html": "index.html", "/models": "models.html", "/models.html": "models.html",
+                     "/discoveries": "discoveries.html", "/discoveries.html": "discoveries.html"}
 LIVE_FILE = "live.json"                              # written by skillforge.live during training with --live
 HEATMAP_DIR = "heatmaps"                             # runs/<name>/heatmaps/*.json, written by skillforge.heatmap
 HEATMAP_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.json$")
@@ -2576,7 +2581,99 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        if PUBLIC_MODE:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "same-origin")
         super().end_headers()
+
+    # ---- public-only mode (lab/public_mode.py): a deny-by-default gate in front of every method ----------------------------------
+
+    def _deny_public(self, status=404):
+        """Answer a request public mode does not allow. 404 for paths (they do not exist as far as a visitor can tell), 405 for non-GET methods.
+        A request body is read and dropped first (up to 1 MiB; a larger one closes the connection): closing a socket with unread data makes
+        Windows reset the connection, and the client would see a reset instead of this answer."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if 0 < n <= 1 << 20:
+            self.rfile.read(n)
+        elif n > 1 << 20:
+            self.close_connection = True
+        body = json.dumps({"error": public_mode.DENIED_MESSAGE}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if status == 405:
+            self.send_header("Allow", "GET, HEAD")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return None
+
+    def _public_gate(self):
+        """True when a GET or HEAD may go on. API paths pass here and are checked against the API allowlist in _route; every other path must be a
+        public page, a file the public pages load, the old leaderboard link or the health check."""
+        path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        if path == "/api" or path.startswith("/api/") or public_mode.static_allowed(path):
+            return True
+        self._deny_public(404)
+        return False
+
+    def _send_public_page(self, file_name):
+        """A public page (index.html, models.html, discoveries.html) without the Lab link (markup in index.html; a public visitor has no Lab to
+        go to), marked as the public deployment (<html data-sf-public="1">): the navigation then builds no Lab link and does not probe for
+        the Lab, the viewer and leaderboard use public wording and never link into the Lab."""
+        with open(os.path.join(WEB_DIR, file_name), encoding="utf-8") as f:
+            html = re.sub(r'<a id="to-workspace"[^>]*>.*?</a>', "", f.read(), flags=re.S)
+        html = re.sub(r"<html(\s|>)", r'<html data-sf-public="1"\1', html, count=1)
+        body = html.encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return None
+
+    def _send_public_replay_index(self, name):
+        """replays/index.json (or index.local.json) with only the entries whose replay file is present, so the public Replays page never lists a
+        replay it cannot open. A missing or unreadable index is an empty list. The file on disk is not changed."""
+        replay_dir = os.path.join(WEB_DIR, "replays")
+        try:
+            with open(os.path.join(replay_dir, name), encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            doc = None
+        entries = doc.get("replays") if isinstance(doc, dict) and isinstance(doc.get("replays"), list) else []
+        present = [e for e in entries if isinstance(e, dict) and isinstance(e.get("file"), str)
+                   and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json", e["file"]) and os.path.isfile(os.path.join(replay_dir, e["file"]))]
+        body = json.dumps({**(doc if isinstance(doc, dict) else {}), "format": "skillforge-replay-index/1", "replays": present}).encode()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return None
+
+    def _send_health(self):
+        body = b"ok\n"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return None
+
+    def _other_method(self):
+        if PUBLIC_MODE:
+            return self._deny_public(405)
+        return self.send_error(HTTPStatus.NOT_IMPLEMENTED, f"Unsupported method ({self.command!r})")
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _other_method
 
     def translate_path(self, path):
         """The standalone page (pacman_gym/web/index.html) is the site root. Every other path is a Lab file (lab/static) when
@@ -2605,9 +2702,15 @@ class Handler(SimpleHTTPRequestHandler):
         return out + ("/" if trailing else "")
 
     def do_GET(self):
+        if self.path.split("?", 1)[0] == public_mode.HEALTH_PATH:
+            return self._send_health()
+        if PUBLIC_MODE and not self._public_gate():
+            return None
         if self.path.startswith("/api/"):
             return self._api("GET")
         page, _, query = self.path.partition("?")
+        if PUBLIC_MODE and page in PUBLIC_PAGE_FILES:
+            return self._send_public_page(PUBLIC_PAGE_FILES[page])
         if page in ("/leaderboard", "/leaderboard.html"):
             self.send_response(HTTPStatus.FOUND)
             self.send_header("Location", "/?mode=replay#leaderboard-section")
@@ -2649,6 +2752,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return None
+        if PUBLIC_MODE and page in ("/replays/index.json", "/replays/index.local.json"):
+            return self._send_public_replay_index(page.rsplit("/", 1)[1])
         if page in ("/replays/index.json", "/replays/index.local.json") and not os.path.isfile(os.path.join(WEB_DIR, "replays", page.rsplit("/", 1)[1])):
             # a workspace with no bundled replays or no recordings yet: an empty list, not a missing file
             body = json.dumps({"format": "skillforge-replay-index/1", "replays": []}).encode()
@@ -2661,11 +2766,17 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_HEAD(self):
+        if self.path.split("?", 1)[0] == public_mode.HEALTH_PATH:
+            return self._send_health()
+        if PUBLIC_MODE and not self._public_gate():
+            return None
         if self.path.startswith("/api/"):
             return self.send_error(405)
         return super().do_HEAD()
 
     def do_POST(self):
+        if PUBLIC_MODE:
+            return self._deny_public(405)          # nothing a visitor can POST: no training, evaluation, discovery, import or job control
         if self.path.startswith("/api/"):
             return self._api("POST")
         self.send_error(405)
@@ -2736,6 +2847,8 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
     def _route(self, method, parts, query):
+        if PUBLIC_MODE and not public_mode.api_allowed(method, parts):
+            raise ApiError(404, public_mode.DENIED_MESSAGE)         # the one place every API request passes: Lab routes and jobs are unreachable
         route = (method, parts[0] if parts else "")
         if route == ("GET", "info"):
             return bootstrap_info()
@@ -2909,7 +3022,10 @@ def replay_rewards(file_name=None, url=None):
     except Exception as e:
         raise ApiError(400, f"unreadable replay JSON: {e}")
 
-    from skillforge import replay as replay_mod
+    try:
+        from skillforge import replay as replay_mod            # needs the training stack (torch, stable-baselines3, the native core)
+    except ImportError as e:
+        raise ApiError(503, f"reward reconstruction is not available here ({e.name or 'a dependency'} is not installed)")
     res = replay_mod.reconstruct_rewards_from_replay(data)
     with _REPLAY_REWARDS_LOCK:
         if len(_REPLAY_REWARDS_CACHE) >= _REPLAY_REWARDS_MAX:
@@ -3386,17 +3502,30 @@ def _console_route(method, parts, query, body):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on {HOST} (default {DEFAULT_PORT})")
+    p.add_argument("--port", type=int, default=None, help=f"port (default {DEFAULT_PORT}; in public mode $PORT when set)")
+    p.add_argument("--host", default=None, help=f"address to listen on (default: $SKILLFORGE_HOST; else 0.0.0.0 in public mode, {HOST} otherwise)")
     p.add_argument("--parallel", action="store_true", help="let training, discovery and evaluation jobs run at the same time")
+    p.add_argument("--public", action="store_true",
+                   help=f"public-only mode (also {public_mode.ENV_VAR}=1): serve only the Replays, Models and Discoveries pages and their read-only APIs; "
+                        "no Lab pages, no jobs")
     a = p.parse_args(argv)
-    global EXCLUSIVE_HEAVY
+    global EXCLUSIVE_HEAVY, PUBLIC_MODE
     EXCLUSIVE_HEAVY = not a.parallel
+    PUBLIC_MODE = PUBLIC_MODE or a.public
+    host = a.host or os.environ.get("SKILLFORGE_HOST") or ("0.0.0.0" if PUBLIC_MODE else HOST)
+    port = a.port if a.port is not None else int((os.environ.get("PORT") if PUBLIC_MODE else None) or DEFAULT_PORT)   # hosts such as Render set $PORT
     console_mod.install_warning_hook()
-    threading.Thread(target=config_mod.ppo_arguments, daemon=True).start()   # warm the slow SB3 import
-    server = ThreadingHTTPServer((HOST, a.port), Handler)
+    if PUBLIC_MODE:
+        os.makedirs(RUNS_DIR, exist_ok=True)                  # the catalogue reads runs/; a fresh checkout has none
+    else:
+        threading.Thread(target=config_mod.ppo_arguments, daemon=True).start()   # warm the slow SB3 import (the public deployment never needs it)
+    server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
-    print(f"SkillForge: http://{HOST}:{a.port}/   (Experiments: /experiments.html, Library: /library.html, Compare: /compare.html, Replay: /replay.html)")
-    print(f"repo {ROOT}; runs use {sys.executable}. Ctrl+C stops the server and any running job.")
+    if PUBLIC_MODE:
+        print(f"SkillForge (public mode: Replays, Models, Discoveries; read-only) listening on {host}:{port}")
+    else:
+        print(f"SkillForge: http://{host}:{port}/   (Experiments: /experiments.html, Library: /library.html, Compare: /compare.html, Replay: /replay.html)")
+        print(f"repo {ROOT}; runs use {sys.executable}. Ctrl+C stops the server and any running job.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

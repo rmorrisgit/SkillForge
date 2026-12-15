@@ -1,0 +1,5 @@
+# Runtime dependencies of the public-only deployment (SKILLFORGE_PUBLIC=1, python -m lab.server --public), e.g. on Render.
+# The server is standard-library Python plus numpy (skillforge.rewards, imported by the catalogue). Training, evaluation and discovery are
+# disabled in this mode, so gymnasium, torch, stable-baselines3 and sb3-contrib (requirements.txt) are not needed.
+# Python 3.11 or newer (tomllib).
+numpy>=2.0,<3

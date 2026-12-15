@@ -1,0 +1,19 @@
+# Render blueprint for the public-only SkillForge site: the Replays, Models and Discoveries pages, read-only.
+# Deploy: push this repository, then in Render choose New > Blueprint and select it. See docs/DEPLOY_PUBLIC.md.
+services:
+  - type: web
+    name: skillforge-public
+    runtime: python
+    plan: free
+    # numpy is the only runtime dependency; build_public.py compiles the WASM game cores and fetches Chart.js (neither is committed)
+    buildCommand: pip install -r requirements-public.txt && python deploy/build_public.py
+    startCommand: python -m lab.server --public
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # public-only mode: no Lab pages, no job APIs, GET only
+      - key: SKILLFORGE_PUBLIC
+        value: "1"
+      # 3.11 or newer is required (tomllib)
+      - key: PYTHON_VERSION
+        value: "3.13.5"
