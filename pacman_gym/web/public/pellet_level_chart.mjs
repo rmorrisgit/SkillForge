@@ -3,7 +3,7 @@
 // Data: /api/compare's episodes.suites[suite][i].pellets_per_level (evals.jsonl). Nothing is estimated.
 
 import { el } from "./ui.mjs";
-import { fmtInt, loadChartJs, rgba, themeColors } from "./training_chart.mjs";
+import { fmtInt, loadChartJs, themeColors } from "./training_chart.mjs";
 
 const PELLETS_PER_LEVEL = 244;      // 240 dots + 4 power pellets in every maze (pacman_gym/env.py)
 const SUITE_LABELS = {
@@ -44,14 +44,6 @@ async function drawBars(host, rows, n) {
     const canvas = el("canvas", { role: "img", "aria-label": "Average share of pellets eaten on each level" });
     host.replaceChildren(canvas);
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const fill = (ctx) => {
-      const a = ctx.chart.chartArea;
-      if (!a) return rgba(c.line, 0.8);
-      const g = ctx.chart.ctx.createLinearGradient(0, a.bottom, 0, a.top);
-      g.addColorStop(0, rgba(c.line, 0.35));
-      g.addColorStop(1, rgba(c.line, 0.95));
-      return g;
-    };
     // the average written above each bar
     const valueLabels = {
       id: "sfPelletValues",
@@ -72,7 +64,7 @@ async function drawBars(host, rows, n) {
       data: {
         labels: rows.map((r) => `Level ${r.level}`),
         datasets: [{
-          data: rows.map((r) => 100 * r.mean), backgroundColor: fill, borderColor: c.line, borderWidth: { top: 2 },
+          data: rows.map((r) => 100 * r.mean), backgroundColor: getComputedStyle(document.documentElement).getPropertyValue("--sf-chart-bar").trim() || c.line, borderWidth: 0,
           borderSkipped: "bottom", borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 64, categoryPercentage: 0.72,
         }],
       },

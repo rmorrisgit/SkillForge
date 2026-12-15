@@ -3087,14 +3087,12 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 /* ---- Models: Level Progression card (public/level_progress_card.mjs) ------------------------------------------------------- */
 
 :root {
-  --sf-lp-from: #4d7cff;
-  --sf-lp-to: #35f6e6;
   --sf-lp-track: rgba(147, 157, 186, 0.12);
+  --sf-chart-bar: #2aa89e;           /* softer cyan for solid bars (Level Progression, Pellets per Level) */
 }
 :root[data-theme="light"] {
-  --sf-lp-from: #4d7cff;
-  --sf-lp-to: #35f6e6;
   --sf-lp-track: rgba(17, 17, 20, 0.07);
+  --sf-chart-bar: #4cc4ba;
 }
 .sf-lp-bars {
   display: grid;
@@ -3121,7 +3119,7 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   height: 100%;
   width: 0;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--sf-lp-from), var(--sf-lp-to));
+  background: var(--sf-chart-bar);
   transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sf-lp-value {
@@ -3151,6 +3149,9 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   margin-bottom: 0;
 }
 /* Training Progress and Evaluation Performance full width, stacked, then the four-card grid */
+#models-root .sf-tp-grid > .sf-tp-wide {
+  grid-column: 1 / -1;
+}
 #models-root .sf-tp-stack {
   display: grid;
   gap: 16px;

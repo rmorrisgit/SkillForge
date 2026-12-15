@@ -7,7 +7,6 @@ import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
 import { el, emptyState } from "./public/ui.mjs";
 import { ALL_REWARD_TERMS } from "./rewards_card.mjs";
 import { publicModels, trainingLineage, trainingParams } from "./public/model_info.mjs";
-import { buildTrainingPerformanceSection } from "./public/training_chart.mjs";
 import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
@@ -643,7 +642,7 @@ function renderModelDetail(m, compareRun, detail) {
   const lineage = trainingLineage(m, detail ?? null, state.models);
 
   // Training charts tab: a short summary card beside the picker, then Training Progress and Evaluation Performance full width,
-  // followed by the four chart cards (Training Performance, Action Usage, Level Progression, Pellets per Level)
+  // followed by Action Usage (full width) and Level Progression beside Pellets per Level
   if (state.tab === "charts") {
     host.replaceChildren(
       el(
@@ -685,23 +684,17 @@ function renderModelDetail(m, compareRun, detail) {
   chartsHost?.replaceChildren();
 }
 
-// the four chart cards at the bottom of the Training charts tab, full width: a 2x2 grid on wide screens, one column on narrow ones
+// the chart cards at the bottom of the Training charts tab: Action Usage across the top, then two columns on wide screens, one on narrow ones
 // (public.css .sf-tp-grid)
 function buildChartGrid(m, compareRun, detail, replays) {
   return (
     el(
       "div",
       { class: "sf-tp-grid" },
-      // learning curves
-      el(
-        "section",
-        { class: "sf-selected-card sf-tp-card", "aria-label": "Training performance" },
-        buildTrainingPerformanceSection(detail, detail ? trainingLineage(m, detail, state.models) : null)
-      ),
       // which actions the model chose: capabilities and primitive moves over training (hybrid), or primitive moves in recorded games
       el(
         "section",
-        { class: "sf-selected-card sf-tp-card", "aria-label": "Action usage" },
+        { class: "sf-selected-card sf-tp-card sf-tp-wide", "aria-label": "Action usage" },
         buildActionUsageSection({
           m, compareRun, replays: replays,
           lineage: detail ? trainingLineage(m, detail, state.models) : trainingLineage(m, null, state.models),
