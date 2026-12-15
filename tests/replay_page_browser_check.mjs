@@ -104,13 +104,17 @@ try {
             (await js("!document.getElementById('replay-file') && !document.getElementById('mode-baseline') && !document.getElementById('replays').textContent.toLowerCase().includes('open a replay file')")) === true);
         const options = await js("document.getElementById('replay-select').options.length");
         check(`${L}: the replay list is loaded`, options >= Math.min(5, replayFiles.length), String(options));
-        check(`${L}: About panel with the recorded game, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .ab-recorded .ab-stat.big') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('replay-action').textContent.startsWith('next action'))()`)) === true);
-        check(`${L}: Next Action box has label, description, uses "no option" instead of "noop", and keeps stable height`,
+        check(`${L}: About panel with the recorded game, probabilities and action text are shown`, (await js(`(() => document.getElementById('replay-meta').textContent.length > 40 && document.querySelector('#replay-meta .ab-recorded .ab-stat.big') !== null && document.querySelectorAll('#probs .bar').length === 5 && document.getElementById('probs-step').textContent.startsWith('Next: step 1'))()`)) === true);
+        check(`${L}: Action Probabilities box has its label, help icons, three facts and percentages, and uses "No option" instead of "noop"`,
             (await js(`(() => {
                 const lbl = document.querySelector('#probs-box .probs-label')?.textContent?.trim();
-                const desc = document.querySelector('#probs-box .probs-desc')?.textContent?.trim();
+                const tip = document.querySelector('#probs-box .probs-head .sfv-tip-pop')?.textContent?.trim();
+                const facts = [...document.querySelectorAll('#replay-action .ra-k')].map((e) => e.firstChild.textContent);      // the label, without its help icon
                 const names = [...document.querySelectorAll('#probs .p-name')].map((e) => e.textContent);
-                return lbl === 'Next Action' && !!desc && names[0] === 'no option' && !names.includes('noop');
+                const vals = [...document.querySelectorAll('#probs .p-val')].map((e) => e.textContent);
+                return lbl === 'Action Probabilities' && !!tip && facts.join('|') === 'Policy Selected|Executed Action|Value Estimate'
+                    && vals.length === 5 && vals.every((v) => /^\\d+\\.\\d%$/.test(v)) && names[0] === 'No option' && !names.includes('noop')
+                    && !!document.querySelector('#replay-action .ra-k .sfv-tip-pop')?.textContent;
             })()`)) === true);
         const probsH0 = await js("document.getElementById('probs-box').offsetHeight");
         if (!P.inLab) {
@@ -152,14 +156,14 @@ try {
         // ---- timeline, hover preview, speed-independence, probabilities, activity panel modes ------------------------------
         const midStep = Math.floor(n / 2);
         await seek(midStep);
-        const mid = await text("hud"); const act = await text("replay-action");
+        const mid = await text("hud"); const act = await text("probs-step");
         const midTime = await text("time-elapsed");
         const midStepTxt = await text("timeline-step");
         check(`${L}: seeking updates the HUD, elapsed game time, step counter and chosen action`,
-            /^step \d+\/\d+/.test(mid) && /^step \d+: /.test(act) && /^\d{2}:\d{2}(:\d{2})?$/.test(midTime) && midTime !== "00:00" && midStepTxt.startsWith(`Step ${midStep.toLocaleString("en-US")} /`),
+            /^step \d+\/\d+/.test(mid) && /^Step \d+ · (Stochastic|Deterministic) selection$/.test(act) && /^\d{2}:\d{2}(:\d{2})?$/.test(midTime) && midTime !== "00:00" && midStepTxt.startsWith(`Step ${midStep.toLocaleString("en-US")} /`),
             `${midTime} | ${midStepTxt}`);
         const probsHMid = await js("document.getElementById('probs-box').offsetHeight");
-        check(`${L}: Next Action box height stays stable between step 0 and playback`, probsHMid === probsH0, `${probsH0}px -> ${probsHMid}px`);
+        check(`${L}: Action Probabilities box height stays stable between step 0 and playback`, probsHMid === probsH0, `${probsH0}px -> ${probsHMid}px`);
         // hover tooltip on seek bar
         const hoverTip = await js(`(() => {
             const tl = document.getElementById('timeline'), r = tl.getBoundingClientRect();
@@ -261,7 +265,8 @@ try {
             check(`${L}: the skill replay verifies and its Skills view is enabled`, (await ds("replayVerified")) === "ok" && (await waitFor("document.body.dataset.activity === 'hybrid'", 15000)) &&
                 (await js("document.getElementById('act-mode-skills').disabled")) === false, hybridReplay);
             await seek(40); await click("act-mode-skills");
-            check(`${L}: the Skills view lists skill selections and availability is shown`, (await js("document.body.dataset.activityMode")) === "skills" && (await text("replay-skill")).includes("skills available at this step"));
+            check(`${L}: the Skills view lists skill selections; the availability line is shown in the Lab only`, (await js("document.body.dataset.activityMode")) === "skills" &&
+                (P.inLab ? (await text("replay-skill")).includes("skills available at this step") : (await text("replay-skill")) === ""));
             check(`${L}: Hybrid replay dynamically adds skill summary metrics`,
                 (await js("document.querySelectorAll('#act-summary > div').length")) >= 6 &&
                 /skill % decisions/.test(await text("act-summary")) &&
@@ -420,22 +425,27 @@ try {
         })())`));
         check("Leaderboard sits full-width underneath the entire replay viewer (not in a sidebar)",
             !lbGeo.inSide && lbGeo.lbTop >= lbGeo.mBottom - 2 && lbGeo.lbW >= lbGeo.mW * 0.9 && lbGeo.rows > 0, JSON.stringify(lbGeo));
-        // Aggregate Evaluations view distinguishes aggregate scope, engine mode, and cumulative PPO vs current run
+        // Aggregate Evaluations view: aggregate scope and cumulative PPO vs current run; no engine column, filter or compare boxes
         await click("sfv-lb-tab-agg");
         await sleep(250);
         const aggTxt = await js("document.getElementById('leaderboard-section').textContent");
-        check("Leaderboard Aggregate view shows AGGREGATE scope, engine badges, and cumulative/current steps",
-            aggTxt.includes("AGGREGATE") && (aggTxt.includes("LEGACY") || aggTxt.includes("STRICT")) && (aggTxt.includes("Cumulative PPO") || aggTxt.includes("current run")));
-        // Inline side-by-side comparison of 2 models
-        const cmpOk = await js(`(() => {
-            const getCbs = () => [...document.querySelectorAll('#sfv-lb-table tbody input[type="checkbox"]')];
-            if (getCbs().length < 2) return false;
-            getCbs()[0].click();
-            getCbs()[1].click();
-            const tray = document.getElementById('sfv-lb-compare');
-            return !tray.hidden && tray.querySelectorAll('.lb-cmp-card').length === 2;
-        })()`);
-        check("Leaderboard allows comparing models side by side inline", cmpOk === true);
+        check("Leaderboard Aggregate view shows AGGREGATE scope and cumulative/current steps, without engine labels or compare boxes",
+            aggTxt.includes("AGGREGATE") && !aggTxt.includes("LEGACY") && !aggTxt.includes("STRICT") && (aggTxt.includes("Cumulative PPO") || aggTxt.includes("current run")) &&
+            (await js("!document.getElementById('sfv-lb-engine') && !document.querySelector('#sfv-lb-table input[type=checkbox]') && !document.getElementById('sfv-lb-compare')")) === true);
+        // pages of 5 or 10 rows
+        const pageOk = JSON.parse(await js(`JSON.stringify((() => {
+            const sel = document.getElementById('sfv-lb-page-size'), rows = () => document.querySelectorAll('#sfv-lb-table tbody tr').length;
+            sel.value = '5'; sel.dispatchEvent(new Event('change'));
+            const five = rows(), next = document.getElementById('sfv-lb-next'), firstRank = () => document.querySelector('#sfv-lb-table tbody td')?.textContent;
+            const canNext = !next.disabled; if (canNext) next.click();
+            const second = firstRank();
+            sel.value = '10'; sel.dispatchEvent(new Event('change'));
+            return { five, canNext, second, ten: rows(), back: firstRank() };
+        })())`));
+        check("Leaderboard pages by 5 or 10 rows", pageOk.five <= 5 && pageOk.ten <= 10 && pageOk.back === "1" && (!pageOk.canNext || pageOk.second === "6"), JSON.stringify(pageOk));
+        // the model name opens the Models page
+        check("Leaderboard model names link to the Models page",
+            (await js("[...document.querySelectorAll('#sfv-lb-table a.lb-name')].every((a) => a.getAttribute('href').startsWith('/models.html?id='))")) === true);
         await js("document.getElementById('leaderboard-section').scrollIntoView()");
         await sleep(200);
         await shot("showcase_leaderboard_agg.png");

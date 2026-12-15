@@ -4,14 +4,21 @@
 // Strictly separates:
 //   - Aggregate evaluations (multi-episode suite summaries) vs Individual recorded replays (single episodes)
 //   - Cumulative PPO steps vs Current-run steps (never guessing when lineage is incomplete or unrecorded)
-//   - Legacy-engine results vs Strict-engine results (collision_mode)
 // Pure DOM (textContent only for all external/recorded strings); no dependencies.
 import { formatClock, replayVariant, replayLineage, replayEngineMode, TICKS_PER_SECOND } from "./activity.mjs";
 
 const LB_STORE = "sf.viewer.leaderboard.v1";
-const LB_TOP = 10;
+const PAGE_SIZES = [5, 10];
 const NR = "not recorded";
-const MAX_COMPARE = 4;
+
+// display names of the evaluation suites (the recorded ids stay in tooltips)
+const SUITE_LABELS = {
+    det_fixed: "Deterministic · Fixed start",
+    det_noop30: "Deterministic · Variable start",
+    sto_fixed: "Stochastic · Fixed start",
+};
+export const suiteLabel = (s) => SUITE_LABELS[s] || s;
+const ALL_SUITES = "*";                           // the Aggregate view's "All suites" choice
 
 const MODEL_VARIANTS = [
     ["standard", "Standard PPO"],
@@ -233,16 +240,15 @@ export function mountLeaderboard(host, opts = {}) {
         suite: saved.suite ?? "",
         objective: saved.objective ?? "",
         type: saved.type ?? "",
-        engine: saved.engine ?? "",
+        pageSize: PAGE_SIZES.includes(saved.pageSize) ? saved.pageSize : 10,
         search: "",
     };
-    const lb = { entries: [], compare: {}, games: {}, expanded: false, loaded: false, error: null, picked: new Set() };
+    const lb = { entries: [], compare: {}, games: {}, page: 0, loaded: false, error: null };
 
     host.replaceChildren();
     const head = el("div", { class: "lb-head" },
         el("div", { class: "lb-title-group" },
             el("h2", { class: "lb-title" }, "Leaderboard"),
-            el("span", { class: "lb-count", id: "sfv-lb-count" }, ""),
         ),
         el("div", { class: "lb-view-tabs", role: "tablist", "aria-label": "Leaderboard view" },
             el("button", { type: "button", id: "sfv-lb-tab-agg", "data-view": "aggregate", role: "tab" }, "Aggregate Evaluations"),
@@ -253,34 +259,43 @@ export function mountLeaderboard(host, opts = {}) {
         el("label", { class: "lb-f" }, el("span", {}, "Sort"), el("select", { id: "sfv-lb-sort" },
             ...Object.entries(SORTS).map(([k, v]) => el("option", { value: k }, v.label)))),
         el("label", { class: "lb-f" }, el("span", {}, "Suite"), el("select", { id: "sfv-lb-suite" })),
-        el("label", { class: "lb-f" }, el("span", {}, "Engine"), el("select", { id: "sfv-lb-engine" },
-            el("option", { value: "" }, "All engines"),
-            el("option", { value: "legacy" }, "Legacy engine"),
-            el("option", { value: "strict" }, "Strict engine"))),
         el("label", { class: "lb-f" }, el("span", {}, "Policy"), el("select", { id: "sfv-lb-type" })),
         el("label", { class: "lb-f" }, el("span", {}, "Objective"), el("select", { id: "sfv-lb-objective" })),
         el("label", { class: "lb-f lb-f-search" }, el("span", {}, "Filter"), el("input", { id: "sfv-lb-search", type: "search", placeholder: "model name…" })),
     );
     const note = el("div", { class: "lb-note", id: "sfv-lb-note" }, "");
     const warn = el("div", { class: "lb-warn", id: "sfv-lb-warn", hidden: true }, "");
-    const compareTray = el("div", { class: "lb-compare", id: "sfv-lb-compare", hidden: true });
     const table = el("table", { class: "lb-table", id: "sfv-lb-table" });
     const tableWrap = el("div", { class: "lb-table-wrap" }, table);
-    const foot = el("div", { class: "lb-foot" },
-        el("button", { type: "button", id: "sfv-lb-more", hidden: true }, ""),
-        el("span", { class: "lb-foot-hint", id: "sfv-lb-pick-hint" }, "Select 2–4 models to compare side by side."),
+    const foot = el("div", { class: "lb-foot lb-pager", id: "sfv-lb-pager" },
+        el("label", { class: "lb-f lb-page-size" }, el("span", {}, "Per page"), el("select", { id: "sfv-lb-page-size" },
+            ...PAGE_SIZES.map((n) => el("option", { value: n }, String(n))))),
+        el("div", { class: "lb-page-nav" },
+            el("button", { type: "button", id: "sfv-lb-prev", "aria-label": "Previous page" }, "‹ Prev"),
+            el("span", { class: "lb-page-info", id: "sfv-lb-page-info", "aria-live": "polite" }, ""),
+            el("button", { type: "button", id: "sfv-lb-next", "aria-label": "Next page" }, "Next ›"),
+        ),
     );
-    host.append(head, filters, note, warn, compareTray, tableWrap, foot);
+    host.append(head, filters, note, warn, tableWrap, foot);
 
     const q = (id) => host.querySelector(`#${id}`);
     const saveState = () => {
-        try { localStorage.setItem(LB_STORE, JSON.stringify({ view: state.view, sort: state.sort, suite: state.suite, objective: state.objective, type: state.type, engine: state.engine })); }
+        try { localStorage.setItem(LB_STORE, JSON.stringify({ view: state.view, sort: state.sort, suite: state.suite, objective: state.objective, type: state.type, pageSize: state.pageSize })); }
         catch { /* private mode */ }
     };
 
     function setSelectOptions(sel, items, keep) {
         sel.replaceChildren(...items.map(([v, label]) => el("option", { value: v }, label)));
         if (items.some(([v]) => v === keep)) sel.value = keep;
+    }
+
+    // every suite an entry has results or replays for
+    function suitesOf(e) {
+        const c = lb.compare[entryKey(e)];
+        return [...(e.suites || []), ...(c?.suites || []), ...Object.keys(c?.summary?.final_eval || {}),
+            ...(c?.history?.columns || []).map((col) => col.match(/^(.*)_completion_rate$/)?.[1]),
+            ...(e.replays || []).flatMap((r) => [r.suite, r.experiment?.aggregate?.suite]),
+            ...(lb.games[e.name] || []).map((g) => g.suite)].filter((s) => typeof s === "string" && s);
     }
 
     function refreshFilters() {
@@ -290,15 +305,10 @@ export function mountLeaderboard(host, opts = {}) {
         setSelectOptions(q("sfv-lb-objective"), [["", "All objectives"], ...objectives.map((o) => [o, o])], state.objective);
         state.objective = q("sfv-lb-objective").value;
 
-        const suites = uniq(es.flatMap((e) => {
-            const c = lb.compare[entryKey(e)];
-            return [...(e.suites || []), ...(c?.suites || []), ...Object.keys(c?.summary?.final_eval || {}),
-                ...(c?.history?.columns || []).map((col) => col.match(/^(.*)_completion_rate$/)?.[1]),
-                ...(e.replays || []).flatMap((r) => [r.suite, r.experiment?.aggregate?.suite]),
-                ...(lb.games[e.name] || []).map((g) => g.suite)];
-        })).sort();
+        const suites = uniq(es.flatMap(suitesOf)).sort();
         const agg = state.view === "aggregate";
-        const suiteItems = [...(agg ? [] : [["", "All suites"]]), ...suites.map((x) => [x, x])];
+        // "All suites": "" in Individual Replays (no suite filter); ALL_SUITES in Aggregate, where "" means "not chosen yet" (Stochastic by default)
+        const suiteItems = [[agg ? ALL_SUITES : "", "All suites"], ...suites.map((x) => [x, suiteLabel(x)])];
         const defSuite = agg ? (suites.includes("sto_fixed") ? "sto_fixed" : (suites[0] || "")) : "";
         setSelectOptions(q("sfv-lb-suite"), suiteItems, state.suite || defSuite);
         if (agg && !q("sfv-lb-suite").value && suites.length) q("sfv-lb-suite").value = defSuite;
@@ -306,7 +316,7 @@ export function mountLeaderboard(host, opts = {}) {
 
         setSelectOptions(q("sfv-lb-type"), [["", "All policies"], ...MODEL_VARIANTS, ["hybrid", "All Hybrid PPO"]], state.type);
         state.type = q("sfv-lb-type").value;
-        q("sfv-lb-engine").value = state.engine;
+        q("sfv-lb-page-size").value = String(state.pageSize);
 
         const sortSel = q("sfv-lb-sort");
         for (const o of sortSel.options) {
@@ -333,10 +343,10 @@ export function mountLeaderboard(host, opts = {}) {
             if (needle && !`${e.name || ""} ${e.id || ""} ${e.objective || ""}`.toLowerCase().includes(needle)) return false;
             return true;
         });
+        const suitesFor = (e) => (state.suite === ALL_SUITES ? [...new Set(suitesOf(e))].sort() : [state.suite]);
         let rows = agg
-            ? es.map((e) => aggregateRow(e, lb.compare[entryKey(e)], state.suite)).filter(Boolean)
+            ? es.flatMap((e) => suitesFor(e).map((s) => aggregateRow(e, lb.compare[entryKey(e)], s))).filter(Boolean)
             : es.flatMap((e) => gameRowsFor(e, lb.games)).filter((r) => !state.suite || r.suite === state.suite);
-        if (state.engine) rows = rows.filter((r) => r.engineMode === state.engine);
 
         const s = SORTS[state.sort] || SORTS.score_max;
         const get = agg ? s.a : s.g;
@@ -415,86 +425,6 @@ export function mountLeaderboard(host, opts = {}) {
         return td;
     }
 
-    function engineBadge(mode) {
-        const strict = mode === "strict";
-        return el("span", {
-            class: `lb-eng ${strict ? "strict" : "legacy"}`,
-            title: strict ? "Strict collision engine (separately versioned strict-collision core)" : "Legacy collision engine (default pacman.c core)",
-        }, strict ? "STRICT" : "LEGACY");
-    }
-
-    function renderCompareTray(allRows) {
-        const tray = q("sfv-lb-compare");
-        const pickedRows = allRows.filter((r) => lb.picked.has(r.rowId)).slice(0, MAX_COMPARE);
-        const hint = q("sfv-lb-pick-hint");
-        if (pickedRows.length < 2) {
-            tray.hidden = true;
-            hint.textContent = pickedRows.length === 1
-                ? "1 model selected — pick at least 1 more to compare side by side."
-                : "Select 2–4 models to compare side by side.";
-            return;
-        }
-        hint.textContent = `${pickedRows.length} models selected for side-by-side comparison.`;
-        tray.hidden = false;
-        const agg = state.view === "aggregate";
-        const engines = new Set(pickedRows.map((r) => r.engineMode));
-        const hashes = new Set(pickedRows.map((r) => r.evalHash).filter(Boolean));
-        const warnings = [];
-        if (engines.size > 1) warnings.push("Mixed collision engines (Legacy vs Strict) — physics differ; do not treat scores as identical-engine comparisons.");
-        if (agg && hashes.size > 1) warnings.push("Different evaluation protocols (eval_hash) — compare like with like.");
-
-        const labKeys = [...new Set(pickedRows.map((r) => entryKey(r.e)).filter(Boolean))];
-        const header = el("div", { class: "lb-cmp-head" },
-            el("b", {}, `Comparing ${pickedRows.length} ${agg ? "aggregate evaluations" : "recorded replays"}`),
-            el("div", { class: "lb-cmp-actions" },
-                hasLab && labKeys.length >= 2 ? el("a", { class: "lb-link-btn", href: `/compare.html?runs=${encodeURIComponent(labKeys.join(","))}` }, "Open in Lab Compare →") : null,
-                el("button", { type: "button", class: "lb-clear-btn", onclick: () => { lb.picked.clear(); render(); } }, "Clear"),
-            ),
-        );
-        const cards = el("div", { class: "lb-cmp-grid" }, pickedRows.map((r) => {
-            const rep = matchingReplay(r);
-            const lin = r.lineage;
-            const rows = [
-                ["Policy", policyLabel(r.e)],
-                ["Engine", r.engineMode === "strict" ? "Strict engine" : "Legacy engine"],
-                ["Cumulative PPO", lin.verified ? `${fmtInt(lin.cumulative)} steps` : lin.incomplete ? `unknown (lineage ${lin.status})` : "not recorded"],
-                ["Current run", lin.current !== null ? `${fmtInt(lin.current)} steps` : "not recorded"],
-                ...(lin.bcSamples ? [["BC (separate)", `${fmtInt(lin.bcSamples)} samples`]] : []),
-                ["Objective", r.e.objective || NR],
-                ...(agg ? [
-                    ["Scope", `Aggregate (${r.suite}${r.episodes ? `, ${r.episodes} games` : ""})`],
-                    ["Avg score", fmtInt(r.score)],
-                    ["Best score (eval)", fmtInt(r.scoreMax)],
-                    ["Pellets (mean / max)", r.pellets !== null ? `${fmtPct(r.pellets)} / ${r.pelletsMax !== null ? fmtPct(r.pelletsMax, 0) : "—"}` : "—"],
-                    ["Max level", fmtInt(r.levelsMax)],
-                    ["Clear rate", fmtPct(r.completion, 0)],
-                    ["Avg deaths", fmtNum(r.deaths, 2)],
-                ] : [
-                    ["Scope", `Single replay (${r.suite || "?"}${r.episode !== null ? ` · ep ${r.episode}` : ""})`],
-                    ["Replay score", fmtInt(r.score)],
-                    ["Pellets", fmtInt(r.pellets)],
-                    ["Levels cleared", fmtInt(r.levels)],
-                    ["Fastest clear", r.fastest !== null ? `${fmtTicksClock(r.fastest)} (${fmtInt(r.fastest)} ticks)` : "—"],
-                    ["Deaths", fmtInt(r.deaths)],
-                    ["Steps", fmtInt(r.steps)],
-                ]),
-            ];
-            return el("div", { class: "lb-cmp-card" },
-                el("div", { class: "lb-cmp-card-head" },
-                    el("span", { class: "lb-cmp-name", title: r.e.name }, r.e.name || r.e.id),
-                    engineBadge(r.engineMode),
-                ),
-                el("dl", { class: "lb-cmp-dl" }, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-                rep ? el("button", { type: "button", class: "lb-watch-btn", onclick: () => openRowReplay(rep) },
-                    rep.origin === "games" ? "Open Training room" : "Watch replay") : el("span", { class: "lb-na" }, "No replay recorded"),
-            );
-        }));
-        tray.replaceChildren(...[
-            header,
-            warnings.length ? el("div", { class: "lb-cmp-warn" }, warnings.join(" ")) : null,
-            cards,
-        ].filter(Boolean));
-    }
 
     function render() {
         const tbl = q("sfv-lb-table");
@@ -513,34 +443,30 @@ export function mountLeaderboard(host, opts = {}) {
         saveState();
         const agg = state.view === "aggregate";
         const rows = filteredRows();
-        const shown = lb.expanded ? rows : rows.slice(0, LB_TOP);
+        const pages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+        lb.page = Math.min(Math.max(0, lb.page), pages - 1);
+        const first = lb.page * state.pageSize;
+        const shown = rows.slice(first, first + state.pageSize);
         const activeFile = getActiveFile();
 
-        q("sfv-lb-count").textContent = rows.length
-            ? `${agg ? "Aggregate evaluations" : "Individual replays"} · ${shown.length} of ${rows.length}`
-            : "0 matching";
-
         q("sfv-lb-note").textContent = agg
-            ? `Showing multi-episode aggregate evaluations on suite "${state.suite || "?"}" (final evaluation when finished, else latest checkpoint). ` +
+            ? `Showing multi-episode aggregate evaluations ${state.suite === ALL_SUITES ? "on all suites, one row per model and suite"
+                : `on suite "${suiteLabel(state.suite) || "?"}"`} (final evaluation when finished, else latest checkpoint). ` +
               "Aggregate means are never mixed with single-game replay scores."
             : "Showing individual recorded replays (single episodes, not evaluation averages). Click Watch to load any replay directly in the viewer above.";
 
-        const enginesPresent = new Set(rows.map((r) => r.engineMode));
         const hashesPresent = new Set(rows.filter((r) => r.kind === "aggregate" && r.evalHash).map((r) => r.evalHash));
         const warnBits = [];
-        if (enginesPresent.size > 1) warnBits.push("Both Legacy and Strict engine results are shown — filter by Engine to compare like with like.");
-        if (agg && hashesPresent.size > 1) warnBits.push(`${hashesPresent.size} different evaluation protocols (eval_hash) appear in this suite.`);
+        if (agg && hashesPresent.size > 1) warnBits.push(`${hashesPresent.size} different evaluation protocols (eval_hash) appear in ${state.suite === ALL_SUITES ? "these rows" : "this suite"}.`);
         const warnEl = q("sfv-lb-warn");
         warnEl.hidden = warnBits.length === 0;
         warnEl.textContent = warnBits.join(" ");
-
-        renderCompareTray(rows);
 
         if (!rows.length) {
             tbl.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "lb-empty" }, agg
                 ? "No aggregate evaluation matches the active filters. Try switching suites or viewing Individual Replays."
                 : "No recorded replay matches the active filters."))));
-            q("sfv-lb-more").hidden = true;
+            q("sfv-lb-pager").hidden = true;
             return;
         }
 
@@ -562,9 +488,7 @@ export function mountLeaderboard(host, opts = {}) {
 
         const headCols = agg ? [
             ["#", "num", null, "Rank"],
-            ["Cmp", "lb-c-cmp", null, "Select models to compare side by side"],
             ["Model & Policy", "", null, "Trained model, policy architecture, and evaluation scope"],
-            ["Engine", "", null, "Collision engine version (Legacy vs Strict)"],
             ["Training Steps", "num", null, "Verified cumulative PPO steps vs current-run steps"],
             ["Avg Score", "num" + sortCls("score_mean"), "score_mean", "Mean score across the evaluation suite's episodes"],
             ["Best Score", "num" + sortCls("score_max"), "score_max", "Best single episode inside this aggregate evaluation"],
@@ -576,9 +500,7 @@ export function mountLeaderboard(host, opts = {}) {
             ["Replay", "lb-c-act", null, "Watch associated replay in the viewer above"],
         ] : [
             ["#", "num", null, "Rank"],
-            ["Cmp", "lb-c-cmp", null, "Select replays to compare side by side"],
             ["Model & Policy", "", null, "Model, policy architecture, and episode identity"],
-            ["Engine", "", null, "Collision engine version (Legacy vs Strict)"],
             ["Training Steps", "num", null, "Verified cumulative PPO steps vs current-run steps"],
             ["Replay Score", "num" + sortCls("score_max"), "score_max", "Single-game replay score (not an evaluation average)"],
             ["Pellets", "num" + sortCls("pellets"), "pellets", "Total pellets collected in this replay"],
@@ -593,22 +515,16 @@ export function mountLeaderboard(host, opts = {}) {
             const rep = matchingReplay(r);
             const isActive = Boolean(activeFile && rep?.file && rep.file === activeFile);
             const isHybrid = r.e.classification?.policy === "hybrid";
-            const picked = lb.picked.has(r.rowId);
-            const cb = el("input", {
-                type: "checkbox", checked: picked, "aria-label": `Compare ${r.e.name || r.e.id}`,
-                disabled: !picked && lb.picked.size >= MAX_COMPARE,
-                onchange: () => { if (cb.checked) lb.picked.add(r.rowId); else lb.picked.delete(r.rowId); render(); },
-            });
             const scopeTag = agg
                 ? el("span", { class: "lb-scope agg" }, "AGGREGATE")
                 : el("span", { class: "lb-scope game" }, "SINGLE GAME");
             const scopeDetail = agg
-                ? `${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} games` : ""}`
-                : `${r.suite || "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`;
+                ? `${state.suite === ALL_SUITES ? `${suiteLabel(r.suite)} · ` : ""}${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} game${r.episodes === 1 ? "" : "s"}` : ""}`
+                : `${r.suite ? suiteLabel(r.suite) : "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`;
             const polCell = el("td", { class: "lb-policy" },
                 el("div", { class: "lb-name-row" },
                     hasLab
-                        ? el("a", { class: "lb-name", href: r.e.source === "local" ? `/runs.html?run=${encodeURIComponent(r.e.name)}` : `/library.html?id=${encodeURIComponent(r.e.id)}`, title: "Open in Lab" }, r.e.name || r.e.id)
+                        ? el("a", { class: "lb-name", href: `/models.html?id=${encodeURIComponent(r.e.id)}`, title: "Open in Models" }, r.e.name || r.e.id)
                         : el("span", { class: "lb-name" }, r.e.name || r.e.id),
                     isActive ? el("span", { class: "lb-playing-tag" }, "LOADED") : null,
                 ),
@@ -619,21 +535,20 @@ export function mountLeaderboard(host, opts = {}) {
                 ),
             );
             const actionCell = el("td", { class: "lb-c-act" },
-                rep
+                rep && rep.origin !== "games"
                     ? el("button", {
                         type: "button",
                         class: `lb-watch-btn${isActive ? " active" : ""}`,
                         title: rep.title || (rep.file ? `Watch ${rep.file}` : "Open replay"),
                         onclick: () => openRowReplay(rep),
-                    }, isActive ? "Playing" : (rep.origin === "games" ? "Room" : "Watch"))
-                    : el("span", { class: "lb-na" }, "no replay"),
+                    }, isActive ? "Playing" : "Watch")
+                    : el("span", { class: "lb-na", title: rep ? "Played in the Lab's Training room" : NR }, rep ? "—" : "no replay"),
             );
-            const rankCls = idx === 0 ? "lb-rank r1" : idx === 1 ? "lb-rank r2" : idx === 2 ? "lb-rank r3" : "lb-rank";
+            const rank = first + idx;
+            const rankCls = rank === 0 ? "lb-rank r1" : rank === 1 ? "lb-rank r2" : rank === 2 ? "lb-rank r3" : "lb-rank";
             const cells = agg ? [
-                el("td", { class: `num ${rankCls}` }, String(idx + 1)),
-                el("td", { class: "lb-c-cmp" }, cb),
+                el("td", { class: `num ${rankCls}` }, String(rank + 1)),
                 polCell,
-                el("td", {}, engineBadge(r.engineMode)),
                 stepsCell(r.lineage),
                 tdNum("score_mean", v(r.score, fmtInt)),
                 tdNum("score_max", v(r.scoreMax, fmtInt), "Best single episode inside this aggregate evaluation"),
@@ -644,10 +559,8 @@ export function mountLeaderboard(host, opts = {}) {
                 tdNum("survival", v(r.deaths, (x) => fmtNum(x, 2)), r.steps !== null ? `mean ${fmtInt(r.steps)} steps` : null),
                 actionCell,
             ] : [
-                el("td", { class: `num ${rankCls}` }, String(idx + 1)),
-                el("td", { class: "lb-c-cmp" }, cb),
+                el("td", { class: `num ${rankCls}` }, String(rank + 1)),
                 polCell,
-                el("td", {}, engineBadge(r.engineMode)),
                 stepsCell(r.lineage),
                 tdNum("score_max", el("span", { class: "lb-score-hi" }, v(r.score, fmtInt)), "Single-episode replay score"),
                 tdNum("pellets", v(r.pellets, fmtInt)),
@@ -657,16 +570,17 @@ export function mountLeaderboard(host, opts = {}) {
                 el("td", { class: "num" }, v(r.steps, fmtInt)),
                 actionCell,
             ];
-            return el("tr", { class: (isActive ? "lb-active" : "") + (picked ? " lb-picked" : "") }, ...cells);
+            return el("tr", { class: isActive ? "lb-active" : null }, ...cells);
         };
 
         tbl.replaceChildren(
             el("thead", {}, el("tr", {}, headCols.map(makeTh))),
             el("tbody", {}, shown.map(renderRow)),
         );
-        const moreBtn = q("sfv-lb-more");
-        moreBtn.hidden = rows.length <= LB_TOP;
-        moreBtn.textContent = lb.expanded ? `Show top ${LB_TOP}` : `Show all ${rows.length}`;
+        q("sfv-lb-pager").hidden = false;
+        q("sfv-lb-page-info").textContent = `${first + 1}–${first + shown.length} of ${rows.length}` + (pages > 1 ? ` · page ${lb.page + 1} of ${pages}` : "");
+        q("sfv-lb-prev").disabled = lb.page === 0;
+        q("sfv-lb-next").disabled = lb.page >= pages - 1;
         tbl.setAttribute("aria-label", `SkillForge leaderboard (${agg ? "aggregate evaluations" : "individual replays"})`);
     }
 
@@ -676,24 +590,26 @@ export function mountLeaderboard(host, opts = {}) {
             if (state.view === btn.dataset.view) return;
             state.view = btn.dataset.view;
             state.suite = "";
-            lb.expanded = false;
-            lb.picked.clear();
+            lb.page = 0;
             refreshFilters();
             render();
         });
     }
-    for (const [id, key] of [["sfv-lb-sort", "sort"], ["sfv-lb-suite", "suite"], ["sfv-lb-engine", "engine"], ["sfv-lb-type", "type"], ["sfv-lb-objective", "objective"]]) {
+    for (const [id, key] of [["sfv-lb-sort", "sort"], ["sfv-lb-suite", "suite"], ["sfv-lb-type", "type"], ["sfv-lb-objective", "objective"]]) {
         q(id).addEventListener("change", () => {
             state[key] = q(id).value;
-            lb.expanded = false;
+            lb.page = 0;
             render();
         });
     }
     q("sfv-lb-search").addEventListener("input", () => {
         state.search = q("sfv-lb-search").value;
+        lb.page = 0;
         render();
     });
-    q("sfv-lb-more").addEventListener("click", () => { lb.expanded = !lb.expanded; render(); });
+    q("sfv-lb-page-size").addEventListener("change", () => { state.pageSize = Number(q("sfv-lb-page-size").value) || 10; lb.page = 0; render(); });
+    q("sfv-lb-prev").addEventListener("click", () => { lb.page -= 1; render(); });
+    q("sfv-lb-next").addEventListener("click", () => { lb.page += 1; render(); });
 
     async function loadFromLab() {
         try {
