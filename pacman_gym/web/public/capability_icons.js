@@ -4,19 +4,19 @@
   const NS = "http://www.w3.org/2000/svg";
 
   const STATUS_COLOR = {
-    registered_production: "#1df098", // emerald green
-    predictive_dev: "#00f0ff",        // cyan
-    human_reference: "#c4a5ff",       // violet
-    diagnostic: "#c4a5ff",            // violet
-    experimental: "#ffb84d",          // amber
-    registered_other: "#5b9bff",      // blue
-    accepted_unregistered: "#5b9bff", // blue
-    screened: "#5b9bff",              // blue
-    rejected: "#e05263",              // crimson
-    invalid: "#e05263",               // crimson
-    duplicate: "#667091",             // slate
-    imported_unverified: "#ffb84d",   // amber
-    unclassified: "#667091",          // slate
+    registered_production: "var(--sf-status-prod, #1df098)", // emerald green
+    predictive_dev: "var(--sf-status-cyan, #00f0ff)",        // cyan
+    human_reference: "var(--sf-status-violet, #c4a5ff)",     // violet
+    diagnostic: "var(--sf-status-violet, #c4a5ff)",          // violet
+    experimental: "var(--sf-status-amber, #ffb84d)",         // amber
+    registered_other: "var(--sf-status-blue, #5b9bff)",      // blue
+    accepted_unregistered: "var(--sf-status-blue, #5b9bff)", // blue
+    screened: "var(--sf-status-blue, #5b9bff)",              // blue
+    rejected: "var(--sf-status-red, #e05263)",               // crimson
+    invalid: "var(--sf-status-red, #e05263)",                // crimson
+    duplicate: "var(--sf-status-slate, #667091)",            // slate
+    imported_unverified: "var(--sf-status-amber, #ffb84d)",  // amber
+    unclassified: "var(--sf-status-slate, #667091)",         // slate
   };
 
   // Official Lucide 24x24 outline SVG geometry (stroke-width 2)

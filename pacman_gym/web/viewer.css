@@ -5,14 +5,24 @@
 /* ---- palette and base surface -------------------------------------------------------------------------------------------- */
 .sfv {
   --bg: #03040a;
+  --page-bg: #000000;
   --surface: #090b16;
   --surface-2: #0f1326;
+  --surface-deep: #070914;
   --surface-hover: #151b36;
   --border: #1e2648;
+  --border-subtle: #161d3a;
   --border-hi: #34437c;
   --ink: #e8ecf5;
+  --ink-strong: #ffffff;
   --muted: #939dba;
   --dim: #667091;
+  --accent-ink: #000000;
+  --track-bg: #0f1428;
+  --track-border: #1b2345;
+  --row-selected: #141a38;
+  --pill-bg: #161d3a;
+  --scroll-thumb: #2b3563;
   --yellow: #ff0;
   --cyan: #00f0ff;
   --blue: #2f4bff;
@@ -26,7 +36,35 @@
   font: 13px/1.4 var(--mono);
   text-align: center;
 }
-body.sfv { margin: 0; background: #000; }
+:root[data-theme="light"] .sfv {
+  --bg: #f6f6f2;
+  --page-bg: #f6f6f2;
+  --surface: #ffffff;
+  --surface-2: #efefea;
+  --surface-deep: #f4f4ee;
+  --surface-hover: #e6e6de;
+  --border: #d5d5cc;
+  --border-subtle: #e4e4dc;
+  --border-hi: #9a9a90;
+  --ink: #111114;
+  --ink-strong: #000000;
+  --muted: #52525b;
+  --dim: #71717a;
+  --accent-ink: #000000;
+  --track-bg: #eaeae2;
+  --track-border: #c9c9be;
+  --row-selected: #fffdf0;
+  --pill-bg: #efefea;
+  --scroll-thumb: #b4b4aa;
+  --yellow: #ffff00;
+  --cyan: #00f0ff;
+  --blue: #2548e8;
+  --violet: #6d28d9;
+  --green: #008a4b;
+  --red: #d92638;
+  --amber: #c25e00;
+}
+body.sfv { margin: 0; background: var(--page-bg); }
 .sfv *, .sfv *::before, .sfv *::after { box-sizing: border-box; }
 .sfv.sfv :is(button, select, input, textarea) {
   width: auto; max-width: none; min-height: 0; margin: 0;
@@ -34,7 +72,7 @@ body.sfv { margin: 0; background: #000; }
   background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-hi); border-radius: 4px;
   padding: 4px 9px; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.sfv.sfv :is(button, select):hover:not(:disabled) { background: var(--surface-hover); border-color: var(--yellow); color: #fff; }
+.sfv.sfv :is(button, select):hover:not(:disabled) { background: var(--surface-hover); border-color: var(--yellow); color: var(--ink-strong); }
 .sfv.sfv :is(button, select, input):focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
 .sfv.sfv :is(button, select, input, textarea):disabled { opacity: 0.45; cursor: not-allowed; }
 .sfv.sfv input[type=checkbox] {
@@ -140,7 +178,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv #activity[hidden], .sfv #replays[hidden], .sfv #about-panel[hidden] { display: none; }
 
-/* On wide public screens, place Replays in the far-left page margin (~20px outer spacing) without affecting main content alignment */
+/* On wide public screens (1720px+), keep the existing centered large-monitor layout with Replays fixed on the far left */
 @media (min-width: 1720px) {
   .sfv:not(.in-lab) #viewer-shell {
     max-width: min(1760px, calc(100% - 2 * clamp(248px, 15vw, 312px)));
@@ -150,13 +188,78 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
     left: 20px;
     top: calc(var(--sf-nav-h, 52px) + 12px);
     width: clamp(220px, 13.5vw, 280px);
+    max-height: calc(100dvh - var(--sf-nav-h, 56px) - 24px);
+    display: flex;
+    flex-direction: column;
     z-index: 20;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+  .sfv:not(.in-lab) #replays #replay-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+/* On 1480px–1719px laptop screens (e.g. 1536x864), there is enough horizontal space to keep Replays in its own
+   far-left column instead of stacking it with About, without reserving an unused right margin. */
+@media (max-width: 1719px) and (min-width: 1480px) {
+  .sfv:not(.in-lab) #viewer-shell {
+    max-width: none;
+    padding-left: 248px;
+    padding-right: 16px;
+  }
+  .sfv:not(.in-lab) #replays {
+    position: fixed;
+    left: 16px;
+    top: calc(var(--sf-nav-h, 56px) + 10px);
+    width: 218px;
+    max-height: calc(100dvh - var(--sf-nav-h, 56px) - 20px);
+    display: flex;
+    flex-direction: column;
+    z-index: 20;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+  .sfv:not(.in-lab) #replays #replay-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+  .sfv:not(.in-lab) #main {
+    grid-template-columns: clamp(235px, 17vw, 290px) minmax(540px, 590px) clamp(260px, 19vw, 320px);
+    column-gap: 16px;
+    justify-content: center;
+  }
+  .sfv:not(.in-lab) .game-viewport,
+  .sfv:not(.in-lab) #replay-panel {
+    max-width: 590px;
+  }
+}
+
+/* On 1152px–1479px screens where Replays and About stack vertically in #left-col, prevent the center viewer column
+   from expanding wider than the large-screen stage and keep the game, playback deck, and Next Action panel aligned. */
+@media (max-width: 1479px) and (min-width: 1152px) {
+  .sfv:not(.in-lab) #main {
+    grid-template-columns: clamp(260px, 21vw, 330px) minmax(560px, 600px) clamp(270px, 22vw, 350px);
+    column-gap: 16px;
+    justify-content: center;
+  }
+  .sfv:not(.in-lab) .game-viewport,
+  .sfv:not(.in-lab) #replay-panel {
+    max-width: 600px;
   }
 }
 
 @media (max-width: 1279px) and (min-width: 1152px) {
   .sfv #main { grid-template-columns: 240px minmax(560px, 1fr) 250px; column-gap: 14px; }
+  .sfv:not(.in-lab) #main {
+    grid-template-columns: 240px minmax(540px, 580px) 250px;
+    justify-content: center;
+  }
+  .sfv:not(.in-lab) .game-viewport,
+  .sfv:not(.in-lab) #replay-panel {
+    max-width: 580px;
+  }
 }
 @media (max-width: 1151px) {
   .sfv #main { grid-template-columns: minmax(0, 1fr); }
@@ -734,6 +837,72 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .lb-foot-hint { font-size: 11px; color: var(--dim); }
 
+/* ---- height-based responsive layout for laptop viewports at 100% zoom (leaves tall large-monitor layouts untouched) ------ */
+@media (max-height: 1020px) and (min-width: 1152px) {
+  .sfv:not(.in-lab) #viewer-shell { padding-top: 6px; padding-bottom: 20px; }
+  .sfv:not(.in-lab) .game-viewport-header { padding: 4px 12px; min-height: 28px; }
+  .sfv:not(.in-lab) #hud { font-size: 12px; gap: 2px 14px; }
+  .sfv:not(.in-lab) .game-viewport-stage { padding: 8px 12px 4px; }
+  .sfv:not(.in-lab) .game-viewport-status { padding: 2px 12px 7px; }
+  /* Constrain board height to available viewport height while preserving 224:248 aspect ratio & crisp pixel rendering */
+  .sfv:not(.in-lab) .board-wrap,
+  .sfv:not(.in-lab) .lives-row {
+    width: min(574px, max(240px, calc((100dvh - 465px) * 224 / 248)), 100%);
+  }
+  .sfv:not(.in-lab) #replay-panel { margin-top: 8px; }
+  .sfv:not(.in-lab) #replay-panel > #controls { padding: 6px 10px 4px; gap: 5px; }
+  .sfv:not(.in-lab) #replay-panel > #timeline-box { padding: 2px 10px 6px; margin-bottom: 8px; }
+  .sfv:not(.in-lab) #timeline-wrap { height: 18px; }
+  .sfv:not(.in-lab) #timeline-meta { margin-top: 2px; font-size: 10.5px; }
+  .sfv:not(.in-lab) #probs-box { padding: 8px 11px; }
+  .sfv:not(.in-lab) .probs-head { padding-bottom: 4px; margin-bottom: 5px !important; }
+  .sfv:not(.in-lab) #replay-action,
+  .sfv:not(.in-lab) #probs-box.is-hybrid #replay-action {
+    font-size: 11.5px; line-height: 1.3; min-height: 1.4em; margin-bottom: 5px !important;
+  }
+  .sfv:not(.in-lab) #probs { gap: 3px 8px; font-size: 11.5px; line-height: 1.25; }
+  .sfv:not(.in-lab) .bar-track { height: 8px; }
+  .sfv:not(.in-lab) #replay-skill { margin-top: 5px !important; padding-top: 4px; min-height: 0; font-size: 10.5px; line-height: 1.3; }
+  .sfv:not(.in-lab) #act-feed { max-height: max(180px, calc(100dvh - 350px)); }
+}
+
+@media (max-height: 900px) and (min-width: 1152px) {
+  .sfv:not(.in-lab) .board-wrap,
+  .sfv:not(.in-lab) .lives-row {
+    width: min(518px, max(230px, calc((100dvh - 445px) * 224 / 248)), 100%);
+  }
+  .sfv:not(.in-lab) #left-col,
+  .sfv:not(.in-lab) #right-col { gap: 8px; }
+  .sfv:not(.in-lab) #replay-list { max-height: clamp(180px, 34dvh, 360px); }
+  .sfv:not(.in-lab) #replay-panel { margin-top: 6px; }
+  .sfv:not(.in-lab) #replay-panel > #controls { padding: 5px 10px 3px; }
+  .sfv:not(.in-lab) #replay-panel > #timeline-box { padding: 2px 10px 5px; margin-bottom: 6px; }
+  .sfv:not(.in-lab) #probs-box { padding: 7px 10px; }
+  .sfv:not(.in-lab) #probs { gap: 2px 7px; font-size: 11px; line-height: 1.2; }
+  .sfv:not(.in-lab) .bar-track { height: 7px; }
+  .sfv:not(.in-lab) #act-feed { max-height: max(150px, calc(100dvh - 330px)); }
+}
+
+@media (max-height: 820px) and (min-width: 1152px) {
+  .sfv:not(.in-lab) .game-viewport-header { padding: 3px 10px; min-height: 24px; }
+  .sfv:not(.in-lab) #hud { font-size: 11.5px; gap: 2px 12px; }
+  .sfv:not(.in-lab) .game-viewport-stage { padding: 6px 10px 3px; }
+  .sfv:not(.in-lab) .game-viewport-status { padding: 1px 10px 5px; }
+  .sfv:not(.in-lab) .board-wrap { padding: 4px; }
+  .sfv:not(.in-lab) .board-wrap,
+  .sfv:not(.in-lab) .lives-row {
+    width: min(462px, max(210px, calc((100dvh - 415px) * 224 / 248)), 100%);
+  }
+  .sfv:not(.in-lab) #replay-list { max-height: clamp(150px, 30dvh, 260px); }
+  .sfv:not(.in-lab) #probs-box { padding: 6px 10px; }
+  .sfv:not(.in-lab) .probs-head { padding-bottom: 3px; margin-bottom: 4px !important; }
+  .sfv:not(.in-lab) .probs-desc { display: none; }
+  .sfv:not(.in-lab) #replay-action,
+  .sfv:not(.in-lab) #probs-box.is-hybrid #replay-action { margin-bottom: 4px !important; font-size: 11px; }
+  .sfv:not(.in-lab) #probs { gap: 2px 6px; font-size: 10.5px; line-height: 1.15; }
+  .sfv:not(.in-lab) .bar-track { height: 6px; }
+}
+
 /* ---- inside the Lab page (.in-lab) --------------------------------------------------------------------------------------- */
 .sfv.in-lab {
   position: relative;
@@ -790,4 +959,240 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv .lb-head, .sfv .lb-filters, .sfv .lb-foot { padding-left: 10px; padding-right: 10px; }
   .sfv .lb-f-search { margin-left: 0; width: 100%; }
   .sfv.sfv .lb-f-search input { flex: 1 1 auto; width: auto; }
+}
+
+/* ---- Light theme overrides for Replay viewer chrome (bright yellow + crisp black arcade identity; game viewport & splash stay dark) */
+/* Retain the original dark arcade game viewport (HUD, board, lives) in light mode */
+:root[data-theme="light"] .sfv .game-viewport {
+  --surface: #090b16;
+  --surface-2: #0f1326;
+  --border: #1e2648;
+  --ink: #e8ecf5;
+  --muted: #939dba;
+  --dim: #667091;
+  --yellow: #ff0;
+  --green: #1df098;
+  --red: #ff5566;
+  background: #090b16;
+  border-color: #1e2648;
+  color: #e8ecf5;
+}
+:root[data-theme="light"] .sfv #play,
+:root[data-theme="light"] .sfv #rl-filters button.active,
+:root[data-theme="light"] .sfv #act-modes button.active,
+:root[data-theme="light"] .sfv .lb-view-tabs button.active,
+:root[data-theme="light"] .sfv #act-latest,
+:root[data-theme="light"] .sfv .lb-playing-tag,
+:root[data-theme="light"] .sfv #replay-meta .ab-model-link,
+:root[data-theme="light"] .sfv #replay-meta .ab-models-btn {
+  background: var(--yellow);
+  border-color: #111114;
+  color: #000000;
+}
+:root[data-theme="light"] .sfv .hud-end,
+:root[data-theme="light"] .sfv .hud-over {
+  color: #000000;
+}
+:root[data-theme="light"] .sfv .lb-link-btn {
+  background: var(--cyan);
+  border-color: #111114;
+  color: #000000;
+}
+:root[data-theme="light"] .sfv #play:hover:not(:disabled),
+:root[data-theme="light"] .sfv #replay-meta .ab-model-link:hover,
+:root[data-theme="light"] .sfv #replay-meta .ab-models-btn:hover,
+:root[data-theme="light"] .sfv .lb-watch-btn:hover,
+:root[data-theme="light"] .sfv .lb-watch-btn.active {
+  background: #000000;
+  border-color: #000000;
+  color: var(--yellow);
+}
+:root[data-theme="light"] .sfv.sfv .lb-watch-btn {
+  background: var(--yellow);
+  border-color: #111114;
+  color: #000000;
+}
+:root[data-theme="light"] .sfv.sfv :is(button, select):hover:not(:disabled) {
+  border-color: #111114;
+}
+:root[data-theme="light"] .sfv a:not(.sf-brand):not(.sf-nav-link):not(.sf-workspace-btn):not(.ab-model-link):not(.lb-link-btn) {
+  color: #000000;
+  text-decoration: underline;
+  text-decoration-color: var(--yellow);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+/* Panel section titles: bold black uppercase with a crisp bright-yellow arcade accent bar */
+:root[data-theme="light"] .sfv #rl-head b,
+:root[data-theme="light"] .sfv #about-head b,
+:root[data-theme="light"] .sfv #heat-head b,
+:root[data-theme="light"] .sfv #act-head b,
+:root[data-theme="light"] .sfv .probs-label,
+:root[data-theme="light"] .sfv .lb-title,
+:root[data-theme="light"] .sfv .lb-cmp-head b,
+:root[data-theme="light"] .sfv #replay-meta .ab-rhead b {
+  color: #000000;
+  background: var(--yellow);
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+/* High-contrast text where dark mode used bare yellow text */
+:root[data-theme="light"] .sfv .rrow .r-cum,
+:root[data-theme="light"] .sfv .rrow[aria-selected="true"] .r-run,
+:root[data-theme="light"] .sfv .rrow.in-group[aria-selected="true"] .r-ck,
+:root[data-theme="light"] .sfv #probs .p-name.chosen,
+:root[data-theme="light"] .sfv #probs .p-val.chosen,
+:root[data-theme="light"] .sfv #replay-meta .ab-stat-v,
+:root[data-theme="light"] .sfv .arow .sel,
+:root[data-theme="light"] .sfv .arow .pp,
+:root[data-theme="light"] .sfv .lb-cum,
+:root[data-theme="light"] .sfv .lb-score-hi,
+:root[data-theme="light"] .sfv .lb-table th.lb-sorted,
+:root[data-theme="light"] .sfv .lb-table th.lb-sortable:hover,
+:root[data-theme="light"] .sfv .lb-sort-ind,
+:root[data-theme="light"] .sfv #rl-opened {
+  color: #000000;
+}
+:root[data-theme="light"] .sfv .rrow .r-cum:not(.r-warn) {
+  color: #1d4ed8;
+}
+:root[data-theme="light"] .sfv .bar.skill {
+  background: var(--cyan);
+  box-shadow: inset 0 0 0 1px #111114;
+}
+:root[data-theme="light"] .sfv .bar.chosen,
+:root[data-theme="light"] .sfv .bar.skill.chosen {
+  background: var(--yellow);
+  box-shadow: inset 0 0 0 1px #111114;
+}
+/* Preserve cyan = skill/hybrid association using crisp black text on subtle cyan accent instead of low-contrast cyan text */
+:root[data-theme="light"] .sfv .rrow.is-hybrid .r-pol,
+:root[data-theme="light"] .sfv .lb-pol.hybrid,
+:root[data-theme="light"] .sfv #probs .p-name.skill,
+:root[data-theme="light"] .sfv #act-summary .stat-row.is-skill .v,
+:root[data-theme="light"] .sfv .arow.skill .sel {
+  color: #000000;
+  background: rgba(0, 240, 255, 0.30);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+:root[data-theme="light"] .sfv .rrow.is-hybrid .r-pol {
+  display: inline-block;
+}
+:root[data-theme="light"] .sfv .chip.skill {
+  color: #000000;
+  background: var(--cyan);
+  border-color: #111114;
+}
+:root[data-theme="light"] .sfv .tl-mark.ghost_eaten,
+:root[data-theme="light"] .sfv .tl-dot.ghost {
+  background: var(--cyan);
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 20, 0.45);
+}
+:root[data-theme="light"] .sfv .probs-head,
+:root[data-theme="light"] .sfv #replay-skill,
+:root[data-theme="light"] .sfv #act-summary,
+:root[data-theme="light"] .sfv #act-rew-head,
+:root[data-theme="light"] .sfv .rgroup-head,
+:root[data-theme="light"] .sfv .rrow,
+:root[data-theme="light"] .sfv .arow,
+:root[data-theme="light"] .sfv .lb-table td,
+:root[data-theme="light"] .sfv .lb-filters,
+:root[data-theme="light"] .sfv .lb-foot,
+:root[data-theme="light"] .sfv .lb-cmp-head {
+  border-color: var(--border-subtle);
+}
+:root[data-theme="light"] .sfv .bar-track {
+  background: var(--track-bg);
+  border-color: var(--track-border);
+}
+:root[data-theme="light"] .sfv #timeline::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, #111114 0%, #111114 var(--tl-pct, 0%), var(--track-border) var(--tl-pct, 0%), var(--track-border) 100%);
+}
+:root[data-theme="light"] .sfv #timeline::-moz-range-track {
+  background: var(--track-border);
+}
+:root[data-theme="light"] .sfv #timeline::-moz-range-progress {
+  background: #111114;
+}
+:root[data-theme="light"] .sfv #timeline::-webkit-slider-thumb,
+:root[data-theme="light"] .sfv #timeline::-moz-range-thumb {
+  background: var(--yellow);
+  border-color: #000000;
+  box-shadow: none;
+}
+:root[data-theme="light"] .sfv .tl-tip {
+  background: var(--yellow);
+  color: #000000;
+  border-color: #000000;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+:root[data-theme="light"] .sfv #rl-count,
+:root[data-theme="light"] .sfv .lb-count {
+  background: var(--pill-bg);
+  color: var(--ink);
+}
+:root[data-theme="light"] .sfv #rl-filters,
+:root[data-theme="light"] .sfv #replay-pick,
+:root[data-theme="light"] .sfv #act-modes,
+:root[data-theme="light"] .sfv #act-rew-head,
+:root[data-theme="light"] .sfv .lb-view-tabs,
+:root[data-theme="light"] .sfv .lb-filters,
+:root[data-theme="light"] .sfv .lb-compare,
+:root[data-theme="light"] .sfv .lb-foot {
+  background: var(--surface-deep);
+}
+:root[data-theme="light"] .sfv .rgroup-head,
+:root[data-theme="light"] .sfv .lb-table th {
+  background: var(--surface-2);
+}
+:root[data-theme="light"] .sfv .rrow[aria-selected="true"],
+:root[data-theme="light"] .sfv .arow.latest {
+  background: var(--row-selected);
+}
+:root[data-theme="light"] .sfv .rrow[aria-selected="true"] {
+  border-left-color: #111114;
+  box-shadow: inset 3px 0 0 var(--yellow);
+}
+:root[data-theme="light"] .sfv .rrow .r-run,
+:root[data-theme="light"] .sfv #replay-meta .ab-title,
+:root[data-theme="light"] .sfv #replay-meta .ab-val,
+:root[data-theme="light"] .sfv .lb-name,
+:root[data-theme="light"] .sfv .lb-cmp-name,
+:root[data-theme="light"] .sfv .lb-table td.lb-sorted {
+  color: var(--ink-strong);
+}
+:root[data-theme="light"] .sfv .lb-eng.legacy {
+  color: var(--muted);
+  border-color: var(--border-hi);
+  background: var(--surface-2);
+}
+:root[data-theme="light"] .sfv .lb-rank.r1 {
+  color: #000000;
+  text-decoration: underline;
+  text-decoration-color: var(--yellow);
+  text-decoration-thickness: 2px;
+}
+:root[data-theme="light"] .sfv .lb-rank.r2 { color: #3f3f46; }
+:root[data-theme="light"] .sfv .lb-rank.r3 { color: #9a5b13; }
+:root[data-theme="light"] .sfv .arow.move.noop .sel,
+:root[data-theme="light"] .sfv .arow.move.weak .sel { color: var(--muted); }
+:root[data-theme="light"] .sfv #replay-list,
+:root[data-theme="light"] .sfv #act-feed,
+:root[data-theme="light"] .sfv .lb-table-wrap {
+  scrollbar-color: var(--scroll-thumb) var(--surface);
+}
+:root[data-theme="light"] .sfv #replay-list::-webkit-scrollbar-thumb,
+:root[data-theme="light"] .sfv #act-feed::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+}
+:root[data-theme="light"] .sfv:not(.in-lab) #replays {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+}
+/* Keep the arcade splash screen and game board dark in light mode */
+:root[data-theme="light"] .sfv #landing-screen {
+  --yellow: #ff0;
+}
+:root[data-theme="light"] .sfv .board-wrap {
+  box-shadow: 0 0 24px rgba(38, 72, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 0, 0.08);
 }

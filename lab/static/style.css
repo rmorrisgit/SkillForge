@@ -1,5 +1,5 @@
 /* SkillForge Lab */
-/* The Lab is always dark (the former prefers-color-scheme: dark palette). */
+/* Dark theme is the default; :root[data-theme="light"] switches all tokens via /public/theme.js. */
 :root {
     color-scheme: dark;
     --bg: #12151c; --panel: #1a1e27; --ink: #e5e8ef; --muted: #959db0; --line: #2a303c; --line-strong: #3a4252;
@@ -8,16 +8,32 @@
     --run: #6f93f5; --run-soft: #212b44; --code-bg: #0b0e15; --code-ink: #cfd6e4;
     --side: #151922; --side-w: 200px; --statusbar-h: 26px;
     --radius: 8px; --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+    --sf-status-prod: #1df098; --sf-status-cyan: #00f0ff; --sf-status-violet: #c4a5ff;
+    --sf-status-amber: #ffb84d; --sf-status-blue: #5b9bff; --sf-status-red: #e05263; --sf-status-slate: #667091;
     /* visual hierarchy, all derived from the colours above (the hex values are the same mixes, for browsers without color-mix):
        --band      major panel and section headers: the accent, muted (about 12% over the panel)
        --band-line the band's lower edge (the accent at about 28%)
-       --sub-band  secondary headers and accordion headers: a subtle dark contrast (the line colour halfway over the panel)
-       --tab-bg    inactive tabs: the muted dark page background */
+       --sub-band  secondary headers and accordion headers: a subtle contrast (the line colour halfway over the panel)
+       --tab-bg    inactive tabs: the muted page background */
     --band: #232b3f; --band-line: #33405f; --sub-band: #22272f; --tab-bg: var(--bg);
 }
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3f5fa; --panel: #ffffff; --ink: #141a26; --muted: #525d73; --line: #d6dde9; --line-strong: #b4c0d4;
+    --accent: #2f5ee0; --accent-ink: #ffffff; --accent-soft: #e5ecfc;
+    --ok: #137e4a; --ok-soft: #e3f5ec; --warn: #a86200; --warn-soft: #fdf2df; --bad: #c53030; --bad-soft: #fde8e8;
+    --run: #2f5ee0; --run-soft: #e5ecfc; --code-bg: #f6f8fc; --code-ink: #1e2738;
+    --side: #eaedf5;
+    --sf-status-prod: #0c824f; --sf-status-cyan: #007489; --sf-status-violet: #6a3cc9;
+    --sf-status-amber: #b05a00; --sf-status-blue: #2563eb; --sf-status-red: #c6283b; --sf-status-slate: #64708a;
+    --band: #eaf0fd; --band-line: #c2d2f7; --sub-band: #eef1f7; --tab-bg: var(--bg);
+}
 @supports (background: color-mix(in srgb, red 50%, blue)) {
-    :root { --band: color-mix(in srgb, var(--accent) 12%, var(--panel)); --band-line: color-mix(in srgb, var(--accent) 28%, var(--panel));
-            --sub-band: color-mix(in srgb, var(--line) 50%, var(--panel)); }
+    :root, :root[data-theme="light"] {
+        --band: color-mix(in srgb, var(--accent) 12%, var(--panel));
+        --band-line: color-mix(in srgb, var(--accent) 28%, var(--panel));
+        --sub-band: color-mix(in srgb, var(--line) 50%, var(--panel));
+    }
 }
 * { box-sizing: border-box; }
 html { font-size: 14px; }
@@ -45,6 +61,13 @@ header.top nav a.active { color: var(--ink); background: var(--accent-soft); }
 header.top .spacer { flex: 1; min-height: 12px; }
 header.top .status { color: var(--muted); font-size: 12px; padding: 0 8px; overflow-wrap: anywhere; }
 header.top .status:empty { display: none; }
+header.top .side-theme { display: flex; align-items: center; gap: 8px; width: 100%; margin: 6px 0 4px; padding: 6px 10px;
+                         border-radius: 6px; font: inherit; font-weight: 500; text-align: left;
+                         color: var(--muted); background: none; border: 1px solid var(--line); cursor: pointer; }
+header.top .side-theme:hover { color: var(--ink); background: var(--panel); border-color: var(--line-strong); }
+header.top .side-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header.top .side-theme .sf-theme-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
+header.top .side-theme .sf-theme-label { flex: 1; }
 .nav-toggle, .nav-drawer-head, .nav-backdrop { display: none; }
 /* a setting a validation problem points at */
 .has-error, input.has-error, select.has-error, textarea.has-error { border-color: var(--bad) !important; }
@@ -79,6 +102,8 @@ label.has-error > span:first-child, .field.has-error > .lbl { color: var(--bad);
     header.top .status { display: none; }
     header.top .side-term { width: auto; margin: 0; padding: 5px 10px; flex: none; }
     header.top .side-term kbd { display: none; }
+    header.top .side-theme { width: 34px; height: 34px; margin: 0; padding: 0; justify-content: center; flex: none; }
+    header.top .side-theme .sf-theme-label { display: none; }
     .nav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; flex: none;
                   border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); cursor: pointer; }
     .nav-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }

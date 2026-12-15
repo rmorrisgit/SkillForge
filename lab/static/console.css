@@ -42,9 +42,9 @@ header.top .side-term .side-badge:empty { display: none; }
 #sf-console .cs-out { flex: 1; overflow: auto; padding: 4px 0 8px; min-height: 0; }
 #sf-console.minimized .cs-out, #sf-console.minimized .cs-filters, #sf-console.minimized .cs-input { display: none; }
 #sf-console .cs-row { display: grid; grid-template-columns: 62px 132px 1fr; gap: 8px; padding: 0 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-#sf-console .cs-row:hover { background: #111724; }
-#sf-console .cs-row .ts { color: #66708a; }
-#sf-console .cs-row .src { color: #7d88a5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sf-console .cs-row:hover { background: var(--panel); }
+#sf-console .cs-row .ts { color: var(--muted); opacity: .75; }
+#sf-console .cs-row .src { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sf-console .cs-row .tx { min-width: 0; }
 #sf-console .cs-row.lv-error .tx { color: var(--bad); }
 #sf-console .cs-row.lv-warn .tx { color: var(--warn); }
