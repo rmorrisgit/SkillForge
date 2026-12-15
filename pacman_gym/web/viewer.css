@@ -274,7 +274,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 /* ---- arcade cabinet board frame inside game viewport --------------------------------------------------------------------- */
 .sfv .game-viewport-stage {
   display: flex; align-items: center; justify-content: center;
-  padding: 14px 16px 6px; background: #000;
+  padding: 14px 16px 14px; background: #000;
 }
 .sfv .board-wrap {
   position: relative;
@@ -297,22 +297,15 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .viewport-idle::before { content: "> "; color: var(--dim); }
 .sfv .viewport-idle[hidden] { display: none; }
-.sfv .game-viewport-status {
-  padding: 2px 16px 12px; background: #000;
-}
-.sfv .game-viewport-status:empty { display: none; }
-/* lives under the maze: the board frame's width, inset by its border + padding (7px) so the discs share the maze's left edge and scale */
-.sfv .lives-row { display: block; width: min(518px, 100%); margin: 0 auto; padding: 0 7px; line-height: 0; background: transparent; }
 @media (min-width: 1620px) {
-  .sfv:not(.in-lab) .board-wrap, .sfv:not(.in-lab) .lives-row { width: min(574px, 100%); }
+  .sfv:not(.in-lab) .board-wrap { width: min(574px, 100%); }
 }
 @media (max-width: 1359px) {
-  .sfv .board-wrap, .sfv .lives-row { width: min(462px, 100%); }
+  .sfv .board-wrap { width: min(462px, 100%); }
 }
 .sfv canvas {
   display: block; image-rendering: pixelated; width: 100%; height: auto; aspect-ratio: 224 / 248; margin: 0;
 }
-.sfv canvas#lives { aspect-ratio: 224 / 12; }
 .sfv #baseline-panel {
   max-width: 574px; margin: 10px auto 0; padding: 8px 12px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
@@ -356,7 +349,8 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 /* the Value Estimate box is the right-hand one: open its tip toward the left */
 .sfv #replay-action .sfv-tip-pop { left: auto; right: -10px; transform: none; }
 /* hybrid replays: the policy's selection as a cyan chip (cyan = skills and hybrid policies on this page) */
-.sfv .ra-v.chip { display: inline-block; max-width: 100%; padding: 0 5px; border-radius: 3px; color: var(--cyan); background: rgba(0, 240, 255, 0.14); }
+/* same 13px as the plain-move values beside it (the generic .chip rule further down would shrink it to 9.5px) */
+.sfv .ra-v.chip { display: inline-block; max-width: 100%; margin-left: 0; padding: 0 5px; border: none; border-radius: 3px; font-size: 13px; color: var(--cyan); background: rgba(0, 240, 255, 0.26); }   /* same as the chosen skill in the probability list (#probs .p-name.skill.chosen) */
 .sfv .ra-v { display: block; color: var(--ink); font-size: 13px; font-weight: bold; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sfv .ra-sub { display: block; color: var(--muted); font-size: 10.5px; overflow-wrap: anywhere; }
 .sfv #probs {
@@ -852,11 +846,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv:not(.in-lab) #viewer-shell { padding-top: 6px; padding-bottom: 20px; }
   .sfv:not(.in-lab) .game-viewport-header { padding: 4px 12px; min-height: 28px; }
   .sfv:not(.in-lab) #hud { font-size: 12px; gap: 2px 14px; }
-  .sfv:not(.in-lab) .game-viewport-stage { padding: 8px 12px 4px; }
-  .sfv:not(.in-lab) .game-viewport-status { padding: 2px 12px 7px; }
+  .sfv:not(.in-lab) .game-viewport-stage { padding: 8px 12px 8px; }
   /* Constrain board height to available viewport height while preserving 224:248 aspect ratio & crisp pixel rendering */
-  .sfv:not(.in-lab) .board-wrap,
-  .sfv:not(.in-lab) .lives-row {
+  .sfv:not(.in-lab) .board-wrap {
     width: min(574px, max(240px, calc((100dvh - 465px) * 224 / 248)), 100%);
   }
   .sfv:not(.in-lab) #replay-panel { margin-top: 8px; }
@@ -877,8 +869,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 
 @media (max-height: 900px) and (min-width: 1152px) {
-  .sfv:not(.in-lab) .board-wrap,
-  .sfv:not(.in-lab) .lives-row {
+  .sfv:not(.in-lab) .board-wrap {
     width: min(518px, max(230px, calc((100dvh - 445px) * 224 / 248)), 100%);
   }
   .sfv:not(.in-lab) #left-col,
@@ -896,11 +887,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 @media (max-height: 820px) and (min-width: 1152px) {
   .sfv:not(.in-lab) .game-viewport-header { padding: 3px 10px; min-height: 24px; }
   .sfv:not(.in-lab) #hud { font-size: 11.5px; gap: 2px 12px; }
-  .sfv:not(.in-lab) .game-viewport-stage { padding: 6px 10px 3px; }
-  .sfv:not(.in-lab) .game-viewport-status { padding: 1px 10px 5px; }
+  .sfv:not(.in-lab) .game-viewport-stage { padding: 6px 10px 6px; }
   .sfv:not(.in-lab) .board-wrap { padding: 4px; }
-  .sfv:not(.in-lab) .board-wrap,
-  .sfv:not(.in-lab) .lives-row {
+  .sfv:not(.in-lab) .board-wrap {
     width: min(462px, max(210px, calc((100dvh - 415px) * 224 / 248)), 100%);
   }
   .sfv:not(.in-lab) #replay-list { max-height: clamp(150px, 30dvh, 260px); }
@@ -944,7 +933,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv.in-lab #replay-list { max-height: min(55vh, 540px); }
 }
 @container lab-viewer (max-width: 1180px) {
-  .sfv.in-lab .board-wrap, .sfv.in-lab .lives-row { width: min(462px, 100%); }
+  .sfv.in-lab .board-wrap { width: min(462px, 100%); }
 }
 @container lab-viewer (max-width: 1100px) {
   .sfv.in-lab #main { grid-template-columns: minmax(0, 1fr); }
@@ -961,8 +950,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv a#brand-splash { top: 10px; left: 10px; }
   .sfv .workspace-link { top: 8px; right: 10px; padding: 3px 9px; font-size: 11px; }
   .sfv .game-viewport-header { padding: 6px 10px; }
-  .sfv .game-viewport-stage { padding: 10px 8px 4px; }
-  .sfv .game-viewport-status { padding: 2px 8px 10px; }
+  .sfv .game-viewport-stage { padding: 10px 8px 10px; }
   .sfv #controls { gap: 5px; }
   .sfv .ctrl-speed { margin-left: 0; }
   .sfv .lb-head, .sfv .lb-filters, .sfv .lb-foot { padding-left: 10px; padding-right: 10px; }
@@ -1105,7 +1093,8 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   padding: 0 4px;
   border-radius: 3px;
 }
-:root[data-theme="light"] .sfv #probs .p-name.skill.chosen {
+:root[data-theme="light"] .sfv #probs .p-name.skill.chosen,
+:root[data-theme="light"] .sfv .ra-v.chip {      /* Policy Selected: the same background as the chosen skill in the probability list */
   background: rgba(0, 240, 255, 0.60);
 }
 :root[data-theme="light"] .sfv .rrow.is-hybrid .r-pol {

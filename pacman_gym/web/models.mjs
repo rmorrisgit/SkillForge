@@ -11,6 +11,7 @@ import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
 import { buildEvaluationPerformanceSection, buildTrainingProgressSection } from "./public/training_split_charts.mjs";
+import { openRewardObjectivesModal } from "./public/reward_objectives.mjs";
 
 const REWARD_DESCRIPTIONS = {
   score: "Game points gained (dots, power pellets, ghosts, fruit).",
@@ -285,12 +286,30 @@ function setTab(tab, { push = true } = {}) {
   if (state.shown) renderModelDetail(...state.shown);
 }
 
+// opens the Reward Objectives comparison for the model currently selected (its objective's column is highlighted)
+function openRewardObjectives() {
+  const m = state.models.find((x) => x.id === state.selectedId) || null;
+  openRewardObjectivesModal({
+    selected: m?.objective || null,
+    modelName: m?.name || "",
+    modelWeights: m?.weights && typeof m.weights === "object" ? m.weights : null,
+    formatLabel: formatRewardLabel,
+    formatWeight,
+    fallbackHelp: REWARD_DESCRIPTIONS,
+  });
+}
+
 function renderShell() {
   const header = el(
     "header",
-    { class: "sf-disc-header" },
-    el("h1", {}, "Models"),
-    el("p", {}, "Browse trained agents, their policy architectures, training lineage, capabilities, and recorded gameplay replays.")
+    { class: "sf-disc-header sf-disc-header-row" },
+    el(
+      "div",
+      {},
+      el("h1", {}, "Models"),
+      el("p", {}, "Browse trained agents, their policy architectures, training lineage, capabilities, and recorded gameplay replays.")
+    ),
+    el("button", { type: "button", class: "sf-btn sf-btn-accent sf-ro-open", id: "sf-view-reward-objectives", onClick: openRewardObjectives }, "View reward objectives")
   );
 
   const filterBar = el(
@@ -722,7 +741,12 @@ function buildRewardDesignSection(m) {
     "div",
     { class: "sf-rew-head" },
     el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Reward Design"),
-    objective ? el("span", { class: "sf-rew-obj mono" }, objective) : null
+    objective
+      ? el("button", {
+          type: "button", class: "sf-rew-obj sf-rew-obj-btn mono", title: "Compare reward objectives",
+          "aria-label": `Reward objective ${objective}. Compare reward objectives`, onClick: openRewardObjectives,
+        }, objective)
+      : null
   );
 
   const subtitle = el(

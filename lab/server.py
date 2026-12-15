@@ -2918,10 +2918,47 @@ def replay_rewards(file_name=None, url=None):
     return res
 
 
+# What each built-in reward objective is meant to teach (shown on the public Models page's Reward Objectives comparison). An objective without an
+# entry here falls back to the comment on its [reward.presets.<name>] line in configs/default.toml.
+REWARD_OBJECTIVE_INTENT = {
+    "score": "Maximise the game score directly. The reference objective behind the research results.",
+    "speedrun": "Clear levels quickly: pellets and level completion pay, every step costs time, ghost and fruit points are ignored.",
+    "balanced": "Game score plus a level-completion bonus and a small time cost, so score-chasing is nudged toward finishing levels.",
+    "safe_speedrun": "Speedrun with an explicit life penalty, so fast clearing must not be bought with deaths.",
+    "survival": "Progress with a large life penalty and a small time cost, so standing still earns nothing and dying costs a lot.",
+    "profile_speedrun": "Rapid level completion with efficient navigation; penalises pellet droughts, dithering and needless reversals.",
+    "profile_survival": "Avoid deaths: shaping away from nearby ghosts and toward escape routes, with a drought penalty against stalling.",
+    "profile_progress": "Continuous pellet collection and navigation with no stagnation.",
+    "profile_strategic": "Clear whole maze regions, leave no stray pellets, and eat power pellets when ghosts are close.",
+    "profile_combined": "Survival, progress, efficiency and strategy together, for multi-level play.",
+}
+
+
+def reward_objectives():
+    """Every reward objective (the [reward.presets.<name>] tables of configs/default.toml) with its configured weights, a plain-language intent and
+    the meaning of each reward term. Configured weights only: nothing here is an earned reward or a game score."""
+    from skillforge import rewards as rewards_mod
+    with open(config_mod.DEFAULT, encoding="utf-8") as f:
+        text = f.read()
+    comments = {m.group(1): m.group(2).strip()
+                for m in re.finditer(r"^\[reward\.presets\.([A-Za-z0-9_]+)\][ \t]*#[ \t]*(.*)$", text, re.M)}
+    raw = raw_defaults()
+    out = []
+    for name in config_mod.OBJECTIVES:
+        preset = get_path(raw, f"reward.presets.{name}") or {}
+        out.append({"name": name,
+                    "description": REWARD_OBJECTIVE_INTENT.get(name) or comments.get(name) or "Custom reward objective.",
+                    "weights": {t: float(preset[t]) for t in config_mod.ALL_REWARD_TERMS if t in preset}})
+    return {"objectives": out, "terms": list(config_mod.ALL_REWARD_TERMS), "core_terms": list(config_mod.REWARD_TERMS),
+            "term_help": dict(rewards_mod.DESCRIPTIONS), "default_objective": get_path(raw, "reward.objective")}
+
+
 def _library_route(self, method, parts, query):
     q = lambda k, default="": (query.get(k) or [default])[0]
     lib = library()
     head = parts[0] if parts else ""
+    if method == "GET" and head == "reward-objectives":
+        return reward_objectives()
     if method == "GET" and not parts:
         entries = [with_actions(lib, e) for e in lib.entries()]
         return {"entries": entries, "environments": {k: {"label": v["label"]} for k, v in library_mod.ENVIRONMENTS.items()},
