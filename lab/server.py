@@ -1562,7 +1562,7 @@ def compare_source(key):
 
 
 def read_eval_episodes(path):
-    """evals.jsonl -> the final evaluation (else the latest) with every episode's score, levels cleared and deaths per suite,
+    """evals.jsonl -> the final evaluation (else the latest) with every episode's score, levels cleared, deaths and pellets per level per suite,
     and the readable name of each capability action ("diag_001@v1" -> "diagnostic_flee_within_3") from the run's lineage."""
     records = []
     with open(path, encoding="utf-8") as f:
@@ -1573,14 +1573,31 @@ def read_eval_episodes(path):
         return None
     last = next((r for r in reversed(records) if r.get("label") == "final"), records[-1])
     suites = {name: [{"score": e.get("score"), "levels_cleared": e.get("levels_cleared"), "deaths": e.get("deaths"),
-                      "steps": e.get("steps"), "truncated": bool(e.get("truncated"))} for e in (body.get("episodes") or [])]
+                      "steps": e.get("steps"), "truncated": bool(e.get("truncated")),
+                      "pellets_per_level": e.get("pellets_per_level") if isinstance(e.get("pellets_per_level"), list) else None}
+                     for e in (body.get("episodes") or [])]
               for name, body in (last.get("suites") or {}).items() if isinstance(body, dict)}
     names = {}
     for r in records:
         for c in ((r.get("lineage") or {}).get("capabilities") or []):
             if isinstance(c, dict) and c.get("skill_id") and c.get("name"):
                 names[f"{c['skill_id']}@v{c.get('version', 1)}"] = c["name"]
-    return {"label": last.get("label"), "timesteps": last.get("timesteps"), "suites": suites, "skill_names": names}
+    # every recorded evaluation's per-suite summary (game count, mean, standard deviation, best, completions), as evals.jsonl
+    # recorded it, for the public Models page's Evaluation Performance chart; nothing is recomputed here
+    def stat(sm, key):
+        v = sm.get(key)
+        return {k: v.get(k) for k in ("mean", "std", "max")} if isinstance(v, dict) else None
+    stats = []
+    for r in records:
+        per = {}
+        for name, body in (r.get("suites") or {}).items():
+            sm = body.get("summary") if isinstance(body, dict) else None
+            if isinstance(sm, dict):
+                per[name] = {"episodes": sm.get("episodes"), "score": stat(sm, "score"), "levels_cleared": stat(sm, "levels_cleared"),
+                             "deaths": stat(sm, "deaths"), "first_level_fraction": stat(sm, "first_level_fraction"),
+                             "completion_rate": sm.get("completion_rate"), "completions": sm.get("episodes_completing_first_level")}
+        stats.append({"label": r.get("label"), "timesteps": r.get("timesteps"), "suites": per})
+    return {"label": last.get("label"), "timesteps": last.get("timesteps"), "suites": suites, "skill_names": names, "eval_stats": stats}
 
 
 def read_skill_history(path):

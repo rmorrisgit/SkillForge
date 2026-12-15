@@ -2843,3 +2843,326 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   background: var(--sf-cyan);
   box-shadow: inset 0 0 0 1px rgba(17, 17, 20, 0.45);
 }
+
+/* ---- Models: Training Performance chart (public/training_chart.mjs) ------------------------------------------------------ */
+
+:root {
+  --sf-chart-line: #35f6e6;
+  --sf-chart-fill-alpha: 0.22;
+  --sf-chart-grid: rgba(147, 157, 186, 0.13);
+  --sf-chart-inherited: rgba(147, 157, 186, 0.07);
+}
+:root[data-theme="light"] {
+  --sf-chart-line: #35f6e6;           /* same bright SkillForge cyan as dark mode */
+  --sf-chart-fill-alpha: 0.16;
+  --sf-chart-grid: rgba(17, 17, 20, 0.08);
+  --sf-chart-inherited: rgba(17, 17, 20, 0.04);
+}
+
+.sf-tp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.sf-tp-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.sf-tp-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 10.5px/1 var(--sf-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sf-dim);
+}
+.sf-tp-field[hidden] {
+  display: none;
+}
+.sf-select.sf-tp-select {
+  width: auto;
+  min-width: 150px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sf-tp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  color: var(--sf-muted);
+  font: 500 12.5px/1 var(--sf-sans);
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.sf-tp-toggle:hover:not(:disabled) {
+  color: var(--sf-ink);
+  border-color: var(--sf-border-hi);
+}
+.sf-tp-toggle:focus-visible {
+  outline: 2px solid var(--sf-yellow);
+  outline-offset: 2px;
+}
+.sf-tp-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.sf-tp-toggle-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+.sf-tp-toggle.active {
+  color: var(--sf-ink);
+  border-color: var(--sf-chart-line);
+}
+.sf-tp-toggle.active .sf-tp-toggle-dot {
+  background: var(--sf-chart-line);
+  border-color: var(--sf-chart-line);
+}
+.sf-tp-help {
+  margin: 6px 0 10px;
+}
+.sf-tp-plot {
+  position: relative;
+  width: 100%;
+  height: clamp(240px, 34vh, 340px);
+}
+.sf-tp-plot canvas {
+  display: block;
+}
+.sf-tp-empty {
+  margin-top: 8px;
+  padding: 14px 16px;
+  background: var(--sf-surface);
+  border: 1px solid var(--sf-border);
+  border-radius: 10px;
+  color: var(--sf-muted);
+  font-size: 13px;
+}
+.sf-tp-plot .sf-tp-empty {
+  margin-top: 0;
+}
+.sf-tp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--sf-muted);
+}
+.sf-tp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sf-tp-swatch {
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--sf-chart-line);
+}
+.sf-tp-swatch.faded {
+  opacity: 0.45;
+}
+.sf-tp-swatch.strong {
+  height: 3px;
+}
+.sf-tp-swatch.inherited {
+  height: 10px;
+  width: 12px;
+  border: 1px dashed var(--sf-dim);
+  background: var(--sf-chart-inherited);
+}
+.sf-tp-ring {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--sf-chart-line);
+}
+.sf-tp-notes {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--sf-dim);
+}
+.sf-tp-notes p {
+  margin: 2px 0 0;
+}
+:root[data-theme="light"] .sf-tp-notes {
+  color: var(--sf-muted);
+}
+
+/* the Training Performance section stands in its own card below the model's details */
+#models-root .sf-tp-card {
+  margin: 0;
+  min-width: 0;
+}
+/* the four chart cards, full width below the model picker and details: always 2x2, one column below 1100px */
+#models-root .sf-tp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 0;
+}
+@media (max-width: 1099px) {
+  #models-root .sf-tp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+#models-root .sf-tp-card .sf-tp-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ---- Models: Action Usage chart (public/action_usage_chart.mjs) ------------------------------------------------------------ */
+
+:root {
+  --sf-act-primitive: #6c7cff;
+  --sf-act-cap-1: #35f6e6;
+  --sf-act-cap-2: #ff3b5c;
+  --sf-act-cap-3: #ff7ae6;
+  --sf-act-cap-4: #ffb347;
+  --sf-act-cap-5: #ff9f7a;
+  --sf-act-cap-6: #7df9ff;
+  --sf-act-noop: #ff6a00;
+  --sf-act-up: #4d7cff;
+  --sf-act-down: #b46bff;
+  --sf-act-left: #39ff88;
+  --sf-act-right: #ffd23f;
+  --sf-act-shade-1: #ff6a00;
+  --sf-act-shade-2: #4d7cff;
+  --sf-act-shade-3: #b46bff;
+  --sf-act-shade-4: #39ff88;
+  --sf-act-shade-5: #ffd23f;
+}
+:root[data-theme="light"] {
+  --sf-act-primitive: #6c7cff;
+  --sf-act-cap-1: #35f6e6;
+  --sf-act-cap-2: #ff3b5c;
+  --sf-act-cap-3: #ff7ae6;
+  --sf-act-cap-4: #ffb347;
+  --sf-act-cap-5: #ff9f7a;
+  --sf-act-cap-6: #7df9ff;
+  --sf-act-noop: #ff6a00;
+  --sf-act-up: #4d7cff;
+  --sf-act-down: #b46bff;
+  --sf-act-left: #39ff88;
+  --sf-act-right: #ffd23f;
+  --sf-act-shade-1: #ff6a00;
+  --sf-act-shade-2: #4d7cff;
+  --sf-act-shade-3: #b46bff;
+  --sf-act-shade-4: #39ff88;
+  --sf-act-shade-5: #ffd23f;
+}
+.sf-tp-plot.sf-au-bar {
+  height: 120px;
+}
+.sf-au-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.sf-au-share {
+  font-weight: 600;
+  color: var(--sf-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Models: Level Progression card (public/level_progress_card.mjs) ------------------------------------------------------- */
+
+:root {
+  --sf-lp-track: rgba(147, 157, 186, 0.12);
+  --sf-chart-bar: #2aa89e;           /* softer cyan for solid bars (Level Progression, Pellets per Level) */
+}
+:root[data-theme="light"] {
+  --sf-lp-track: rgba(17, 17, 20, 0.07);
+  --sf-chart-bar: #4cc4ba;
+}
+.sf-lp-bars {
+  display: grid;
+  gap: 11px;
+  margin: 4px 0 6px;
+}
+.sf-lp-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 46px 52px;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--sf-ink-2);
+}
+.sf-lp-track {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--sf-lp-track);
+  overflow: hidden;
+}
+.sf-lp-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--sf-chart-bar);
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-lp-value {
+  text-align: right;
+  font-weight: 650;
+  color: var(--sf-ink);
+  font-variant-numeric: tabular-nums;
+}
+.sf-lp-count {
+  text-align: right;
+  font: 500 11.5px/1 var(--sf-mono);
+  color: var(--sf-dim);
+}
+.sf-lp-row.zero .sf-lp-label,
+.sf-lp-row.zero .sf-lp-value {
+  color: var(--sf-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-lp-fill { transition: none; }
+}
+
+.sf-tp-plot.sf-pl-plot { height: clamp(220px, 30vh, 300px); }
+
+/* ---- Models: Training charts tab (public/training_split_charts.mjs) --------------------------------------------------------- */
+
+#models-root .sf-model-tabs {
+  margin-bottom: 0;
+}
+/* Training Progress and Evaluation Performance full width, stacked, then the four-card grid */
+#models-root .sf-tp-grid > .sf-tp-wide {
+  grid-column: 1 / -1;
+}
+#models-root .sf-tp-stack {
+  display: grid;
+  gap: 16px;
+}
+#sf-model-training-progress .sf-tp-plot,
+#sf-model-eval-performance .sf-tp-plot {
+  height: clamp(260px, 38vh, 380px);
+}
+.sf-tp-swatch.band {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--sf-chart-line);
+  opacity: 0.28;
+}

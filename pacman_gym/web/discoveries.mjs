@@ -1,10 +1,10 @@
 // SkillForge Discoveries — Lightweight RPG-inspired ability collection, Capability Sets browser, and inline source explorer.
 // Tabs:
 //   - Capabilities: 84px Lucide icon grid, clickable status legend, essential metadata, compact eval summary,
-//     "Open in Skill Library" link, and full-width incremental typewriter Python implementation.
+//     and full-width incremental typewriter Python implementation.
 //   - Capability Sets: compact read-only set cards with included skill icons, capability count, action space size,
 //     production/non-production status, clickable capability icons that jump into the source explorer,
-//     associated trained models with replay links where available, and "Open in Skill Library" link.
+//     and associated trained models with replay links where available.
 
 import { mountPublicNav } from "./public/nav.mjs";
 import { tokenizePython, highlightPython } from "./public/highlight.mjs";
@@ -710,23 +710,12 @@ function renderSelectedCard(d, evidenceLevel = null) {
     )
   );
 
-  const actions = el(
-    "div",
-    { class: "sf-detail-actions" },
-    el(
-      "a",
-      { class: "sf-btn sf-btn-accent", href: `/skills.html?id=${encodeURIComponent(d.id)}` },
-      "Open in Skill Library →"
-    )
-  );
-
   host.replaceChildren(
     el(
       "section",
       { class: "sf-selected-card", style: "margin-bottom:0;" },
       hero,
-      el("div", { class: "sf-meta-list" }, metaItems),
-      actions
+      el("div", { class: "sf-meta-list" }, metaItems)
     )
   );
 }
@@ -1031,16 +1020,6 @@ function renderCapsetDetail(s) {
       : el("div", { class: "sf-note" }, "No trained models in this workspace are recorded as using this capability set.")
   );
 
-  const actions = el(
-    "div",
-    { class: "sf-detail-actions" },
-    el(
-      "a",
-      { class: "sf-btn sf-btn-accent", href: `/skills.html?set=${encodeURIComponent(s.id)}` },
-      "Open in Skill Library →"
-    )
-  );
-
   host.replaceChildren(
     el(
       "section",
@@ -1058,8 +1037,7 @@ function renderCapsetDetail(s) {
         el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Included Capabilities"),
         el("div", { class: "sf-set-caps-grid" }, capButtons)
       ),
-      modelSection,
-      actions
+      modelSection
     )
   );
 }

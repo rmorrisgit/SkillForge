@@ -1,5 +1,5 @@
 // Shared light/dark theme manager for SkillForge (public frontend and SkillForge Lab).
-// Loaded synchronously in <head> so the saved theme is applied before first paint (dark mode is the default).
+// Loaded synchronously in <head> so the saved theme is applied before first paint (light mode is the default; a visitor's own choice is saved and kept).
 (function (root) {
     "use strict";
     const STORAGE_KEY = "skillforge.theme.v1";
@@ -24,14 +24,14 @@
     };
 
     function normalize(v) {
-        return v === "light" ? "light" : "dark";
+        return v === "dark" ? "dark" : "light";
     }
 
     function readStored() {
         try {
             return normalize(localStorage.getItem(STORAGE_KEY));
         } catch {
-            return "dark";
+            return "light";
         }
     }
 
@@ -131,7 +131,7 @@
         return btn;
     }
 
-    // Apply immediately before first paint (dark mode default)
+    // Apply immediately before first paint (light mode unless the visitor saved dark)
     apply(readStored(), { persist: false, notify: false });
 
     // Sync any static buttons once DOM is parsed, and keep tabs in sync via storage events
