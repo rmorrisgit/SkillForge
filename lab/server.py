@@ -1582,7 +1582,22 @@ def read_eval_episodes(path):
         for c in ((r.get("lineage") or {}).get("capabilities") or []):
             if isinstance(c, dict) and c.get("skill_id") and c.get("name"):
                 names[f"{c['skill_id']}@v{c.get('version', 1)}"] = c["name"]
-    return {"label": last.get("label"), "timesteps": last.get("timesteps"), "suites": suites, "skill_names": names}
+    # every recorded evaluation's per-suite summary (game count, mean, standard deviation, best, completions), as evals.jsonl
+    # recorded it, for the public Models page's Evaluation Performance chart; nothing is recomputed here
+    def stat(sm, key):
+        v = sm.get(key)
+        return {k: v.get(k) for k in ("mean", "std", "max")} if isinstance(v, dict) else None
+    stats = []
+    for r in records:
+        per = {}
+        for name, body in (r.get("suites") or {}).items():
+            sm = body.get("summary") if isinstance(body, dict) else None
+            if isinstance(sm, dict):
+                per[name] = {"episodes": sm.get("episodes"), "score": stat(sm, "score"), "levels_cleared": stat(sm, "levels_cleared"),
+                             "deaths": stat(sm, "deaths"), "first_level_fraction": stat(sm, "first_level_fraction"),
+                             "completion_rate": sm.get("completion_rate"), "completions": sm.get("episodes_completing_first_level")}
+        stats.append({"label": r.get("label"), "timesteps": r.get("timesteps"), "suites": per})
+    return {"label": last.get("label"), "timesteps": last.get("timesteps"), "suites": suites, "skill_names": names, "eval_stats": stats}
 
 
 def read_skill_history(path):

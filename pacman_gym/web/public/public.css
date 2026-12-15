@@ -3144,3 +3144,24 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 }
 
 .sf-tp-plot.sf-pl-plot { height: clamp(220px, 30vh, 300px); }
+
+/* ---- Models: Training charts tab (public/training_split_charts.mjs) --------------------------------------------------------- */
+
+#models-root .sf-model-tabs {
+  margin-bottom: 0;
+}
+/* Training Progress and Evaluation Performance full width, stacked, then the four-card grid */
+#models-root .sf-tp-stack {
+  display: grid;
+  gap: 16px;
+}
+#sf-model-training-progress .sf-tp-plot,
+#sf-model-eval-performance .sf-tp-plot {
+  height: clamp(260px, 38vh, 380px);
+}
+.sf-tp-swatch.band {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--sf-chart-line);
+  opacity: 0.28;
+}

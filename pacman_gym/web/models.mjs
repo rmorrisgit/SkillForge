@@ -11,6 +11,7 @@ import { buildTrainingPerformanceSection } from "./public/training_chart.mjs";
 import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
+import { buildEvaluationPerformanceSection, buildTrainingProgressSection } from "./public/training_split_charts.mjs";
 
 const REWARD_DESCRIPTIONS = {
   score: "Game points gained (dots, power pellets, ghosts, fruit).",
@@ -80,6 +81,8 @@ const state = {
   error: null,
   filter: "all",
   selectedId: null,
+  tab: new URLSearchParams(location.search).get("view") === "charts" ? "charts" : "overview",   // Overview | Training charts
+  shown: null,              // [model, compareRun, detail] last drawn, redrawn when the tab changes
   evalCache: new Map(),     // entryKey -> compare run object
   evalInflight: new Map(),
   detailCache: new Map(),   // model id -> /api/library/<id> (full lineage and recorded configuration), or null when unavailable
@@ -104,11 +107,15 @@ function setUrlId(id, { push = true } = {}) {
   const url = new URL(location.href);
   if (id) url.searchParams.set("id", id);
   else url.searchParams.delete("id");
+  if (state.tab === "charts") url.searchParams.set("view", "charts");
+  else url.searchParams.delete("view");
   if (push) history.pushState({ id }, "", url);
   else history.replaceState({ id }, "", url);
 }
 
 window.addEventListener("popstate", () => {
+  const tab = new URLSearchParams(location.search).get("view") === "charts" ? "charts" : "overview";
+  if (tab !== state.tab) setTab(tab, { push: false });
   const id = getIdFromUrl();
   if (id && id !== state.selectedId) {
     selectModel(id, { pushUrl: false });
@@ -251,6 +258,34 @@ function metaItem(label, value, { mono = false } = {}) {
 
 // ---- Render shell & list ------------------------------------------------------------------------------------------------
 
+// ---- Overview / Training charts tabs ---------------------------------------------------------------------------------------
+
+const TABS = [["overview", "Overview"], ["charts", "Training charts"]];
+
+function buildTabBar() {
+  return el(
+    "div",
+    { class: "sf-view-tabs sf-model-tabs", role: "tablist", "aria-label": "Model views" },
+    TABS.map(([id, label]) =>
+      el("button", {
+        type: "button", role: "tab", class: "sf-view-tab" + (state.tab === id ? " active" : ""), "data-tab": id,
+        "aria-selected": String(state.tab === id), onclick: () => setTab(id),
+      }, label))
+  );
+}
+
+function setTab(tab, { push = true } = {}) {
+  if (tab === state.tab) return;
+  state.tab = tab;
+  for (const btn of document.querySelectorAll(".sf-model-tabs .sf-view-tab")) {
+    const on = btn.dataset.tab === tab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", String(on));
+  }
+  if (push) setUrlId(state.selectedId, { push: false });
+  if (state.shown) renderModelDetail(...state.shown);
+}
+
 function renderShell() {
   const header = el(
     "header",
@@ -293,6 +328,7 @@ function renderShell() {
   const rightPane = el(
     "section",
     { class: "sf-detail-pane", "aria-label": "Selected model" },
+    buildTabBar(),
     el("div", { id: "sf-model-detail-host" })
   );
 
@@ -498,6 +534,7 @@ function renderModelDetail(m, compareRun, detail) {
   const host = document.getElementById("sf-model-detail-host");
   const chartsHost = document.getElementById("sf-model-charts-host");
   if (!host) return;
+  state.shown = [m, compareRun, detail];
 
   const isStrict = m.collision_mode === "strict";
 
@@ -603,6 +640,34 @@ function renderModelDetail(m, compareRun, detail) {
       : el("div", { class: "sf-note" }, "No recorded replays in this workspace for this model.")
   );
 
+  const lineage = trainingLineage(m, detail ?? null, state.models);
+
+  // Training charts tab: a short summary card beside the picker, then Training Progress and Evaluation Performance full width,
+  // followed by the four chart cards (Training Performance, Action Usage, Level Progression, Pellets per Level)
+  if (state.tab === "charts") {
+    host.replaceChildren(
+      el(
+        "section",
+        { class: "sf-selected-card", style: "margin-bottom:0;" },
+        el("h2", { class: "sf-model-detail-title" }, m.name),
+        el("div", { class: "sf-meta-list" }, metaItems),
+        evalSection
+      )
+    );
+    chartsHost?.replaceChildren(
+      el(
+        "div",
+        { class: "sf-tp-stack" },
+        el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Training progress" },
+          buildTrainingProgressSection(detail, detail ? lineage : null)),
+        el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Evaluation performance" },
+          buildEvaluationPerformanceSection(compareRun, detail, detail ? lineage : null)),
+        buildChartGrid(m, compareRun, detail, replays)
+      )
+    );
+    return;
+  }
+
   host.replaceChildren(
     el(
       "section",
@@ -616,9 +681,14 @@ function renderModelDetail(m, compareRun, detail) {
       replaySection
     )
   );
-  // chart cards below the picker and the model's details, full width: a 2x2 grid on wide screens, one column on narrow ones
-  // (public.css .sf-tp-grid)
-  chartsHost?.replaceChildren(
+  // the charts live on the Training charts tab only
+  chartsHost?.replaceChildren();
+}
+
+// the four chart cards at the bottom of the Training charts tab, full width: a 2x2 grid on wide screens, one column on narrow ones
+// (public.css .sf-tp-grid)
+function buildChartGrid(m, compareRun, detail, replays) {
+  return (
     el(
       "div",
       { class: "sf-tp-grid" },

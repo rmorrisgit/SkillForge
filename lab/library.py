@@ -314,6 +314,21 @@ def read_progress_curve(path, max_points=240):
     return pts
 
 
+def read_progress_series(path):
+    """progress.csv -> every logged PPO update, unthinned, as columns {timesteps, ep_rew_mean, ep_len_mean} (for the public
+    Models page's Training Progress chart, whose rolling average must come from the full recorded series)."""
+    cols = {"timesteps": [], "ep_rew_mean": [], "ep_len_mean": []}
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            t, r = number(row.get("time/total_timesteps")), number(row.get("rollout/ep_rew_mean"))
+            if isinstance(t, (int, float)) and isinstance(r, (int, float)):
+                ln = number(row.get("rollout/ep_len_mean"))
+                cols["timesteps"].append(t)
+                cols["ep_rew_mean"].append(r)
+                cols["ep_len_mean"].append(ln if isinstance(ln, (int, float)) else None)
+    return cols
+
+
 def trimmed_summary(summary):
     """train_summary.json without the long list of training level clears (kept: the first one)."""
     if not summary:
@@ -1093,8 +1108,10 @@ class Library:
             folder = (run_folder(self.runs_dir, e["name"]) if e["source"] == "local" else run_folder(self.reference_dir, e["name"]) if e["source"] == "reference"
                       else os.path.join(self.import_dir, e["import_folder_id"]))
             out["progress_curve"] = cached(os.path.join(folder, "progress.csv"), read_progress_curve) or []
+            out["progress_series"] = cached(os.path.join(folder, "progress.csv"), read_progress_series)
         else:
             out["progress_curve"] = []
+            out["progress_series"] = None
         out["environment_info"] = ENVIRONMENTS.get(e["environment"])
         out["evaluation_records"] = d.get("evaluation_records")
         return out

@@ -15,9 +15,9 @@ const SUITE_LABELS = {
 const suiteLabel = (id) => SUITE_LABELS[id] || id;
 
 export const fmtInt = (v) => Math.round(v).toLocaleString("en-US");
-const fmtNum = (d) => (v) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-const fmtPct = (d) => (v) => `${(100 * v).toFixed(d)}%`;
-const fmtTick = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
+export const fmtNum = (d) => (v) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+export const fmtPct = (d) => (v) => `${(100 * v).toFixed(d)}%`;
+export const fmtTick = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export function fmtSteps(n) {
   if (!Number.isFinite(n)) return "";
@@ -128,7 +128,7 @@ export function rgba(hex, a) {
 }
 
 // the series colour at low opacity under the line, fading to transparent at the bottom of the plot
-function fadeFill(color, alpha) {
+export function fadeFill(color, alpha) {
   return (ctx) => {
     const { ctx: c, chartArea } = ctx.chart;
     if (!chartArea) return rgba(color, alpha / 2);
@@ -157,7 +157,7 @@ export function themeColors() {
 }
 
 // shades the inherited part of the cumulative PPO axis (trained by the parent, whose own curve is not drawn here)
-const inheritedRegion = {
+export const inheritedRegion = {
   id: "sfInherited",
   beforeDatasetsDraw(chart, _args, opts) {
     if (!opts || !(opts.until > 0)) return;
