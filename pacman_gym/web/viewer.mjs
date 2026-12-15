@@ -105,11 +105,12 @@ const VIEWER_MARKUP = `
   <div id="inspector-grid">
     <div id="probs-box">
       <div class="probs-head">
-        <b class="probs-label">Next Action</b>
-        <span class="probs-desc">Policy action probabilities and value estimate at the current step.</span>
+        <span class="probs-title"><b class="probs-label">Action Probabilities</b><span class="sfv-tip"><button type="button" class="sfv-tip-btn" aria-label="About action probabilities" aria-describedby="probs-tip" aria-expanded="false">?</button><span class="sfv-tip-pop" role="tooltip" id="probs-tip">The policy's action probabilities and value estimate at the current step. The highlighted action is the one the policy chose; crossed-out capabilities were not available at this step.</span></span></span>
+        <span class="probs-sel"><span id="probs-step" class="probs-step"></span><span class="sfv-tip" id="sel-tip-wrap" hidden><button type="button" class="sfv-tip-btn" aria-label="About deterministic and stochastic selection" aria-describedby="sel-tip" aria-expanded="false">?</button><span class="sfv-tip-pop" role="tooltip" id="sel-tip"><span class="tip-line"><b>Deterministic selection:</b> The policy selects the available action with the highest probability (argmax).</span><span class="tip-line"><b>Stochastic selection:</b> Actions are sampled from the policy's probability distribution. Lower-probability actions can still be selected.</span></span></span></span>
       </div>
       <div id="replay-action"></div>
       <div id="probs"></div>
+      <div id="probs-note" hidden>Crossed-out actions are unavailable at the current step.</div>
       <div id="replay-skill" class="dim"></div>
     </div>
   </div>
@@ -142,7 +143,7 @@ const VIEWER_MARKUP = `
         <button id="act-mode-skills" data-mode="skills" role="tab" title="Capability selections and reconstructed or recorded execution runs">Skills</button>
         <button id="act-mode-rewards" data-mode="rewards" role="tab" title="Grouped reward events and cumulative episode reward; click any row to seek">Rewards</button>
       </div>
-      <div id="act-note"></div>
+      <div id="act-note"><span id="act-note-text"></span><span class="sfv-tip" hidden><button type="button" class="sfv-tip-btn" aria-label="About this list" aria-describedby="act-note-tip" aria-expanded="false">?</button><span class="sfv-tip-pop" role="tooltip" id="act-note-tip"></span></span></div>
       <div id="act-rew-head" hidden>
         <div class="act-rew-row"><span class="act-rew-k">Episode reward</span><span id="act-rew-total" class="rew-num zero">0.00</span></div>
         <div class="act-rew-sub"><span id="act-rew-obj" class="act-rew-obj">—</span><span id="act-rew-scale" class="act-rew-scale">Raw env reward</span></div>
@@ -613,25 +614,26 @@ function setModeButtons() {
         b.disabled = off || !A; b.classList.toggle("active", m === feedMode);
         if (m === "skills" && off) b.title = "Only hybrid replays carry skill telemetry";
     }
-    const noteEl = $("act-note");
+    const noteText = $("act-note-text"), noteTip = $("act-note-tip");
     if (feedMode === "skills" && A?.isHybrid) {
-        noteEl.textContent = isMultiStep ? "Multi-step capability executions (hover for details)" : "Single-step capability selections (hover for details)";
-        noteEl.title = isMultiStep
+        noteText.textContent = isMultiStep ? "Multi-step capability executions (hover for details)" : "Single-step capability selections (hover for details)";
+        noteTip.textContent = isMultiStep
             ? "Each capability execution starts on a policy decision (option_step = 0) and continues until its termination condition or max_option_steps."
             : "A skill runs for one environment step; the policy decides again at every step. Runs of repeated selections are reconstructed from the recorded choices.";
     } else if (feedMode === "moves") {
-        noteEl.textContent = "Grouped moves · click any row to seek";
-        noteEl.title = "Repeated choices are grouped (×n); the probability is the first choice's. Routine noops while Pac-Man keeps moving are counted inside the move. Hover any row for details.";
+        noteText.textContent = "Grouped moves · click any row to seek";
+        noteTip.textContent = "Repeated choices are grouped (×n); the probability is the first choice's. Routine noops while Pac-Man keeps moving are counted inside the move. Hover any row for details.";
     } else if (feedMode === "moments") {
-        noteEl.textContent = "Key gameplay events · click to seek";
-        noteEl.title = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Pellet-by-pellet counts are in the summary above.";
+        noteText.textContent = "Key gameplay events · click to seek";
+        noteTip.textContent = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Pellet-by-pellet counts are in the summary above.";
     } else if (feedMode === "rewards") {
-        noteEl.textContent = "Grouped reward events · click any row to seek";
-        noteEl.title = "Non-zero raw environment reward events with consecutive repeats grouped. Zero-value steps are omitted. Hover any row for component weights.";
+        noteText.textContent = "Grouped reward events · click any row to seek";
+        noteTip.textContent = "Non-zero raw environment reward events with consecutive repeats grouped. Zero-value steps are omitted. Hover any row for component weights.";
     } else {
-        noteEl.textContent = "";
-        noteEl.title = "";
+        noteText.textContent = "";
+        noteTip.textContent = "";
     }
+    $("act-note").querySelector(".sfv-tip").hidden = !noteTip.textContent;
 }
 
 function renderRewardHeader(k) {
@@ -884,11 +886,13 @@ function drawReplay() {
     const i = Math.max(0, player.k - 1), tel = replay.telemetry;
     // a hybrid replay's `actions` are the executed primitive actions; the policy's own choice is the activity analysis' `selected`
     // (telemetry.decisions) or, in recordings with the top-level hybrid block, hybrid.selected
-    const h = hy(), executed = replay.actions[i], how = replay.source?.deterministic ? "argmax" : "sampled";
+    const h = hy(), executed = replay.actions[i];
     const chosen = analysis?.decisions[i]?.selected ?? (h ? h.selected[i] : executed);
-    const fmtAction = (label) => (label === "noop" ? "no option" : label);
-    const nameOf = (a) => fmtAction(analysis ? actionLabel(analysis, a) : actionName(a) ?? `action ${a}`);
-    const execName = fmtAction(ACTIONS[executed] ?? String(executed));
+    // the five moves read "No option", "Up", "Down", "Left", "Right"; skill names stay as recorded
+    const fmtMove = (label) => { const s = label === "noop" ? "no option" : String(label); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const nameOf = (a) => { const s = analysis ? actionLabel(analysis, a) : actionName(a) ?? `action ${a}`; return isSkill(a) ? String(s) : fmtMove(s); };
+    const execName = fmtMove(ACTIONS[executed] ?? String(executed));
+    const withArrow = (a, name) => (a >= 1 && a < ARROWS.length ? `${ARROWS[a]} ${name}` : name);       // ▲ ▼ ◀ ▶ for the four moves
     // multi-step hybrid recordings (telemetry.option_step): 0 = a policy decision, j > 0 = step j + 1 of a capability that kept control
     // (the policy did not decide; its probabilities and value are those of the decision that started the capability)
     const optStep = Array.isArray(tel?.option_step) ? tel.option_step[i] : undefined;
@@ -900,12 +904,30 @@ function drawReplay() {
         `${optEnd ? `; ended: ${optEnd.replace(/_/g, " ")}` : ""}]`;
     const isHybridReplay = Boolean(h || analysis?.isHybrid);
     $("probs-box").classList.toggle("is-hybrid", isHybridReplay);
-    $("replay-action").textContent = player.k === 0 ? `next action: ${nameOf(chosen)}` :
-        `step ${i + 1}: ${isHybridReplay ? `policy chose ${nameOf(chosen)}, executed ${execName}` : nameOf(chosen)} (${how})` +
-        (tel?.value ? `   value estimate ${tel.value[i].toFixed(2)}` : "") + optText;
+    const selection = replay.source?.deterministic ? "Deterministic selection" : "Stochastic selection";
+    $("probs-step").textContent = player.k === 0 ? `Next: step 1 · ${selection}` : `Step ${i + 1} · ${selection}`;
+    $("sel-tip-wrap").hidden = false;                // its help tip explains both selection modes
+    const fact = (k, v, sub = "", title = "", tip = "", vCls = "") => {
+        const c = el("div", "ra-cell");
+        const key = el("span", "ra-k", k);
+        if (tip) key.append(helpTip(`ra-tip-${k.replace(/\W+/g, "-").toLowerCase()}`, `About ${k.toLowerCase()}`, tip));   // the same element every step
+        c.append(key, el("span", "ra-v" + (vCls ? ` ${vCls}` : ""), v));
+        if (sub) c.append(el("span", "ra-sub", sub));
+        if (title) c.title = title;
+        return c;
+    };
+    const capSub = optText ? optText.trim().replace(/^\[|\]$/g, "") : "";
+    $("replay-action").replaceChildren(
+        fact("Policy Selected", nameOf(chosen), capSub, "", "", isHybridReplay ? "chip" : ""),
+        fact("Executed Action", isHybridReplay ? withArrow(executed, execName) : withArrow(chosen, nameOf(chosen)), "",
+            isHybridReplay ? "The primitive move the game received this step" : "The move the game received this step"),
+        fact("Value Estimate", tel?.value ? tel.value[i].toFixed(2) : "—", "", "",
+            tel?.value ? "The critic's estimate of the reward still to come from this state, discounted the way PPO was trained. "
+                + "It is a prediction, not points scored: it usually rises near pellets and power pellets and falls just before a life is lost."
+                : "Value estimates are not recorded in this replay file."));
     // skill availability: telemetry.action_mask (decoded by activity.mjs, one bit per move and skill) or the legacy hybrid.available
     const avail = analysis?.decisions[i]?.available ?? (h ? h.available[i] : null);
-    if (isHybridReplay) {
+    if (isHybridReplay && root.classList.contains("in-lab")) {
         const manifest = h?.manifest_hash ?? tel?.hybrid?.manifest_hash;
         const skills = (avail || []).map((ok, a) => [a, ok]).filter(([a]) => isSkill(a));
         $("replay-skill").textContent = "skills available at this step: " +
@@ -924,6 +946,7 @@ function drawReplay() {
     const probs = tel?.action_probs?.[i];
     const box = $("probs");
     box.replaceChildren();
+    $("probs-note").hidden = !(probs && isHybridReplay && avail);
     if (!probs) { box.textContent = "no action-probability telemetry in this recording"; return; }
     probs.forEach((p, a) => {
         const label = String(nameOf(a));
@@ -934,7 +957,7 @@ function drawReplay() {
         const bar = el("div", "bar" + (skill ? " skill" : "") + (picked ? " chosen" : ""));
         bar.style.width = `${(p * 100).toFixed(1)}%`;
         track.append(bar);
-        const val = el("span", "p-val" + (picked ? " chosen" : ""), p.toFixed(3));
+        const val = el("span", "p-val" + (skill ? " skill" : "") + (picked ? " chosen" : ""), `${(p * 100).toFixed(1)}%`);
         box.append(name, track, val);
     });
 }
@@ -1188,9 +1211,11 @@ function replayCapabilities(data) {
     }));
 }
 
-function aboutFact(label, value, title) {
+function aboutFact(label, value, title, tip) {
     const row = el("div", "ab-fact");
-    row.append(el("span", "ab-k", label));
+    const k = el("span", "ab-k", label);
+    if (tip) k.append(tip);
+    row.append(k);
     const v = el("span", "ab-v");
     if (value instanceof Node) v.append(value); else v.textContent = value;
     if (title) v.title = title;
@@ -1254,10 +1279,13 @@ function showMeta(data, name, ref = {}) {
     if (Array.isArray(o.pellets_per_level)) small.append(aboutFact("Pellets collected", fmtInt(pellets)));
     const dur = el("span", ""); dur.id = "ab-duration";
     small.append(aboutFact("Duration", dur));
-    const proto = s.suite != null ? s.suite + (s.deterministic != null ? ` · ${s.deterministic ? "argmax" : "sampled"}` : "") : null;
-    if (proto) small.append(aboutFact("Protocol", proto));
+    // the evaluation suite in plain words (det_noop30 = deterministic, variable start) instead of its internal name
+    if (s.deterministic != null) small.append(aboutFact("Action selection", s.deterministic ? "Deterministic" : "Stochastic"));
+    const variable = /noop/.test(s.suite ?? "") ? true : /fixed/.test(s.suite ?? "") ? false : Number.isInteger(data.noop_start) ? data.noop_start > 0 : null;
+    if (variable != null) small.append(aboutFact("Starting conditions", variable ? "Variable" : "Fixed"));
+    if (Number.isInteger(data.noop_start)) small.append(aboutFact("Start delay", `${data.noop_start} ${data.noop_start === 1 ? "step" : "steps"}`, null,
+        helpTip("start-delay-tip", "About the start delay", "Steps where Pac-Man does nothing before the policy takes over. With variable starting conditions it is chosen at random (up to 30 steps), so each game begins from a different position of the ghosts; with fixed starting conditions it is 0.")));
     if (s.episode != null) small.append(aboutFact("Episode", String(s.episode)));
-    if (Number.isInteger(data.noop_start)) small.append(aboutFact("No-op start", `${data.noop_start} ${data.noop_start === 1 ? "step" : "steps"}`));
     recorded.append(rhead, stats, small);
 
     const link = el("a", "ab-model-link", "View in Models →");
@@ -1620,6 +1648,35 @@ function enterFromLanding() {
 $("landing-screen").addEventListener("click", (ev) => {
     if (ev.target && ev.target.closest && ev.target.closest("#to-workspace")) return;
     enterFromLanding();
+});
+// a help icon built in script, the same markup as the ones in the page template. One element per id, reused (its text updated) so a
+// panel redrawn every step keeps an open or hovered tip open
+const helpTips = new Map();
+function helpTip(id, label, text) {
+    const known = helpTips.get(id);
+    if (known) { known.querySelector(".sfv-tip-pop").textContent = text; return known; }
+    const tip = el("span", "sfv-tip"), btn = el("button", "sfv-tip-btn", "?"), pop = el("span", "sfv-tip-pop", text);
+    helpTips.set(id, tip);
+    btn.type = "button"; btn.setAttribute("aria-label", label); btn.setAttribute("aria-describedby", id); btn.setAttribute("aria-expanded", "false");
+    pop.id = id; pop.setAttribute("role", "tooltip");
+    tip.append(btn, pop);
+    return tip;
+}
+
+// help icons (.sfv-tip): shown on hover and keyboard focus (CSS); a click or tap pins one open, a click elsewhere or Escape closes it
+document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest?.(".sfv-tip-btn");
+    for (const t of document.querySelectorAll(".sfv-tip.open")) {
+        if (btn && t.contains(btn)) continue;
+        t.classList.remove("open"); t.querySelector(".sfv-tip-btn")?.setAttribute("aria-expanded", "false");
+    }
+    if (!btn) return;
+    const tip = btn.closest(".sfv-tip"), open = !tip.classList.contains("open");
+    tip.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") for (const t of document.querySelectorAll(".sfv-tip.open")) { t.classList.remove("open"); t.querySelector(".sfv-tip-btn")?.setAttribute("aria-expanded", "false"); }
 });
 document.addEventListener("keydown", (ev) => {
     if (mode === "landing") {

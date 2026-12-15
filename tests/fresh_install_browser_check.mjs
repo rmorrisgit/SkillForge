@@ -124,8 +124,8 @@ try {
     })()`, 20000);
     const order = ["Training Lineage", "Final Evaluation", "Capabilities Used", "Reward Design", "Recorded Replays"];
     const idx = order.map((h) => (sections?.heads || []).indexOf(h));
-    check("Public Models sections: overview, Training Lineage, Final Evaluation, Capabilities Used, Reward Design, Recorded Replays, Model Library link",
-        !!sections && idx.every((i, k) => i >= 0 && (k === 0 || i > idx[k - 1])) && sections.link.some((t) => t.startsWith("Open in Model Library")) && !sections.source, JSON.stringify(sections?.heads));
+    check("Public Models sections: overview, Training Lineage, Final Evaluation, Capabilities Used, Reward Design, Recorded Replays, and no link into the Lab",
+        !!sections && idx.every((i, k) => i >= 0 && (k === 0 || i > idx[k - 1])) && !sections.link.some((t) => t.startsWith("Open in")) && !sections.source, JSON.stringify(sections?.heads));
     check("Public Models lineage: PPO steps and BC samples are separate; parameters are collapsed",
         !!sections && /Cumulative PPO steps\s*51,200/.test(sections.lineage) && /Inherited PPO steps\s*0/.test(sections.lineage) && /BC samples\s*15,000/.test(sections.lineage)
         && /behaviour-cloned model/i.test(sections.lineage) && sections.open === false, sections?.lineage?.slice(0, 400));

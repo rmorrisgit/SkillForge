@@ -4,7 +4,7 @@
 //     and full-width incremental typewriter Python implementation.
 //   - Capability Sets: compact read-only set cards with included skill icons, capability count, action space size,
 //     production/non-production status, clickable capability icons that jump into the source explorer,
-//     and associated trained models with replay links where available.
+//     associated trained models with replay links where available. No links into the Lab (these pages are public).
 
 import { mountPublicNav } from "./public/nav.mjs";
 import { tokenizePython, highlightPython } from "./public/highlight.mjs";
@@ -739,7 +739,8 @@ function renderCodeSection(d, code) {
     return;
   }
 
-  let currentFullSource = initialSrc;
+  // the public page shows the saved source only; the Lab keeps the other views (normalized, original and repaired replies)
+  const currentFullSource = initialSrc;
   const codeEl = el("code", {});
   const pre = el("pre", { class: "sf-code-block" }, codeEl);
 
@@ -759,40 +760,6 @@ function renderCodeSection(d, code) {
     "Copy"
   );
 
-  const viewButtons = [];
-  for (const v of code?.views || []) {
-    if (!v.available) continue;
-    viewButtons.push(
-      el(
-        "button",
-        {
-          type: "button",
-          class: "sf-btn" + (v.key === code.view ? " sf-btn-accent" : ""),
-          onClick: async (ev) => {
-            const btn = ev.currentTarget;
-            const cacheKey = `${d.id}::${v.key}`;
-            const mySel = selectionToken;
-            try {
-              let next = state.codeViewCache.get(cacheKey);
-              if (!next) {
-                next = await fetchJson(`/api/skills/code?id=${encodeURIComponent(d.id)}&view=${encodeURIComponent(v.key)}`);
-                state.codeViewCache.set(cacheKey, next);
-              }
-              if (mySel !== selectionToken || state.tab !== "capabilities") return;
-              if (next.text != null) {
-                currentFullSource = next.text;
-                animatePythonCode(codeEl, currentFullSource, next.helpers || helpers);
-              }
-              for (const sib of btn.parentElement.querySelectorAll("button")) sib.classList.remove("sf-btn-accent");
-              btn.classList.add("sf-btn-accent");
-            } catch { /* ignore */ }
-          },
-        },
-        v.label
-      )
-    );
-  }
-
   host.replaceChildren(
     el(
       "section",
@@ -800,7 +767,7 @@ function renderCodeSection(d, code) {
       el(
         "div",
         { class: "sf-code-toolbar" },
-        el("div", { class: "sf-badges" }, el("h2", { style: "margin:0 8px 0 0;" }, "Implementation"), viewButtons),
+        el("h2", { style: "margin:0;" }, "Implementation"),
         el(
           "div",
           { class: "sf-badges" },

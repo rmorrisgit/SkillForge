@@ -17,7 +17,7 @@ header.top .side-term .side-badge:empty { display: none; }
 @media (max-width: 900px) { header.top .side-term { width: auto; margin: 0; } header.top .side-term kbd { display: none; } }
 
 #sf-console { position: fixed; left: var(--side-w); right: 0; bottom: var(--statusbar-h); height: var(--console-h); z-index: 40; display: flex; flex-direction: column;
-              background: var(--code-bg); border-top: 1px solid var(--line-strong); box-shadow: 0 -8px 22px rgba(0, 0, 0, .35); color: var(--code-ink);
+              background: var(--code-bg); border-top: 1px solid var(--line-strong); color: var(--code-ink);
               font-family: var(--mono); font-size: 12px; }
 @media (max-width: 900px) { #sf-console { left: 0; } }
 #sf-console[hidden] { display: none; }
@@ -97,3 +97,8 @@ header.top .side-term .side-badge:empty { display: none; }
 #sf-console .cs-hint:empty { display: none; }
 #sf-console .cs-gap { color: #7d88a5; font-style: italic; }
 .cmd .send-terminal { margin-left: 6px; }
+
+/* light mode: the strips that set their own dark background follow the page theme */
+:root[data-theme="light"] #sf-console :is(.cs-filters, .cs-input, .cs-hint) { background: var(--side); }
+:root[data-theme="light"] #sf-console .cs-detail { background: var(--panel); }
+:root[data-theme="light"] #sf-console .cs-credits .done { color: var(--ink); }

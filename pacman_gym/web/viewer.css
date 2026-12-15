@@ -123,7 +123,8 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   font-weight: 700; font-size: 16px; line-height: 1.45; letter-spacing: 0.2px;
   text-decoration: none; text-shadow: 0 0 10px rgba(255, 255, 0, 0.22);
 }
-.sfv a#brand-splash:hover, .sfv a#brand-splash:focus-visible { color: #fff; }
+/* white on hover in dark mode only; light mode keeps the black logo (public.css dims it) */
+:root:not([data-theme="light"]) .sfv a#brand-splash:is(:hover, :focus-visible) { color: #fff; }
 .sfv.in-lab a#brand-splash, .sfv.in-lab .sf-topnav { display: none; }
 
 /* ---- standalone Workspace link fallback (when outside .sf-topnav) ------------------------------------------------------- */
@@ -336,30 +337,49 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   padding-bottom: 6px; margin-bottom: 7px !important; border-bottom: 1px solid #161d3a;
 }
 .sfv .probs-label { color: var(--yellow); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
-.sfv .probs-desc { color: var(--dim); font-size: 11px; }
+.sfv .probs-title { display: inline-flex; align-items: center; gap: 6px; }
+.sfv .probs-step { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* the step and selection label, with its help icon to the right; the tip opens toward the left, inside the panel */
+.sfv .probs-sel { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.sfv .probs-sel .sfv-tip-btn { width: 15px; height: 15px; min-width: 15px; font-size: 9.5px; }
+.sfv .probs-sel .sfv-tip-pop { left: auto; right: -10px; transform: none; }
+.sfv .sfv-tip-pop .tip-line { display: block; }
+.sfv .sfv-tip-pop .tip-line + .tip-line { margin-top: 6px; }
+/* Policy Selected | Executed Action | Value Estimate */
 .sfv #replay-action {
-  color: var(--ink); font-size: 12px; line-height: 1.4; font-weight: bold;
-  min-height: 2.8em; margin-bottom: 8px !important; overflow-wrap: anywhere;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  color: var(--ink); font-size: 12px; line-height: 1.35; margin-bottom: 9px !important;
 }
-@media (min-width: 1400px) {
-  .sfv:not(.in-lab) #probs-box.is-hybrid #replay-action { min-height: 4.2em; }
-}
+.sfv .ra-cell { min-width: 0; padding: 5px 9px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; }
+.sfv .ra-k { display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; }
+.sfv .ra-k .sfv-tip-btn { width: 15px; height: 15px; min-width: 15px; font-size: 9.5px; }
+/* the Value Estimate box is the right-hand one: open its tip toward the left */
+.sfv #replay-action .sfv-tip-pop { left: auto; right: -10px; transform: none; }
+/* hybrid replays: the policy's selection as a cyan chip (cyan = skills and hybrid policies on this page) */
+.sfv .ra-v.chip { display: inline-block; max-width: 100%; padding: 0 5px; border-radius: 3px; color: var(--cyan); background: rgba(0, 240, 255, 0.14); }
+.sfv .ra-v { display: block; color: var(--ink); font-size: 13px; font-weight: bold; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sfv .ra-sub { display: block; color: var(--muted); font-size: 10.5px; overflow-wrap: anywhere; }
 .sfv #probs {
-  display: grid; grid-template-columns: minmax(82px, max-content) 1fr 44px;
+  display: grid; grid-template-columns: minmax(82px, max-content) 1fr 50px;
   gap: 5px 8px; align-items: center; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums;
 }
 .sfv #probs .p-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sfv #probs .p-name.skill { color: var(--cyan); }
+/* skills keep their cyan (cyan = skills on this page): a faint cyan background, a stronger one when the policy picked the skill, never yellow text */
+.sfv #probs .p-name.skill { color: var(--cyan); background: rgba(0, 240, 255, 0.10); padding: 0 4px; border-radius: 3px; }
 .sfv #probs .p-name.chosen { color: var(--yellow); font-weight: bold; }
-.sfv #probs .p-name.masked { color: var(--dim); text-decoration: line-through; }
+.sfv #probs .p-name.masked { text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .sfv #probs .p-val { text-align: right; color: var(--muted); font-size: 11px; }
 .sfv #probs .p-val.chosen { color: var(--yellow); font-weight: bold; }
+.sfv #probs .p-name.skill.chosen { color: var(--cyan); background: rgba(0, 240, 255, 0.26); }
+.sfv #probs .p-val.skill.chosen { color: var(--cyan); }
 .sfv .bar-track {
   width: 100%; height: 11px; background: #0f1428; border: 1px solid #1b2345; border-radius: 3px; overflow: hidden;
 }
 .sfv .bar { height: 100%; background: var(--blue); border-radius: 2px; transition: width 70ms linear; }
 .sfv .bar.skill { background: #00a8b5; }
 .sfv .bar.chosen, .sfv .bar.skill.chosen { background: var(--yellow); box-shadow: 0 0 8px rgba(255, 255, 0, 0.35); }
+.sfv #probs-note { margin-top: 7px; color: var(--dim); font-size: 10.5px; }
+.sfv #probs-note[hidden] { display: none; }
 .sfv #replay-skill {
   margin-top: 8px !important; padding-top: 6px; border-top: 1px solid #161c38;
   font-size: 11px; line-height: 1.4; min-height: 3.1em; color: var(--muted); overflow-wrap: anywhere;
@@ -512,7 +532,13 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #replay-meta .ab-sub { color: var(--dim); font-size: 11px; margin-top: 1px; }
 .sfv #replay-meta .ab-facts { display: flex; flex-direction: column; gap: 3px; }
 .sfv #replay-meta .ab-fact { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; min-width: 0; }
-.sfv #replay-meta .ab-k { color: var(--muted); font-size: 11px; flex: none; }
+.sfv #replay-meta .ab-k { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; flex: none; }
+.sfv #replay-meta .ab-k .sfv-tip-btn { width: 15px; height: 15px; min-width: 15px; font-size: 9.5px; }
+/* About panel tips: as wide as the row and opening upward, so they stay inside the narrow panel (which clips what sticks out) */
+.sfv #replay-meta .ab-fact { position: relative; }
+.sfv #replay-meta .ab-k .sfv-tip { position: static; }
+.sfv #replay-meta .ab-k .sfv-tip-pop { left: 0; right: 0; width: auto; max-width: none; top: auto; bottom: calc(100% + 6px); transform: none; }
+.sfv #replay-meta .ab-k .sfv-tip-pop::before { top: auto; bottom: -8px; }
 .sfv #replay-meta .ab-v { color: var(--ink); font-size: 12px; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .sfv #replay-meta .ab-icons { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; vertical-align: middle; }
 .sfv #replay-meta .ab-ico {
@@ -648,7 +674,32 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv.sfv #act-modes button:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); border-color: transparent; }
 .sfv.sfv #act-modes button.active { background: var(--yellow); color: #000; border-color: var(--yellow); font-weight: bold; }
 .sfv.sfv #act-modes button[disabled] { color: var(--dim); background: transparent; border-color: transparent; opacity: 0.4; }
-.sfv #act-note { font-size: 10.5px; color: var(--dim); margin: 2px 0 6px; overflow-wrap: anywhere; cursor: help; }
+.sfv #act-note { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); margin: 2px 0 6px; overflow-wrap: anywhere; }
+
+/* help icon and tooltip, styled like the Lab's (lab/static/style.css .help-tip): hover, keyboard focus, or click to pin; Escape closes */
+.sfv .sfv-tip { position: relative; display: inline-flex; vertical-align: middle; flex: none; font-weight: 400; }
+.sfv .sfv-tip[hidden] { display: none; }
+.sfv.sfv .sfv-tip-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; min-width: 18px; padding: 0; margin: 0;
+  border: 1px solid var(--border-hi); border-radius: 50%; background: var(--surface); color: var(--muted);
+  font: 700 11px/1 system-ui, sans-serif; cursor: help;
+}
+.sfv.sfv .sfv-tip-btn:hover, .sfv.sfv .sfv-tip.open > .sfv-tip-btn { border-color: var(--yellow); color: var(--yellow); background: var(--surface); }
+.sfv .sfv-tip-btn:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.sfv .sfv-tip-pop {
+  display: none; position: absolute; z-index: 45; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 8px 10px;
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-hi); border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font: 400 12px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-align: left; text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; cursor: auto;
+}
+.sfv .sfv-tip-pop::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+.sfv .sfv-tip:is(:hover, :focus-within, .open) { z-index: 46; }
+.sfv .sfv-tip:is(:hover, :focus-within, .open) > .sfv-tip-pop { display: block; }
+/* the Activity note's help icon sits at the right end of the row, and its tip spans the row (the panel clips anything wider) */
+.sfv #act-note { position: relative; }
+.sfv #act-note .sfv-tip { position: static; margin-left: auto; }
+.sfv #act-note .sfv-tip-pop { left: 0; right: 0; transform: none; width: auto; max-width: none; }
 .sfv #act-feed { border-top: 1px solid var(--border); margin: 0 -10px -8px; max-height: min(56vh, 520px); }
 .sfv #act-latest {
   position: sticky; bottom: 6px; float: right; margin-right: 6px;
@@ -704,10 +755,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .lb-title-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 .sfv .lb-title { margin: 0; font: bold 14px/1.2 var(--mono); color: var(--yellow); letter-spacing: 0.1em; text-transform: uppercase; }
-.sfv .lb-count {
-  font-size: 11px; color: var(--muted); background: #161d3a; border: 1px solid var(--border);
-  border-radius: 10px; padding: 1px 9px; font-variant-numeric: tabular-nums;
-}
 .sfv .lb-view-tabs {
   display: inline-flex; gap: 4px; padding: 3px; background: #060812;
   border: 1px solid var(--border); border-radius: 5px;
@@ -732,40 +779,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .lb-warn[hidden] { display: none; }
 
-/* inline side-by-side comparison tray */
-.sfv .lb-compare {
-  margin: 4px 16px 12px; padding: 12px; background: #070a17;
-  border: 1px solid var(--border-hi); border-radius: 6px;
-}
-.sfv .lb-compare[hidden] { display: none; }
-.sfv .lb-cmp-head {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #182042;
-}
-.sfv .lb-cmp-head b { color: var(--yellow); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; }
-.sfv .lb-cmp-actions { display: inline-flex; align-items: center; gap: 8px; }
-.sfv .lb-link-btn {
-  display: inline-block; font: bold 11px/1.3 var(--mono); color: #000; background: var(--cyan);
-  border: 1px solid var(--cyan); border-radius: 4px; padding: 4px 10px; text-decoration: none;
-}
-.sfv .lb-link-btn:hover { background: #fff; border-color: #fff; color: #000; }
-.sfv .lb-cmp-warn {
-  margin-bottom: 10px; padding: 6px 10px; font-size: 11px; color: var(--amber);
-  background: rgba(255, 184, 77, 0.1); border-left: 3px solid var(--amber); border-radius: 0 4px 4px 0;
-}
-.sfv .lb-cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
-.sfv .lb-cmp-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
-  display: flex; flex-direction: column; gap: 8px;
-}
-.sfv .lb-cmp-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.sfv .lb-cmp-name { font-weight: bold; color: #fff; font-size: 12px; overflow-wrap: anywhere; }
-.sfv .lb-cmp-dl {
-  display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.sfv .lb-cmp-dl dt { color: var(--dim); }
-.sfv .lb-cmp-dl dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 
 /* leaderboard data table */
 .sfv .lb-table-wrap { width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #2b3563 var(--surface); }
@@ -785,13 +798,11 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .lb-table tbody tr:hover { background: var(--surface-hover); }
 .sfv .lb-table tbody tr.lb-active { background: rgba(255, 255, 0, 0.06); }
-.sfv .lb-table tbody tr.lb-picked { background: rgba(0, 240, 255, 0.06); }
 .sfv .lb-table td.lb-sorted { color: #fff; font-weight: bold; }
 .sfv .lb-rank { font-weight: bold; color: var(--muted); width: 28px; }
 .sfv .lb-rank.r1 { color: var(--yellow); }
 .sfv .lb-rank.r2 { color: #d6deef; }
 .sfv .lb-rank.r3 { color: #e8a468; }
-.sfv .lb-c-cmp { width: 32px; text-align: center; }
 .sfv .lb-policy { white-space: normal; min-width: 220px; max-width: 380px; }
 .sfv .lb-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sfv .lb-name { color: #fff; font-weight: bold; text-decoration: none; overflow-wrap: anywhere; }
@@ -809,12 +820,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .lb-scope.agg { color: var(--green); border: 1px solid rgba(29, 240, 152, 0.4); background: rgba(29, 240, 152, 0.07); }
 .sfv .lb-scope.game { color: var(--yellow); border: 1px solid rgba(255, 255, 0, 0.4); background: rgba(255, 255, 0, 0.07); }
 .sfv .lb-meta-txt { color: var(--dim); }
-.sfv .lb-eng {
-  display: inline-block; font-size: 9.5px; font-weight: bold; padding: 1px 6px; border-radius: 3px;
-  letter-spacing: 0.06em;
-}
-.sfv .lb-eng.legacy { color: #9db0d8; border: 1px solid #303d6e; background: #10162d; }
-.sfv .lb-eng.strict { color: var(--amber); border: 1px solid rgba(255, 184, 77, 0.55); background: rgba(255, 184, 77, 0.1); }
 .sfv .lb-steps { line-height: 1.3; }
 .sfv .lb-cum { color: var(--yellow); font-weight: bold; font-size: 11.5px; }
 .sfv .lb-cum-single { color: var(--ink); font-size: 11.5px; }
@@ -835,7 +840,10 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
   padding: 9px 16px; background: #070914; border-top: 1px solid #161d3a;
 }
-.sfv .lb-foot-hint { font-size: 11px; color: var(--dim); }
+.sfv .lb-foot[hidden] { display: none; }
+.sfv .lb-page-nav { display: inline-flex; align-items: center; gap: 10px; }
+.sfv.sfv .lb-page-nav button { padding: 3px 10px; font-size: 11px; }
+.sfv .lb-page-info { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 150px; text-align: center; }
 
 /* ---- height-based responsive layout for laptop viewports at 100% zoom (leaves tall large-monitor layouts untouched) ------ */
 @media (max-height: 1020px) and (min-width: 1152px) {
@@ -896,7 +904,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   .sfv:not(.in-lab) #replay-list { max-height: clamp(150px, 30dvh, 260px); }
   .sfv:not(.in-lab) #probs-box { padding: 6px 10px; }
   .sfv:not(.in-lab) .probs-head { padding-bottom: 3px; margin-bottom: 4px !important; }
-  .sfv:not(.in-lab) .probs-desc { display: none; }
   .sfv:not(.in-lab) #replay-action,
   .sfv:not(.in-lab) #probs-box.is-hybrid #replay-action { margin-bottom: 4px !important; font-size: 11px; }
   .sfv:not(.in-lab) #probs { gap: 2px 6px; font-size: 10.5px; line-height: 1.15; }
@@ -962,7 +969,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 
 /* ---- Light theme overrides for Replay viewer chrome (bright yellow + crisp black arcade identity; game viewport & splash stay dark) */
-/* Retain the original dark arcade game viewport (HUD, board, lives) in light mode */
+/* Retain the original dark arcade game viewport (board, lives) in light mode; the HUD strip above it follows the page theme */
 :root[data-theme="light"] .sfv .game-viewport {
   --surface: #090b16;
   --surface-2: #0f1326;
@@ -976,6 +983,31 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   background: #090b16;
   border-color: #1e2648;
   color: #e8ecf5;
+}
+:root[data-theme="light"] .sfv .game-viewport {
+  border-color: #d5d5cc;
+}
+:root[data-theme="light"] .sfv .game-viewport-header {
+  --ink: #111114;
+  --muted: #52525b;
+  --dim: #71717a;
+  background: #efefea;
+  border-bottom-color: #d5d5cc;
+}
+:root[data-theme="light"] .sfv .game-viewport-header .hud-score {
+  color: #000000;
+  background: var(--yellow);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+:root[data-theme="light"] .sfv .sfv-tip-pop {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .14);
+}
+:root[data-theme="light"] .sfv.sfv .sfv-tip-btn:hover,
+:root[data-theme="light"] .sfv.sfv .sfv-tip.open > .sfv-tip-btn {
+  border-color: #111114;
+  color: #000000;
+  background: var(--yellow);
 }
 :root[data-theme="light"] .sfv #play,
 :root[data-theme="light"] .sfv #rl-filters button.active,
@@ -991,11 +1023,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 :root[data-theme="light"] .sfv .hud-end,
 :root[data-theme="light"] .sfv .hud-over {
-  color: #000000;
-}
-:root[data-theme="light"] .sfv .lb-link-btn {
-  background: var(--cyan);
-  border-color: #111114;
   color: #000000;
 }
 :root[data-theme="light"] .sfv #play:hover:not(:disabled),
@@ -1029,7 +1056,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv #act-head b,
 :root[data-theme="light"] .sfv .probs-label,
 :root[data-theme="light"] .sfv .lb-title,
-:root[data-theme="light"] .sfv .lb-cmp-head b,
 :root[data-theme="light"] .sfv #replay-meta .ab-rhead b {
   color: #000000;
   background: var(--yellow);
@@ -1070,11 +1096,15 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv .lb-pol.hybrid,
 :root[data-theme="light"] .sfv #probs .p-name.skill,
 :root[data-theme="light"] .sfv #act-summary .stat-row.is-skill .v,
+:root[data-theme="light"] .sfv .ra-v.chip,
 :root[data-theme="light"] .sfv .arow.skill .sel {
   color: #000000;
   background: rgba(0, 240, 255, 0.30);
   padding: 0 4px;
   border-radius: 3px;
+}
+:root[data-theme="light"] .sfv #probs .p-name.skill.chosen {
+  background: rgba(0, 240, 255, 0.60);
 }
 :root[data-theme="light"] .sfv .rrow.is-hybrid .r-pol {
   display: inline-block;
@@ -1098,8 +1128,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv .arow,
 :root[data-theme="light"] .sfv .lb-table td,
 :root[data-theme="light"] .sfv .lb-filters,
-:root[data-theme="light"] .sfv .lb-foot,
-:root[data-theme="light"] .sfv .lb-cmp-head {
+:root[data-theme="light"] .sfv .lb-foot {
   border-color: var(--border-subtle);
 }
 :root[data-theme="light"] .sfv .bar-track {
@@ -1127,8 +1156,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   border-color: #000000;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
 }
-:root[data-theme="light"] .sfv #rl-count,
-:root[data-theme="light"] .sfv .lb-count {
+:root[data-theme="light"] .sfv #rl-count {
   background: var(--pill-bg);
   color: var(--ink);
 }
@@ -1138,7 +1166,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv #act-rew-head,
 :root[data-theme="light"] .sfv .lb-view-tabs,
 :root[data-theme="light"] .sfv .lb-filters,
-:root[data-theme="light"] .sfv .lb-compare,
 :root[data-theme="light"] .sfv .lb-foot {
   background: var(--surface-deep);
 }
@@ -1158,14 +1185,8 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv #replay-meta .ab-title,
 :root[data-theme="light"] .sfv #replay-meta .ab-val,
 :root[data-theme="light"] .sfv .lb-name,
-:root[data-theme="light"] .sfv .lb-cmp-name,
 :root[data-theme="light"] .sfv .lb-table td.lb-sorted {
   color: var(--ink-strong);
-}
-:root[data-theme="light"] .sfv .lb-eng.legacy {
-  color: var(--muted);
-  border-color: var(--border-hi);
-  background: var(--surface-2);
 }
 :root[data-theme="light"] .sfv .lb-rank.r1 {
   color: #000000;
