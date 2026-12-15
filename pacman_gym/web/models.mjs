@@ -10,6 +10,7 @@ import { publicModels, trainingLineage, trainingParams } from "./public/model_in
 import { buildTrainingPerformanceSection } from "./public/training_chart.mjs";
 import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
+import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
 
 const REWARD_DESCRIPTIONS = {
   score: "Game points gained (dots, power pellets, ghosts, fruit).",
@@ -295,7 +296,8 @@ function renderShell() {
     el("div", { id: "sf-model-detail-host" })
   );
 
-  mainRoot.replaceChildren(header, el("div", { class: "sf-rpg-layout" }, leftPane, rightPane));
+  // the chart cards sit below both columns, full width (renderModelDetail fills it)
+  mainRoot.replaceChildren(header, el("div", { class: "sf-rpg-layout" }, leftPane, rightPane), el("div", { id: "sf-model-charts-host" }));
   renderModelList();
 }
 
@@ -494,6 +496,7 @@ function skillDisplayName(m, compareRun, key) {
 
 function renderModelDetail(m, compareRun, detail) {
   const host = document.getElementById("sf-model-detail-host");
+  const chartsHost = document.getElementById("sf-model-charts-host");
   if (!host) return;
 
   const isStrict = m.collision_mode === "strict";
@@ -611,28 +614,38 @@ function renderModelDetail(m, compareRun, detail) {
       capSection,
       rewardSection,
       replaySection
-    ),
-    // learning curves get their own card below the model's details
+    )
+  );
+  // chart cards below the picker and the model's details, full width: a 2x2 grid on wide screens, one column on narrow ones
+  // (public.css .sf-tp-grid)
+  chartsHost?.replaceChildren(
     el(
-      "section",
-      { class: "sf-selected-card sf-tp-card", "aria-label": "Training performance" },
-      buildTrainingPerformanceSection(detail, detail ? trainingLineage(m, detail, state.models) : null)
-    ),
-    // which actions the model chose: capabilities and primitive moves over training (hybrid), or primitive moves in recorded games
-    el(
-      "section",
-      { class: "sf-selected-card sf-tp-card", "aria-label": "Action usage" },
-      buildActionUsageSection({
-        m, compareRun, replays: replays,
-        lineage: detail ? trainingLineage(m, detail, state.models) : trainingLineage(m, null, state.models),
-        skillName: (key) => skillDisplayName(m, compareRun, key),
-      })
-    ),
-    // how far the test games got (share reaching each level), at the final evaluation or any recorded checkpoint
-    el(
-      "section",
-      { class: "sf-selected-card sf-tp-card", "aria-label": "Level progression" },
-      buildLevelProgressSection({ compareRun, lineage: trainingLineage(m, detail ?? null, state.models) })
+      "div",
+      { class: "sf-tp-grid" },
+      // learning curves
+      el(
+        "section",
+        { class: "sf-selected-card sf-tp-card", "aria-label": "Training performance" },
+        buildTrainingPerformanceSection(detail, detail ? trainingLineage(m, detail, state.models) : null)
+      ),
+      // which actions the model chose: capabilities and primitive moves over training (hybrid), or primitive moves in recorded games
+      el(
+        "section",
+        { class: "sf-selected-card sf-tp-card", "aria-label": "Action usage" },
+        buildActionUsageSection({
+          m, compareRun, replays: replays,
+          lineage: detail ? trainingLineage(m, detail, state.models) : trainingLineage(m, null, state.models),
+          skillName: (key) => skillDisplayName(m, compareRun, key),
+        })
+      ),
+      // how far the final evaluation's test games got (share reaching each level)
+      el(
+        "section",
+        { class: "sf-selected-card sf-tp-card", "aria-label": "Level progression" },
+        buildLevelProgressSection({ compareRun, lineage: trainingLineage(m, detail ?? null, state.models) })
+      ),
+      // average share of each level's pellets eaten, over the final evaluation's games that reached it
+      el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Pellets per level" }, buildPelletLevelSection({ compareRun }))
     )
   );
 }

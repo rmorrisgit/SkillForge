@@ -1562,7 +1562,7 @@ def compare_source(key):
 
 
 def read_eval_episodes(path):
-    """evals.jsonl -> the final evaluation (else the latest) with every episode's score, levels cleared and deaths per suite,
+    """evals.jsonl -> the final evaluation (else the latest) with every episode's score, levels cleared, deaths and pellets per level per suite,
     and the readable name of each capability action ("diag_001@v1" -> "diagnostic_flee_within_3") from the run's lineage."""
     records = []
     with open(path, encoding="utf-8") as f:
@@ -1573,7 +1573,9 @@ def read_eval_episodes(path):
         return None
     last = next((r for r in reversed(records) if r.get("label") == "final"), records[-1])
     suites = {name: [{"score": e.get("score"), "levels_cleared": e.get("levels_cleared"), "deaths": e.get("deaths"),
-                      "steps": e.get("steps"), "truncated": bool(e.get("truncated"))} for e in (body.get("episodes") or [])]
+                      "steps": e.get("steps"), "truncated": bool(e.get("truncated")),
+                      "pellets_per_level": e.get("pellets_per_level") if isinstance(e.get("pellets_per_level"), list) else None}
+                     for e in (body.get("episodes") or [])]
               for name, body in (last.get("suites") or {}).items() if isinstance(body, dict)}
     names = {}
     for r in records:

@@ -2853,7 +2853,7 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   --sf-chart-inherited: rgba(147, 157, 186, 0.07);
 }
 :root[data-theme="light"] {
-  --sf-chart-line: #0b877d;           /* SkillForge cyan darkened for contrast on the off-white panel (about 4:1) */
+  --sf-chart-line: #35f6e6;           /* same bright SkillForge cyan as dark mode */
   --sf-chart-fill-alpha: 0.16;
   --sf-chart-grid: rgba(17, 17, 20, 0.08);
   --sf-chart-inherited: rgba(17, 17, 20, 0.04);
@@ -3009,7 +3009,20 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 
 /* the Training Performance section stands in its own card below the model's details */
 #models-root .sf-tp-card {
-  margin: 16px 0 0;
+  margin: 0;
+  min-width: 0;
+}
+/* the four chart cards, full width below the model picker and details: always 2x2, one column below 1100px */
+#models-root .sf-tp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 0;
+}
+@media (max-width: 1099px) {
+  #models-root .sf-tp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 #models-root .sf-tp-card .sf-tp-section {
   margin-top: 0;
@@ -3020,42 +3033,42 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 /* ---- Models: Action Usage chart (public/action_usage_chart.mjs) ------------------------------------------------------------ */
 
 :root {
-  --sf-act-primitive: #5b6690;
+  --sf-act-primitive: #6c7cff;
   --sf-act-cap-1: #35f6e6;
-  --sf-act-cap-2: #ffb84d;
-  --sf-act-cap-3: #c4a5ff;
-  --sf-act-cap-4: #1df098;
-  --sf-act-cap-5: #ff5566;
-  --sf-act-cap-6: #5b9bff;
-  --sf-act-noop: #667091;
-  --sf-act-up: #35f6e6;
-  --sf-act-down: #c4a5ff;
-  --sf-act-left: #ffb84d;
-  --sf-act-right: #1df098;
-  --sf-act-shade-1: #3d4566;
-  --sf-act-shade-2: #4c5680;
-  --sf-act-shade-3: #5d6a99;
-  --sf-act-shade-4: #7380b0;
-  --sf-act-shade-5: #8c98c6;
+  --sf-act-cap-2: #ff3b5c;
+  --sf-act-cap-3: #ff7ae6;
+  --sf-act-cap-4: #ffb347;
+  --sf-act-cap-5: #ff9f7a;
+  --sf-act-cap-6: #7df9ff;
+  --sf-act-noop: #ff6a00;
+  --sf-act-up: #4d7cff;
+  --sf-act-down: #b46bff;
+  --sf-act-left: #39ff88;
+  --sf-act-right: #ffd23f;
+  --sf-act-shade-1: #ff6a00;
+  --sf-act-shade-2: #4d7cff;
+  --sf-act-shade-3: #b46bff;
+  --sf-act-shade-4: #39ff88;
+  --sf-act-shade-5: #ffd23f;
 }
 :root[data-theme="light"] {
-  --sf-act-primitive: #a1a1aa;
-  --sf-act-cap-1: #0b877d;
-  --sf-act-cap-2: #c25e00;
-  --sf-act-cap-3: #6d28d9;
-  --sf-act-cap-4: #008a4b;
-  --sf-act-cap-5: #d92638;
-  --sf-act-cap-6: #2563eb;
-  --sf-act-noop: #71717a;
-  --sf-act-up: #0b877d;
-  --sf-act-down: #6d28d9;
-  --sf-act-left: #c25e00;
-  --sf-act-right: #008a4b;
-  --sf-act-shade-1: #52525b;
-  --sf-act-shade-2: #71717a;
-  --sf-act-shade-3: #8f8f99;
-  --sf-act-shade-4: #adadb5;
-  --sf-act-shade-5: #c8c8ce;
+  --sf-act-primitive: #6c7cff;
+  --sf-act-cap-1: #35f6e6;
+  --sf-act-cap-2: #ff3b5c;
+  --sf-act-cap-3: #ff7ae6;
+  --sf-act-cap-4: #ffb347;
+  --sf-act-cap-5: #ff9f7a;
+  --sf-act-cap-6: #7df9ff;
+  --sf-act-noop: #ff6a00;
+  --sf-act-up: #4d7cff;
+  --sf-act-down: #b46bff;
+  --sf-act-left: #39ff88;
+  --sf-act-right: #ffd23f;
+  --sf-act-shade-1: #ff6a00;
+  --sf-act-shade-2: #4d7cff;
+  --sf-act-shade-3: #b46bff;
+  --sf-act-shade-4: #39ff88;
+  --sf-act-shade-5: #ffd23f;
 }
 .sf-tp-plot.sf-au-bar {
   height: 120px;
@@ -3074,13 +3087,13 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 /* ---- Models: Level Progression card (public/level_progress_card.mjs) ------------------------------------------------------- */
 
 :root {
-  --sf-lp-from: #5b9bff;
+  --sf-lp-from: #4d7cff;
   --sf-lp-to: #35f6e6;
   --sf-lp-track: rgba(147, 157, 186, 0.12);
 }
 :root[data-theme="light"] {
-  --sf-lp-from: #2563eb;
-  --sf-lp-to: #0b877d;
+  --sf-lp-from: #4d7cff;
+  --sf-lp-to: #35f6e6;
   --sf-lp-track: rgba(17, 17, 20, 0.07);
 }
 .sf-lp-bars {
@@ -3129,3 +3142,5 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 @media (prefers-reduced-motion: reduce) {
   .sf-lp-fill { transition: none; }
 }
+
+.sf-tp-plot.sf-pl-plot { height: clamp(220px, 30vh, 300px); }

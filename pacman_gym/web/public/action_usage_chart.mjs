@@ -95,9 +95,9 @@ function palette() {
   const v = (n, f) => css.getPropertyValue(n).trim() || f;
   return {
     caps: [1, 2, 3, 4, 5, 6].map((i) => v(`--sf-act-cap-${i}`, "#35f6e6")),
-    prim: Object.fromEntries(PRIMITIVES.map((k) => [k, v(`--sf-act-${k}`, "#667091")])),
-    primShade: PRIMITIVES.map((_, i) => v(`--sf-act-shade-${i + 1}`, "#5d6a99")),
-    primGroup: v("--sf-act-primitive", "#5b6690"),
+    prim: Object.fromEntries(PRIMITIVES.map((k) => [k, v(`--sf-act-${k}`, "#ff6a00")])),
+    primShade: PRIMITIVES.map((_, i) => v(`--sf-act-shade-${i + 1}`, "#ff6a00")),
+    primGroup: v("--sf-act-primitive", "#6c7cff"),
   };
 }
 
@@ -145,7 +145,7 @@ async function drawUsage(host, cfg) {
         data: {
           datasets: cfg.series.map((s, k) => ({
             label: s.label, data: cfg.points.map((p, i) => ({ x: p.x, y: 100 * s.values[i] })), parsing: false,
-            borderColor: s.colorOf(pal), backgroundColor: rgba(s.colorOf(pal), 0.72), borderWidth: 1, tension: 0,
+            borderColor: s.colorOf(pal), backgroundColor: rgba(s.colorOf(pal), 0.85), borderWidth: 1, tension: 0,
             fill: k === 0 ? "origin" : "-1", pointRadius: 0, pointHoverRadius: 3, pointBackgroundColor: s.colorOf(pal),
           })),
         },
@@ -193,7 +193,7 @@ async function drawUsage(host, cfg) {
         data: {
           labels: [p.label === "final" ? "Final model" : `${fmtSteps(p.x)} steps`],
           datasets: cfg.series.map((s) => ({
-            label: s.label, data: [100 * s.values[0]], backgroundColor: rgba(s.colorOf(pal), 0.85), borderColor: c.panel,
+            label: s.label, data: [100 * s.values[0]], backgroundColor: s.colorOf(pal), borderColor: c.panel,
             borderWidth: { right: 1 }, borderSkipped: false, barPercentage: 0.9, categoryPercentage: 0.9,
           })),
         },
