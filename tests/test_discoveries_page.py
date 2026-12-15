@@ -72,11 +72,12 @@ class UnifiedPublicFrontendTests(unittest.TestCase):
         self.assertIn("mountLeaderboard", viewer_js)
         self.assertIn('id="leaderboard-section"', viewer_js)
 
-        # Discoveries stays lightweight: links to Skill Library, supports Capability Sets tab, no unused detail fetches
+        # Discoveries stays lightweight: no links into the Lab, supports Capability Sets tab, no unused detail fetches
         with open(os.path.join(web_dir, "discoveries.mjs"), encoding="utf-8") as f:
             disc_js = f.read()
-        self.assertIn("/skills.html?id=", disc_js)
-        self.assertIn("/skills.html?set=", disc_js)
+        self.assertNotIn("/skills.html", disc_js)
+        with open(os.path.join(web_dir, "models.mjs"), encoding="utf-8") as f:
+            self.assertNotIn("/library.html", f.read())
         self.assertIn("/api/capsets", disc_js)
         self.assertNotIn("/api/skills/parameters", disc_js)
         self.assertNotIn("/api/skills/history", disc_js)
