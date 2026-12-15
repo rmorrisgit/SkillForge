@@ -515,9 +515,8 @@ export function mountLeaderboard(host, opts = {}) {
             const rep = matchingReplay(r);
             const isActive = Boolean(activeFile && rep?.file && rep.file === activeFile);
             const isHybrid = r.e.classification?.policy === "hybrid";
-            const scopeTag = agg
-                ? el("span", { class: "lb-scope agg" }, "AGGREGATE")
-                : el("span", { class: "lb-scope game" }, "SINGLE GAME");
+            // only single-game rows carry a scope tag: the Aggregate Evaluations tab already says what its rows are
+            const scopeTag = agg ? null : el("span", { class: "lb-scope game" }, "SINGLE GAME");
             const scopeDetail = agg
                 ? `${state.suite === ALL_SUITES ? `${suiteLabel(r.suite)} · ` : ""}${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} game${r.episodes === 1 ? "" : "s"}` : ""}`
                 : `${r.suite ? suiteLabel(r.suite) : "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`;

@@ -700,6 +700,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #act-note { position: relative; }
 .sfv #act-note .sfv-tip { position: static; margin-left: auto; }
 .sfv #act-note .sfv-tip-pop { left: 0; right: 0; transform: none; width: auto; max-width: none; }
+/* it opens upward, over the statistics: below the note the feed can be empty or short, and the panel would cut the tip off */
+.sfv #act-note .sfv-tip-pop { top: auto; bottom: calc(100% + 6px); }
+.sfv #act-note .sfv-tip-pop::before { top: auto; bottom: -8px; }
 .sfv #act-feed { border-top: 1px solid var(--border); margin: 0 -10px -8px; max-height: min(56vh, 520px); }
 .sfv #act-latest {
   position: sticky; bottom: 6px; float: right; margin-right: 6px;
@@ -817,7 +820,6 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .lb-scope {
   font-size: 9px; font-weight: bold; padding: 0 5px; border-radius: 3px; letter-spacing: 0.05em;
 }
-.sfv .lb-scope.agg { color: var(--green); border: 1px solid rgba(29, 240, 152, 0.4); background: rgba(29, 240, 152, 0.07); }
 .sfv .lb-scope.game { color: var(--yellow); border: 1px solid rgba(255, 255, 0, 0.4); background: rgba(255, 255, 0, 0.07); }
 .sfv .lb-meta-txt { color: var(--dim); }
 .sfv .lb-steps { line-height: 1.3; }

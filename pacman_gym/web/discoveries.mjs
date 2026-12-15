@@ -739,8 +739,10 @@ function renderCodeSection(d, code) {
     return;
   }
 
-  // the public page shows the saved source only; the Lab keeps the other views (normalized, original and repaired replies)
+  // the public page shows the saved source only, under its (single, active) tab; the Lab keeps the other views
+  // (normalized, original and repaired replies)
   const currentFullSource = initialSrc;
+  const shownView = (code?.views || []).find((v) => v.key === code.view && v.available);
   const codeEl = el("code", {});
   const pre = el("pre", { class: "sf-code-block" }, codeEl);
 
@@ -767,7 +769,12 @@ function renderCodeSection(d, code) {
       el(
         "div",
         { class: "sf-code-toolbar" },
-        el("h2", { style: "margin:0;" }, "Implementation"),
+        el(
+          "div",
+          { class: "sf-badges" },
+          el("h2", { style: "margin:0 8px 0 0;" }, "Implementation"),
+          shownView ? el("button", { type: "button", class: "sf-btn sf-btn-accent", "aria-pressed": "true" }, shownView.label) : null
+        ),
         el(
           "div",
           { class: "sf-badges" },

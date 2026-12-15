@@ -907,24 +907,40 @@ function drawReplay() {
     const selection = replay.source?.deterministic ? "Deterministic selection" : "Stochastic selection";
     $("probs-step").textContent = player.k === 0 ? `Next: step 1 · ${selection}` : `Step ${i + 1} · ${selection}`;
     $("sel-tip-wrap").hidden = false;                // its help tip explains both selection modes
+    // the three cells are built once and updated in place every step, so a help tip the pointer is on stays open while the replay plays
     const fact = (k, v, sub = "", title = "", tip = "", vCls = "") => {
-        const c = el("div", "ra-cell");
-        const key = el("span", "ra-k", k);
-        if (tip) key.append(helpTip(`ra-tip-${k.replace(/\W+/g, "-").toLowerCase()}`, `About ${k.toLowerCase()}`, tip));   // the same element every step
-        c.append(key, el("span", "ra-v" + (vCls ? ` ${vCls}` : ""), v));
-        if (sub) c.append(el("span", "ra-sub", sub));
-        if (title) c.title = title;
+        let c = actionCells.get(k);
+        if (!c) {
+            c = el("div", "ra-cell");
+            c.append(el("span", "ra-k", k), el("span", "ra-v"));
+            actionCells.set(k, c);
+        }
+        const key = c.querySelector(".ra-k"), val = c.querySelector(".ra-v");
+        if (tip) {
+            const t = helpTip(`ra-tip-${k.replace(/\W+/g, "-").toLowerCase()}`, `About ${k.toLowerCase()}`, tip);   // updates its text
+            if (t.parentNode !== key) key.append(t);
+        }
+        const cls = "ra-v" + (vCls ? ` ${vCls}` : "");
+        if (val.className !== cls) val.className = cls;
+        if (val.textContent !== v) val.textContent = v;
+        let subEl = c.querySelector(".ra-sub");
+        if (sub && !subEl) c.append(subEl = el("span", "ra-sub"));
+        if (subEl) { if (sub) subEl.textContent = sub; else subEl.remove(); }
+        if (title) c.title = title; else c.removeAttribute("title");
         return c;
     };
     const capSub = optText ? optText.trim().replace(/^\[|\]$/g, "") : "";
-    $("replay-action").replaceChildren(
-        fact("Policy Selected", nameOf(chosen), capSub, "", "", isHybridReplay ? "chip" : ""),
+    const cells = [
+        fact("Policy Selected", nameOf(chosen), capSub, "", "", isSkill(chosen) ? "chip" : ""),   // cyan marks skills only, never plain moves
         fact("Executed Action", isHybridReplay ? withArrow(executed, execName) : withArrow(chosen, nameOf(chosen)), "",
             isHybridReplay ? "The primitive move the game received this step" : "The move the game received this step"),
         fact("Value Estimate", tel?.value ? tel.value[i].toFixed(2) : "—", "", "",
             tel?.value ? "The critic's estimate of the reward still to come from this state, discounted the way PPO was trained. "
                 + "It is a prediction, not points scored: it usually rises near pellets and power pellets and falls just before a life is lost."
-                : "Value estimates are not recorded in this replay file."));
+                : "Value estimates are not recorded in this replay file."),
+    ];
+    const ra = $("replay-action");
+    if (ra.children.length !== cells.length || cells.some((c, n) => ra.children[n] !== c)) ra.replaceChildren(...cells);
     // skill availability: telemetry.action_mask (decoded by activity.mjs, one bit per move and skill) or the legacy hybrid.available
     const avail = analysis?.decisions[i]?.available ?? (h ? h.available[i] : null);
     if (isHybridReplay && root.classList.contains("in-lab")) {
@@ -1652,6 +1668,7 @@ $("landing-screen").addEventListener("click", (ev) => {
 // a help icon built in script, the same markup as the ones in the page template. One element per id, reused (its text updated) so a
 // panel redrawn every step keeps an open or hovered tip open
 const helpTips = new Map();
+const actionCells = new Map();   // the Policy Selected / Executed Action / Value Estimate cells, reused every step
 function helpTip(id, label, text) {
     const known = helpTips.get(id);
     if (known) { known.querySelector(".sfv-tip-pop").textContent = text; return known; }
