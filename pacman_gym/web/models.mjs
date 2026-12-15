@@ -7,6 +7,9 @@ import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
 import { el, emptyState } from "./public/ui.mjs";
 import { ALL_REWARD_TERMS } from "./rewards_card.mjs";
 import { publicModels, trainingLineage, trainingParams } from "./public/model_info.mjs";
+import { buildTrainingPerformanceSection } from "./public/training_chart.mjs";
+import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
+import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 
 const REWARD_DESCRIPTIONS = {
   score: "Game points gained (dots, power pellets, ghosts, fruit).",
@@ -480,6 +483,15 @@ function buildLineageSection(m, detail) {
   );
 }
 
+// "diag_001@v1" -> the capability's readable name (the Skill Library's, else the run's recorded name, else the id)
+function skillDisplayName(m, compareRun, key) {
+  const [skillId, ver] = String(key).split("@v");
+  const sk = (m.hybrid?.skills || []).find((x) => x.skill_id === skillId && String(x.version) === ver);
+  const resolved = sk ? resolveSkill(sk) : null;
+  const name = resolved?.name || compareRun?.episodes?.skill_names?.[key] || key;
+  return String(name).replace(/_/g, " ");
+}
+
 function renderModelDetail(m, compareRun, detail) {
   const host = document.getElementById("sf-model-detail-host");
   if (!host) return;
@@ -588,12 +600,6 @@ function renderModelDetail(m, compareRun, detail) {
       : el("div", { class: "sf-note" }, "No recorded replays in this workspace for this model.")
   );
 
-  const actions = el(
-    "div",
-    { class: "sf-detail-actions" },
-    el("a", { class: "sf-btn sf-btn-accent", href: `/library.html?id=${encodeURIComponent(m.id)}` }, "Open in Model Library →")
-  );
-
   host.replaceChildren(
     el(
       "section",
@@ -604,8 +610,29 @@ function renderModelDetail(m, compareRun, detail) {
       evalSection,
       capSection,
       rewardSection,
-      replaySection,
-      actions
+      replaySection
+    ),
+    // learning curves get their own card below the model's details
+    el(
+      "section",
+      { class: "sf-selected-card sf-tp-card", "aria-label": "Training performance" },
+      buildTrainingPerformanceSection(detail, detail ? trainingLineage(m, detail, state.models) : null)
+    ),
+    // which actions the model chose: capabilities and primitive moves over training (hybrid), or primitive moves in recorded games
+    el(
+      "section",
+      { class: "sf-selected-card sf-tp-card", "aria-label": "Action usage" },
+      buildActionUsageSection({
+        m, compareRun, replays: replays,
+        lineage: detail ? trainingLineage(m, detail, state.models) : trainingLineage(m, null, state.models),
+        skillName: (key) => skillDisplayName(m, compareRun, key),
+      })
+    ),
+    // how far the test games got (share reaching each level), at the final evaluation or any recorded checkpoint
+    el(
+      "section",
+      { class: "sf-selected-card sf-tp-card", "aria-label": "Level progression" },
+      buildLevelProgressSection({ compareRun, lineage: trainingLineage(m, detail ?? null, state.models) })
     )
   );
 }
