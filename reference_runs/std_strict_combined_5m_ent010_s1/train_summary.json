@@ -1,0 +1,3481 @@
+{
+  "total_timesteps": 5001216,
+  "wall_seconds": 10472.7,
+  "steps_per_second": 477.5,
+  "steps_per_second_excluding_eval": 826.8,
+  "eval_seconds": 4423.9,
+  "first_eval_completion_timesteps": {
+    "det_fixed": 1800000,
+    "sto_fixed": 300000,
+    "det_noop30": 500000
+  },
+  "first_eval_reliable_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": 2100000
+  },
+  "training_episodes": {
+    "episodes": 5824,
+    "episodes_clearing_a_level": 630,
+    "level_clears": [
+      {
+        "timesteps": 197216,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 382224,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 444760,
+        "levels_cleared": 1,
+        "score": 4170
+      },
+      {
+        "timesteps": 466320,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 468368,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 484936,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 520136,
+        "levels_cleared": 1,
+        "score": 3830
+      },
+      {
+        "timesteps": 534456,
+        "levels_cleared": 1,
+        "score": 6230
+      },
+      {
+        "timesteps": 550416,
+        "levels_cleared": 1,
+        "score": 4420
+      },
+      {
+        "timesteps": 571496,
+        "levels_cleared": 1,
+        "score": 5170
+      },
+      {
+        "timesteps": 584616,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 586368,
+        "levels_cleared": 1,
+        "score": 4170
+      },
+      {
+        "timesteps": 595240,
+        "levels_cleared": 1,
+        "score": 3420
+      },
+      {
+        "timesteps": 614744,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 628040,
+        "levels_cleared": 1,
+        "score": 5190
+      },
+      {
+        "timesteps": 630040,
+        "levels_cleared": 1,
+        "score": 4870
+      },
+      {
+        "timesteps": 637064,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 655400,
+        "levels_cleared": 1,
+        "score": 4400
+      },
+      {
+        "timesteps": 670160,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 682720,
+        "levels_cleared": 1,
+        "score": 4010
+      },
+      {
+        "timesteps": 684752,
+        "levels_cleared": 1,
+        "score": 5320
+      },
+      {
+        "timesteps": 708544,
+        "levels_cleared": 1,
+        "score": 4920
+      },
+      {
+        "timesteps": 727944,
+        "levels_cleared": 1,
+        "score": 3380
+      },
+      {
+        "timesteps": 736992,
+        "levels_cleared": 1,
+        "score": 4320
+      },
+      {
+        "timesteps": 737696,
+        "levels_cleared": 1,
+        "score": 4420
+      },
+      {
+        "timesteps": 740984,
+        "levels_cleared": 1,
+        "score": 5520
+      },
+      {
+        "timesteps": 741456,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 743480,
+        "levels_cleared": 1,
+        "score": 4170
+      },
+      {
+        "timesteps": 743840,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 750136,
+        "levels_cleared": 1,
+        "score": 4370
+      },
+      {
+        "timesteps": 755616,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 760976,
+        "levels_cleared": 1,
+        "score": 3340
+      },
+      {
+        "timesteps": 763568,
+        "levels_cleared": 1,
+        "score": 5430
+      },
+      {
+        "timesteps": 765504,
+        "levels_cleared": 1,
+        "score": 4170
+      },
+      {
+        "timesteps": 774656,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 797160,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 801952,
+        "levels_cleared": 1,
+        "score": 5740
+      },
+      {
+        "timesteps": 802984,
+        "levels_cleared": 1,
+        "score": 5550
+      },
+      {
+        "timesteps": 804768,
+        "levels_cleared": 1,
+        "score": 4770
+      },
+      {
+        "timesteps": 811992,
+        "levels_cleared": 1,
+        "score": 4170
+      },
+      {
+        "timesteps": 816768,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 825984,
+        "levels_cleared": 1,
+        "score": 3370
+      },
+      {
+        "timesteps": 851416,
+        "levels_cleared": 1,
+        "score": 5110
+      },
+      {
+        "timesteps": 851440,
+        "levels_cleared": 1,
+        "score": 4450
+      },
+      {
+        "timesteps": 860376,
+        "levels_cleared": 1,
+        "score": 4370
+      },
+      {
+        "timesteps": 864480,
+        "levels_cleared": 1,
+        "score": 3770
+      },
+      {
+        "timesteps": 864616,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 888080,
+        "levels_cleared": 1,
+        "score": 4670
+      },
+      {
+        "timesteps": 893960,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 898768,
+        "levels_cleared": 1,
+        "score": 4950
+      },
+      {
+        "timesteps": 900200,
+        "levels_cleared": 1,
+        "score": 4290
+      },
+      {
+        "timesteps": 909304,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 910760,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 913368,
+        "levels_cleared": 1,
+        "score": 3880
+      },
+      {
+        "timesteps": 915808,
+        "levels_cleared": 1,
+        "score": 4360
+      },
+      {
+        "timesteps": 927232,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 934392,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 943704,
+        "levels_cleared": 1,
+        "score": 3890
+      },
+      {
+        "timesteps": 944488,
+        "levels_cleared": 1,
+        "score": 3980
+      },
+      {
+        "timesteps": 966736,
+        "levels_cleared": 1,
+        "score": 6020
+      },
+      {
+        "timesteps": 975704,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 978944,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 978952,
+        "levels_cleared": 1,
+        "score": 5020
+      },
+      {
+        "timesteps": 986952,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 987768,
+        "levels_cleared": 1,
+        "score": 4560
+      },
+      {
+        "timesteps": 989512,
+        "levels_cleared": 1,
+        "score": 4250
+      },
+      {
+        "timesteps": 990312,
+        "levels_cleared": 1,
+        "score": 4370
+      },
+      {
+        "timesteps": 1002520,
+        "levels_cleared": 1,
+        "score": 3850
+      },
+      {
+        "timesteps": 1003008,
+        "levels_cleared": 1,
+        "score": 3700
+      },
+      {
+        "timesteps": 1003168,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 1003640,
+        "levels_cleared": 1,
+        "score": 4590
+      },
+      {
+        "timesteps": 1005232,
+        "levels_cleared": 1,
+        "score": 3700
+      },
+      {
+        "timesteps": 1005752,
+        "levels_cleared": 1,
+        "score": 4120
+      },
+      {
+        "timesteps": 1014368,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 1015360,
+        "levels_cleared": 1,
+        "score": 5060
+      },
+      {
+        "timesteps": 1023480,
+        "levels_cleared": 1,
+        "score": 4870
+      },
+      {
+        "timesteps": 1047672,
+        "levels_cleared": 1,
+        "score": 4220
+      },
+      {
+        "timesteps": 1068712,
+        "levels_cleared": 1,
+        "score": 4770
+      },
+      {
+        "timesteps": 1099688,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 1100776,
+        "levels_cleared": 1,
+        "score": 4360
+      },
+      {
+        "timesteps": 1101408,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 1106624,
+        "levels_cleared": 1,
+        "score": 5970
+      },
+      {
+        "timesteps": 1111976,
+        "levels_cleared": 1,
+        "score": 5560
+      },
+      {
+        "timesteps": 1121008,
+        "levels_cleared": 1,
+        "score": 4770
+      },
+      {
+        "timesteps": 1145936,
+        "levels_cleared": 1,
+        "score": 4450
+      },
+      {
+        "timesteps": 1156664,
+        "levels_cleared": 1,
+        "score": 4460
+      },
+      {
+        "timesteps": 1175944,
+        "levels_cleared": 1,
+        "score": 4670
+      },
+      {
+        "timesteps": 1193792,
+        "levels_cleared": 1,
+        "score": 4660
+      },
+      {
+        "timesteps": 1221552,
+        "levels_cleared": 1,
+        "score": 6470
+      },
+      {
+        "timesteps": 1232776,
+        "levels_cleared": 1,
+        "score": 5590
+      },
+      {
+        "timesteps": 1233000,
+        "levels_cleared": 1,
+        "score": 5490
+      },
+      {
+        "timesteps": 1241776,
+        "levels_cleared": 1,
+        "score": 5070
+      },
+      {
+        "timesteps": 1255456,
+        "levels_cleared": 1,
+        "score": 5600
+      },
+      {
+        "timesteps": 1256520,
+        "levels_cleared": 1,
+        "score": 3900
+      },
+      {
+        "timesteps": 1281720,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 1285216,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 1288032,
+        "levels_cleared": 1,
+        "score": 4740
+      },
+      {
+        "timesteps": 1301248,
+        "levels_cleared": 1,
+        "score": 4820
+      },
+      {
+        "timesteps": 1314960,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 1321384,
+        "levels_cleared": 1,
+        "score": 6060
+      },
+      {
+        "timesteps": 1348984,
+        "levels_cleared": 1,
+        "score": 6380
+      },
+      {
+        "timesteps": 1350928,
+        "levels_cleared": 1,
+        "score": 6680
+      },
+      {
+        "timesteps": 1361760,
+        "levels_cleared": 1,
+        "score": 5040
+      },
+      {
+        "timesteps": 1362016,
+        "levels_cleared": 1,
+        "score": 6330
+      },
+      {
+        "timesteps": 1363776,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 1366336,
+        "levels_cleared": 1,
+        "score": 6710
+      },
+      {
+        "timesteps": 1374808,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 1394768,
+        "levels_cleared": 1,
+        "score": 4790
+      },
+      {
+        "timesteps": 1396816,
+        "levels_cleared": 1,
+        "score": 4550
+      },
+      {
+        "timesteps": 1424728,
+        "levels_cleared": 1,
+        "score": 5080
+      },
+      {
+        "timesteps": 1426040,
+        "levels_cleared": 1,
+        "score": 6590
+      },
+      {
+        "timesteps": 1428944,
+        "levels_cleared": 1,
+        "score": 4010
+      },
+      {
+        "timesteps": 1435544,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 1444408,
+        "levels_cleared": 1,
+        "score": 4540
+      },
+      {
+        "timesteps": 1456184,
+        "levels_cleared": 1,
+        "score": 3190
+      },
+      {
+        "timesteps": 1456920,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 1464304,
+        "levels_cleared": 1,
+        "score": 4920
+      },
+      {
+        "timesteps": 1468512,
+        "levels_cleared": 1,
+        "score": 6730
+      },
+      {
+        "timesteps": 1469424,
+        "levels_cleared": 1,
+        "score": 3180
+      },
+      {
+        "timesteps": 1473000,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 1475872,
+        "levels_cleared": 1,
+        "score": 5120
+      },
+      {
+        "timesteps": 1486616,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 1488448,
+        "levels_cleared": 1,
+        "score": 4370
+      },
+      {
+        "timesteps": 1495576,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 1497536,
+        "levels_cleared": 1,
+        "score": 5920
+      },
+      {
+        "timesteps": 1504216,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 1507024,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 1569856,
+        "levels_cleared": 1,
+        "score": 6120
+      },
+      {
+        "timesteps": 1574048,
+        "levels_cleared": 1,
+        "score": 6020
+      },
+      {
+        "timesteps": 1587768,
+        "levels_cleared": 1,
+        "score": 5570
+      },
+      {
+        "timesteps": 1589808,
+        "levels_cleared": 1,
+        "score": 5820
+      },
+      {
+        "timesteps": 1590832,
+        "levels_cleared": 1,
+        "score": 6490
+      },
+      {
+        "timesteps": 1593968,
+        "levels_cleared": 1,
+        "score": 5960
+      },
+      {
+        "timesteps": 1594768,
+        "levels_cleared": 1,
+        "score": 5970
+      },
+      {
+        "timesteps": 1606816,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 1607304,
+        "levels_cleared": 1,
+        "score": 5520
+      },
+      {
+        "timesteps": 1607336,
+        "levels_cleared": 1,
+        "score": 4560
+      },
+      {
+        "timesteps": 1612112,
+        "levels_cleared": 1,
+        "score": 5820
+      },
+      {
+        "timesteps": 1625952,
+        "levels_cleared": 1,
+        "score": 5120
+      },
+      {
+        "timesteps": 1628760,
+        "levels_cleared": 1,
+        "score": 5690
+      },
+      {
+        "timesteps": 1633360,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 1655992,
+        "levels_cleared": 1,
+        "score": 6280
+      },
+      {
+        "timesteps": 1671584,
+        "levels_cleared": 1,
+        "score": 5970
+      },
+      {
+        "timesteps": 1677704,
+        "levels_cleared": 1,
+        "score": 5350
+      },
+      {
+        "timesteps": 1684064,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 1707824,
+        "levels_cleared": 1,
+        "score": 6110
+      },
+      {
+        "timesteps": 1710400,
+        "levels_cleared": 1,
+        "score": 5430
+      },
+      {
+        "timesteps": 1739616,
+        "levels_cleared": 1,
+        "score": 5240
+      },
+      {
+        "timesteps": 1744480,
+        "levels_cleared": 1,
+        "score": 4470
+      },
+      {
+        "timesteps": 1755928,
+        "levels_cleared": 1,
+        "score": 4580
+      },
+      {
+        "timesteps": 1756200,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 1756344,
+        "levels_cleared": 1,
+        "score": 5350
+      },
+      {
+        "timesteps": 1756688,
+        "levels_cleared": 1,
+        "score": 5920
+      },
+      {
+        "timesteps": 1785624,
+        "levels_cleared": 1,
+        "score": 5560
+      },
+      {
+        "timesteps": 1787976,
+        "levels_cleared": 1,
+        "score": 5740
+      },
+      {
+        "timesteps": 1797888,
+        "levels_cleared": 1,
+        "score": 6510
+      },
+      {
+        "timesteps": 1798984,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 1803968,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 1806584,
+        "levels_cleared": 1,
+        "score": 7230
+      },
+      {
+        "timesteps": 1807152,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 1814040,
+        "levels_cleared": 1,
+        "score": 4560
+      },
+      {
+        "timesteps": 1815632,
+        "levels_cleared": 1,
+        "score": 5620
+      },
+      {
+        "timesteps": 1824272,
+        "levels_cleared": 1,
+        "score": 6000
+      },
+      {
+        "timesteps": 1824424,
+        "levels_cleared": 1,
+        "score": 3760
+      },
+      {
+        "timesteps": 1831008,
+        "levels_cleared": 1,
+        "score": 6130
+      },
+      {
+        "timesteps": 1832360,
+        "levels_cleared": 1,
+        "score": 5110
+      },
+      {
+        "timesteps": 1840480,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 1853904,
+        "levels_cleared": 1,
+        "score": 4370
+      },
+      {
+        "timesteps": 1864984,
+        "levels_cleared": 1,
+        "score": 6620
+      },
+      {
+        "timesteps": 1873304,
+        "levels_cleared": 1,
+        "score": 4160
+      },
+      {
+        "timesteps": 1895224,
+        "levels_cleared": 1,
+        "score": 6100
+      },
+      {
+        "timesteps": 1904744,
+        "levels_cleared": 1,
+        "score": 5730
+      },
+      {
+        "timesteps": 1921760,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 1948680,
+        "levels_cleared": 1,
+        "score": 5780
+      },
+      {
+        "timesteps": 1958448,
+        "levels_cleared": 1,
+        "score": 4980
+      },
+      {
+        "timesteps": 1958784,
+        "levels_cleared": 1,
+        "score": 5620
+      },
+      {
+        "timesteps": 1974600,
+        "levels_cleared": 1,
+        "score": 4830
+      },
+      {
+        "timesteps": 1979400,
+        "levels_cleared": 1,
+        "score": 4320
+      },
+      {
+        "timesteps": 1984904,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 1991256,
+        "levels_cleared": 1,
+        "score": 5410
+      },
+      {
+        "timesteps": 2020080,
+        "levels_cleared": 1,
+        "score": 4390
+      },
+      {
+        "timesteps": 2033536,
+        "levels_cleared": 1,
+        "score": 4270
+      },
+      {
+        "timesteps": 2036120,
+        "levels_cleared": 1,
+        "score": 6460
+      },
+      {
+        "timesteps": 2044016,
+        "levels_cleared": 1,
+        "score": 4980
+      },
+      {
+        "timesteps": 2053856,
+        "levels_cleared": 1,
+        "score": 4940
+      },
+      {
+        "timesteps": 2054976,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 2072024,
+        "levels_cleared": 1,
+        "score": 6000
+      },
+      {
+        "timesteps": 2076136,
+        "levels_cleared": 1,
+        "score": 5920
+      },
+      {
+        "timesteps": 2079976,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2093192,
+        "levels_cleared": 1,
+        "score": 4850
+      },
+      {
+        "timesteps": 2105056,
+        "levels_cleared": 1,
+        "score": 5900
+      },
+      {
+        "timesteps": 2111576,
+        "levels_cleared": 1,
+        "score": 5690
+      },
+      {
+        "timesteps": 2152344,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 2157520,
+        "levels_cleared": 1,
+        "score": 3010
+      },
+      {
+        "timesteps": 2164792,
+        "levels_cleared": 1,
+        "score": 5570
+      },
+      {
+        "timesteps": 2166440,
+        "levels_cleared": 1,
+        "score": 4050
+      },
+      {
+        "timesteps": 2171504,
+        "levels_cleared": 1,
+        "score": 5420
+      },
+      {
+        "timesteps": 2174848,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 2190224,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 2205736,
+        "levels_cleared": 1,
+        "score": 5810
+      },
+      {
+        "timesteps": 2212800,
+        "levels_cleared": 1,
+        "score": 5800
+      },
+      {
+        "timesteps": 2214928,
+        "levels_cleared": 1,
+        "score": 5570
+      },
+      {
+        "timesteps": 2228680,
+        "levels_cleared": 1,
+        "score": 4030
+      },
+      {
+        "timesteps": 2230336,
+        "levels_cleared": 1,
+        "score": 3710
+      },
+      {
+        "timesteps": 2239848,
+        "levels_cleared": 1,
+        "score": 4490
+      },
+      {
+        "timesteps": 2240576,
+        "levels_cleared": 1,
+        "score": 5480
+      },
+      {
+        "timesteps": 2244048,
+        "levels_cleared": 1,
+        "score": 5340
+      },
+      {
+        "timesteps": 2255584,
+        "levels_cleared": 1,
+        "score": 4550
+      },
+      {
+        "timesteps": 2261856,
+        "levels_cleared": 1,
+        "score": 5490
+      },
+      {
+        "timesteps": 2263176,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 2273936,
+        "levels_cleared": 1,
+        "score": 5570
+      },
+      {
+        "timesteps": 2275960,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 2277552,
+        "levels_cleared": 1,
+        "score": 6180
+      },
+      {
+        "timesteps": 2287760,
+        "levels_cleared": 1,
+        "score": 6180
+      },
+      {
+        "timesteps": 2290496,
+        "levels_cleared": 1,
+        "score": 4820
+      },
+      {
+        "timesteps": 2290504,
+        "levels_cleared": 1,
+        "score": 5040
+      },
+      {
+        "timesteps": 2292720,
+        "levels_cleared": 1,
+        "score": 5880
+      },
+      {
+        "timesteps": 2294312,
+        "levels_cleared": 1,
+        "score": 5660
+      },
+      {
+        "timesteps": 2306032,
+        "levels_cleared": 1,
+        "score": 5840
+      },
+      {
+        "timesteps": 2311832,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 2325328,
+        "levels_cleared": 1,
+        "score": 4690
+      },
+      {
+        "timesteps": 2333568,
+        "levels_cleared": 1,
+        "score": 5690
+      },
+      {
+        "timesteps": 2335744,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 2336368,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2341816,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 2343752,
+        "levels_cleared": 1,
+        "score": 6360
+      },
+      {
+        "timesteps": 2344464,
+        "levels_cleared": 1,
+        "score": 6170
+      },
+      {
+        "timesteps": 2347232,
+        "levels_cleared": 1,
+        "score": 4650
+      },
+      {
+        "timesteps": 2347600,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 2352048,
+        "levels_cleared": 1,
+        "score": 5410
+      },
+      {
+        "timesteps": 2355416,
+        "levels_cleared": 1,
+        "score": 5780
+      },
+      {
+        "timesteps": 2361168,
+        "levels_cleared": 1,
+        "score": 5690
+      },
+      {
+        "timesteps": 2365560,
+        "levels_cleared": 1,
+        "score": 6160
+      },
+      {
+        "timesteps": 2365576,
+        "levels_cleared": 1,
+        "score": 5830
+      },
+      {
+        "timesteps": 2369808,
+        "levels_cleared": 1,
+        "score": 5420
+      },
+      {
+        "timesteps": 2370408,
+        "levels_cleared": 1,
+        "score": 6010
+      },
+      {
+        "timesteps": 2375696,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 2378792,
+        "levels_cleared": 1,
+        "score": 6150
+      },
+      {
+        "timesteps": 2386504,
+        "levels_cleared": 1,
+        "score": 4260
+      },
+      {
+        "timesteps": 2390888,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 2410672,
+        "levels_cleared": 1,
+        "score": 5930
+      },
+      {
+        "timesteps": 2413752,
+        "levels_cleared": 1,
+        "score": 4590
+      },
+      {
+        "timesteps": 2427312,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 2434120,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2437272,
+        "levels_cleared": 1,
+        "score": 5040
+      },
+      {
+        "timesteps": 2437736,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 2444912,
+        "levels_cleared": 1,
+        "score": 5450
+      },
+      {
+        "timesteps": 2453040,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 2464344,
+        "levels_cleared": 1,
+        "score": 4570
+      },
+      {
+        "timesteps": 2464440,
+        "levels_cleared": 1,
+        "score": 6530
+      },
+      {
+        "timesteps": 2467672,
+        "levels_cleared": 1,
+        "score": 5890
+      },
+      {
+        "timesteps": 2483608,
+        "levels_cleared": 1,
+        "score": 6460
+      },
+      {
+        "timesteps": 2489104,
+        "levels_cleared": 1,
+        "score": 4980
+      },
+      {
+        "timesteps": 2492808,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 2495192,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 2526560,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 2545832,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 2555856,
+        "levels_cleared": 1,
+        "score": 4250
+      },
+      {
+        "timesteps": 2558664,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 2571512,
+        "levels_cleared": 1,
+        "score": 6450
+      },
+      {
+        "timesteps": 2583840,
+        "levels_cleared": 1,
+        "score": 5700
+      },
+      {
+        "timesteps": 2596976,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 2604008,
+        "levels_cleared": 1,
+        "score": 5140
+      },
+      {
+        "timesteps": 2608944,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2610968,
+        "levels_cleared": 1,
+        "score": 5620
+      },
+      {
+        "timesteps": 2623704,
+        "levels_cleared": 1,
+        "score": 5720
+      },
+      {
+        "timesteps": 2628592,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 2632104,
+        "levels_cleared": 1,
+        "score": 4770
+      },
+      {
+        "timesteps": 2632496,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 2637360,
+        "levels_cleared": 1,
+        "score": 5410
+      },
+      {
+        "timesteps": 2643640,
+        "levels_cleared": 1,
+        "score": 6400
+      },
+      {
+        "timesteps": 2649984,
+        "levels_cleared": 1,
+        "score": 5680
+      },
+      {
+        "timesteps": 2656688,
+        "levels_cleared": 1,
+        "score": 5780
+      },
+      {
+        "timesteps": 2659360,
+        "levels_cleared": 1,
+        "score": 4920
+      },
+      {
+        "timesteps": 2668936,
+        "levels_cleared": 1,
+        "score": 3870
+      },
+      {
+        "timesteps": 2673224,
+        "levels_cleared": 1,
+        "score": 4980
+      },
+      {
+        "timesteps": 2673272,
+        "levels_cleared": 1,
+        "score": 5350
+      },
+      {
+        "timesteps": 2696600,
+        "levels_cleared": 1,
+        "score": 5750
+      },
+      {
+        "timesteps": 2700128,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 2708040,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2710952,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 2722880,
+        "levels_cleared": 1,
+        "score": 4150
+      },
+      {
+        "timesteps": 2727528,
+        "levels_cleared": 1,
+        "score": 5920
+      },
+      {
+        "timesteps": 2731376,
+        "levels_cleared": 1,
+        "score": 4740
+      },
+      {
+        "timesteps": 2746184,
+        "levels_cleared": 1,
+        "score": 4930
+      },
+      {
+        "timesteps": 2748848,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 2764688,
+        "levels_cleared": 1,
+        "score": 5410
+      },
+      {
+        "timesteps": 2766712,
+        "levels_cleared": 1,
+        "score": 4600
+      },
+      {
+        "timesteps": 2782152,
+        "levels_cleared": 1,
+        "score": 4790
+      },
+      {
+        "timesteps": 2784992,
+        "levels_cleared": 1,
+        "score": 5560
+      },
+      {
+        "timesteps": 2786384,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 2798392,
+        "levels_cleared": 1,
+        "score": 4700
+      },
+      {
+        "timesteps": 2803464,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 2804712,
+        "levels_cleared": 1,
+        "score": 5300
+      },
+      {
+        "timesteps": 2805992,
+        "levels_cleared": 1,
+        "score": 5370
+      },
+      {
+        "timesteps": 2838920,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 2844664,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 2850784,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 2858704,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 2864800,
+        "levels_cleared": 1,
+        "score": 3680
+      },
+      {
+        "timesteps": 2875336,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 2880744,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 2881912,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 2891920,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 2894080,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 2894088,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 2905864,
+        "levels_cleared": 1,
+        "score": 5340
+      },
+      {
+        "timesteps": 2908632,
+        "levels_cleared": 1,
+        "score": 3740
+      },
+      {
+        "timesteps": 2909984,
+        "levels_cleared": 1,
+        "score": 4700
+      },
+      {
+        "timesteps": 2918656,
+        "levels_cleared": 1,
+        "score": 4020
+      },
+      {
+        "timesteps": 2926768,
+        "levels_cleared": 1,
+        "score": 4620
+      },
+      {
+        "timesteps": 2937280,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 2942560,
+        "levels_cleared": 1,
+        "score": 4860
+      },
+      {
+        "timesteps": 2951480,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 2966088,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 2966392,
+        "levels_cleared": 1,
+        "score": 3320
+      },
+      {
+        "timesteps": 2968008,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 2983752,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 2999280,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 2999704,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 3002768,
+        "levels_cleared": 1,
+        "score": 5120
+      },
+      {
+        "timesteps": 3017472,
+        "levels_cleared": 1,
+        "score": 3820
+      },
+      {
+        "timesteps": 3020368,
+        "levels_cleared": 1,
+        "score": 3350
+      },
+      {
+        "timesteps": 3027048,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 3033336,
+        "levels_cleared": 1,
+        "score": 5960
+      },
+      {
+        "timesteps": 3036832,
+        "levels_cleared": 1,
+        "score": 5960
+      },
+      {
+        "timesteps": 3043720,
+        "levels_cleared": 1,
+        "score": 6740
+      },
+      {
+        "timesteps": 3044864,
+        "levels_cleared": 1,
+        "score": 4470
+      },
+      {
+        "timesteps": 3052216,
+        "levels_cleared": 1,
+        "score": 5400
+      },
+      {
+        "timesteps": 3052496,
+        "levels_cleared": 1,
+        "score": 4070
+      },
+      {
+        "timesteps": 3063328,
+        "levels_cleared": 1,
+        "score": 4980
+      },
+      {
+        "timesteps": 3064336,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 3065920,
+        "levels_cleared": 1,
+        "score": 4450
+      },
+      {
+        "timesteps": 3080240,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 3085280,
+        "levels_cleared": 1,
+        "score": 5790
+      },
+      {
+        "timesteps": 3085456,
+        "levels_cleared": 1,
+        "score": 3690
+      },
+      {
+        "timesteps": 3093304,
+        "levels_cleared": 1,
+        "score": 3330
+      },
+      {
+        "timesteps": 3098408,
+        "levels_cleared": 1,
+        "score": 4110
+      },
+      {
+        "timesteps": 3161568,
+        "levels_cleared": 1,
+        "score": 4190
+      },
+      {
+        "timesteps": 3165936,
+        "levels_cleared": 1,
+        "score": 4720
+      },
+      {
+        "timesteps": 3175664,
+        "levels_cleared": 1,
+        "score": 3690
+      },
+      {
+        "timesteps": 3183992,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 3185176,
+        "levels_cleared": 1,
+        "score": 4210
+      },
+      {
+        "timesteps": 3188896,
+        "levels_cleared": 1,
+        "score": 5010
+      },
+      {
+        "timesteps": 3192296,
+        "levels_cleared": 1,
+        "score": 4910
+      },
+      {
+        "timesteps": 3230496,
+        "levels_cleared": 1,
+        "score": 4840
+      },
+      {
+        "timesteps": 3240304,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 3250296,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 3281024,
+        "levels_cleared": 1,
+        "score": 4900
+      },
+      {
+        "timesteps": 3287448,
+        "levels_cleared": 1,
+        "score": 4720
+      },
+      {
+        "timesteps": 3290856,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 3305336,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 3320768,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 3332480,
+        "levels_cleared": 1,
+        "score": 5340
+      },
+      {
+        "timesteps": 3354856,
+        "levels_cleared": 1,
+        "score": 5900
+      },
+      {
+        "timesteps": 3360416,
+        "levels_cleared": 1,
+        "score": 4510
+      },
+      {
+        "timesteps": 3376176,
+        "levels_cleared": 1,
+        "score": 5780
+      },
+      {
+        "timesteps": 3377688,
+        "levels_cleared": 1,
+        "score": 5210
+      },
+      {
+        "timesteps": 3389824,
+        "levels_cleared": 1,
+        "score": 4930
+      },
+      {
+        "timesteps": 3396472,
+        "levels_cleared": 1,
+        "score": 5260
+      },
+      {
+        "timesteps": 3397808,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 3398392,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 3413328,
+        "levels_cleared": 1,
+        "score": 5490
+      },
+      {
+        "timesteps": 3415032,
+        "levels_cleared": 1,
+        "score": 5520
+      },
+      {
+        "timesteps": 3426952,
+        "levels_cleared": 1,
+        "score": 6160
+      },
+      {
+        "timesteps": 3432912,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 3453704,
+        "levels_cleared": 1,
+        "score": 6020
+      },
+      {
+        "timesteps": 3463808,
+        "levels_cleared": 1,
+        "score": 5730
+      },
+      {
+        "timesteps": 3464160,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 3484080,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 3487768,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 3494472,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 3495552,
+        "levels_cleared": 1,
+        "score": 4190
+      },
+      {
+        "timesteps": 3501816,
+        "levels_cleared": 1,
+        "score": 5400
+      },
+      {
+        "timesteps": 3504192,
+        "levels_cleared": 1,
+        "score": 5850
+      },
+      {
+        "timesteps": 3510680,
+        "levels_cleared": 1,
+        "score": 3550
+      },
+      {
+        "timesteps": 3515440,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 3516184,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 3523008,
+        "levels_cleared": 1,
+        "score": 4440
+      },
+      {
+        "timesteps": 3526152,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3528096,
+        "levels_cleared": 1,
+        "score": 5560
+      },
+      {
+        "timesteps": 3534472,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 3554368,
+        "levels_cleared": 1,
+        "score": 5660
+      },
+      {
+        "timesteps": 3556168,
+        "levels_cleared": 1,
+        "score": 5080
+      },
+      {
+        "timesteps": 3560792,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 3565640,
+        "levels_cleared": 1,
+        "score": 3150
+      },
+      {
+        "timesteps": 3571800,
+        "levels_cleared": 1,
+        "score": 5930
+      },
+      {
+        "timesteps": 3589912,
+        "levels_cleared": 1,
+        "score": 5740
+      },
+      {
+        "timesteps": 3596752,
+        "levels_cleared": 1,
+        "score": 5170
+      },
+      {
+        "timesteps": 3597832,
+        "levels_cleared": 1,
+        "score": 4900
+      },
+      {
+        "timesteps": 3600520,
+        "levels_cleared": 1,
+        "score": 5830
+      },
+      {
+        "timesteps": 3612080,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 3615640,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 3619200,
+        "levels_cleared": 1,
+        "score": 5550
+      },
+      {
+        "timesteps": 3620776,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3641832,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 3649744,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 3653016,
+        "levels_cleared": 1,
+        "score": 6000
+      },
+      {
+        "timesteps": 3661544,
+        "levels_cleared": 1,
+        "score": 5270
+      },
+      {
+        "timesteps": 3665296,
+        "levels_cleared": 1,
+        "score": 5410
+      },
+      {
+        "timesteps": 3670792,
+        "levels_cleared": 1,
+        "score": 6110
+      },
+      {
+        "timesteps": 3682912,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 3705008,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 3707376,
+        "levels_cleared": 1,
+        "score": 5060
+      },
+      {
+        "timesteps": 3728040,
+        "levels_cleared": 1,
+        "score": 5840
+      },
+      {
+        "timesteps": 3729912,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 3732184,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 3739256,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3747472,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 3747752,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 3757992,
+        "levels_cleared": 1,
+        "score": 5750
+      },
+      {
+        "timesteps": 3760800,
+        "levels_cleared": 1,
+        "score": 5870
+      },
+      {
+        "timesteps": 3770568,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 3771312,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 3774296,
+        "levels_cleared": 1,
+        "score": 5830
+      },
+      {
+        "timesteps": 3781848,
+        "levels_cleared": 1,
+        "score": 5090
+      },
+      {
+        "timesteps": 3787376,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3788536,
+        "levels_cleared": 1,
+        "score": 5500
+      },
+      {
+        "timesteps": 3789152,
+        "levels_cleared": 1,
+        "score": 5670
+      },
+      {
+        "timesteps": 3789240,
+        "levels_cleared": 1,
+        "score": 5920
+      },
+      {
+        "timesteps": 3797920,
+        "levels_cleared": 1,
+        "score": 5690
+      },
+      {
+        "timesteps": 3799296,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 3808008,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 3813328,
+        "levels_cleared": 1,
+        "score": 4930
+      },
+      {
+        "timesteps": 3813992,
+        "levels_cleared": 1,
+        "score": 4600
+      },
+      {
+        "timesteps": 3816912,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 3819232,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3829552,
+        "levels_cleared": 1,
+        "score": 5210
+      },
+      {
+        "timesteps": 3842240,
+        "levels_cleared": 1,
+        "score": 5660
+      },
+      {
+        "timesteps": 3860744,
+        "levels_cleared": 1,
+        "score": 4880
+      },
+      {
+        "timesteps": 3861456,
+        "levels_cleared": 1,
+        "score": 4990
+      },
+      {
+        "timesteps": 3861744,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 3865200,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 3874416,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 3878736,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 3881312,
+        "levels_cleared": 1,
+        "score": 4190
+      },
+      {
+        "timesteps": 3883736,
+        "levels_cleared": 1,
+        "score": 4990
+      },
+      {
+        "timesteps": 3886544,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 3895144,
+        "levels_cleared": 1,
+        "score": 5370
+      },
+      {
+        "timesteps": 3910608,
+        "levels_cleared": 1,
+        "score": 5130
+      },
+      {
+        "timesteps": 3925064,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 3927392,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 3942352,
+        "levels_cleared": 1,
+        "score": 5010
+      },
+      {
+        "timesteps": 3942960,
+        "levels_cleared": 1,
+        "score": 4790
+      },
+      {
+        "timesteps": 3951528,
+        "levels_cleared": 1,
+        "score": 5070
+      },
+      {
+        "timesteps": 3953552,
+        "levels_cleared": 1,
+        "score": 5320
+      },
+      {
+        "timesteps": 3969680,
+        "levels_cleared": 1,
+        "score": 5480
+      },
+      {
+        "timesteps": 3970264,
+        "levels_cleared": 1,
+        "score": 5650
+      },
+      {
+        "timesteps": 3974824,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 3983184,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 3987992,
+        "levels_cleared": 1,
+        "score": 5070
+      },
+      {
+        "timesteps": 3988872,
+        "levels_cleared": 1,
+        "score": 4100
+      },
+      {
+        "timesteps": 3992424,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 4001152,
+        "levels_cleared": 1,
+        "score": 6110
+      },
+      {
+        "timesteps": 4009928,
+        "levels_cleared": 1,
+        "score": 4880
+      },
+      {
+        "timesteps": 4010008,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 4013288,
+        "levels_cleared": 1,
+        "score": 5080
+      },
+      {
+        "timesteps": 4018544,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 4019976,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 4021352,
+        "levels_cleared": 1,
+        "score": 5480
+      },
+      {
+        "timesteps": 4024568,
+        "levels_cleared": 1,
+        "score": 6170
+      },
+      {
+        "timesteps": 4024584,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 4026296,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 4034800,
+        "levels_cleared": 1,
+        "score": 5000
+      },
+      {
+        "timesteps": 4037216,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 4041784,
+        "levels_cleared": 1,
+        "score": 5520
+      },
+      {
+        "timesteps": 4047544,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 4057408,
+        "levels_cleared": 1,
+        "score": 5680
+      },
+      {
+        "timesteps": 4061936,
+        "levels_cleared": 1,
+        "score": 5930
+      },
+      {
+        "timesteps": 4067864,
+        "levels_cleared": 1,
+        "score": 6130
+      },
+      {
+        "timesteps": 4076416,
+        "levels_cleared": 1,
+        "score": 5870
+      },
+      {
+        "timesteps": 4079440,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 4089400,
+        "levels_cleared": 1,
+        "score": 4730
+      },
+      {
+        "timesteps": 4091544,
+        "levels_cleared": 1,
+        "score": 5140
+      },
+      {
+        "timesteps": 4098584,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 4103832,
+        "levels_cleared": 1,
+        "score": 5660
+      },
+      {
+        "timesteps": 4110264,
+        "levels_cleared": 1,
+        "score": 5110
+      },
+      {
+        "timesteps": 4114744,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 4120616,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 4121560,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 4138080,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 4138888,
+        "levels_cleared": 1,
+        "score": 5730
+      },
+      {
+        "timesteps": 4142768,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 4148040,
+        "levels_cleared": 1,
+        "score": 4990
+      },
+      {
+        "timesteps": 4150728,
+        "levels_cleared": 1,
+        "score": 5200
+      },
+      {
+        "timesteps": 4155944,
+        "levels_cleared": 1,
+        "score": 4690
+      },
+      {
+        "timesteps": 4157896,
+        "levels_cleared": 1,
+        "score": 4820
+      },
+      {
+        "timesteps": 4167576,
+        "levels_cleared": 1,
+        "score": 3990
+      },
+      {
+        "timesteps": 4173736,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 4178560,
+        "levels_cleared": 1,
+        "score": 5850
+      },
+      {
+        "timesteps": 4184264,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 4184672,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 4189752,
+        "levels_cleared": 1,
+        "score": 5300
+      },
+      {
+        "timesteps": 4203288,
+        "levels_cleared": 1,
+        "score": 4880
+      },
+      {
+        "timesteps": 4208648,
+        "levels_cleared": 1,
+        "score": 5150
+      },
+      {
+        "timesteps": 4213024,
+        "levels_cleared": 1,
+        "score": 5480
+      },
+      {
+        "timesteps": 4213768,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 4216296,
+        "levels_cleared": 1,
+        "score": 5570
+      },
+      {
+        "timesteps": 4226200,
+        "levels_cleared": 1,
+        "score": 5660
+      },
+      {
+        "timesteps": 4227224,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 4227808,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 4229680,
+        "levels_cleared": 1,
+        "score": 3510
+      },
+      {
+        "timesteps": 4230176,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 4236928,
+        "levels_cleared": 1,
+        "score": 5680
+      },
+      {
+        "timesteps": 4244648,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 4244808,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 4245888,
+        "levels_cleared": 1,
+        "score": 5130
+      },
+      {
+        "timesteps": 4250808,
+        "levels_cleared": 1,
+        "score": 5640
+      },
+      {
+        "timesteps": 4255016,
+        "levels_cleared": 1,
+        "score": 6110
+      },
+      {
+        "timesteps": 4257760,
+        "levels_cleared": 1,
+        "score": 4830
+      },
+      {
+        "timesteps": 4265672,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 4267976,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 4268864,
+        "levels_cleared": 1,
+        "score": 5050
+      },
+      {
+        "timesteps": 4273384,
+        "levels_cleared": 1,
+        "score": 5080
+      },
+      {
+        "timesteps": 4276632,
+        "levels_cleared": 1,
+        "score": 4590
+      },
+      {
+        "timesteps": 4285840,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 4288096,
+        "levels_cleared": 1,
+        "score": 4910
+      },
+      {
+        "timesteps": 4297192,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 4297352,
+        "levels_cleared": 1,
+        "score": 5550
+      },
+      {
+        "timesteps": 4298384,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 4305392,
+        "levels_cleared": 1,
+        "score": 5260
+      },
+      {
+        "timesteps": 4307240,
+        "levels_cleared": 1,
+        "score": 5670
+      },
+      {
+        "timesteps": 4312320,
+        "levels_cleared": 1,
+        "score": 6510
+      },
+      {
+        "timesteps": 4314928,
+        "levels_cleared": 1,
+        "score": 5600
+      },
+      {
+        "timesteps": 4315760,
+        "levels_cleared": 1,
+        "score": 4910
+      },
+      {
+        "timesteps": 4321864,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 4363496,
+        "levels_cleared": 1,
+        "score": 6510
+      },
+      {
+        "timesteps": 4364096,
+        "levels_cleared": 1,
+        "score": 4990
+      },
+      {
+        "timesteps": 4390584,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 4399040,
+        "levels_cleared": 1,
+        "score": 5270
+      },
+      {
+        "timesteps": 4408880,
+        "levels_cleared": 1,
+        "score": 4910
+      },
+      {
+        "timesteps": 4414200,
+        "levels_cleared": 1,
+        "score": 5900
+      },
+      {
+        "timesteps": 4416456,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 4418232,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 4426944,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 4432080,
+        "levels_cleared": 1,
+        "score": 4530
+      },
+      {
+        "timesteps": 4434200,
+        "levels_cleared": 1,
+        "score": 3770
+      },
+      {
+        "timesteps": 4463336,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 4472032,
+        "levels_cleared": 1,
+        "score": 5370
+      },
+      {
+        "timesteps": 4477648,
+        "levels_cleared": 1,
+        "score": 3490
+      },
+      {
+        "timesteps": 4495960,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 4499864,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 4502760,
+        "levels_cleared": 1,
+        "score": 5300
+      },
+      {
+        "timesteps": 4508336,
+        "levels_cleared": 1,
+        "score": 5400
+      },
+      {
+        "timesteps": 4510728,
+        "levels_cleared": 1,
+        "score": 6130
+      },
+      {
+        "timesteps": 4520848,
+        "levels_cleared": 1,
+        "score": 4950
+      },
+      {
+        "timesteps": 4520928,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 4531384,
+        "levels_cleared": 1,
+        "score": 5210
+      },
+      {
+        "timesteps": 4541168,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 4558872,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 4565256,
+        "levels_cleared": 1,
+        "score": 5730
+      },
+      {
+        "timesteps": 4566168,
+        "levels_cleared": 1,
+        "score": 4900
+      },
+      {
+        "timesteps": 4571912,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 4575200,
+        "levels_cleared": 1,
+        "score": 4470
+      },
+      {
+        "timesteps": 4595928,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 4595984,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 4607592,
+        "levels_cleared": 1,
+        "score": 5630
+      },
+      {
+        "timesteps": 4607608,
+        "levels_cleared": 1,
+        "score": 4520
+      },
+      {
+        "timesteps": 4613920,
+        "levels_cleared": 1,
+        "score": 5200
+      },
+      {
+        "timesteps": 4619912,
+        "levels_cleared": 1,
+        "score": 5380
+      },
+      {
+        "timesteps": 4634496,
+        "levels_cleared": 1,
+        "score": 5680
+      },
+      {
+        "timesteps": 4635632,
+        "levels_cleared": 1,
+        "score": 5600
+      },
+      {
+        "timesteps": 4642768,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 4643664,
+        "levels_cleared": 1,
+        "score": 5510
+      },
+      {
+        "timesteps": 4649104,
+        "levels_cleared": 1,
+        "score": 6150
+      },
+      {
+        "timesteps": 4651376,
+        "levels_cleared": 1,
+        "score": 5390
+      },
+      {
+        "timesteps": 4651512,
+        "levels_cleared": 1,
+        "score": 5360
+      },
+      {
+        "timesteps": 4653848,
+        "levels_cleared": 1,
+        "score": 5530
+      },
+      {
+        "timesteps": 4678872,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 4680112,
+        "levels_cleared": 1,
+        "score": 3480
+      },
+      {
+        "timesteps": 4680336,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 4682312,
+        "levels_cleared": 1,
+        "score": 4990
+      },
+      {
+        "timesteps": 4685072,
+        "levels_cleared": 1,
+        "score": 5440
+      },
+      {
+        "timesteps": 4687152,
+        "levels_cleared": 1,
+        "score": 5620
+      },
+      {
+        "timesteps": 4691704,
+        "levels_cleared": 1,
+        "score": 4830
+      },
+      {
+        "timesteps": 4696440,
+        "levels_cleared": 1,
+        "score": 4770
+      },
+      {
+        "timesteps": 4699448,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 4710976,
+        "levels_cleared": 1,
+        "score": 5470
+      },
+      {
+        "timesteps": 4713008,
+        "levels_cleared": 1,
+        "score": 5170
+      },
+      {
+        "timesteps": 4715704,
+        "levels_cleared": 1,
+        "score": 4870
+      },
+      {
+        "timesteps": 4726072,
+        "levels_cleared": 1,
+        "score": 4860
+      },
+      {
+        "timesteps": 4729896,
+        "levels_cleared": 1,
+        "score": 5130
+      },
+      {
+        "timesteps": 4738984,
+        "levels_cleared": 1,
+        "score": 4180
+      },
+      {
+        "timesteps": 4743376,
+        "levels_cleared": 1,
+        "score": 5460
+      },
+      {
+        "timesteps": 4746360,
+        "levels_cleared": 1,
+        "score": 5030
+      },
+      {
+        "timesteps": 4748864,
+        "levels_cleared": 1,
+        "score": 5200
+      },
+      {
+        "timesteps": 4748992,
+        "levels_cleared": 1,
+        "score": 5200
+      },
+      {
+        "timesteps": 4750872,
+        "levels_cleared": 1,
+        "score": 4030
+      },
+      {
+        "timesteps": 4754096,
+        "levels_cleared": 1,
+        "score": 3490
+      },
+      {
+        "timesteps": 4759808,
+        "levels_cleared": 1,
+        "score": 4900
+      },
+      {
+        "timesteps": 4763520,
+        "levels_cleared": 1,
+        "score": 3910
+      },
+      {
+        "timesteps": 4778168,
+        "levels_cleared": 1,
+        "score": 5710
+      },
+      {
+        "timesteps": 4779328,
+        "levels_cleared": 1,
+        "score": 6100
+      },
+      {
+        "timesteps": 4781688,
+        "levels_cleared": 1,
+        "score": 5080
+      },
+      {
+        "timesteps": 4785000,
+        "levels_cleared": 1,
+        "score": 5040
+      },
+      {
+        "timesteps": 4792792,
+        "levels_cleared": 1,
+        "score": 5280
+      },
+      {
+        "timesteps": 4809712,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 4812536,
+        "levels_cleared": 1,
+        "score": 5370
+      },
+      {
+        "timesteps": 4813536,
+        "levels_cleared": 1,
+        "score": 3690
+      },
+      {
+        "timesteps": 4823896,
+        "levels_cleared": 1,
+        "score": 5320
+      },
+      {
+        "timesteps": 4827424,
+        "levels_cleared": 1,
+        "score": 4950
+      },
+      {
+        "timesteps": 4830040,
+        "levels_cleared": 1,
+        "score": 4330
+      },
+      {
+        "timesteps": 4848072,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 4851464,
+        "levels_cleared": 1,
+        "score": 5480
+      },
+      {
+        "timesteps": 4855312,
+        "levels_cleared": 1,
+        "score": 5100
+      },
+      {
+        "timesteps": 4857208,
+        "levels_cleared": 1,
+        "score": 5420
+      },
+      {
+        "timesteps": 4864480,
+        "levels_cleared": 1,
+        "score": 4960
+      },
+      {
+        "timesteps": 4866096,
+        "levels_cleared": 1,
+        "score": 4930
+      },
+      {
+        "timesteps": 4870880,
+        "levels_cleared": 1,
+        "score": 5040
+      },
+      {
+        "timesteps": 4876448,
+        "levels_cleared": 1,
+        "score": 4800
+      },
+      {
+        "timesteps": 4883312,
+        "levels_cleared": 1,
+        "score": 6110
+      },
+      {
+        "timesteps": 4892664,
+        "levels_cleared": 1,
+        "score": 5060
+      },
+      {
+        "timesteps": 4896568,
+        "levels_cleared": 1,
+        "score": 4890
+      },
+      {
+        "timesteps": 4904056,
+        "levels_cleared": 1,
+        "score": 5760
+      },
+      {
+        "timesteps": 4910200,
+        "levels_cleared": 1,
+        "score": 5270
+      },
+      {
+        "timesteps": 4921016,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 4927560,
+        "levels_cleared": 1,
+        "score": 5910
+      },
+      {
+        "timesteps": 4937968,
+        "levels_cleared": 1,
+        "score": 5620
+      },
+      {
+        "timesteps": 4942936,
+        "levels_cleared": 1,
+        "score": 5350
+      },
+      {
+        "timesteps": 4944104,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 4952136,
+        "levels_cleared": 1,
+        "score": 6100
+      },
+      {
+        "timesteps": 4953472,
+        "levels_cleared": 1,
+        "score": 6290
+      },
+      {
+        "timesteps": 4954936,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 4961960,
+        "levels_cleared": 1,
+        "score": 5330
+      },
+      {
+        "timesteps": 4964712,
+        "levels_cleared": 1,
+        "score": 5050
+      },
+      {
+        "timesteps": 4974712,
+        "levels_cleared": 1,
+        "score": 5230
+      },
+      {
+        "timesteps": 4984184,
+        "levels_cleared": 1,
+        "score": 5310
+      },
+      {
+        "timesteps": 4990288,
+        "levels_cleared": 1,
+        "score": 5770
+      },
+      {
+        "timesteps": 4991336,
+        "levels_cleared": 1,
+        "score": 5250
+      },
+      {
+        "timesteps": 4997320,
+        "levels_cleared": 1,
+        "score": 4910
+      }
+    ]
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 5330.0,
+        "median": 5330,
+        "std": 0.0,
+        "min": 5330,
+        "max": 5330
+      },
+      "levels_cleared": {
+        "mean": 1.0,
+        "median": 1,
+        "std": 0.0,
+        "min": 1,
+        "max": 1
+      },
+      "completion_rate": 1.0,
+      "episodes_completing_first_level": 1,
+      "first_level_fraction": {
+        "mean": 1.0,
+        "median": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 220.5,
+        "median": 220.5,
+        "std": 23.5,
+        "min": 197,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 4220.0,
+        "median": 4220,
+        "std": 0.0,
+        "min": 4220,
+        "max": 4220
+      },
+      "level_clear_ticks": {
+        "mean": 4220.0,
+        "median": 4220,
+        "std": 0.0,
+        "min": 4220,
+        "max": 4220
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 1316.0,
+        "median": 1316,
+        "std": 0.0,
+        "min": 1316,
+        "max": 1316
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 3168.3333333333335,
+        "median": 2905.0,
+        "std": 870.6820442746148,
+        "min": 2080,
+        "max": 5250
+      },
+      "levels_cleared": {
+        "mean": 0.16666666666666666,
+        "median": 0.0,
+        "std": 0.37267799624996495,
+        "min": 0,
+        "max": 1
+      },
+      "completion_rate": 0.16666666666666666,
+      "episodes_completing_first_level": 5,
+      "first_level_fraction": {
+        "mean": 0.9412568306010929,
+        "median": 0.9610655737704918,
+        "std": 0.06060710401974941,
+        "min": 0.7622950819672131,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 220.14285714285714,
+        "median": 228,
+        "std": 28.40034492460848,
+        "min": 124,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 4478.2,
+        "median": 4535,
+        "std": 136.49234410764583,
+        "min": 4222,
+        "max": 4612
+      },
+      "level_clear_ticks": {
+        "mean": 4478.2,
+        "median": 4535,
+        "std": 136.49234410764583,
+        "min": 4222,
+        "max": 4612
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 839.2333333333333,
+        "median": 777.0,
+        "std": 191.595873882735,
+        "min": 618,
+        "max": 1346
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 4408.333333333333,
+        "median": 5330.0,
+        "std": 1308.9921907924263,
+        "min": 2640,
+        "max": 6120
+      },
+      "levels_cleared": {
+        "mean": 0.6333333333333333,
+        "median": 1.0,
+        "std": 0.4818944098266987,
+        "min": 0,
+        "max": 1
+      },
+      "completion_rate": 0.6333333333333333,
+      "episodes_completing_first_level": 19,
+      "first_level_fraction": {
+        "mean": 0.982377049180328,
+        "median": 1.0,
+        "std": 0.028924672112448983,
+        "min": 0.9344262295081968,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 220.42857142857142,
+        "median": 228,
+        "std": 26.89131564544318,
+        "min": 159,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 4249.631578947368,
+        "median": 4220,
+        "std": 84.2585060683807,
+        "min": 4067,
+        "max": 4399
+      },
+      "level_clear_ticks": {
+        "mean": 4249.631578947368,
+        "median": 4220,
+        "std": 84.2585060683807,
+        "min": 4067,
+        "max": 4399
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 1092.4666666666667,
+        "median": 1238.5,
+        "std": 257.2290462257756,
+        "min": 731,
+        "max": 1374
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  },
+  "hybrid_training": null,
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 5001216,
+    "inherited_ppo_steps": 0,
+    "cumulative_ppo_steps": 5001216,
+    "parent": null,
+    "behaviour_cloning": {
+      "stages": 0,
+      "total_samples": 0,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": []
+    },
+    "predictive_simulation": null,
+    "capabilities": [],
+    "stages": [
+      {
+        "kind": "ppo",
+        "experiment_type": "standard_ppo",
+        "run": "runs/std_strict_combined_5m_ent010_s1",
+        "checkpoint": "final",
+        "model_file": "runs/std_strict_combined_5m_ent010_s1/model.zip",
+        "model_sha256": "68d445aeb0c16e8edf40e2852bde18eb7ce6782607068924bfa2912826a6e988",
+        "verified": true,
+        "ppo_steps": 5001216,
+        "objective": "profile_combined",
+        "seed": 1,
+        "action_space": 5,
+        "capabilities": [],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}

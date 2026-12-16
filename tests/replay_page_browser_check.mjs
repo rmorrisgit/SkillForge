@@ -450,12 +450,12 @@ try {
         await js("document.getElementById('leaderboard-section').scrollIntoView()");
         await sleep(200);
         await shot("showcase_leaderboard_agg.png");
-        // Switch to Individual Replays view, verify SINGLE GAME scope, and Watch opens replay in viewer
+        // Switch to Individual Replays view (its tab says these are single games; rows carry no scope badge), and Watch opens replay in viewer
         await click("sfv-lb-tab-games");
         await sleep(250);
         const gameTxt = await js("document.getElementById('leaderboard-section').textContent");
-        check("Leaderboard Individual Replays view clearly distinguishes SINGLE GAME scores from aggregate evaluations",
-            gameTxt.includes("SINGLE GAME") && gameTxt.includes("Replay Score"));
+        check("Leaderboard Individual Replays view shows single-game scores under its own tab, without a SINGLE GAME badge on each row",
+            !gameTxt.includes("SINGLE GAME") && gameTxt.includes("Replay Score"));
         await shot("showcase_leaderboard_games.png");
         // Watch a different replay directly from the leaderboard
         const watched = await js(`(() => {

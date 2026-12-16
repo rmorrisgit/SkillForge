@@ -117,7 +117,7 @@ const VIEWER_MARKUP = `
   <section id="heat-row" hidden aria-label="Heatmap overlay">
     <div id="heat-head">
       <b>Heatmap</b>
-      <label class="heat-toggle" title="Draw recorded run heatmap under the maze (H)"><input id="heat-on" type="checkbox"> <span>overlay</span></label>
+      <label class="heat-toggle" title="Show or hide the selected heatmap (H)"><input id="heat-on" type="checkbox"> <span>overlay</span></label>
     </div>
     <div id="heat-body">
       <div class="heat-controls">
@@ -1532,7 +1532,8 @@ try {
     const r = await fetch("/api/heatmaps");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     // The main page always opens with the overlay off (a choice saved by an earlier visit is not restored); the Lab's Replay page keeps its saved choice.
-    if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); } catch { /* ignore */ } }
+    // (nor a layer: the heatmap picker starts on "Select heatmap…")
+    if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); localStorage.removeItem("skillforge.overlay.layer"); } catch { /* ignore */ } }
     heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
                                   note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
     $("heat-row").hidden = false;
@@ -1687,7 +1688,9 @@ document.addEventListener("keydown", (ev) => {
     else if ((ev.key === "r" || ev.key === "R") && tag !== "BUTTON") { ev.preventDefault(); player.seek(0); playing = true; acc = 0; actStick = true; drawReplay(); }
     else if ((ev.key === "h" || ev.key === "H") && !$("heat-row").hidden) {
         ev.preventDefault();
-        const cb = $("heat-on"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change"));
+        const cb = $("heat-on");
+        if (cb.disabled) return;                           // no heatmap chosen or available: nothing to switch on
+        cb.checked = !cb.checked; cb.dispatchEvent(new Event("change"));
     }
 });
 

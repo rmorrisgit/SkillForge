@@ -1,0 +1,322 @@
+{
+  "total_timesteps": 1001472,
+  "wall_seconds": 966.6,
+  "steps_per_second": 1036.1,
+  "steps_per_second_excluding_eval": 2077.7,
+  "eval_seconds": 484.5,
+  "first_eval_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": 1001472
+  },
+  "first_eval_reliable_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": null
+  },
+  "training_episodes": {
+    "episodes": 1169,
+    "episodes_clearing_a_level": 3,
+    "level_clears": [
+      {
+        "timesteps": 602888,
+        "levels_cleared": 1,
+        "score": 5010
+      },
+      {
+        "timesteps": 924568,
+        "levels_cleared": 1,
+        "score": 5890
+      },
+      {
+        "timesteps": 977840,
+        "levels_cleared": 1,
+        "score": 5290
+      }
+    ]
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 2530.0,
+        "median": 2530,
+        "std": 0.0,
+        "min": 2530,
+        "max": 2530
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.9713114754098361,
+        "median": 0.9713114754098361,
+        "std": 0.0,
+        "min": 0.9713114754098361,
+        "max": 0.9713114754098361
+      },
+      "pellets_per_level": {
+        "mean": 237.0,
+        "median": 237,
+        "std": 0.0,
+        "min": 237,
+        "max": 237
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 1076.0,
+        "median": 1076,
+        "std": 0.0,
+        "min": 1076,
+        "max": 1076
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 2480.6666666666665,
+        "median": 2500.0,
+        "std": 214.77016138705633,
+        "min": 2140,
+        "max": 3020
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.8860655737704918,
+        "median": 0.8770491803278688,
+        "std": 0.055131710560000775,
+        "min": 0.8114754098360656,
+        "max": 0.9795081967213115
+      },
+      "pellets_per_level": {
+        "mean": 216.2,
+        "median": 214.0,
+        "std": 13.45213737664019,
+        "min": 198,
+        "max": 239
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 925.4666666666667,
+        "median": 886.0,
+        "std": 167.1573576670265,
+        "min": 657,
+        "max": 1348
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 2867.0,
+        "median": 3000.0,
+        "std": 419.51678552035713,
+        "min": 2260,
+        "max": 4720
+      },
+      "levels_cleared": {
+        "mean": 0.03333333333333333,
+        "median": 0.0,
+        "std": 0.17950549357115014,
+        "min": 0,
+        "max": 1
+      },
+      "completion_rate": 0.03333333333333333,
+      "episodes_completing_first_level": 1,
+      "first_level_fraction": {
+        "mean": 0.9403005464480874,
+        "median": 0.9590163934426229,
+        "std": 0.0535374478624883,
+        "min": 0.7950819672131147,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 227.70967741935485,
+        "median": 234,
+        "std": 15.945863147187893,
+        "min": 176,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 5814.0,
+        "median": 5814,
+        "std": 0.0,
+        "min": 5814,
+        "max": 5814
+      },
+      "level_clear_ticks": {
+        "mean": 5814.0,
+        "median": 5814,
+        "std": 0.0,
+        "min": 5814,
+        "max": 5814
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 1031.9666666666667,
+        "median": 1053.0,
+        "std": 174.8794791341232,
+        "min": 550,
+        "max": 1608
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  },
+  "hybrid_training": null,
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 1001472,
+    "inherited_ppo_steps": 0,
+    "cumulative_ppo_steps": 1001472,
+    "parent": null,
+    "behaviour_cloning": {
+      "stages": 0,
+      "total_samples": 0,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": []
+    },
+    "predictive_simulation": null,
+    "capabilities": [],
+    "stages": [
+      {
+        "kind": "ppo",
+        "experiment_type": "standard_ppo",
+        "run": "runs/std_strict_safe_speedrun_1m_ent010_s1",
+        "checkpoint": "final",
+        "model_file": "runs/std_strict_safe_speedrun_1m_ent010_s1/model.zip",
+        "model_sha256": "34d556d2f48f64f0bae17b3c9c233b36f5b4b40d57535591b3ca5bcd275e9ba0",
+        "verified": true,
+        "ppo_steps": 1001472,
+        "objective": "safe_speedrun",
+        "seed": 1,
+        "action_space": 5,
+        "capabilities": [],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}

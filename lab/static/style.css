@@ -1042,6 +1042,16 @@ table.kv-table td { font-size: 12.5px; overflow-wrap: anywhere; white-space: nor
 #disc-form details.budget-group { border-top: 0; padding-top: 0; margin: 0 0 10px; }
 #disc-form details.budget-group > summary.budget-title { font-size: 13px; color: var(--ink); margin: 0; }
 #disc-form details.budget-group[open] > summary.budget-title { margin-bottom: 8px; }
+/* Agent and search settings (with its Refinement and Repairs, critic and replies groups): every control of a row sits on one line, whatever
+   its label wraps to. A field is a column whose label takes the free space above and whose control sits at the bottom; the grid cells of a
+   row stretch to the tallest one, so the inputs, selects and switches share a bottom edge. One control height for inputs and selects. The
+   grid itself (auto-fill columns of at least 170px) is unchanged, so fields only move to a new line when the column is too narrow. */
+#disc-form #sec-search .row { align-items: stretch; }
+#disc-form #sec-search .row > label.field { display: flex; flex-direction: column; justify-content: flex-end; }
+#disc-form #sec-search .row > label.field > span.lbl { margin-bottom: auto; padding-bottom: 4px; }
+#disc-form #sec-search :is(.row, .agent-row) :is(input[type=number], input[type=text], select) { height: 34px; flex: none; }
+#disc-form #sec-search .row > label.hint.check-inline { align-self: end; min-height: 34px; margin-bottom: 12px; }   /* a switch on the controls' line */
+#disc-form #sec-search .agent-row { align-items: flex-start; }      /* the selects line up under labels of one height (.lbl-row min-height) */
 /* the shared submission area: three budget tiles, the breakdown behind them, validation, command and the queue buttons */
 .disc-main .disc-actions { margin-top: 16px; }
 .disc-main .disc-actions > .exp-group-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 0 0 6px; font-size: 12px; font-weight: 700; text-transform: uppercase;

@@ -176,6 +176,7 @@ function gameRowsFor(e, gamesMap) {
     }
     for (const g of gamesMap[e.name] || []) {
         const pp = (g.pellets_per_level || []).filter((p) => num(p) !== null);
+        const gTicks = (g.level_clear_ticks || []).filter((t) => num(t) !== null);   // same field and units as the replay rows above
         out.push({
             rowId: `tr:${e.name}:${g.file}`,
             kind: "game", e, suite: g.suite || null,
@@ -185,7 +186,7 @@ function gameRowsFor(e, gamesMap) {
             title: g.file || "", engineMode: entryEngineMode(e), lineage: normalizeLineage(e),
             evalHash: e?.hashes?.evaluation || null,
             score: num(g.score), pellets: pp.length ? pp.reduce((a, b) => a + b, 0) : null,
-            levels: num(g.levels_cleared), fastest: null, deaths: num(g.deaths), steps: num(g.steps),
+            levels: num(g.levels_cleared), fastest: gTicks.length ? Math.min(...gTicks) : null, deaths: num(g.deaths), steps: num(g.steps),
         });
     }
     return out;
@@ -246,7 +247,7 @@ export function mountLeaderboard(host, opts = {}) {
     const { hasLab = false, inLab = false, publicSite = false, onWatchFile = null, onWatchUrl = null, getActiveFile = () => null } = opts;
     const saved = (() => { try { return JSON.parse(localStorage.getItem(LB_STORE)) || {}; } catch { return {}; } })();
     const state = {
-        view: saved.view === "games" ? "games" : (hasLab ? (saved.view || "aggregate") : "games"),
+        view: "games",          // always opens on Individual Replays (the Aggregate Evaluations tab is one click away)
         sort: SORTS[saved.sort] ? saved.sort : "score_max",
         suite: saved.suite ?? "",
         objective: saved.objective ?? "",
@@ -375,7 +376,8 @@ export function mountLeaderboard(host, opts = {}) {
     function matchingReplay(row) {
         if (row.kind === "game") {
             // a recorded game (/api/games): in the Lab it is played in the Runs page's Training room; on the public site it opens in the viewer
-            const watchUrl = publicSite && row.origin === "games" && row.gameFile
+            // (a Standard PPO run's recordings come this way; the Lab also keeps its Training room link as the url fallback)
+            const watchUrl = row.origin === "games" && row.gameFile
                 ? `/api/games/${encodeURIComponent(row.e.name)}/${encodeURIComponent(row.gameFile)}` : null;
             return { file: row.file, url: publicSite && row.origin === "games" ? null : row.url, watchUrl, origin: row.origin, title: row.title };
         }
@@ -543,8 +545,6 @@ export function mountLeaderboard(host, opts = {}) {
             const rep = matchingReplay(r);
             const isActive = Boolean(activeFile && rep?.file && rep.file === activeFile);
             const isHybrid = r.e.classification?.policy === "hybrid";
-            // only single-game rows carry a scope tag: the Aggregate Evaluations tab already says what its rows are
-            const scopeTag = agg ? null : el("span", { class: "lb-scope game" }, "SINGLE GAME");
             const scopeDetail = agg
                 ? `${state.suite === ALL_SUITES ? `${suiteLabel(r.suite)} · ` : ""}${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} game${r.episodes === 1 ? "" : "s"}` : ""}`
                 : `${r.suite ? suiteLabel(r.suite) : "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`;
@@ -557,7 +557,6 @@ export function mountLeaderboard(host, opts = {}) {
                 ),
                 el("div", { class: "lb-sub" },
                     el("span", { class: `lb-pol ${isHybrid ? "hybrid" : "standard"}` }, policyLabel(r.e)),
-                    scopeTag,
                     el("span", { class: "lb-meta-txt" }, [scopeDetail, r.e.objective].filter(Boolean).join(" · ")),
                 ),
             );

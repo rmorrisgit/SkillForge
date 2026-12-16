@@ -130,9 +130,27 @@
     function controls({ on, file, layer, legend, note, name, onChange, store = STORE, defaultOn = false }) {
         let files = [], run = null, checkpoint = null, overlay = null, chosen = false;
         const savedOn = localStorage.getItem(store + "on");
-        on.checked = savedOn === null ? defaultOn : savedOn === "1";
-        layer.replaceChildren(...LAYERS.map((L) => new Option(L.label, L.key)));
-        layer.value = layerOf(localStorage.getItem(store + "layer") || "deaths").key;
+        let wantOn = savedOn === null ? defaultOn : savedOn === "1";          // the user's on/off choice; the box itself is off until a heatmap is chosen
+        // the layer picker starts on a blank placeholder (nothing is chosen for the user); a layer the user chose on an earlier visit and the
+        // page keeps (store) is restored
+        const placeholder = new Option("Select heatmap\u2026", "");
+        placeholder.disabled = true;
+        layer.replaceChildren(placeholder, ...LAYERS.map((L) => new Option(L.label, L.key)));
+        const savedLayer = localStorage.getItem(store + "layer");
+        let wantLayer = LAYERS.some((L) => L.key === savedLayer) ? savedLayer : "";   // the user's layer choice, kept while a run has no heatmap
+        layer.value = wantLayer;
+
+        // No heatmap of this run: the layer picker says so and is disabled, like the overlay checkbox. With one, the picker is enabled
+        // (on "Select heatmap…" until a layer is chosen) and the checkbox only once a layer is chosen.
+        function syncOverlayBox() {
+            const available = Boolean(file.value);
+            placeholder.textContent = available ? "Select heatmap\u2026" : "No heatmap available";
+            layer.disabled = !available;
+            layer.value = available ? wantLayer : "";
+            const ready = available && Boolean(layer.value);
+            on.disabled = !ready;
+            on.checked = ready && wantOn;
+        }
 
         // The list offers only the heatmaps of the run on the board (its final model, its checkpoints, other suites and its reference
         // policies), never another run's, which would look like this game's. It starts on the best fit (pick()); hidden when there is none.
@@ -149,6 +167,7 @@
             // keep the user's choice while it still exists (it is always this run's), else the best fit
             if (chosen && mine.some((f) => `${f.run}/${f.file}` === keep)) file.value = keep;
             else { file.value = best ? `${best.run}/${best.file}` : ""; chosen = false; }
+            syncOverlayBox();
         }
 
         function showLegend() {
@@ -184,8 +203,9 @@
 
         async function update() {
             overlay = null;
+            syncOverlayBox();
             const k = file.value;
-            if (on.checked && k) {
+            if (on.checked && k && layer.value) {
                 const [r, f] = k.split("/");
                 try { overlay = image(await load(r, f), layer.value); }
                 catch (e) { if (note) note.textContent = `Cannot load heatmap ${k}: ${e.message}`; }
@@ -202,9 +222,14 @@
             await update();
         }
 
-        on.addEventListener("change", () => { localStorage.setItem(store + "on", on.checked ? "1" : "0"); on.checked ? refresh() : update(); });
-        layer.addEventListener("change", () => { localStorage.setItem(store + "layer", layer.value); update(); });
+        on.addEventListener("change", () => {
+            wantOn = on.checked;
+            localStorage.setItem(store + "on", wantOn ? "1" : "0");
+            on.checked ? refresh() : update();
+        });
+        layer.addEventListener("change", () => { wantLayer = layer.value; localStorage.setItem(store + "layer", layer.value); update(); });
         file.addEventListener("change", () => { chosen = true; update(); });
+        syncOverlayBox();
 
         return {
             refresh,

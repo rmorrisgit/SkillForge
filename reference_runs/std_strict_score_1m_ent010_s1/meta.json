@@ -1,0 +1,88 @@
+{
+  "experiment_type": "standard_ppo",
+  "author": "rmorrisgit",
+  "started": "2026-12-15T22:43:33",
+  "git_commit": "042448b49f428b35b4acaed25142a0cb267e62f2",
+  "git_dirty": true,
+  "python": "3.13.17",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_count": 20,
+  "torch": "2.15.0+cpu",
+  "torch_threads": 12,
+  "stable_baselines3": "2.9.2",
+  "gymnasium": "1.4.0",
+  "numpy": "2.5.5",
+  "native_library_sha256": "03ceaa446a3a49a73ad41aaacd0b3a870babbae327d166fa76301fe8b50a52a8",
+  "collision_mode": "strict",
+  "seed": 1,
+  "objective": "score",
+  "action_mask": "stationary",
+  "algorithm": "MaskablePPO",
+  "sb3_contrib": "2.9.2",
+  "training_hash": "04adbc8858d84fc1",
+  "eval_hash": "f0c55aeb063dd7cd",
+  "reward_configuration": {
+    "objective": "score",
+    "weights": {
+      "score": 1.0,
+      "pellet": 0.0,
+      "level_clear": 0.0,
+      "step": 0.0,
+      "life_loss": 0.0
+    },
+    "preset_weights": {
+      "score": 1.0,
+      "pellet": 0.0,
+      "level_clear": 0.0,
+      "step": 0.0,
+      "life_loss": 0.0
+    },
+    "custom": false,
+    "customized_terms": {},
+    "optional_terms": [],
+    "terms_version": "core",
+    "definitions": {
+      "score": "game points gained (dots, power pellets, ghosts, fruit)",
+      "pellet": "dots and power pellets eaten",
+      "level_clear": "levels completed",
+      "step": "1 per primitive environment step (negative weight = time cost)",
+      "life_loss": "lives lost (negative weight = penalty)"
+    },
+    "per": "primitive environment step (every PPO variant; a capability option sums its primitive steps' rewards)"
+  },
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 1001472,
+    "inherited_ppo_steps": 0,
+    "cumulative_ppo_steps": 1001472,
+    "parent": null,
+    "behaviour_cloning": {
+      "stages": 0,
+      "total_samples": 0,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": []
+    },
+    "predictive_simulation": null,
+    "capabilities": [],
+    "stages": [
+      {
+        "kind": "ppo",
+        "experiment_type": "standard_ppo",
+        "run": "runs/std_strict_score_1m_ent010_s1",
+        "checkpoint": "final",
+        "model_file": "runs/std_strict_score_1m_ent010_s1/model.zip",
+        "model_sha256": "48fd4cbe0dffba17416d68cd630b07339835bc815b3a2a91059bff0665cc6271",
+        "verified": true,
+        "ppo_steps": 1001472,
+        "objective": "score",
+        "seed": 1,
+        "action_space": 5,
+        "capabilities": [],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}

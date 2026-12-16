@@ -177,12 +177,44 @@ class PublicModeServerTests(ServerCase):
             os.remove(os.path.join(web, "replays", "index.local.json"))
             self.assertEqual(json.loads(self.request("GET", "/replays/index.local.json")[2])["replays"], [])
 
+    def test_only_published_models_and_recordings_are_offered(self):
+        """This machine's runs/ (and imports, and index.local.json) never reach the public site, even when a local run shares a reference run's name."""
+        os.makedirs(os.path.join(self.tmp, "local_run", "replays"))
+        with open(os.path.join(self.tmp, "local_run", "config.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(os.path.join(self.tmp, "local_run", "replays", "final__sto_fixed__spread__ep0.json"), "w", encoding="utf-8") as f:
+            json.dump({"actions": [], "outcome": {}}, f)
+        self.assertNotIn("local_run", lab_server.run_names())
+        self.assertFalse(lab_server.is_reference_run("local_run"))
+        for path in ("/api/games/local_run", "/api/games/local_run/final__sto_fixed__spread__ep0.json"):
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        entries = [{"id": "local:a", "source": "local"}, {"id": "imported:b", "source": "imported"},
+                   {"id": "reference:c", "source": "reference"}, {"id": "bundled:d", "source": "bundled"}]
+        with mock.patch.object(lab_server.library_mod.Library, "entries", return_value=entries), \
+                mock.patch.object(lab_server, "with_actions", side_effect=lambda lib, e: e):
+            ids = [e["id"] for e in json.loads(self.request("GET", "/api/library")[2])["entries"]]
+        self.assertEqual(ids, ["reference:c", "bundled:d"])
+        for path in ("/api/library/local:a", "/api/library/imported:b", "/api/library/replay/imported_pkg/game.json",
+                     "/api/library/replay/local:a/game.json"):
+            status, _, body = self.request("GET", path)
+            self.assertEqual(status, 404, path)
+            self.assertTrue(self.denied_json(body), path)
+        web = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, web, ignore_errors=True)
+        os.makedirs(os.path.join(web, "replays"))
+        for name in ("mine.json", "index.local.json"):
+            with open(os.path.join(web, "replays", name), "w", encoding="utf-8") as f:
+                json.dump({"replays": [{"file": "mine.json"}]} if name.startswith("index") else {}, f)
+        with mock.patch.object(lab_server, "WEB_DIR", web):
+            self.assertEqual(json.loads(self.request("GET", "/replays/index.local.json")[2])["replays"], [])
+
     def test_the_public_pages_never_link_into_the_lab(self):
         """The leaderboard opens recorded games in the viewer and never navigates to a Lab page; the viewer's empty list says nothing about the Lab."""
         with open(os.path.join(ROOT, "pacman_gym", "web", "leaderboard.mjs"), encoding="utf-8") as f:
             lb = f.read()
         self.assertIn("publicSite && isLabPage(rep.url)", lb)
         self.assertIn("/api/games/${encodeURIComponent(row.e.name)}/${encodeURIComponent(row.gameFile)}", lb)
+        self.assertIn('const watchUrl = row.origin === "games" && row.gameFile', lb)       # a Watch button for recorded games in both modes
         with open(os.path.join(ROOT, "pacman_gym", "web", "viewer.mjs"), encoding="utf-8") as f:
             viewer = f.read()
         self.assertIn("No replays have been published yet", viewer)
@@ -199,7 +231,7 @@ class PublicModeServerTests(ServerCase):
             self.assertIn(key, json.loads(body), path)
 
     def test_allowed_endpoints_report_their_own_errors_not_the_denial(self):
-        for path in ("/api/compare?runs=no_such_run", "/api/games/no_such_run", "/api/library/local:no_such_run", "/api/skills/detail?id=none",
+        for path in ("/api/compare?runs=no_such_run", "/api/games/no_such_run", "/api/library/reference:no_such_run", "/api/skills/detail?id=none",
                      "/api/replay/rewards?file=none.json"):
             status, _, body = self.request("GET", path)
             self.assertFalse(self.denied_json(body), f"{path} was refused by the public gate")
@@ -283,6 +315,12 @@ class FullLabModeTests(ServerCase):
         status, headers, _ = self.request("GET", "/?load=x")
         self.assertEqual(status, 302)
         self.assertTrue(headers["Location"].startswith("/experiments.html"))
+
+    def test_local_runs_are_still_offered_in_the_lab(self):
+        os.makedirs(os.path.join(self.tmp, "local_run"))
+        with open(os.path.join(self.tmp, "local_run", "config.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        self.assertIn("local_run", lab_server.run_names())
 
     def test_posts_are_routed_not_refused(self):
         status, _, body = self.request("POST", "/api/validate", {"objective": "no_such_objective"})

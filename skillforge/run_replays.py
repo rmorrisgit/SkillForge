@@ -96,7 +96,10 @@ def record_games(run_dir, suite_name="sto_fixed", games=DEFAULT_GAMES, checkpoin
                                     title=f"{run} · game {i + 1} of {len(eps)} (rank {rank} by score)",
                                     telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
                                     max_episode_steps=cfg["env"]["max_episode_steps"],
-                                    native_library_sha256=meta.get("native_library_sha256"), expect=ep["metrics"]))
+                                    native_library_sha256=meta.get("native_library_sha256"), expect=ep["metrics"],
+                                    # the run's own engine, as replay_from_episode passes it: a strict run's games are re-simulated (and
+                                    # verified, and recorded with engine.collision_mode) on the strict engine; legacy runs are unchanged
+                                    collision_mode=config_mod.collision_mode(cfg)))
     return out
 
 

@@ -362,7 +362,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #probs .p-name.skill { color: var(--cyan); background: rgba(0, 240, 255, 0.10); padding: 0 4px; border-radius: 3px; }
 .sfv #probs .p-name.chosen { color: var(--yellow); font-weight: bold; }
 .sfv #probs .p-name.masked { text-decoration: line-through; text-decoration-thickness: 1.5px; }
-.sfv #probs .p-val { text-align: right; color: var(--muted); font-size: 11px; }
+/* move names, capability names and percentages share one size and family: #probs sets both (and shrinks them together on short screens) */
+.sfv #probs .p-name, .sfv #probs .p-val { font-size: inherit; font-family: inherit; }
+.sfv #probs .p-val { text-align: right; color: var(--muted); }
 .sfv #probs .p-val.chosen { color: var(--yellow); font-weight: bold; }
 .sfv #probs .p-name.skill.chosen { color: var(--cyan); background: rgba(0, 240, 255, 0.26); }
 .sfv #probs .p-val.skill.chosen { color: var(--cyan); }
@@ -466,6 +468,14 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .heat-toggle {
   display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-size: 11px; cursor: pointer;
 }
+/* the overlay checkbox while no heatmap is chosen or available: an empty outlined box at full opacity (the general 45% disabled fade made
+   the native box almost invisible on the dark strip), with a muted label */
+.sfv.sfv #heat-on:disabled {
+  appearance: none; -webkit-appearance: none; margin: 0; opacity: 1; cursor: default;
+  border: 1.5px solid var(--muted); background: transparent;
+}
+.sfv .heat-toggle:has(#heat-on:disabled) { color: var(--muted); cursor: default; }
+.sfv.sfv #heat-row select:disabled { cursor: default; }      /* the normal arrow, not the "not allowed" sign, on a disabled heatmap picker */
 .sfv #heat-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .sfv .heat-controls { display: flex; flex-direction: column; gap: 5px; }
 .sfv #heat-row select { width: 100%; max-width: 100%; }
@@ -1207,4 +1217,9 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 :root[data-theme="light"] .sfv .board-wrap {
   box-shadow: 0 0 24px rgba(38, 72, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 0, 0.08);
+}
+/* no replay selected: a plain black viewport, no border or glow, in light mode too (the rule above is more specific than .board-wrap.is-idle) */
+:root[data-theme="light"] .sfv .board-wrap.is-idle {
+  border-color: transparent;
+  box-shadow: none;
 }

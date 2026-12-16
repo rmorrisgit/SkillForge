@@ -58,6 +58,7 @@ WEB_DIR = os.path.join(ROOT, "pacman_gym", "web")
 HOST, DEFAULT_PORT = "127.0.0.1", 8002
 # Public-only deployment (lab/public_mode.py): SKILLFORGE_PUBLIC=1 or `--public`. Read for every request, so tests can switch it.
 PUBLIC_MODE = public_mode.enabled()
+PUBLIC_SOURCES = ("reference", "bundled")            # the published Model Library sources the public deployment lists
 PUBLIC_PAGE_FILES = {"/": "index.html", "/index.html": "index.html", "/models": "models.html", "/models.html": "models.html",
                      "/discoveries": "discoveries.html", "/discoveries.html": "discoveries.html"}
 LIVE_FILE = "live.json"                              # written by skillforge.live during training with --live
@@ -190,7 +191,8 @@ def is_reference_run(name):
         return False
     local_dir = os.path.join(RUNS_DIR, name)
     r = TRAIN.running()
-    if os.path.isdir(local_dir) and (name == (r.name if r is not None else None)
+    # public mode: a local run of the same name never shadows the published one
+    if not PUBLIC_MODE and os.path.isdir(local_dir) and (name == (r.name if r is not None else None)
                                      or os.path.isfile(os.path.join(library_mod.run_folder(RUNS_DIR, name), "config.json"))):
         return False
     ref_root = reference_dir()
@@ -1429,7 +1431,10 @@ def reference_run_names():
 
 
 def run_names():
-    """All discoverable runs (local runs/ plus bundled reference_runs/), deduplicated by name (local takes precedence)."""
+    """All discoverable runs (local runs/ plus bundled reference_runs/), deduplicated by name (local takes precedence).
+    The public deployment offers only the published reference runs: nothing generated on the machine under runs/."""
+    if PUBLIC_MODE:
+        return sorted(reference_run_names())
     return sorted(set(local_run_names()) | set(reference_run_names()))
 
 
@@ -2006,6 +2011,7 @@ def game_files(run):
                         "score": o.get("score"), "steps": o.get("steps"), "game_ticks": o.get("game_ticks"),
                         "deaths": o.get("deaths"), "levels_cleared": o.get("levels_cleared"),
                         "pellets_per_level": o.get("pellets_per_level"),
+                        "level_clear_ticks": o.get("level_clear_ticks"),     # the replay outcome's own record (60 Hz game ticks per cleared level)
                         "dots_eaten_final_level": o.get("dots_eaten_final_level")})
     return sorted(out, key=lambda x: (x["policy"] != "final", x["policy"], x["suite"], x["pick"],
                                       x["rank"] if x["rank"] is not None else x["episode"], x["episode"]))
@@ -2641,11 +2647,13 @@ class Handler(SimpleHTTPRequestHandler):
         """replays/index.json (or index.local.json) with only the entries whose replay file is present, so the public Replays page never lists a
         replay it cannot open. A missing or unreadable index is an empty list. The file on disk is not changed."""
         replay_dir = os.path.join(WEB_DIR, "replays")
-        try:
-            with open(os.path.join(replay_dir, name), encoding="utf-8") as f:
-                doc = json.load(f)
-        except (OSError, ValueError):
-            doc = None
+        doc = None
+        if name != "index.local.json":                  # index.local.json lists this machine's own recordings: never published
+            try:
+                with open(os.path.join(replay_dir, name), encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                doc = None
         entries = doc.get("replays") if isinstance(doc, dict) and isinstance(doc.get("replays"), list) else []
         present = [e for e in entries if isinstance(e, dict) and isinstance(e.get("file"), str)
                    and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json", e["file"]) and os.path.isfile(os.path.join(replay_dir, e["file"]))]
@@ -2937,7 +2945,7 @@ class Handler(SimpleHTTPRequestHandler):
             names = [n for n in ",".join(query.get("runs", [])).split(",") if n]
             known = set(run_names())
             lib = library()
-            ids = {e["id"] for e in lib.entries()}
+            ids = {e["id"] for e in lib.entries() if not PUBLIC_MODE or e.get("source") in PUBLIC_SOURCES}
             names = [n[len("local:"):] if n.startswith("local:") else n for n in names]
             missing = [n for n in names if n not in known and n not in ids]
             if missing:
@@ -3075,8 +3083,13 @@ def _library_route(self, method, parts, query):
     head = parts[0] if parts else ""
     if method == "GET" and head == "reward-objectives":
         return reward_objectives()
+    # the public deployment shows only published models (bundled reference runs and bundled examples), never this machine's runs/ or imports
+    if PUBLIC_MODE and parts and head not in ("reward-objectives",):
+        owner = parts[1] if head == "replay" and len(parts) > 1 else head
+        if owner.split(":", 1)[0] not in PUBLIC_SOURCES or ":" not in owner:
+            raise ApiError(404, public_mode.DENIED_MESSAGE)
     if method == "GET" and not parts:
-        entries = [with_actions(lib, e) for e in lib.entries()]
+        entries = [with_actions(lib, e) for e in lib.entries() if not PUBLIC_MODE or e.get("source") in PUBLIC_SOURCES]
         return {"entries": entries, "environments": {k: {"label": v["label"]} for k, v in library_mod.ENVIRONMENTS.items()},
                 "problems": lib.problems, "import_dir": os.path.relpath(lib.import_dir, ROOT).replace(os.sep, "/"),
                 "limits": {"max_package_mib": library_mod.MAX_PACKAGE_BYTES // 2**20}}

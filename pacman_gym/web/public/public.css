@@ -2038,6 +2038,16 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   overflow-wrap: anywhere;
 }
 
+/* a link as a value (Training Lineage's Parent model): long run names wrap inside their own column, at underscores too, instead of running
+   into the next one (.sf-card-link is nowrap for the card footers) */
+.sf-meta-value .sf-card-link {
+  display: inline;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
 .sf-meta-value.mono {
   font-family: var(--sf-mono);
   font-size: 12.5px;
@@ -2743,8 +2753,12 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   background: var(--sf-surface-2);
   border-color: var(--sf-border-hi);
 }
+/* light-mode selection background of a selected card; also the selected objective's row and column in the Reward Objectives modal */
+:root[data-theme="light"] {
+  --sf-card-selected-bg: #fffdf0;
+}
 :root[data-theme="light"] .sf-set-card.selected {
-  background: #fffdf0;
+  background: var(--sf-card-selected-bg);
   border-color: #111114;
   outline: 2px solid var(--sf-yellow);
   outline-offset: 1px;
@@ -3188,7 +3202,7 @@ button.sf-rew-obj-btn:focus-visible { outline: 2px solid var(--sf-yellow); outli
 body.sf-ro-open { overflow: hidden; }
 /* selected-objective highlight: the arcade yellow (#ffff00) at low opacity, a faint neon highlighter rather than a cream or amber tint */
 .sf-ro-overlay { --sf-ro-hl: rgba(255, 255, 0, 0.10); }
-:root[data-theme="light"] .sf-ro-overlay { --sf-ro-hl: rgba(255, 255, 0, 0.32); }
+:root[data-theme="light"] .sf-ro-overlay { --sf-ro-hl: var(--sf-card-selected-bg); }   /* the selected model card's pale yellow */
 
 .sf-ro-overlay {
   position: fixed;
