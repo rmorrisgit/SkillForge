@@ -1,0 +1,619 @@
+{
+  "total_timesteps": 1001472,
+  "wall_seconds": 882.9,
+  "steps_per_second": 1134.2,
+  "steps_per_second_excluding_eval": 2147.4,
+  "eval_seconds": 416.6,
+  "first_eval_completion_timesteps": {
+    "det_fixed": 600000,
+    "sto_fixed": 200000,
+    "det_noop30": 300000
+  },
+  "first_eval_reliable_completion_timesteps": {
+    "det_fixed": null,
+    "sto_fixed": null,
+    "det_noop30": null
+  },
+  "training_episodes": {
+    "episodes": 1302,
+    "episodes_clearing_a_level": 60,
+    "level_clears": [
+      {
+        "timesteps": 250536,
+        "levels_cleared": 1,
+        "score": 5270
+      },
+      {
+        "timesteps": 272912,
+        "levels_cleared": 1,
+        "score": 4910
+      },
+      {
+        "timesteps": 277800,
+        "levels_cleared": 1,
+        "score": 4520
+      },
+      {
+        "timesteps": 312776,
+        "levels_cleared": 1,
+        "score": 4260
+      },
+      {
+        "timesteps": 329432,
+        "levels_cleared": 1,
+        "score": 4810
+      },
+      {
+        "timesteps": 420760,
+        "levels_cleared": 1,
+        "score": 4470
+      },
+      {
+        "timesteps": 429528,
+        "levels_cleared": 1,
+        "score": 5240
+      },
+      {
+        "timesteps": 457584,
+        "levels_cleared": 1,
+        "score": 4880
+      },
+      {
+        "timesteps": 459944,
+        "levels_cleared": 1,
+        "score": 3380
+      },
+      {
+        "timesteps": 482472,
+        "levels_cleared": 1,
+        "score": 5220
+      },
+      {
+        "timesteps": 486768,
+        "levels_cleared": 1,
+        "score": 4970
+      },
+      {
+        "timesteps": 542120,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 552328,
+        "levels_cleared": 1,
+        "score": 4120
+      },
+      {
+        "timesteps": 561240,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 567752,
+        "levels_cleared": 1,
+        "score": 4160
+      },
+      {
+        "timesteps": 576096,
+        "levels_cleared": 1,
+        "score": 4150
+      },
+      {
+        "timesteps": 582408,
+        "levels_cleared": 1,
+        "score": 4270
+      },
+      {
+        "timesteps": 597176,
+        "levels_cleared": 1,
+        "score": 4390
+      },
+      {
+        "timesteps": 605304,
+        "levels_cleared": 1,
+        "score": 4390
+      },
+      {
+        "timesteps": 616656,
+        "levels_cleared": 1,
+        "score": 4950
+      },
+      {
+        "timesteps": 663216,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 669992,
+        "levels_cleared": 1,
+        "score": 3890
+      },
+      {
+        "timesteps": 670176,
+        "levels_cleared": 1,
+        "score": 4500
+      },
+      {
+        "timesteps": 682240,
+        "levels_cleared": 1,
+        "score": 3740
+      },
+      {
+        "timesteps": 695288,
+        "levels_cleared": 1,
+        "score": 4760
+      },
+      {
+        "timesteps": 722320,
+        "levels_cleared": 1,
+        "score": 5290
+      },
+      {
+        "timesteps": 724904,
+        "levels_cleared": 1,
+        "score": 5580
+      },
+      {
+        "timesteps": 740880,
+        "levels_cleared": 1,
+        "score": 3810
+      },
+      {
+        "timesteps": 741176,
+        "levels_cleared": 1,
+        "score": 3580
+      },
+      {
+        "timesteps": 741968,
+        "levels_cleared": 1,
+        "score": 5780
+      },
+      {
+        "timesteps": 746648,
+        "levels_cleared": 1,
+        "score": 3810
+      },
+      {
+        "timesteps": 755112,
+        "levels_cleared": 1,
+        "score": 4670
+      },
+      {
+        "timesteps": 756208,
+        "levels_cleared": 1,
+        "score": 5160
+      },
+      {
+        "timesteps": 757456,
+        "levels_cleared": 1,
+        "score": 4330
+      },
+      {
+        "timesteps": 759512,
+        "levels_cleared": 1,
+        "score": 4450
+      },
+      {
+        "timesteps": 761656,
+        "levels_cleared": 1,
+        "score": 3440
+      },
+      {
+        "timesteps": 768408,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 773872,
+        "levels_cleared": 1,
+        "score": 3800
+      },
+      {
+        "timesteps": 777032,
+        "levels_cleared": 1,
+        "score": 3820
+      },
+      {
+        "timesteps": 783944,
+        "levels_cleared": 1,
+        "score": 5180
+      },
+      {
+        "timesteps": 784400,
+        "levels_cleared": 1,
+        "score": 4190
+      },
+      {
+        "timesteps": 792752,
+        "levels_cleared": 1,
+        "score": 3830
+      },
+      {
+        "timesteps": 793624,
+        "levels_cleared": 1,
+        "score": 4030
+      },
+      {
+        "timesteps": 797944,
+        "levels_cleared": 1,
+        "score": 5210
+      },
+      {
+        "timesteps": 800992,
+        "levels_cleared": 1,
+        "score": 4270
+      },
+      {
+        "timesteps": 817064,
+        "levels_cleared": 1,
+        "score": 5260
+      },
+      {
+        "timesteps": 825568,
+        "levels_cleared": 1,
+        "score": 6020
+      },
+      {
+        "timesteps": 863488,
+        "levels_cleared": 1,
+        "score": 4750
+      },
+      {
+        "timesteps": 881872,
+        "levels_cleared": 1,
+        "score": 5260
+      },
+      {
+        "timesteps": 885752,
+        "levels_cleared": 1,
+        "score": 5400
+      },
+      {
+        "timesteps": 897728,
+        "levels_cleared": 1,
+        "score": 3450
+      },
+      {
+        "timesteps": 904280,
+        "levels_cleared": 1,
+        "score": 4560
+      },
+      {
+        "timesteps": 908384,
+        "levels_cleared": 1,
+        "score": 3340
+      },
+      {
+        "timesteps": 914624,
+        "levels_cleared": 1,
+        "score": 4590
+      },
+      {
+        "timesteps": 950928,
+        "levels_cleared": 1,
+        "score": 4700
+      },
+      {
+        "timesteps": 957320,
+        "levels_cleared": 1,
+        "score": 3890
+      },
+      {
+        "timesteps": 965088,
+        "levels_cleared": 1,
+        "score": 4940
+      },
+      {
+        "timesteps": 986384,
+        "levels_cleared": 1,
+        "score": 4190
+      },
+      {
+        "timesteps": 991608,
+        "levels_cleared": 1,
+        "score": 4110
+      },
+      {
+        "timesteps": 998184,
+        "levels_cleared": 1,
+        "score": 5560
+      }
+    ]
+  },
+  "final_eval": {
+    "det_fixed": {
+      "episodes": 1,
+      "score": {
+        "mean": 2420.0,
+        "median": 2420,
+        "std": 0.0,
+        "min": 2420,
+        "max": 2420
+      },
+      "levels_cleared": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "completion_rate": 0.0,
+      "episodes_completing_first_level": 0,
+      "first_level_fraction": {
+        "mean": 0.860655737704918,
+        "median": 0.860655737704918,
+        "std": 0.0,
+        "min": 0.860655737704918,
+        "max": 0.860655737704918
+      },
+      "pellets_per_level": {
+        "mean": 210.0,
+        "median": 210,
+        "std": 0.0,
+        "min": 210,
+        "max": 210
+      },
+      "first_level_clear_ticks": null,
+      "level_clear_ticks": null,
+      "deaths": {
+        "mean": 3.0,
+        "median": 3,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 615.0,
+        "median": 615,
+        "std": 0.0,
+        "min": 615,
+        "max": 615
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "sto_fixed": {
+      "episodes": 30,
+      "score": {
+        "mean": 2755.3333333333335,
+        "median": 2640.0,
+        "std": 461.66895306293037,
+        "min": 2310,
+        "max": 4620
+      },
+      "levels_cleared": {
+        "mean": 0.06666666666666667,
+        "median": 0.0,
+        "std": 0.24944382578492943,
+        "min": 0,
+        "max": 1
+      },
+      "completion_rate": 0.06666666666666667,
+      "episodes_completing_first_level": 2,
+      "first_level_fraction": {
+        "mean": 0.9091530054644809,
+        "median": 0.9180327868852459,
+        "std": 0.045944107663492564,
+        "min": 0.8155737704918032,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 215.3125,
+        "median": 223.5,
+        "std": 28.963810932782998,
+        "min": 81,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 4732.0,
+        "median": 4732.0,
+        "std": 339.0,
+        "min": 4393,
+        "max": 5071
+      },
+      "level_clear_ticks": {
+        "mean": 4732.0,
+        "median": 4732.0,
+        "std": 339.0,
+        "min": 4393,
+        "max": 5071
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 739.5,
+        "median": 708.0,
+        "std": 152.98273323047496,
+        "min": 602,
+        "max": 1408
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "det_noop30": {
+      "episodes": 30,
+      "score": {
+        "mean": 2573.0,
+        "median": 2420.0,
+        "std": 584.9282007221058,
+        "min": 2420,
+        "max": 5650
+      },
+      "levels_cleared": {
+        "mean": 0.03333333333333333,
+        "median": 0.0,
+        "std": 0.17950549357115014,
+        "min": 0,
+        "max": 1
+      },
+      "completion_rate": 0.03333333333333333,
+      "episodes_completing_first_level": 1,
+      "first_level_fraction": {
+        "mean": 0.8592896174863387,
+        "median": 0.860655737704918,
+        "std": 0.030748328461659837,
+        "min": 0.819672131147541,
+        "max": 1.0
+      },
+      "pellets_per_level": {
+        "mean": 209.1290322580645,
+        "median": 210,
+        "std": 7.946360235916782,
+        "min": 193,
+        "max": 244
+      },
+      "first_level_clear_ticks": {
+        "mean": 4659.0,
+        "median": 4659,
+        "std": 0.0,
+        "min": 4659,
+        "max": 4659
+      },
+      "level_clear_ticks": {
+        "mean": 4659.0,
+        "median": 4659,
+        "std": 0.0,
+        "min": 4659,
+        "max": 4659
+      },
+      "deaths": {
+        "mean": 3.0,
+        "median": 3.0,
+        "std": 0.0,
+        "min": 3,
+        "max": 3
+      },
+      "steps": {
+        "mean": 649.3,
+        "median": 609.0,
+        "std": 139.56961226093117,
+        "min": 597,
+        "max": 1373
+      },
+      "truncated_rate": 0.0,
+      "stationary_pct": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "longest_stop": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stalls": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "stall_deaths": {
+        "mean": 0.0,
+        "median": 0.0,
+        "std": 0.0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  },
+  "hybrid_training": null,
+  "lineage": {
+    "schema": "skillforge-lineage/1",
+    "status": "complete",
+    "reconstructed": false,
+    "current_ppo_steps": 1001472,
+    "inherited_ppo_steps": 0,
+    "cumulative_ppo_steps": 1001472,
+    "parent": null,
+    "behaviour_cloning": {
+      "stages": 0,
+      "total_samples": 0,
+      "note": "Supervised behaviour-cloning samples are tracked separately and never added to PPO environment steps.",
+      "details": []
+    },
+    "predictive_simulation": null,
+    "capabilities": [],
+    "stages": [
+      {
+        "kind": "ppo",
+        "experiment_type": "standard_ppo",
+        "run": "runs/std_strict_speedrun_1m_ent010_s1",
+        "checkpoint": "final",
+        "model_file": "runs/std_strict_speedrun_1m_ent010_s1/model.zip",
+        "model_sha256": "93e9c098eb1bbb6f9bd47f2ba97c42f09d439746ffcc39c477e7e1c723df1474",
+        "verified": true,
+        "ppo_steps": 1001472,
+        "objective": "speedrun",
+        "seed": 1,
+        "action_space": 5,
+        "capabilities": [],
+        "collision_mode": "strict"
+      }
+    ],
+    "unknown_reasons": []
+  }
+}
