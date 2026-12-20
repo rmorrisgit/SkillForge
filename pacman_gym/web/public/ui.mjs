@@ -75,6 +75,27 @@ export function capabilityTypeLabel(kind) {
   return null;
 }
 
+// Public display name for a capability set: strips the trailing " · <short hash>" suffix from
+// auto-generated names while preserving custom names and never mutating underlying identifiers.
+export function capsetDisplayName(set) {
+  if (!set) return "";
+  const raw = String(set.name || "").trim();
+  if (!raw) return String(set.id || "");
+  if (set.custom_name === true) return raw;
+  const hash = typeof set.manifest_hash === "string" ? set.manifest_hash.trim().toLowerCase() : "";
+  const sep = raw.lastIndexOf("·");
+  if (sep !== -1) {
+    const head = raw.slice(0, sep).trim();
+    const tail = raw.slice(sep + 1).trim().toLowerCase();
+    const isHashSuffix =
+      (hash && tail.length >= 6 && hash.startsWith(tail)) ||
+      /^[0-9a-f]{6,64}$/.test(tail) ||
+      tail === "?";
+    if (head && isHashSuffix) return head;
+  }
+  return raw;
+}
+
 export function sourceCategory(entry) {
   const origin = entry?.origin || "";
   const sclass = entry?.skill_class || "";

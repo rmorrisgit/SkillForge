@@ -51,7 +51,7 @@ class PredictiveLibrary(Library):
             lin.update(lineage or {})
             sid = entry["skill_id"]
             record = {"schema": SCHEMA, "skill_id": sid, "version": version, "name": name, "description": description, "status": "experimental", "tier": "predictive",
-                      "capability_kind": "predictive", "origin": origin, "origin_class": origin, "sha256": digest, "api_version": API_VERSION,
+                      "capability_kind": skill.kind, "origin": origin, "origin_class": origin, "sha256": digest, "api_version": API_VERSION,
                       "language": LANGUAGE, "simulation": skill.settings, "provenance": portable_provenance(provenance), **extra,
                       "identity": {"library_id": lid, "ref": capability_ref(lid, sid, version)}, "lineage": lin}
             self._commit(entry, version, record, source)

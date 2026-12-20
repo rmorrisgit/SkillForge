@@ -20,7 +20,7 @@ import argparse, json, os, sys
 
 from skillforge import config as config_mod
 from skillforge import replay as replay_mod
-from skillforge import cli_util
+from skillforge import cli_util, experiment_meta
 
 REPLAYS_DIR = "replays"                  # under runs/<run>/
 DEFAULT_GAMES = 8
@@ -76,6 +76,12 @@ def record_games(run_dir, suite_name="sto_fixed", games=DEFAULT_GAMES, checkpoin
     eps, model, cfg = replay_mod.play(run_dir, checkpoint, suite_name)
     meta = json.load(open(os.path.join(run_dir, "meta.json")))
     suite = next(s for s in cfg["eval"]["suites"] if s["name"] == suite_name)
+    cm = config_mod.collision_mode(cfg)
+    engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
+              "engine_source_sha256": replay_mod.engine_source_sha256(cm), "native_library_sha256": meta.get("native_library_sha256"),
+              **({"collision_mode": cm} if cm != "legacy" else {})}
+    experiment = experiment_meta.build_experiment(run_dir, cfg, checkpoint=checkpoint, checkpoint_timesteps=int(model.num_timesteps),
+                                                  suite_name=suite_name, engine=engine)
     run = os.path.basename(os.path.normpath(run_dir))
     out = []
     for i, rank in pick_episodes(eps, games, pick):
@@ -92,14 +98,18 @@ def record_games(run_dir, suite_name="sto_fixed", games=DEFAULT_GAMES, checkpoin
             info = replay_mod.hybrid_info(cfg)
             if info is not None:
                 telemetry["hybrid"] = info
-        out.append(replay_mod.build(ep["noop_start"], ep["actions"], source,
+        recording = replay_mod.build(ep["noop_start"], ep["actions"], source,
                                     title=f"{run} · game {i + 1} of {len(eps)} (rank {rank} by score)",
                                     telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
                                     max_episode_steps=cfg["env"]["max_episode_steps"],
-                                    native_library_sha256=meta.get("native_library_sha256"), expect=ep["metrics"],
+                                    native_library_sha256=meta.get("native_library_sha256"), expect=ep["metrics"], experiment=experiment,
                                     # the run's own engine, as replay_from_episode passes it: a strict run's games are re-simulated (and
                                     # verified, and recorded with engine.collision_mode) on the strict engine; legacy runs are unchanged
-                                    collision_mode=config_mod.collision_mode(cfg)))
+                                    collision_mode=cm, hybrid=ep.get("hybrid"))
+        errors, _ = experiment_meta.validate_experiment(recording)
+        if errors:
+            raise ValueError("the replay's experiment metadata is inconsistent: " + "; ".join(errors))
+        out.append(recording)
     return out
 
 

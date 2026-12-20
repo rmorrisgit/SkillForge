@@ -71,8 +71,8 @@ QUEUES = ("train", "replay", "evaluate", "discovery", "heatmap", "games")
 FINISHED = ("done", "failed", "stopped")
 DEFAULT_LAB = "http://127.0.0.1:8002"
 # runs/ walk for references: directories that hold no dependency records (or are scanned on their own), files that are logs or caches
-SCAN_SKIP_DIRS = {"candidates", "checkpoints", "monitor", "replays", "heatmaps", "objectives", "node_modules", "__pycache__", ".git", "_archive", "_logs"}
-SCAN_SKIP_FILES = {"llm_calls.json", "events.jsonl", "attempts.jsonl", "progress.csv", "library.lock", LOCK_NAME}
+SCAN_SKIP_DIRS = {"candidates", "checkpoints", "monitor", "replays", "heatmaps", "objectives", "node_modules", "__pycache__", ".git", "_archive", "_logs", "_source_snapshots"}
+SCAN_SKIP_FILES = {"llm_calls.json", "llm_calls.jsonl", "events.jsonl", "attempts.jsonl", "progress.csv", "library.lock", LOCK_NAME}
 SCAN_EXT = (".json", ".jsonl", ".md", ".txt", ".toml")
 REASON_LABEL = {"registered": "registered capability version", "human_reference": "human reference", "diagnostic": "diagnostic control",
                 "provenance": "capability provenance", "pinned": "source used elsewhere", "referenced": "referenced by a record",

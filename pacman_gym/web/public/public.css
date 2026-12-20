@@ -787,6 +787,21 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   color: #05070f;
 }
 
+.sf-status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  font-family: var(--sf-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sf-yellow);
+  background: var(--sf-yellow-soft);
+  border: 1px solid var(--sf-yellow-line);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
 /* ---- Badges & pills ----------------------------------------------------------------------------------------------------- */
 
 .sf-badges {
@@ -2543,6 +2558,30 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   }
 }
 
+/* Stack Models & Discoveries sidebar and detail pane vertically below 860px; keep the catalogue compact and scrollable */
+@media (max-width: 859px) {
+  :is(#discoveries-root, #models-root).sf-container {
+    padding: 16px 14px 36px;
+  }
+
+  :is(#discoveries-root, #models-root) .sf-rpg-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  :is(#discoveries-root, #models-root) .sf-spellbook {
+    position: static;
+  }
+
+  :is(#discoveries-root, #models-root) .sf-icon-grid {
+    max-height: 220px;
+  }
+
+  :is(#discoveries-root, #models-root) .sf-set-list {
+    max-height: 260px;
+  }
+}
+
 /* ---- Pac-Man inspired loader (Leaderboard) ------------------------------------------------------------------------------ */
 
 .sf-pac-loader {
@@ -2565,6 +2604,9 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   position: relative;
   width: 24px;
   height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--sf-yellow) 0 52%, transparent 52% 100%);
   flex: none;
 }
 
@@ -2624,12 +2666,12 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 }
 
 @keyframes sf-chomp-top {
-  from { transform: rotate(0deg); }
+  from { transform: rotate(2deg); }
   to { transform: rotate(-34deg); }
 }
 
 @keyframes sf-chomp-bot {
-  from { transform: rotate(0deg); }
+  from { transform: rotate(-2deg); }
   to { transform: rotate(34deg); }
 }
 
@@ -2781,7 +2823,8 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 :root[data-theme="light"] .sf-public a.sf-btn:not(.sf-btn-accent):hover {
   color: #000000;
 }
-:root[data-theme="light"] .sf-btn-accent {
+:root[data-theme="light"] .sf-btn-accent,
+:root[data-theme="light"] .sf-status-label {
   background: var(--sf-yellow);
   border-color: #111114;
   color: #000000;
@@ -2830,31 +2873,63 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   color: var(--sf-ink);
   border-color: var(--sf-border-hi);
 }
-:root[data-theme="light"] .sf-pac-chomper::before,
-:root[data-theme="light"] .sf-pac-chomper::after {
-  background: var(--sf-yellow);
-}
-:root[data-theme="light"] .sf-pac-pellets i {
-  background: #111114;
-}
-:root[data-theme="light"] .sf-pac-pellets i:nth-child(4) {
-  background: var(--sf-cyan);
-  box-shadow: inset 0 0 0 1px rgba(17, 17, 20, 0.45);
+:root[data-theme="light"] .sf-pac-track {
+  background: var(--sf-dim);
+  border: 1px solid var(--sf-muted);
+  border-radius: 999px;
+  padding: 6px 14px;
+  height: auto;
 }
 
 /* ---- Models: Training Performance chart (public/training_chart.mjs) ------------------------------------------------------ */
 
 :root {
-  --sf-chart-line: #35f6e6;
-  --sf-chart-fill-alpha: 0.22;
-  --sf-chart-grid: rgba(147, 157, 186, 0.13);
-  --sf-chart-inherited: rgba(147, 157, 186, 0.07);
+  --sf-chart-line: #22d3ee;
+  --sf-chart-fill-alpha: 0.11;
+  --sf-chart-band-alpha: 0.09;
+  --sf-chart-band-edge-alpha: 0.24;
+  --sf-chart-bar-fill-alpha: 0.24;
+  --sf-chart-bar-border-alpha: 0.78;
+  --sf-chart-grid: rgba(110, 132, 198, 0.12);
+  --sf-chart-axis: rgba(110, 132, 198, 0.26);
+  --sf-chart-inherited: rgba(110, 132, 198, 0.065);
+  --sf-chart-inherited-edge: rgba(147, 157, 186, 0.38);
+  /* Restrained arcade-accent metric palette — crisp lines and small signals on dark obsidian surfaces */
+  --sf-metric-reward: var(--sf-green);          /* Episode reward (shaped) — SkillForge verification green (#1df098) */
+  --sf-metric-length: #8496eb;                  /* Episode length — slate periwinkle telemetry */
+  --sf-metric-score: #f0d83a;                   /* Mean score — restrained arcade gold */
+  --sf-metric-score-max: #e86bb4;               /* Best game score — muted arcade magenta */
+  --sf-metric-completion: #a586f0;              /* Completion rate — muted power-up violet */
+  --sf-metric-levels: #22d3ee;                  /* Levels cleared & Level Progression — crisp arcade cyan */
+  --sf-metric-pellets: #eb984e;                 /* Level 1 pellets & Pellets per Level — warm Pac-Dot amber */
+  --sf-metric-pellets-complete: var(--sf-metric-score); /* Pellets per Level at exactly 100% — arcade yellow accent */
+  --sf-metric-pellets-complete-fill: var(--sf-metric-pellets-complete);
+  --sf-metric-pellets-complete-label: var(--sf-metric-pellets-complete);
+  --sf-metric-deaths: #eb576f;                  /* Deaths — arcade crimson */
 }
 :root[data-theme="light"] {
-  --sf-chart-line: #35f6e6;           /* same bright SkillForge cyan as dark mode */
-  --sf-chart-fill-alpha: 0.16;
-  --sf-chart-grid: rgba(17, 17, 20, 0.08);
+  --sf-chart-line: #0e87a3;
+  --sf-chart-fill-alpha: 0.08;
+  --sf-chart-band-alpha: 0.08;
+  --sf-chart-band-edge-alpha: 0.22;
+  --sf-chart-bar-fill-alpha: 0.16;
+  --sf-chart-bar-border-alpha: 0.72;
+  --sf-chart-grid: rgba(17, 17, 20, 0.07);
+  --sf-chart-axis: rgba(17, 17, 20, 0.18);
   --sf-chart-inherited: rgba(17, 17, 20, 0.04);
+  --sf-chart-inherited-edge: rgba(17, 17, 20, 0.30);
+  /* Crisp, understated editorial arcade ink on white cards */
+  --sf-metric-reward: var(--sf-green);          /* Episode reward — SkillForge verification green (#008a4b) */
+  --sf-metric-length: #4f58c9;                  /* Episode length — slate indigo */
+  --sf-metric-score: #b38800;                   /* Mean score — clean high-contrast arcade yellow-gold */
+  --sf-metric-score-max: #b0307e;               /* Best game score — muted magenta */
+  --sf-metric-completion: #6f46c9;              /* Completion rate — muted violet */
+  --sf-metric-levels: #0e87a3;                  /* Levels cleared & Level Progression — refined cyan */
+  --sf-metric-pellets: #c46020;                 /* Level 1 pellets & Pellets per Level — warm amber-terracotta */
+  --sf-metric-pellets-complete: #b38800;        /* Pellets per Level 100% outline — clean arcade yellow-gold */
+  --sf-metric-pellets-complete-fill: #facc15;   /* Pellets per Level 100% translucent fill — clean arcade yellow */
+  --sf-metric-pellets-complete-label: #946f00;  /* Pellets per Level 100% label — WCAG AA readable gold on white */
+  --sf-metric-deaths: #c73049;                  /* Deaths — arcade ruby */
 }
 
 .sf-tp-head {
@@ -2887,10 +2962,29 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   min-width: 150px;
   max-width: 100%;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 10px;
   font-size: 12.5px;
   text-transform: none;
   letter-spacing: 0;
+  background: var(--sf-bg-elevated);
+  border-color: var(--sf-border);
+  color: var(--sf-ink);
+}
+.sf-select.sf-tp-select:hover {
+  border-color: var(--sf-border-hi);
+  background: var(--sf-surface-2);
+}
+.sf-select.sf-tp-select:focus-visible {
+  outline: 2px solid var(--sf-series-color, var(--sf-yellow));
+  outline-offset: 2px;
+}
+:root[data-theme="light"] .sf-select.sf-tp-select {
+  background: var(--sf-surface);
+  border-color: var(--sf-border);
+}
+:root[data-theme="light"] .sf-select.sf-tp-select:hover {
+  background: var(--sf-surface-2);
+  border-color: var(--sf-border-hi);
 }
 .sf-tp-toggle {
   display: inline-flex;
@@ -2900,22 +2994,26 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   padding: 0 11px;
   border-radius: 8px;
   border: 1px solid var(--sf-border);
-  background: var(--sf-surface);
+  background: var(--sf-bg-elevated);
   color: var(--sf-muted);
   font: 500 12.5px/1 var(--sf-sans);
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-theme="light"] .sf-tp-toggle {
+  background: var(--sf-surface);
 }
 .sf-tp-toggle:hover:not(:disabled) {
   color: var(--sf-ink);
   border-color: var(--sf-border-hi);
+  background: var(--sf-surface-2);
 }
 .sf-tp-toggle:focus-visible {
-  outline: 2px solid var(--sf-yellow);
+  outline: 2px solid var(--sf-series-color, var(--sf-yellow));
   outline-offset: 2px;
 }
 .sf-tp-toggle:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 .sf-tp-toggle-dot {
@@ -2923,14 +3021,21 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   height: 9px;
   border-radius: 50%;
   border: 1.5px solid currentColor;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 .sf-tp-toggle.active {
-  color: var(--sf-ink);
-  border-color: var(--sf-chart-line);
+  color: var(--sf-ink-strong, var(--sf-ink));
+  border-color: color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 55%, var(--sf-border));
+  background: color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 7%, var(--sf-bg-elevated));
+}
+:root[data-theme="light"] .sf-tp-toggle.active {
+  color: var(--sf-ink-strong, var(--sf-ink));
+  border-color: color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 55%, var(--sf-border));
+  background: color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 6%, var(--sf-surface));
 }
 .sf-tp-toggle.active .sf-tp-toggle-dot {
-  background: var(--sf-chart-line);
-  border-color: var(--sf-chart-line);
+  background: var(--sf-series-color, var(--sf-chart-line));
+  border-color: var(--sf-series-color, var(--sf-chart-line));
 }
 .sf-tp-help {
   margin: 6px 0 10px;
@@ -2970,12 +3075,12 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 }
 .sf-tp-swatch {
   width: 14px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--sf-chart-line);
+  height: 2.5px;
+  border-radius: 1.5px;
+  background: var(--sf-series-color, var(--sf-chart-line));
 }
 .sf-tp-swatch.faded {
-  opacity: 0.45;
+  opacity: 0.42;
 }
 .sf-tp-swatch.strong {
   height: 3px;
@@ -2983,14 +3088,15 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 .sf-tp-swatch.inherited {
   height: 10px;
   width: 12px;
-  border: 1px dashed var(--sf-dim);
+  border: 1px dashed var(--sf-chart-inherited-edge);
   background: var(--sf-chart-inherited);
 }
 .sf-tp-ring {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  border: 2px solid var(--sf-chart-line);
+  background: var(--sf-surface);
+  border: 2px solid var(--sf-series-color, var(--sf-chart-line));
 }
 .sf-tp-notes {
   margin-top: 6px;
@@ -3031,42 +3137,45 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 /* ---- Models: Action Usage chart (public/action_usage_chart.mjs) ------------------------------------------------------------ */
 
 :root {
-  --sf-act-primitive: #808898;
-  --sf-act-cap-1: #35f6e6;
-  --sf-act-cap-2: #ff3b5c;
-  --sf-act-cap-3: #ff7ae6;
-  --sf-act-cap-4: #ffb347;
-  --sf-act-cap-5: #ff9f7a;
-  --sf-act-cap-6: #7df9ff;
-  --sf-act-noop: #ff6a00;
-  --sf-act-up: #4d7cff;
-  --sf-act-down: #b46bff;
-  --sf-act-left: #39ff88;
-  --sf-act-right: #ffd23f;
-  --sf-act-shade-1: #ff6a00;
-  --sf-act-shade-2: #4d7cff;
-  --sf-act-shade-3: #b46bff;
-  --sf-act-shade-4: #39ff88;
-  --sf-act-shade-5: #ffd23f;
+  /* Quiet deep slate baseline so capability segments read clearly without loud neon blocks */
+  --sf-act-primitive: #2d3652;
+  --sf-act-cap-1: #2bc4d6;          /* Calm arcade cyan */
+  --sf-act-cap-2: #d16ba5;          /* Muted arcade magenta */
+  --sf-act-cap-3: #38b88a;          /* Calm phosphor mint */
+  --sf-act-cap-4: #d98c4a;          /* Muted amber */
+  --sf-act-cap-5: #9378d6;          /* Muted violet */
+  --sf-act-cap-6: #d4c04a;          /* Muted arcade gold */
+  /* Standard PPO primitive move shares: restrained, clearly separated technical palette */
+  --sf-act-noop: #3b4666;
+  --sf-act-up: #2bc4d6;
+  --sf-act-down: #9378d6;
+  --sf-act-left: #38b88a;
+  --sf-act-right: #d98c4a;
+  /* Hybrid split primitive moves: understated steel-slate ramp clearly separated from capabilities */
+  --sf-act-shade-1: #252d45;
+  --sf-act-shade-2: #323d5c;
+  --sf-act-shade-3: #435178;
+  --sf-act-shade-4: #586996;
+  --sf-act-shade-5: #7184b5;
 }
 :root[data-theme="light"] {
-  --sf-act-primitive: #808898;
-  --sf-act-cap-1: #35f6e6;
-  --sf-act-cap-2: #ff3b5c;
-  --sf-act-cap-3: #ff7ae6;
-  --sf-act-cap-4: #ffb347;
-  --sf-act-cap-5: #ff9f7a;
-  --sf-act-cap-6: #7df9ff;
-  --sf-act-noop: #ff6a00;
-  --sf-act-up: #4d7cff;
-  --sf-act-down: #b46bff;
-  --sf-act-left: #39ff88;
-  --sf-act-right: #ffd23f;
-  --sf-act-shade-1: #ff6a00;
-  --sf-act-shade-2: #4d7cff;
-  --sf-act-shade-3: #b46bff;
-  --sf-act-shade-4: #39ff88;
-  --sf-act-shade-5: #ffd23f;
+  --sf-act-primitive: #768396;
+  --sf-act-cap-1: #2a8ca3;          /* Refined cyan-slate */
+  --sf-act-cap-2: #b24c85;          /* Muted magenta */
+  --sf-act-cap-3: #2e8b6b;          /* Refined emerald */
+  --sf-act-cap-4: #c46d34;          /* Muted amber-terracotta */
+  --sf-act-cap-5: #7358b8;          /* Muted violet */
+  --sf-act-cap-6: #a88424;          /* Muted ochre */
+  --sf-act-noop: #768396;
+  --sf-act-up: #2a8ca3;
+  --sf-act-down: #7358b8;
+  --sf-act-left: #2e8b6b;
+  --sf-act-right: #c46d34;
+  --sf-act-shade-1: #475569;
+  --sf-act-shade-2: #5c6b80;
+  --sf-act-shade-3: #758499;
+  --sf-act-shade-4: #93a1b5;
+  --sf-act-shade-5: #b5c0cf;
 }
 .sf-tp-plot.sf-au-bar {
   height: 120px;
@@ -3074,7 +3183,11 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 .sf-au-swatch {
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+:root[data-theme="light"] .sf-au-swatch {
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 20, 0.14);
 }
 .sf-au-share {
   font-weight: 600;
@@ -3085,12 +3198,14 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 /* ---- Models: Level Progression card (public/level_progress_card.mjs) ------------------------------------------------------- */
 
 :root {
-  --sf-lp-track: rgba(147, 157, 186, 0.12);
-  --sf-chart-bar: #2aa89e;           /* softer cyan for solid bars (Pellets per Level) */
+  --sf-lp-track: rgba(110, 132, 198, 0.11);
+  --sf-lp-track-border: rgba(110, 132, 198, 0.12);
+  --sf-lp-fill: color-mix(in srgb, var(--sf-metric-levels) 70%, var(--sf-surface));
 }
 :root[data-theme="light"] {
-  --sf-lp-track: rgba(17, 17, 20, 0.07);
-  --sf-chart-bar: #4cc4ba;
+  --sf-lp-track: rgba(17, 17, 20, 0.06);
+  --sf-lp-track-border: rgba(17, 17, 20, 0.08);
+  --sf-lp-fill: color-mix(in srgb, var(--sf-metric-levels) 78%, var(--sf-surface));
 }
 .sf-lp-bars {
   display: grid;
@@ -3110,6 +3225,7 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   height: 14px;
   border-radius: 999px;
   background: var(--sf-lp-track);
+  box-shadow: inset 0 0 0 1px var(--sf-lp-track-border);
   overflow: hidden;
 }
 .sf-lp-fill {
@@ -3117,7 +3233,7 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   height: 100%;
   width: 0;
   border-radius: 999px;
-  background: var(--sf-chart-line);     /* the same cyan as the Pellets per Level bars (themeColors().line) */
+  background: var(--sf-lp-fill);
   transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sf-lp-value {
@@ -3161,8 +3277,9 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
 .sf-tp-swatch.band {
   height: 10px;
   border-radius: 2px;
-  background: var(--sf-chart-line);
-  opacity: 0.28;
+  background: color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 22%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 65%, transparent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--sf-series-color, var(--sf-chart-line)) 65%, transparent);
 }
 
 /* ---- Models page: Reward Objectives comparison modal --------------------------------------------------------------------- */

@@ -10,7 +10,7 @@
 // cloning samples are never added. Nothing is interpolated or filled in.
 
 import { el } from "./ui.mjs";
-import { fadeFill, fmtInt, fmtNum, fmtPct, fmtSteps, fmtTick, inheritedRegion, loadChartJs, rgba, themeColors } from "./training_chart.mjs";
+import { fadeFill, fmtInt, fmtNum, fmtPct, fmtSteps, fmtTick, inheritedRegion, loadChartJs, metricColor, metricToken, rgba, themeColors } from "./training_chart.mjs";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const plural = (n, w) => `${fmtInt(n)} ${w}${n === 1 ? "" : "s"}`;
@@ -104,7 +104,7 @@ function xScale(c, tickFont, xs, cfg) {
 }
 
 const inheritedOpts = (c, offset) => (offset > 0
-  ? { until: offset, fill: c.inherited, edge: rgba(c.tick, 0.5), text: c.tick, font: c.font, label: "Inherited" }
+  ? { until: offset, fill: c.inherited, edge: c.inheritedEdge, text: c.tick, font: c.font, label: "Inherited" }
   : false);
 
 async function withChart(host, slot, build) {
@@ -170,6 +170,7 @@ export function buildTrainingProgressSection(detail, lineage) {
     const metric = metrics.find((m) => m.def.key === tpPrefs.metric) || metrics[0];
     metricSel.value = metric.def.key;
     const { def, points } = metric;
+    out.style.setProperty("--sf-series-color", `var(${metricToken(def.key)})`);
     const win = trainingWindow(points.length);
     const canRoll = points.length >= win + 2;
     const rolling = tpPrefs.rolling && canRoll;
@@ -192,15 +193,16 @@ export function buildTrainingProgressSection(detail, lineage) {
     const sparse = points.length <= 60;
     withChart(plot, trainingSlot, (c, animate, canvas) => {
       canvas.setAttribute("aria-label", `${def.label} over ${xTitle.toLowerCase()}: ${points.length} logged PPO updates.`);
+      const line = metricColor(def.key, c.line);
       const tickFont = { family: c.font, size: 11 };
       const datasets = [{
-        label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(c.line, 0.45) : c.line,
-        borderWidth: rolling ? 1.25 : 1.75, tension: 0, spanGaps: false, fill: "start", clip: 8,
-        backgroundColor: fadeFill(c.line, rolling ? c.fillAlpha * 0.6 : c.fillAlpha),
-        pointRadius: sparse ? 2.5 : 0, pointHoverRadius: 4, pointBackgroundColor: c.line, pointBorderWidth: 0, order: 2,
+        label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(line, 0.38) : line,
+        borderWidth: rolling ? 1.25 : 2, tension: 0, spanGaps: false, fill: "start", clip: 8,
+        backgroundColor: fadeFill(line, rolling ? c.fillAlpha * 0.55 : c.fillAlpha),
+        pointRadius: sparse ? 2.75 : 0, pointHoverRadius: 4.5, pointBackgroundColor: line, pointBorderWidth: 0, order: 2,
       }];
-      if (roll) datasets.push({ label: `Rolling average (last ${win} updates)`, data: roll, parsing: false, borderColor: c.line, borderWidth: 2,
-        tension: 0, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: c.line, order: 1, _rolling: true });
+      if (roll) datasets.push({ label: `Rolling average (last ${win} updates)`, data: roll, parsing: false, borderColor: line, borderWidth: 2.4,
+        tension: 0, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4.5, pointBackgroundColor: line, order: 1, _rolling: true });
       return {
         type: "line", data: { datasets }, plugins: [inheritedRegion],
         options: {
@@ -222,7 +224,7 @@ export function buildTrainingProgressSection(detail, lineage) {
               callbacks: {
                 title: (items) => (items[0]?.raw ? stepsTitle(items[0].raw, lin.offset) : ""),
                 label: (item) => ` ${item.dataset._rolling ? item.dataset.label : def.label}: ${def.format(item.raw.y)}`,
-                labelColor: (item) => ({ borderColor: c.line, backgroundColor: item.dataset._rolling ? c.line : rgba(c.line, 0.45) }),
+                labelColor: (item) => ({ borderColor: line, backgroundColor: item.dataset._rolling ? line : rgba(line, 0.45) }),
               },
             },
           },
@@ -322,6 +324,7 @@ export function buildEvaluationPerformanceSection(compareRun, detail, lineage) {
     metricSel.replaceChildren(...available.map((d) => el("option", { value: d.key }, d.label)));
     const def = available.find((d) => d.key === epPrefs.metric) || available.find((d) => d.key === "score") || available[0];
     metricSel.value = def.key;
+    out.style.setProperty("--sf-series-color", `var(${metricToken(def.key)})`);
     const points = bySuite[suite][def.key];
     const nGames = points.map((p) => p.n).filter(isNum);
 
@@ -369,24 +372,26 @@ export function buildEvaluationPerformanceSection(compareRun, detail, lineage) {
 
     withChart(plot, evalSlot, (c, animate, canvas) => {
       canvas.setAttribute("aria-label", `${def.label} (${suiteLabel(suite)}) over ${xTitle.toLowerCase()}: ${points.length} recorded evaluations${showBand ? ", with mean ± 1 standard deviation shaded" : ""}.`);
+      const line = metricColor(def.key, c.line);
       const tickFont = { family: c.font, size: 11 };
       const datasets = [];
       if (showBand) {
+        const bandEdge = rgba(line, c.bandEdgeAlpha);
         datasets.push(
-          { data: upper, parsing: false, borderWidth: 0, pointRadius: 0, pointHoverRadius: 0, fill: false, tension: 0, spanGaps: false, order: 4, _band: true },
-          { data: lower, parsing: false, borderWidth: 0, pointRadius: 0, pointHoverRadius: 0, fill: "-1", backgroundColor: rgba(c.line, 0.14), tension: 0, spanGaps: false, order: 3, _band: true },
+          { data: upper, parsing: false, borderColor: bandEdge, borderWidth: 1, borderDash: [3, 3], pointRadius: 0, pointHoverRadius: 0, fill: false, tension: 0, spanGaps: false, order: 4, _band: true },
+          { data: lower, parsing: false, borderColor: bandEdge, borderWidth: 1, borderDash: [3, 3], pointRadius: 0, pointHoverRadius: 0, fill: "-1", backgroundColor: rgba(line, c.bandAlpha), tension: 0, spanGaps: false, order: 3, _band: true },
         );
       }
       // no gradient fill on evaluation lines; checkpoints keep their markers and the final model gets a ring
       datasets.push({
-        label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(c.line, 0.45) : c.line, borderWidth: rolling ? 1.25 : 1.75,
+        label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(line, 0.38) : line, borderWidth: rolling ? 1.25 : 2,
         tension: 0, fill: false, clip: 8, spanGaps: false, _main: true,
-        pointRadius: points.map((p) => (final(p) ? 4.5 : 3)), pointHoverRadius: points.map((p) => (final(p) ? 5.5 : 4.5)),
-        pointBackgroundColor: points.map((p) => (final(p) ? c.panel : c.line)), pointBorderColor: c.line,
-        pointBorderWidth: points.map((p) => (final(p) ? 2 : 0)), order: 2,
+        pointRadius: points.map((p) => (final(p) ? 4.75 : 3)), pointHoverRadius: points.map((p) => (final(p) ? 5.75 : 4.5)),
+        pointBackgroundColor: points.map((p) => (final(p) ? c.panel : line)), pointBorderColor: line,
+        pointBorderWidth: points.map((p) => (final(p) ? 2.25 : 0)), order: 2,
       });
-      if (roll) datasets.push({ label: `Rolling average (last ${win} evaluations)`, data: roll, parsing: false, borderColor: c.line, borderWidth: 2,
-        tension: 0, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: c.line, order: 1, _rolling: true });
+      if (roll) datasets.push({ label: `Rolling average (last ${win} evaluations)`, data: roll, parsing: false, borderColor: line, borderWidth: 2.4,
+        tension: 0, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4.5, pointBackgroundColor: line, order: 1, _rolling: true });
 
       const detailLines = (p) => {
         const lines = [` ${def.label}: ${def.format(p.y)}${final(p) ? " (final model)" : ""}`];
@@ -422,7 +427,7 @@ export function buildEvaluationPerformanceSection(compareRun, detail, lineage) {
               callbacks: {
                 title: (items) => (items[0]?.raw ? stepsTitle(items[0].raw, lin.offset) : ""),
                 label: (item) => (item.dataset._rolling ? ` ${item.dataset.label}: ${def.format(item.raw.y)}` : detailLines(item.raw)),
-                labelColor: (item) => ({ borderColor: c.line, backgroundColor: item.dataset._rolling ? c.line : rgba(c.line, 0.45) }),
+                labelColor: (item) => ({ borderColor: line, backgroundColor: item.dataset._rolling ? line : rgba(line, 0.45) }),
               },
             },
           },

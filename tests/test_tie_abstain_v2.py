@@ -11,6 +11,7 @@ from skillforge.predictive import ties
 from skillforge.predictive.language import WRAPPER, compose, scoring_part
 from skillforge.predictive.simulator import _merged
 from skillforge.skills.runtime import compile_skill, source_hash
+from skillforge.skills.library import resolve_path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAV = os.path.join(ROOT, "configs", "discovery_predictive_option_nav.toml")
@@ -44,7 +45,9 @@ class Skeleton(unittest.TestCase):
         with self.assertRaises(ValueError):
             ties.apply_policy("def skill(state):\n    return None\n", "abstain_v2")
         # the exp_001 v1 source on disk still reads as v1
-        with open(os.path.join(ROOT, "runs", "complementary_library", "skills", "exp_001", "v1", "skill.py"), encoding="utf-8") as f:
+        path = resolve_path("runs/ra_experimental_library/skills/exp_001/v1/skill.py")
+        self.assertIsNotNone(path)
+        with open(path, encoding="utf-8") as f:
             self.assertEqual(ties.policy_of(f.read()), "abstain")
 
     def test_ties_between_identical_futures_do_not_abstain_and_ties_between_different_futures_do(self):

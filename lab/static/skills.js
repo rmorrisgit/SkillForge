@@ -50,7 +50,7 @@ const STATUS_GROUP = { registered_production: "registered", registered_other: "r
 const FAILED_STATUSES = new Set(["rejected", "invalid"]);
 const groupOf = (e) => STATUS_GROUP[e.status] || "other";
 const KIND_LABEL = { reactive: "Reactive", predictive: "Predictive" };
-const kindLabel = (e) => KIND_LABEL[e.capability_kind] || (e.capability_kind ? String(e.capability_kind) : "Reactive");
+const kindLabel = (e) => KIND_LABEL[e.capability_kind] || (e.capability_kind ? String(e.capability_kind) : "Type not recorded");
 function originLabel(e) {
     const c = e.skill_class;
     if (c === "pure_llm") return "LLM-generated";
@@ -668,7 +668,12 @@ function historyTab(box, d, h) {
             el("td", { class: "num" }, `${x.prompt_tokens ?? "?"}/${x.completion_tokens ?? "?"}`), el("td", {}, x.finish_reason), el("td", {}, x.parse_ok === null || x.parse_ok === undefined ? "—" : x.parse_ok ? "yes" : "no"),
             el("td", { class: "hint" }, (x.problems || []).join("; ")), el("td", {}, el("button", { class: "small", type: "button", onclick: async () => {
                 if (pr.childNodes.length) { pr.replaceChildren(); return; }
-                try { const m = await api(`skills/prompt?id=${encodeURIComponent(d.id)}&index=${x.index}`); pr.replaceChildren(...m.messages.map((mm) => el("details", { open: "" }, el("summary", {}, `${mm.role} (${fmt.int(mm.chars)} characters)`), el("pre", { class: "log" }, mm.content)))); }
+                try {
+                    const m = await api(`skills/prompt?id=${encodeURIComponent(d.id)}&index=${x.index}`);
+                    const items = m.messages.map((mm) => el("details", { open: "" }, el("summary", {}, `${mm.role} (${fmt.int(mm.chars)} characters)`), el("pre", { class: "log" }, mm.content)));
+                    if (m.schema) items.push(el("details", {}, el("summary", {}, `Structured output schema${m.schema_sha256 ? ` (sha256 ${String(m.schema_sha256).slice(0, 12)})` : ""}`), el("pre", { class: "log" }, JSON.stringify(m.schema, null, 2))));
+                    pr.replaceChildren(...items);
+                }
                 catch (e) { pr.replaceChildren(e.message); } } }, "Show prompt"), pr)); })))) : el("div", { class: "hint" }, h.calls_note || "no call is attributed to this candidate"),
         h.calls.length ? h.calls.map((x) => el("details", { class: "advanced" }, el("summary", {}, `Reply of call ${x.index}${x.response_truncated ? " (truncated)" : ""}`), el("pre", { class: "log" }, x.response))) : null));
     box.append(sectionBox(`Timeline events (${h.events.length}${h.event_lines_unreadable ? `, ${h.event_lines_unreadable} unreadable line(s) skipped` : ""})`, h.events.length ? el("details", { class: "advanced" }, el("summary", {}, "show"),

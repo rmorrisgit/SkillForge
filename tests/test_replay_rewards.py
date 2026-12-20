@@ -411,6 +411,7 @@ class RewardVersionCheckTests(unittest.TestCase):
         rep = replay_mod.build(0, [1, 1, 2, 3, 4, 1, 2],
                                {"run": "t", "objective": objective, "training": {"objective": objective, "reward_weights": cfg["reward"]["weights"]}},
                                frame_skip=4)
+        rep["telemetry"].pop("rewards")  # historical recordings predate embedded reward telemetry
         if exp:
             rep["experiment"] = exp
         return rep
@@ -438,12 +439,14 @@ class RewardVersionCheckTests(unittest.TestCase):
     def test_browser_store_gives_the_reason_that_applies(self):
         cfg = load_config(None, ["reward.objective=score"])
         score = replay_mod.build(0, [1, 2, 3], {"run": "t", "objective": "score", "training": {"objective": "score", "reward_weights": cfg["reward"]["weights"]}}, frame_skip=4)
+        score["telemetry"].pop("rewards")
         shaped = self.replay("profile_combined")
+        shaped_reward = replay_mod.reconstruct_rewards_from_replay(shaped)["rewards"]
         script = r"""
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const { createRewardStore, recordedTermsVersion } = await import(pathToFileURL(`${process.env.WEB_DIR}/rewards_card.mjs`).href);
-const { score, shaped } = JSON.parse(process.env.PAYLOAD);
+const { score, shaped, shaped_reward } = JSON.parse(process.env.PAYLOAD);
 const run = async (opts, replay, ctx) => { const s = createRewardStore(opts); await s.load(replay, ctx); return s.getState(); };
 // a score replay without the game engine: not "shaped reward terms"
 let st = await run({ hasLab: false }, score, { engine: null });
@@ -455,7 +458,7 @@ await store.load(shaped, { engine: null, file: "x.json" });
 assert.match(store.getState().reason, /server could not reconstruct/);
 let calls = 0;
 globalThis.fetch = async () => { calls++; return { ok: true, json: async () => ({ available: true, source: "reconstructed", exact: false, note: "not verified",
-    rewards: { objective: "profile_combined", components: ["step"], step_total: [-0.5], step_components: { step: [-0.5] } } }) }; };
+    rewards: shaped_reward }) }; };
 await store.load(shaped, { engine: null, file: "x.json" });
 assert.equal(calls, 1); assert.equal(store.getState().status, "ready"); assert.equal(store.getState().exact, false);
 // a shaped replay opened without a server-readable file on the Lab
@@ -468,7 +471,7 @@ assert.equal(recordedTermsVersion({ experiment: { reward: { configuration: { ter
 assert.equal(recordedTermsVersion({}), null);
 console.log("JS_OK");
 """
-        env = dict(os.environ, WEB_DIR=WEB_DIR, PAYLOAD=json.dumps({"score": score, "shaped": shaped}))
+        env = dict(os.environ, WEB_DIR=WEB_DIR, PAYLOAD=json.dumps({"score": score, "shaped": shaped, "shaped_reward": shaped_reward}))
         res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env=env)
         self.assertEqual(res.returncode, 0, f"STDOUT: {res.stdout}\nSTDERR: {res.stderr}")
         self.assertIn("JS_OK", res.stdout)

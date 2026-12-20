@@ -29,7 +29,7 @@ class TestLabBcPipelineValidation(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_lab_bc_val_"))
+        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_lab_bc_val_", dir=ROOT))
         shutil.copytree(CAP_SRC, os.path.join(cls.tmp, "capabilities"))
         shutil.copytree(REF_SRC, os.path.join(cls.tmp, "reference_runs"))
         cls.runs_dir = os.path.join(cls.tmp, "runs")
@@ -84,7 +84,7 @@ class TestLabBcPipelineValidation(unittest.TestCase):
         self.assertEqual(info["pipeline_defaults"]["demos"]["pairs"], 15000)
         self.assertEqual(info["pipeline_defaults"]["bc"]["epochs"], 12)
         self.assertEqual(info["pipeline_defaults"]["ppo"]["total_timesteps"], 50000)
-        self.assertTrue(any(m["name"] == "std_profile_combined_s1" and m["source"] == "reference" for m in info["init_models"]))
+        self.assertTrue(any(m["name"] == "std_strict_combined_5m_ent010_s1" and m["source"] == "reference" for m in info["init_models"]))
 
     def test_validates_any_compatible_manifest_and_both_collision_modes(self):
         manifests = SRV.manifest_choices()

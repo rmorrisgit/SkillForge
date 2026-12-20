@@ -124,6 +124,145 @@ try {
     await evalJs(`document.querySelector('#leaderboard-section .lb-watch-btn')?.click()`);
     await sleep(1200);
     check("Replays: a Watch click stays on the Replays page", (await evalJs("location.pathname")) === before);
+    const catalogue = (await (await fetch(`${base}/api/library`)).json()).entries;
+    const recordings = catalogue.flatMap(m => (m.replays || []).map(r => ({
+        ...r, owner: m.id, name: m.name, display_name: m.display_name || m.name,
+        objective: m.objective, ownerClassification: m.classification,
+    })));
+    const ids = recordings.map(r => r.recording_id);
+    const sidebarIds = await evalJs(`[...document.querySelectorAll('#replay-list .rrow')].map(r=>r.dataset.recordingId)`);
+    check("Replays: every catalogue recording has a unique sidebar entry", ids.length === new Set(ids).size && ids.every(id => sidebarIds.includes(id)), `${ids.length} recordings; ${sidebarIds.length} sidebar entries`);
+    const ranked = [];
+    do {
+        ranked.push(...await evalJs(`[...document.querySelectorAll('#sfv-lb-table tbody tr[data-recording-id]')].map(r=>({id:r.dataset.recordingId,score:Number(r.querySelector('.lb-score-hi').innerText.replace(/,/g,''))}))`));
+    } while (await evalJs(`(() => { const b=document.getElementById('sfv-lb-next'); if(b.disabled || document.getElementById('sfv-lb-pager').hidden)return false; b.click(); return true; })()`));
+    check("Replays: leaderboard has one row per recording with its actual score", ranked.length === ids.length && new Set(ranked.map(r=>r.id)).size === ids.length && recordings.every(r=>ranked.some(x=>x.id===r.recording_id && x.score===r.outcome.score)));
+    const scoreOrder = ranked.every((r,i)=>i===0 || ranked[i-1].score>=r.score);
+    check("Replays: individual replay score sorting is descending across pages", scoreOrder);
+    await evalJs(`document.getElementById('sfv-lb-prev').click()`);
+    const selectFilter = async (id, value) => evalJs(`(() => { const s=document.getElementById(${JSON.stringify(id)}); s.value=${JSON.stringify(value)}; s.dispatchEvent(new Event('change')); return true; })()`);
+    for (const [filter, value, expected] of [
+        ["sfv-lb-suite", recordings[0]?.suite, r=>r.suite],
+        ["sfv-lb-type", "standard", r=>r.ownerClassification?.variant],
+        ["sfv-lb-objective", recordings[0]?.objective, r=>r.objective],
+    ]) {
+        if (!value) continue;
+        await selectFilter(filter, value);
+        const actual = [];
+        do { actual.push(...await evalJs(`[...document.querySelectorAll('#sfv-lb-table tbody tr[data-recording-id]')].map(r=>r.dataset.recordingId)`)); }
+        while (await evalJs(`(() => { const b=document.getElementById('sfv-lb-next'); if(b.disabled || document.getElementById('sfv-lb-pager').hidden)return false; b.click(); return true; })()`));
+        const wanted = recordings.filter(r=>expected(r)===value).map(r=>r.recording_id);
+        check(`Replays: ${filter} filters recording identities`, actual.length===wanted.length && wanted.every(id=>actual.includes(id)));
+        await selectFilter(filter, "");
+    }
+    const selectReplay = async id => {
+        await evalJs(`[...document.querySelectorAll('#replay-list .rrow')].find(r=>r.dataset.recordingId===${JSON.stringify(id)})?.click()`);
+        return waitFor(`document.body.dataset.loadedRecordingId===${JSON.stringify(id)} && document.body.dataset.playbackState!=='loading' && document.body.dataset.replayVerified==='ok'`);
+    };
+    for (const r of recordings) {
+        const loaded = await selectReplay(r.recording_id);
+        const selected = await evalJs(`[...document.querySelectorAll('#replay-list .rrow[aria-selected=true]')].map(r=>r.dataset.recordingId)`);
+        const about = await evalJs(`document.getElementById('replay-meta').innerText`);
+        const modelHref = await evalJs(`document.querySelector('#replay-meta a[href^="/models.html?id="]')?.getAttribute('href') || ""`);
+        const expectedHref = `/models.html?id=${encodeURIComponent(r.owner)}`;
+        const ending = r.outcome.termination_reason === 'time_limit' ? 'Truncated at the step limit' : r.outcome.termination_reason === 'game_over' ? 'Game over' : null;
+        check(`Replays: independently verified ${r.owner}/${r.file}`,
+            !!loaded && selected.length === 1 && selected[0] === r.recording_id &&
+            about.includes(r.display_name) && modelHref === expectedHref && (!ending || about.includes(ending)),
+            `display=${r.display_name} href=${modelHref}`);
+        await evalJs(`document.getElementById('act-mode-rewards').click()`);
+        const ready = await waitFor(`['Recorded', 'Reconstructed'].includes(document.getElementById('act-rew-scale').textContent) && document.getElementById('act-rew-obj').textContent===${JSON.stringify(r.objective)}`);
+        await evalJs(`(() => { const t=document.getElementById('timeline'); t.value=t.max; t.dispatchEvent(new Event('input')); })()`);
+        const rawTotal = await evalJs(`document.getElementById('act-rew-total').textContent`);
+        const rewardRows = await evalJs(`document.getElementById('act-rows').children.length`);
+        check(`Replays: complete public reward telemetry ${r.owner}/${r.file}`, !!ready && Number.isFinite(Number(rawTotal.replace(/[+,]/g, ''))) && rewardRows>0, rawTotal);
+        await evalJs(`document.getElementById('act-mode-moves').click()`);
+    }
+    const collisions = recordings.filter(r=>recordings.filter(s=>s.file===r.file).length>1);
+    for (const r of collisions) {
+        await evalJs(`(() => { const s=document.getElementById('sfv-lb-search'); s.value=${JSON.stringify(r.name)}; s.dispatchEvent(new Event('input')); })()`);
+        await evalJs(`[...document.querySelectorAll('#sfv-lb-table tbody tr')].find(x=>x.dataset.recordingId===${JSON.stringify(r.recording_id)})?.querySelector('button')?.click()`);
+        const loaded = await waitFor(`document.body.dataset.loadedRecordingId===${JSON.stringify(r.recording_id)} && document.body.dataset.playbackState!=='loading'`);
+        const active = await evalJs(`[...document.querySelectorAll('#sfv-lb-table .lb-active')].map(x=>x.dataset.recordingId)`);
+        check(`Replays: collision-safe leaderboard Watch ${r.owner}`, !!loaded && active.length===1 && active[0]===r.recording_id);
+    }
+    await evalJs(`(() => { const s=document.getElementById('sfv-lb-search'); s.value=''; s.dispatchEvent(new Event('input')); })()`);
+    if (ids.length > 1) {
+        // Force the first fetch to finish after the second request. The newer selection must win.
+        const [first, second] = ids;
+        await evalJs(`(() => { const orig = window.fetch; window.fetch = async (...args) => { const response = await orig(...args); if (args[0]===${JSON.stringify(first)}) await new Promise(r=>setTimeout(r,1500)); return response; }; })()`);
+        await evalJs(`[...document.querySelectorAll('#replay-list .rrow')].find(r=>r.dataset.recordingId===${JSON.stringify(first)})?.click()`);
+        const newer = await selectReplay(second);
+        await sleep(1800);
+        check("Replays: late response cannot replace a newer selection", !!newer && (await evalJs("document.body.dataset.loadedRecordingId")) === second);
+        await evalJs(`document.getElementById('play').click()`);
+        check("Replays: playing state follows viewer", await waitFor(`document.body.dataset.playbackState==='playing'`));
+        await evalJs(`document.getElementById('play').click()`);
+        check("Replays: paused state follows viewer", await waitFor(`document.body.dataset.playbackState==='paused'`));
+        await evalJs(`(() => { const t=document.getElementById('timeline'); t.value=t.max; t.dispatchEvent(new Event('input')); })()`);
+        check("Replays: final seek shows completed state", await waitFor(`document.body.dataset.playbackState==='completed'`));
+        await evalJs(`(() => { const t=document.getElementById('timeline'); t.value=Math.floor(Number(t.max)/2); t.dispatchEvent(new Event('input')); })()`);
+        await sleep(200);
+        const canScroll = await evalJs(`(() => { const f=document.getElementById('act-feed'); return f.scrollHeight>f.clientHeight+30; })()`);
+        if (canScroll) {
+            await evalJs(`(() => { const f=document.getElementById('act-feed'); f.scrollTop=0; f.dispatchEvent(new Event('scroll')); })()`);
+            const shown = await waitFor(`!document.getElementById('act-latest').hidden`);
+            await evalJs(`document.getElementById('act-latest').click()`);
+            check("Replays: Jump to Latest returns the Activity feed to its bottom", !!shown && await waitFor(`(() => { const f=document.getElementById('act-feed'); return document.getElementById('act-latest').hidden && f.scrollHeight-f.scrollTop-f.clientHeight<30; })()`));
+        }
+        const hybrid = recordings.find(r=>r.classification?.policy==='hybrid'), standard = recordings.find(r=>r.classification?.policy==='standard');
+        if (hybrid && standard) {
+            await selectReplay(hybrid.recording_id);
+            const hybridInfo = await evalJs(`document.body.dataset.activity`);
+            await selectReplay(standard.recording_id);
+            const standardInfo = await evalJs(`document.body.dataset.activity`);
+            const about = await evalJs(`document.getElementById('replay-meta').innerText`);
+            check("Replays: switching from Hybrid to Standard clears hybrid Activity state", hybridInfo==='hybrid' && standardInfo==='ok');
+            check("Replays: verified owning model resolves legacy Standard PPO policy", about.includes('Standard PPO') && !about.includes('(inferred)'));
+        }
+    }
+    await evalJs(`document.getElementById('sfv-lb-tab-agg').click();`);
+    // Verify Aggregate Evaluations active-row highlighting, playback badge/button state, tooltip accuracy, metadata stacking, and Combined label
+    await evalJs(`(() => { const s=document.getElementById('sfv-lb-suite'); s.value='det_noop30'; s.dispatchEvent(new Event('change')); })()`);
+    const det50k = recordings.find(r => r.owner === "reference:strict_v2_a2_joint_auxprim_15k_50k_s1" && r.suite === "det_noop30");
+    if (det50k) {
+        await selectReplay(det50k.recording_id);
+        const agg50k = await evalJs(`(() => {
+            const tr = document.querySelector('#sfv-lb-table tbody tr[data-recording-id=${JSON.stringify(det50k.recording_id)}]');
+            if (!tr) return null;
+            const btn = tr.querySelector('.lb-watch-btn');
+            const pol = tr.querySelector('.lb-pol')?.getBoundingClientRect();
+            const meta = tr.querySelector('.lb-meta-txt')?.getBoundingClientRect();
+            return {
+                active: tr.classList.contains('lb-active'),
+                tag: tr.querySelector('.lb-playing-tag')?.textContent || '',
+                btnText: btn?.textContent || '',
+                btnActive: !!btn?.classList.contains('active'),
+                tip: btn?.getAttribute('title') || '',
+                metaTxt: tr.querySelector('.lb-meta-txt')?.textContent || '',
+                stacked: !!(pol && meta && meta.top >= pol.bottom - 1),
+            };
+        })()`);
+        check("Replays: aggregate row highlights active replay with playback badge and Play button",
+            !!agg50k && agg50k.active && agg50k.tag === "LOADED" && agg50k.btnText === "Play" && agg50k.btnActive, JSON.stringify(agg50k));
+        check("Replays: aggregate Watch tooltip shows recorded score vs suite best without unreliable rank",
+            !!agg50k && agg50k.tip === "Game 1 of 30 · Score 19,530 · Suite best 25,250", agg50k?.tip);
+        check("Replays: leaderboard stacks secondary metadata beneath policy type and displays Combined",
+            !!agg50k && agg50k.stacked && agg50k.metaTxt.includes("Combined") && !agg50k.metaTxt.includes("profile_combined"), JSON.stringify(agg50k));
+    }
+    await evalJs(`(() => { const s=document.getElementById('sfv-lb-suite'); s.value='sto_fixed'; s.dispatchEvent(new Event('change')); })()`);
+    const stoPipe = recordings.find(r => r.owner === "reference:strict_pipeline_reference_s1" && r.suite === "sto_fixed");
+    if (stoPipe) {
+        const tip = await evalJs(`document.querySelector('#sfv-lb-table tbody tr[data-recording-id=${JSON.stringify(stoPipe.recording_id)}] .lb-watch-btn')?.getAttribute('title') || ''`);
+        check("Replays: aggregate Watch tooltip shows game, rank, and score when recording matches suite best",
+            tip === "Game 22 of 30 · Rank 1 by score · Score 25,840", tip);
+    }
+    const hasDetFixed = await evalJs(`[...document.getElementById('sfv-lb-suite').options].some(o=>o.value==='det_fixed')`);
+    if (hasDetFixed) {
+        await evalJs(`(() => { const s=document.getElementById('sfv-lb-suite'); s.value='det_fixed'; s.dispatchEvent(new Event('change')); })()`);
+        const noMatching = await evalJs(`[...document.querySelectorAll('#sfv-lb-table tbody tr')].every(r=>!r.querySelector('.lb-watch-btn') && r.innerText.includes('No matching replay'))`);
+        if (!recordings.some(r => r.suite === 'det_fixed')) check("Replays: aggregate suite without a recording has no Watch fallback", noMatching);
+    }
     check("Replays: no visible Lab link", !(await evalJs(labLinkVisible)));
     check("Replays: no script errors", errors.length === 0, errors.join(" | "));
     check("Replays: no refused or failed requests", unexpected().length === 0, unexpected().join(", "));
@@ -144,6 +283,20 @@ try {
     check("Models: no visible Lab link", !(await evalJs(labLinkVisible)));
     check("Models: no script errors", errors.length === 0, errors.join(" | "));
     check("Models: no refused or failed requests", unexpected().length === 0, unexpected().join(", "));
+
+    for (const owner of catalogue.filter(m => m.replays?.length)) {
+        await visit(`/models.html?id=${encodeURIComponent(owner.id)}`);
+        const links = await waitFor(`(() => { const a=[...document.querySelectorAll('a[href*="replay_url="], a[href*="?mode=replay&replay="]')]; return a.length ? a.map(x=>x.href) : null; })()`);
+        const matched = owner.replays.every(r => links?.some(link => { const q=new URL(link).searchParams; return q.get('replay_url')===r.recording_id || (r.recording_id.startsWith('/replays/') && q.get('replay')===r.file); }));
+        check(`Models: exact recording links for ${owner.id}`, matched);
+    }
+    const linked = recordings.find(r => r.recording_id.startsWith('/api/'));
+    if (linked) {
+        await visit(`/?mode=replay&replay_url=${encodeURIComponent(linked.recording_id)}`);
+        const ready = await waitFor(`document.body.dataset.loadedRecordingId===${JSON.stringify(linked.recording_id)} && document.body.dataset.playbackState==='loaded'`);
+        const selected = await evalJs(`document.querySelector('#replay-list .rrow[aria-selected=true]')?.dataset.recordingId`);
+        check("Models: direct replay link selects the same sidebar recording", !!ready && selected === linked.recording_id);
+    }
 
     // --- Discoveries --------------------------------------------------------------------------------------------------------------
     await visit("/discoveries.html");

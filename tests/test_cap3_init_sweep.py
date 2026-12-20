@@ -1,6 +1,8 @@
 """Targeted tests for pre-training capability-selection initialization (bias sweep & frozen-trunk row-7 BC)."""
 import os
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import torch
@@ -9,6 +11,7 @@ from sb3_contrib import MaskablePPO
 from diagnostics.cap3_init_sweep import (
     SRC_2CAP_RUN,
     build_8act_model,
+    export_init_model,
     fit_row7_calibrated,
     fit_row7_teacher_bc,
     gradient_health_stats,
@@ -18,6 +21,9 @@ from skillforge.envs import make_env
 from skillforge.evaluate import load_model
 from skillforge.skills.hybrid_env import find_hybrid
 from skillforge.train import load_experiment
+from skillforge.skills.library import resolve_path
+from tests.cap3_fixtures import stage_config, tiny_two_capability_run
+from tests.helpers import require_historical_artifacts
 
 WS_BIAS55 = "runs/scratch/bcft_exp001_h60_to_8act_bias5p5"
 WS_BC_P80 = "runs/scratch/bcft_exp001_h60_to_8act_bc_p80"
@@ -46,9 +52,36 @@ class TestCap3InitSweep(unittest.TestCase):
         self.assertTrue(np.isfinite(b_t))
 
     def test_exported_bias5p5_and_bc_p80_preserve_all_existing_weights_and_masked_policy(self):
-        src = load_model(SRC_2CAP_RUN)
-        exp = load_experiment("bcft_3cap_abstain_escape_h40_bc_p80_200k")
-        cfg8 = C.load_config(None, C.cli_sets(exp["sets"], exp["objective"], exp["timesteps"], exp["seed"], None, None))
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "source")
+            tiny_two_capability_run(source)
+            src = load_model(source)
+            cfg8 = stage_config("bcft_3cap_abstain_escape_h40_bc_p80_200k")
+            env = make_env(cfg8, noop_max=0)
+            try:
+                obs, _ = env.reset(seed=23)
+                mask = find_hybrid(env).action_masks()[:7]
+            finally:
+                env.close()
+            # A deterministic synthetic calibration dataset exercises the real export and fitters.
+            rng = np.random.default_rng(12)
+            X = rng.normal(size=(64, src.policy.action_net.weight.shape[1])).astype(np.float32)
+            logS = (3 + X[:, 0]).astype(np.float32)
+            data = {"X": X, "logS": logS, "maxL": logS - 0.25, "obs_sample": [obs],
+                    "masks7": np.tile(mask, (len(X), 1))}
+            bias_dir, bc_dir = os.path.join(tmp, "bias"), os.path.join(tmp, "calibrated")
+            manifest = resolve_path(cfg8["hybrid"]["manifest"])
+            with mock.patch("diagnostics.cap3_init_sweep.collect_bc_dataset", return_value=data):
+                export_init_model("constant_bias", bias_dir, bias=5.5, source_run=source, manifest_path=manifest)
+                export_init_model("bc_row7_calibrated", bc_dir, target_prob=0.8, source_run=source, manifest_path=manifest)
+            self._check_exports(src, cfg8, bias_dir, bc_dir)
+
+    def test_historical_exported_bias5p5_and_bc_p80_preserve_weights_and_policy(self):
+        require_historical_artifacts(self, os.path.join(SRC_2CAP_RUN, "model.zip"), os.path.join(SRC_2CAP_RUN, "config.json"),
+                                     os.path.join(WS_BIAS55, "model.zip"), os.path.join(WS_BC_P80, "model.zip"))
+        self._check_exports(load_model(SRC_2CAP_RUN), stage_config("bcft_3cap_abstain_escape_h40_bc_p80_200k"), WS_BIAS55, WS_BC_P80)
+
+    def _check_exports(self, src, cfg8, bias_dir, bc_dir):
         env8 = make_env(cfg8, noop_max=0)
         try:
             obs, _ = env8.reset(seed=23)
@@ -56,7 +89,7 @@ class TestCap3InitSweep(unittest.TestCase):
             h.disabled_actions = {7}
             m8_off = h.action_masks()
             self.assertFalse(bool(m8_off[7]))
-            for ws_dir, expect_zero_w7 in ((WS_BIAS55, True), (WS_BC_P80, False)):
+            for ws_dir, expect_zero_w7 in ((bias_dir, True), (bc_dir, False)):
                 m8 = MaskablePPO.load(os.path.join(ws_dir, "model.zip"), device="cpu")
                 self.assertEqual(int(m8.action_space.n), 8)
                 sd_s, sd_m = src.policy.state_dict(), m8.policy.state_dict()

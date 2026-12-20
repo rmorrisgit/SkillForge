@@ -66,8 +66,52 @@ export function createEnvIndicator({ env = DEFAULT_ENVIRONMENT_ID, environments 
   return el;
 }
 
+function syncLabLink(ws) {
+  if (!ws) return;
+  ws.hidden = true;
+  try {
+    if (localStorage.getItem(LAB_FLAG_KEY) === "1") ws.hidden = false;
+  } catch { /* ignore */ }
+
+  const setLab = (on) => {
+    ws.hidden = !on;
+    try {
+      if (on) localStorage.setItem(LAB_FLAG_KEY, "1");
+      else localStorage.removeItem(LAB_FLAG_KEY);
+    } catch { /* ignore */ }
+  };
+  fetch(new URL("/api/state", location.href))
+    .then((r) => setLab(r.ok))
+    .catch(() => setLab(false));
+}
+
 export function mountPublicNav(root, { active = "", env = DEFAULT_ENVIRONMENT_ID, environments = PUBLIC_ENVIRONMENTS } = {}) {
   if (!root) return;
+  const isPublic = document.documentElement.dataset.sfPublic === "1";
+
+  // Hydrate server-rendered / static navbar in place so navigation never tears down or flickers the header.
+  const existing = root.querySelector("header.sf-topnav");
+  if (existing) {
+    for (const a of existing.querySelectorAll(".sf-nav-link[data-nav-key]")) {
+      const isAct = a.dataset.navKey === active;
+      a.classList.toggle("active", isAct);
+      if (isAct) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    const themeBtn = existing.querySelector("#sf-theme-toggle");
+    if (themeBtn && globalThis.SFTheme?.syncButton) {
+      globalThis.SFTheme.syncButton(themeBtn, globalThis.SFTheme.get());
+    }
+    const ws = existing.querySelector("#to-workspace");
+    if (isPublic) {
+      try { localStorage.removeItem(LAB_FLAG_KEY); } catch { /* ignore */ }
+      if (ws) ws.remove();
+      return;
+    }
+    syncLabLink(ws);
+    return;
+  }
+
   const nav = document.createElement("header");
   nav.className = "sf-topnav";
   nav.setAttribute("role", "banner");
@@ -118,7 +162,7 @@ export function mountPublicNav(root, { active = "", env = DEFAULT_ENVIRONMENT_ID
   }
 
   // the public-only deployment (lab/server.py --public marks its pages <html data-sf-public="1">) has no Lab: no link, and no probe for one
-  if (document.documentElement.dataset.sfPublic === "1") {
+  if (isPublic) {
     try { localStorage.removeItem(LAB_FLAG_KEY); } catch { /* ignore */ }
     inner.append(left, right);
     nav.appendChild(inner);
@@ -132,23 +176,11 @@ export function mountPublicNav(root, { active = "", env = DEFAULT_ENVIRONMENT_ID
   ws.href = "/experiments.html";
   ws.textContent = "Lab";
   ws.hidden = true;
-  try {
-    if (localStorage.getItem(LAB_FLAG_KEY) === "1") ws.hidden = false;
-  } catch { /* ignore */ }
   right.appendChild(ws);
 
   inner.append(left, right);
   nav.appendChild(inner);
   root.replaceChildren(nav);
 
-  const setLab = (on) => {
-    ws.hidden = !on;
-    try {
-      if (on) localStorage.setItem(LAB_FLAG_KEY, "1");
-      else localStorage.removeItem(LAB_FLAG_KEY);
-    } catch { /* ignore */ }
-  };
-  fetch(new URL("/api/state", location.href))
-    .then((r) => setLab(r.ok))
-    .catch(() => setLab(false));
+  syncLabLink(ws);
 }

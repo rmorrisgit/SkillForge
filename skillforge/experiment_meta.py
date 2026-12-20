@@ -33,16 +33,45 @@ Layout of replay["experiment"]:
         replay["telemetry"]>}}; the series must have one entry per action (checked here and by replay.verify)
 
 Standard library plus skillforge.config only (no torch), so the Lab can validate embedded metadata cheaply."""
-import hashlib, json, math, os
+import hashlib, json, math, os, re, shutil
 
 from skillforge import config as config_mod
 from skillforge import lineage as lineage_mod
+from skillforge import normalization as norm_mod
 
 SCHEMA = "skillforge-replay-experiment/1"
+SOURCE_PROVENANCE_SCHEMA = "skillforge-source-snapshot/1"
 MAX_BYTES = 64 * 1024                       # an embedded record is about 6 KB; this only stops runaway extensions
-PROVENANCE_KEYS = ("git_commit", "git_dirty", "python", "torch", "stable_baselines3", "sb3_contrib", "gymnasium", "numpy",
+PROVENANCE_KEYS = ("git_commit", "git_dirty", "source_tree_sha256", "source_snapshot_sha256",
+                   "python", "torch", "stable_baselines3", "sb3_contrib", "gymnasium", "numpy",
                    "native_library_sha256", "algorithm", "started")
 ACTIONS_PACMAN = ["no-op", "up", "down", "left", "right"]
+
+_SOURCE_EXCLUDED_DIRS = frozenset({
+    ".git", ".hg", ".svn", ".venv", "venv", "env", ".env", "node_modules", "__pycache__",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".eggs", "dist", "build",
+    "runs", "reference_runs", "capabilities", "tmp", ".tmp", ".cache", ".idea", ".vscode",
+    "htmlcov", ".coverage",
+})
+_SOURCE_ALLOWED_EXTS = frozenset({
+    ".py", ".c", ".h", ".cpp", ".hpp", ".cc", ".toml", ".json", ".yaml", ".yml",
+    ".js", ".mjs", ".cjs", ".ts", ".css", ".html", ".sh", ".ps1", ".cfg", ".ini", ".txt",
+})
+_SOURCE_ALLOWED_ROOT_FILES = frozenset({
+    "pyproject.toml", "setup.py", "setup.cfg", "package.json", "requirements.txt",
+    "requirements-dev.txt", "AGENTS.md",
+})
+_SOURCE_ROOT_DIRS = frozenset({
+    "skillforge", "pacman_gym", "lab", "configs", "knowledge", "diagnostics", "scripts",
+})
+_SECRET_NAME_RE = re.compile(
+    r"(^|/)\.env($|\.)|(^|/)(id_rsa|id_ed25519|id_ecdsa|id_dsa)(\.|$)|"
+    r"(secret|credential|password|passwd|private_key|api_key|apikey|auth_token|access_token)|"
+    r"\.(pem|key|p12|pfx|jks|keystore|crt|cer|der)$|"
+    r"(^|/)(\.npmrc|\.pypirc|\.netrc|auth\.json|secrets\.json|credentials\.json)$",
+    re.IGNORECASE,
+)
+_MAX_SOURCE_FILE_BYTES = 1024 * 1024        # 1 MiB guard against accidental data/replay artifacts
 
 
 def unsupported_sections(cfg):
@@ -69,25 +98,250 @@ def experiment_type(cfg, meta=None):
     return "hybrid_ppo" if config_mod.is_hybrid(cfg, meta) else "standard_ppo"
 
 
-def git(*args):
-    """`git -C <repository> ...` output, or None (no git, not a checkout). A dirty working tree is recorded, never required."""
+def _git_at(root, *args, strip=True):
+    """`git -C <root> ...` output, or None (no git, not a checkout)."""
     import subprocess
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return None
-    return r.stdout.strip() if r.returncode == 0 else None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() if strip else r.stdout
 
 
-def general(experiment_kind):
+def git(*args):
+    """`git -C <repository> ...` output, or None (no git, not a checkout). A dirty working tree is recorded, never required."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return _git_at(root, *args, strip=True)
+
+
+def is_relevant_source_path(rel_path, full_path=None):
+    """Whether `rel_path` (repo-relative) is a relevant source/config file to hash and snapshot.
+    Excludes credentials, caches, dependencies, model weights, and research artifacts."""
+    if not rel_path:
+        return False
+    norm = str(rel_path).replace("\\", "/").lstrip("./")
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
+        return False
+    parts = norm.split("/")
+    for seg in parts[:-1]:
+        low = seg.lower()
+        if low in _SOURCE_EXCLUDED_DIRS or low.endswith(".egg-info"):
+            return False
+    if _SECRET_NAME_RE.search(norm):
+        return False
+    if len(parts) == 1:
+        if parts[0] not in _SOURCE_ALLOWED_ROOT_FILES:
+            return False
+    else:
+        if parts[0] not in _SOURCE_ROOT_DIRS:
+            return False
+        _, ext = os.path.splitext(parts[-1])
+        if ext.lower() not in _SOURCE_ALLOWED_EXTS:
+            return False
+    if full_path is not None and os.path.isfile(full_path):
+        try:
+            if os.path.getsize(full_path) > _MAX_SOURCE_FILE_BYTES:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_git_status_z(raw):
+    """Parse `git status --porcelain=v1 -uall -z` into [(xy, rel_path)]."""
+    if not raw:
+        return []
+    tokens = raw.split("\0")
+    out, i = [], 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        xy = entry[:2]
+        path = entry[3:].replace("\\", "/")
+        if xy[0] in ("R", "C") or xy[1] in ("R", "C"):
+            if i < len(tokens):
+                i += 1                                      # skip original path in rename/copy entry
+        out.append((xy, path))
+    return out
+
+
+def _collect_source_files(repo_root):
+    """Return sorted {rel_path: sha256} for all relevant source files under `repo_root`."""
+    files = {}
+    for name in sorted(_SOURCE_ALLOWED_ROOT_FILES):
+        full = os.path.join(repo_root, name)
+        if os.path.isfile(full) and is_relevant_source_path(name, full):
+            files[name] = _sha256_file(full)
+    for top in sorted(_SOURCE_ROOT_DIRS):
+        top_dir = os.path.join(repo_root, top)
+        if not os.path.isdir(top_dir):
+            continue
+        for dirpath, dirnames, filenames in os.walk(top_dir):
+            dirnames[:] = sorted(d for d in dirnames if d.lower() not in _SOURCE_EXCLUDED_DIRS and not d.lower().endswith(".egg-info"))
+            for fn in sorted(filenames):
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, repo_root).replace(os.sep, "/")
+                if is_relevant_source_path(rel, full):
+                    files[rel] = _sha256_file(full)
+    return files
+
+
+def capture_source_provenance(root=None, snapshot_root=None, persist=True):
+    """Capture Git revision, working-tree status, source content hashes, and (when persist=True) a deduplicated
+    content-addressed snapshot of uncommitted relevant source changes and untracked source files."""
+    repo_root = os.path.abspath(root or config_mod.ROOT)
+    git_commit = _git_at(repo_root, "rev-parse", "HEAD", strip=True)
+    git_branch = _git_at(repo_root, "rev-parse", "--abbrev-ref", "HEAD", strip=True)
+    status_raw = _git_at(repo_root, "status", "--porcelain=v1", "-uall", "-z", strip=False)
+    git_dirty = bool(status_raw) if status_raw is not None else None
+
+    source_files = _collect_source_files(repo_root)
+    tree_hasher = hashlib.sha256()
+    for rel, digest in sorted(source_files.items()):
+        tree_hasher.update(f"{rel}\0{digest}\n".encode("utf-8"))
+    source_tree_sha256 = tree_hasher.hexdigest()
+
+    modified_files, untracked_files = [], []
+    excluded_dirty_count = 0
+    for xy, rel in _parse_git_status_z(status_raw):
+        full = os.path.join(repo_root, *rel.split("/"))
+        if not is_relevant_source_path(rel, full if os.path.isfile(full) else None):
+            excluded_dirty_count += 1
+            continue
+        digest = source_files.get(rel) if os.path.isfile(full) else None
+        if xy == "??":
+            untracked_files.append({"path": rel, "sha256": digest})
+        else:
+            modified_files.append({"path": rel, "status": xy.strip() or xy, "sha256": digest})
+
+    modified_files.sort(key=lambda r: r["path"])
+    untracked_files.sort(key=lambda r: r["path"])
+
+    diff_text = ""
+    if git_commit and modified_files:
+        tracked_paths = [r["path"] for r in modified_files]
+        chunks = []
+        for idx in range(0, len(tracked_paths), 64):
+            part = _git_at(repo_root, "diff", "HEAD", "--", *tracked_paths[idx:idx + 64], strip=False)
+            if part:
+                chunks.append(part)
+        diff_text = "".join(chunks)
+    diff_sha256 = hashlib.sha256(diff_text.encode("utf-8")).hexdigest() if diff_text else None
+
+    source_dirty = bool(modified_files or untracked_files)
+    snap_identity = {
+        "schema": SOURCE_PROVENANCE_SCHEMA,
+        "git_commit": git_commit,
+        "source_dirty": source_dirty,
+        "source_tree_sha256": source_tree_sha256,
+        "modified_files": modified_files,
+        "untracked_files": untracked_files,
+        "diff_sha256": diff_sha256,
+    }
+    snapshot_sha256 = hashlib.sha256(json.dumps(snap_identity, sort_keys=True).encode("utf-8")).hexdigest()
+
+    snap_rel = None
+    persisted = False
+    deduplicated = False
+    if persist:
+        snap_base = snapshot_root or os.environ.get("SKILLFORGE_SOURCE_SNAPSHOT_DIR") or os.path.join(repo_root, "runs", "_source_snapshots")
+        snap_dir = os.path.join(os.path.abspath(snap_base), snapshot_sha256)
+        snap_meta_path = os.path.join(snap_dir, "snapshot.json")
+        if os.path.isfile(snap_meta_path):
+            persisted = True
+            deduplicated = True
+        else:
+            tmp_dir = f"{snap_dir}.tmp.{os.getpid()}"
+            try:
+                if os.path.isdir(tmp_dir):
+                    shutil.rmtree(tmp_dir)
+                os.makedirs(tmp_dir, exist_ok=True)
+                if diff_text:
+                    with open(os.path.join(tmp_dir, "working_tree.diff"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(diff_text)
+                copied = []
+                for item in modified_files + untracked_files:
+                    rel = item["path"]
+                    src = os.path.join(repo_root, *rel.split("/"))
+                    if os.path.isfile(src):
+                        dst = os.path.join(tmp_dir, "files", *rel.split("/"))
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(src, dst)
+                        copied.append(rel)
+                manifest = {
+                    **snap_identity,
+                    "snapshot_sha256": snapshot_sha256,
+                    "git_branch": git_branch,
+                    "excluded_dirty_count": excluded_dirty_count,
+                    "copied_files": sorted(copied),
+                    "has_diff": bool(diff_text),
+                    "source_files": source_files,
+                }
+                with open(os.path.join(tmp_dir, "snapshot.json"), "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(manifest, f, indent=2, sort_keys=True)
+                os.makedirs(os.path.dirname(snap_dir), exist_ok=True)
+                try:
+                    os.replace(tmp_dir, snap_dir)
+                except OSError:
+                    if os.path.isfile(snap_meta_path):
+                        deduplicated = True
+                    else:
+                        raise
+                persisted = True
+            finally:
+                if os.path.isdir(tmp_dir):
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            if os.path.commonpath([os.path.abspath(snap_dir), repo_root]) == repo_root:
+                snap_rel = os.path.relpath(snap_dir, repo_root).replace(os.sep, "/")
+            else:
+                snap_rel = os.path.abspath(snap_dir).replace(os.sep, "/")
+        except ValueError:
+            snap_rel = os.path.abspath(snap_dir).replace(os.sep, "/")
+
+    return {
+        "schema": SOURCE_PROVENANCE_SCHEMA,
+        "git_commit": git_commit,
+        "git_branch": git_branch,
+        "git_dirty": git_dirty,
+        "source_tree_sha256": source_tree_sha256,
+        "snapshot_sha256": snapshot_sha256,
+        "snapshot_dir": snap_rel,
+        "persisted": persisted,
+        "deduplicated": deduplicated,
+        "tracked_source_files": len(source_files),
+        "modified_count": len(modified_files),
+        "untracked_count": len(untracked_files),
+        "excluded_dirty_count": excluded_dirty_count,
+        "modified_files": [r["path"] for r in modified_files],
+        "untracked_files": [r["path"] for r in untracked_files],
+        "diff_sha256": diff_sha256,
+    }
+
+
+def general(experiment_kind, *, persist_snapshot=True, snapshot_root=None):
     """The general metadata every SkillForge run records (training meta.json and discovery run.json): what kind of run, who, when,
-    from which commit and on what machine. Technical fields only; nothing here changes a result or a hash."""
+    from which commit, source snapshot, and on what machine. Technical fields only; nothing here changes a result or a hash."""
     import platform
     import sys
     import time
+    prov = capture_source_provenance(snapshot_root=snapshot_root, persist=persist_snapshot)
     return {"experiment_type": experiment_kind, "author": author(), "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain")),
+            "git_commit": prov["git_commit"], "git_dirty": bool(prov["git_dirty"]),
+            "source_tree_sha256": prov["source_tree_sha256"], "source_snapshot_sha256": prov["snapshot_sha256"],
+            "source_provenance": prov,
             "python": sys.version.split()[0], "platform": platform.platform(), "cpu_count": os.cpu_count()}
 
 
@@ -151,7 +405,7 @@ def _rel(path):
     return os.path.basename(os.path.normpath(path))
 
 
-def aggregate_for(run_dir, label, suite_name):
+def aggregate_for(run_dir, label, suite_name, *, expected_model_sha256=None):
     """The aggregate evaluation evals.jsonl already holds for this model (label 'final' or the checkpoint's timestep),
     reduced to the headline numbers. Returns (aggregate or None, reason or None). Nothing is evaluated here."""
     path = os.path.join(run_dir, "evals.jsonl")
@@ -166,18 +420,34 @@ def aggregate_for(run_dir, label, suite_name):
                 rec = json.loads(line)
                 if str(rec.get("label")) != str(label):
                     continue
+                mp = rec.get("model_provenance") if isinstance(rec.get("model_provenance"), dict) else None
+                if mp is not None:
+                    if expected_model_sha256 is not None and mp.get("policy_source") == "in_memory_policy":
+                        return None, f"the evaluation record for {label} came from an unsaved in-memory policy, not the saved checkpoint"
+                    if expected_model_sha256 is not None and mp.get("model_sha256") and mp["model_sha256"] != expected_model_sha256:
+                        return None, (
+                            f"the evaluation record for {label} has model_sha256 {str(mp['model_sha256'])[:12]} "
+                            f"which differs from checkpoint {str(expected_model_sha256)[:12]}"
+                        )
                 s = ((rec.get("suites") or {}).get(suite_name) or {}).get("summary")
                 if not isinstance(s, dict):
                     return None, f"the evaluation record for {label} has no suite {suite_name}"
                 first = s.get("first_level_clear_ticks")
                 get = lambda k, f="mean": (s.get(k) or {}).get(f) if isinstance(s.get(k), dict) else None
-                return {"label": str(label), "timesteps": rec.get("timesteps"), "suite": suite_name,
-                        "eval_hash": rec.get("eval_hash"), "episodes": s.get("episodes"),
-                        "completion_rate": s.get("completion_rate"), "score_mean": get("score"), "score_std": get("score", "std"),
-                        "score_max": get("score", "max"), "levels_cleared_mean": get("levels_cleared"),
-                        "first_level_fraction_mean": get("first_level_fraction"), "deaths_mean": get("deaths"),
-                        "steps_mean": get("steps"),
-                        "first_level_clear_ticks_mean": first.get("mean") if isinstance(first, dict) else None}, None
+                out = {"label": str(label), "timesteps": rec.get("timesteps"), "suite": suite_name,
+                       "eval_hash": rec.get("eval_hash"), "episodes": s.get("episodes"),
+                       "completion_rate": s.get("completion_rate"), "score_mean": get("score"), "score_std": get("score", "std"),
+                       "score_max": get("score", "max"), "levels_cleared_mean": get("levels_cleared"), "levels_cleared_max": get("levels_cleared", "max"),
+                       "first_level_fraction_mean": get("first_level_fraction"), "first_level_fraction_max": get("first_level_fraction", "max"), "deaths_mean": get("deaths"),
+                       "steps_mean": get("steps"),
+                       "first_level_clear_ticks_mean": first.get("mean") if isinstance(first, dict) else None,
+                       "first_level_clear_ticks_min": first.get("min") if isinstance(first, dict) else None}
+                if mp is not None:
+                    if mp.get("policy_source") is not None:
+                        out["policy_source"] = mp["policy_source"]
+                    if mp.get("model_sha256") is not None:
+                        out["model_sha256"] = mp["model_sha256"]
+                return out, None
     except (OSError, ValueError):
         return None, "evals.jsonl could not be read"
     return None, f"no evaluation was recorded at {label} (evals run every eval.freq steps and at the end)"
@@ -205,8 +475,10 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
     files = {n: r for n in ("config.json", "meta.json", "train_summary.json", "eval_history.csv", "evals.jsonl")
              if (r := file_ref(os.path.join(run_dir, n)))}
     model_file = "model.zip" if checkpoint is None else f"checkpoints/model_{int(checkpoint)}_steps.zip"
-    model = file_ref(os.path.join(run_dir, *model_file.split("/")))
-    aggregate, reason = aggregate_for(run_dir, label, suite_name)
+    model_abs = os.path.join(run_dir, *model_file.split("/"))
+    model = file_ref(model_abs)
+    norm_ref = norm_mod.artifact_ref(model_abs) if model else None
+    aggregate, reason = aggregate_for(run_dir, label, suite_name, expected_model_sha256=(model or {}).get("sha256"))
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), {})
     lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(trained))
     exp = {
@@ -232,7 +504,8 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
                        "reference": {"records": "evals.jsonl", "history": "eval_history.csv", "label": str(label)}},
         "provenance": {k: meta[k] for k in PROVENANCE_KEYS if k in meta},
         "artifacts": {"run": _rel(run_dir), "files": files,
-                      "model": {"file": f"{_rel(run_dir)}/{model_file}", **model} if model else None},
+                      "model": {"file": f"{_rel(run_dir)}/{model_file}", **model} if model else None,
+                      **({"normalization": norm_ref} if norm_ref is not None else {})},
         "lineage": lin,
         "unavailable": unavailable,
         "extensions": {**hybrid_extensions(run_dir, cfg, meta), **(extensions or {})},

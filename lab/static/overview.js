@@ -57,7 +57,7 @@
         $("ov-runs").replaceChildren(
             el("thead", {}, el("tr", {}, ["Run", "Status", "Objective", "Steps", "Seed", "Started", ""].map((h) => el("th", {}, h)))),
             el("tbody", {}, rows.map((r) => el("tr", {},
-                el("td", { class: "mono" }, r.name), el("td", {}, el("span", { class: `badge ${r.status}` }, r.status)), el("td", {}, r.objective || "—"),
+                el("td", { title: r.name }, r.display_name || r.name), el("td", {}, el("span", { class: `badge ${r.status}` }, r.status)), el("td", {}, r.objective || "—"),
                 el("td", { class: "num", title: r.lineage && (r.lineage.inherited_ppo_steps > 0 || r.lineage.status !== "complete")
                     ? `Current run: ${fmt.int(r.timesteps_done)} steps · Inherited PPO: ${r.lineage.inherited_ppo_steps != null ? fmt.int(r.lineage.inherited_ppo_steps) + " steps" : "unknown"} · Cumulative PPO: ${r.lineage.cumulative_ppo_steps != null ? fmt.int(r.lineage.cumulative_ppo_steps) + " steps" : "unknown"}${r.lineage.bc_samples ? ` · BC samples (separate): ${fmt.int(r.lineage.bc_samples)}` : ""}` : "" },
                     r.lineage && r.lineage.status === "complete" && r.lineage.inherited_ppo_steps > 0 && r.lineage.cumulative_ppo_steps != null
@@ -137,6 +137,7 @@
                        deaths: num(o.deaths), steps: num(o.steps), url: r.url || null, title: r.title });
         }
         for (const g of lb.games[e.name] || []) {                          // runs/<run>/replays (Runs page, Training room); no clear times recorded there
+            if (g.owner_id !== e.id || (e.replays || []).some(r => r.recording_id === g.recording_id)) continue;
             const pp = (g.pellets_per_level || []).filter((p) => num(p) !== null);
             out.push({ kind: "game", e, suite: g.suite, checkpoint: g.policy === "final" ? "final" : Number(String(g.policy).replace(/^ckpt/, "")) || g.policy,
                        episode: g.episode, origin: "games", score: num(g.score), pellets: pp.length ? pp.reduce((a, b) => a + b, 0) : null,

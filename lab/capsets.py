@@ -125,7 +125,7 @@ class CapabilitySets:
         by_hash, by_file = {}, {}
         for x in self.cat._hybrid_experiments():
             h = x.get("hybrid") or {}
-            ref = {"id": x["id"], "name": x["name"], "source": x["source"], "status": x.get("status"), "enabled": h.get("enabled")}
+            ref = {"id": x["id"], "name": x["name"], "display_name": x.get("display_name") or x["name"], "source": x["source"], "status": x.get("status"), "enabled": h.get("enabled")}
             if h.get("manifest_hash"):
                 by_hash.setdefault(h["manifest_hash"], []).append(ref)
             elif h.get("manifest"):

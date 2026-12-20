@@ -527,7 +527,7 @@ class PredictiveEvaluator(SkillEvaluator):
         return build_state(raw, env._obs.ticks, self.ev["mask_mode"], timers=env.timers(), sim=SimContext(self.sim, live=env))
 
     # -- protocol
-    def _protocol(self):
+    def _protocol(self, source_sha256=None):
         out = {"mode": "predictive_dev", "evaluator_version": EVALUATOR_VERSION, "predictive_evaluator_version": PREDICTIVE_EVALUATOR_VERSION,
                "spec": {k: self.p[k] for k in ("states_per_set", "advice_horizon", "gameplay", "min_distinct_actions", "max_action_share")},
                "protocol_hash": spec_hash(self.p), "config_hash": config_hash(self.cfg), "evidence_level": "development",
@@ -542,18 +542,27 @@ class PredictiveEvaluator(SkillEvaluator):
             p = self.ev["ppo_relative"]
             # as protocol_hash: the seeds are recorded, not hashed; `execution` only when it is not the original window, so single-step hashes are unchanged
             decides = {k: v for k, v in p.items() if k not in ("screen_only", "confirm_seeds") and not (k == "execution" and v == "commit")}
-            fresh = not (set(p["confirm_seeds"]) & set(self.ev["inspected_seeds"]))
+            fresh, inspected_hits, prior_other, reused_hits = self._seed_freshness(p["confirm_seeds"], source_sha256=source_sha256)
             option = self.option
+            if p["screen_only"]:
+                ev_level = "development (screening; confirmatory pools not run)"
+            elif fresh:
+                ev_level = "confirmatory"
+            elif inspected_hits:
+                ev_level = "exploratory (a confirmatory seed was inspected before)"
+            else:
+                s0 = reused_hits[0]
+                ev_level = f"exploratory (confirmatory seed {s0} was already used by {prior_other[str(s0)]} other candidate(s))"
             out.update(mode=OPTION_NAV_MODE if self.nav else PPO_OPTION_MODE if option else PPO_MODE, ppo_relative_protocol=ppo_mod.version(p), outcome=p["outcome"],
                        commits=list(p["commits"]),
                        confirm_seeds=list(p["confirm_seeds"]), confirm_seeds_fresh=fresh, inspected_seeds=list(self.ev["inspected_seeds"]),
+                       seed_ledger=self.ev.get("seed_ledger") or None, seed_prior_candidates=prior_other,
                        references=self.references(),
                        execution=(f"option ({options_mod.VERSION}): the capability keeps control from the branch state while it returns a usable action, for at most "
                                   f"{list(p['commits'])} steps (gate {p['gate_commit']}); its first unusable result, a lost life or a level clear ends it; then the PPO "
                                   "policy plays on. The random reference acts for the same number of steps." if option else
                                   "single step: the capability's action at the branch state, then the PPO policy (as a hybrid selection)"),
-                       evidence_level=("development (screening; confirmatory pools not run)" if p["screen_only"] else
-                                       "confirmatory" if fresh else "exploratory (a confirmatory seed was inspected before)"),
+                       evidence_level=ev_level,
                        protocol_hash=hashlib.sha256(json.dumps({"original": spec_hash(self.p), ("ppo_option" if option else "ppo_single_step"): decides,
                                                                 "acceptance": self.acc["ppo_relative"], **({"navigation": nav_mod.spec()} if self.nav else {})},
                                                                sort_keys=True, default=str).encode()).hexdigest()[:16],
@@ -608,7 +617,7 @@ class PredictiveEvaluator(SkillEvaluator):
                   "config": {"config_hash": config_hash(self.cfg), "predictive": self.p, "acceptance": self.acc},
                   "scenarios": {"dev_seed": self.ev["dev_seed"], "states_per_set": self.ev["states_per_set"], "stride": self.ev["stride"], "mask_mode": self.ev["mask_mode"]},
                   "stages": {}, "diagnostics": {}, "requirements": [], "failed_requirements": [], "failure_examples": [], "status": "rejected",
-                  "accepted": False, "feedback": "", "protocol": self._protocol(), "tier": "predictive"}
+                  "accepted": False, "feedback": "", "protocol": self._protocol(source_sha256=source_hash(source) if isinstance(source, str) else None), "tier": "predictive"}
         try:
             skill = compile_skill(source)
         except SkillValidationError as e:

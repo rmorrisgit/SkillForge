@@ -50,8 +50,9 @@
 </header>
 </div>
 <script>
-// Remembered from the last visit so the link is there on the first paint; the check below confirms it (or removes it) once api/state answers.
-try { if (localStorage.getItem("skillforge.hasLab.v1") === "1") document.getElementById("to-workspace").hidden = false; } catch (e) {}
+// Sync the theme toggle icon and remembered Lab link synchronously before first paint.
+try { if (window.SFTheme) SFTheme.syncButton(document.getElementById("sf-theme-toggle"), SFTheme.get()); } catch (e) {}
+try { if (localStorage.getItem("skillforge.hasLab.v1") === "1") { var w = document.getElementById("to-workspace"); if (w) w.hidden = false; } } catch (e) {}
 </script>
 <div id="viewer-root">
 <!-- the splash is static markup for the same reason; viewer.mjs fills in the pixel logo and keeps this element -->
@@ -59,6 +60,13 @@ try { if (localStorage.getItem("skillforge.hasLab.v1") === "1") document.getElem
   <pre id="landing-banner" class="landing-banner" role="img" aria-label="SkillForge"></pre>
   <div id="enter-prompt" class="enter-prompt">CLICK ANYWHERE OR PRESS ENTER</div>
 </section>
+<div id="replays-loader" class="sf-pac-loader" role="status" aria-live="polite">
+  <div class="sf-pac-track" aria-hidden="true">
+    <span class="sf-pac-chomper"></span>
+    <span class="sf-pac-pellets"><i></i><i></i><i></i><i></i><i></i></span>
+  </div>
+  <span class="sf-pac-label">Loading replays…</span>
+</div>
 </div>
 <script>
 // The pixel logo text is plain text (no markup), written here so the splash is complete at first paint.
@@ -67,6 +75,34 @@ document.getElementById("landing-banner").textContent = [
     "▀▀█ █▀▄ █ █   █   █▀  █ █ █▀▄ █ █ █▀▀",
     "▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀"
 ].join("\n");
+// Handle splash dismissal (click/tap anywhere or Enter) synchronously so interaction works even while viewer.mjs is still loading.
+(function () {
+    var root = document.documentElement;
+    if (root.dataset.sfStart !== "landing") return;
+    var dismiss = function () {
+        if (root.dataset.sfStart !== "landing") return;
+        root.dataset.sfStart = "replay";
+        try { sessionStorage.setItem("skillforge.splash.seen.v1", "1"); } catch (e) {}
+        var ls = document.getElementById("landing-screen");
+        if (ls) ls.hidden = true;
+        document.body.classList.remove("on-landing");
+    };
+    var ls = document.getElementById("landing-screen");
+    if (ls) {
+        ls.addEventListener("click", function (ev) {
+            if (ev.target && ev.target.closest && ev.target.closest("#to-workspace, .sf-topnav")) return;
+            dismiss();
+        });
+    }
+    document.addEventListener("keydown", function (ev) {
+        if (root.dataset.sfStart !== "landing") return;
+        if (ev.key !== "Enter" || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        var act = document.activeElement;
+        if (act && act.closest && act.closest("#to-workspace, .sf-topnav")) return;
+        ev.preventDefault();
+        dismiss();
+    });
+})();
 </script>
 <script type="module" src="viewer.mjs"></script>
 <script type="module">

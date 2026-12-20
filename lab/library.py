@@ -27,7 +27,7 @@ Standard library only (skillforge.config is imported for the hash functions; sta
 
     python -m lab.library check                          verify every bundled example (hashes, files)
     python -m lab.library freeze <replay.json> [...]     write configs/examples/<run>.json for a new bundled replay"""
-import argparse, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, time, tomllib, zipfile
+import argparse, contextlib, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, threading, time, tomllib, zipfile
 
 LAB_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(LAB_DIR)
@@ -36,6 +36,7 @@ if ROOT not in sys.path:
 
 from skillforge import config as config_mod          # noqa: E402
 from skillforge import experiment_meta               # noqa: E402
+from skillforge import lifecycle as lifecycle_mod    # noqa: E402
 from skillforge import lineage as lineage_mod        # noqa: E402
 try:
     from lab import model_class                      # noqa: E402
@@ -58,6 +59,60 @@ LOCAL_REPLAY_INDEX = "index.local.json"              # this machine's recordings
 CHECKPOINT_RE = re.compile(r"^model_(\d+)_steps\.zip$")
 SOURCES = ("bundled", "local", "imported", "reference")
 REFERENCE_DIR = os.path.join(ROOT, "reference_runs")   # tracked, curated reference runs (read-only through the Lab); runs/ holds everything generated locally
+MODEL_NAMES_FILE = ("_lab", "model_names.json")        # optional user-assigned model display names (sidecar; never modifies experiment artifacts or hashes)
+MAX_DISPLAY_NAME = 100
+_NAMES_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _names_file_lock(lock_path, timeout_s=10.0):
+    """Serialize read-modify-write updates to model_names.json across threads and processes."""
+    with _NAMES_LOCK:
+        os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
+        fh = open(lock_path, "a+b")
+        try:
+            fh.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                deadline = time.monotonic() + timeout_s
+                while True:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise LibraryError("timed out waiting to update model display names", 503)
+                        time.sleep(0.01)
+            else:
+                import fcntl
+                deadline = time.monotonic() + timeout_s
+                while True:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise LibraryError("timed out waiting to update model display names", 503)
+                        time.sleep(0.01)
+            try:
+                yield
+            finally:
+                if os.name == "nt":
+                    import msvcrt
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+                else:
+                    import fcntl
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        finally:
+            fh.close()
 TRAINING_HASH_COVERS = ("env, reward, ppo, policy, normalize, mask, training budget and n_envs. It does not cover the "
                         "seed, checkpoint frequency, evaluation frequency or logging, and it does not guarantee identical "
                         "trained weights or gameplay.")
@@ -148,6 +203,182 @@ def portable_bytes(name, data):
     except (ValueError, UnicodeDecodeError):
         pass
     return data
+
+
+def format_steps_compact(n):
+    """Format a step or sample count concisely for display names (e.g. 5001216 -> '5Mil', 151552 -> '150K', 15000 -> '15K')."""
+    if not isinstance(n, (int, float)) or isinstance(n, bool) or not math.isfinite(n) or n <= 0:
+        return None
+    if n >= 1_000_000:
+        m = n / 1_000_000
+        r = round(m, 1)
+        if abs(m - r) <= 0.025:
+            return f"{r:g}Mil"
+        return f"{m:.2g}Mil"
+    if n >= 1_000:
+        k = n / 1_000
+        ten = round(k / 10) * 10
+        if k >= 20 and abs(k - ten) <= max(2.0, k * 0.03):
+            return f"{int(ten)}K"
+        if abs(k - round(k)) <= 0.25:
+            return f"{int(round(k))}K"
+        return f"{k:.1f}K"
+    return str(int(round(n)))
+
+
+def format_objective_label(objective):
+    """Convert a reward objective identifier into a readable label (e.g. 'profile_combined' -> 'Combined', 'safe_speedrun' -> 'Safe Speedrun')."""
+    if not objective or not isinstance(objective, str):
+        return None
+    raw = objective.strip()
+    if raw.startswith("profile_"):
+        raw = raw[len("profile_"):]
+    words = [w for w in re.split(r"[_\-\s]+", raw) if w]
+    return " ".join(w.capitalize() for w in words) if words else None
+
+
+def _training_methodology(entry, full_lineage=None):
+    """Distinguishing hybrid training methodology from verified metadata (Pipeline, Joint, Warmstart), or None."""
+    if isinstance(entry.get("pipeline"), dict) and entry["pipeline"]:
+        return "Pipeline"
+    lin = full_lineage if isinstance(full_lineage, dict) else {}
+    bc_details = (lin.get("behaviour_cloning") or {}).get("details") or []
+    for det in bc_details:
+        teacher = str((det or {}).get("teacher") or "").lower()
+        if "joint" in teacher:
+            return "Joint"
+    for st in lin.get("stages") or []:
+        if (st or {}).get("kind") in ("action_expansion", "action_expansion_bc"):
+            return "Warmstart"
+    return None
+
+
+def _effective_ppo_budget(entry, full_lineage=None):
+    """Resolve cumulative PPO step budget from verified metadata without double-counting."""
+    full = full_lineage if isinstance(full_lineage, dict) else {}
+    compact = entry.get("lineage") if isinstance(entry.get("lineage"), dict) else {}
+    inherited = full.get("inherited_ppo_steps") if full.get("inherited_ppo_steps") is not None else compact.get("inherited_ppo_steps")
+    cumulative = full.get("cumulative_ppo_steps") if full.get("cumulative_ppo_steps") is not None else compact.get("cumulative_ppo_steps")
+    budget = entry.get("training_budget")
+    done = entry.get("timesteps_done")
+    if isinstance(inherited, (int, float)) and not isinstance(inherited, bool) and inherited > 0:
+        if isinstance(cumulative, (int, float)) and not isinstance(cumulative, bool) and cumulative > 0:
+            return int(cumulative)
+    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0:
+        if not isinstance(done, (int, float)) or isinstance(done, bool) or done >= budget * 0.95:
+            return int(budget)
+        return int(done)
+    if isinstance(cumulative, (int, float)) and not isinstance(cumulative, bool) and cumulative > 0:
+        return int(cumulative)
+    if isinstance(done, (int, float)) and not isinstance(done, bool) and done > 0:
+        return int(done)
+    return None
+
+
+def _effective_bc_samples(entry, full_lineage=None):
+    """Resolve unique BC sample count from verified lineage/pipeline metadata (never double-counting inherited BC)."""
+    lin = full_lineage if isinstance(full_lineage, dict) else {}
+    compact = entry.get("lineage") if isinstance(entry.get("lineage"), dict) else {}
+    pipe = entry.get("pipeline") if isinstance(entry.get("pipeline"), dict) else {}
+    for val in ((lin.get("behaviour_cloning") or {}).get("total_samples"), compact.get("bc_samples"), pipe.get("bc_samples")):
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            return int(val)
+    return None
+
+
+def model_display_name(entry, *, cfg=None, full_lineage=None, include_objective=False, include_seed=False):
+    """Build a configuration-based human-readable model display name from verified experiment metadata."""
+    is_hybrid = bool(entry.get("hybrid")) or (entry.get("classification") or {}).get("policy") == "hybrid"
+    parts = ["Hybrid" if is_hybrid else "Standard"]
+    obj_label = format_objective_label(entry.get("objective"))
+    method = _training_methodology(entry, full_lineage) if is_hybrid else None
+    if method:
+        parts.append(method)
+        if include_objective and obj_label:
+            parts.append(obj_label)
+    elif obj_label:
+        parts.append(obj_label)
+    bc = _effective_bc_samples(entry, full_lineage)
+    if bc:
+        bc_str = format_steps_compact(bc)
+        if bc_str:
+            parts.append(f"BC{bc_str}")
+    ppo = _effective_ppo_budget(entry, full_lineage)
+    if ppo:
+        ppo_str = format_steps_compact(ppo)
+        if ppo_str:
+            parts.append(f"PPO{ppo_str}" if (is_hybrid or bc) else ppo_str)
+    ent = entry.get("ent_coef")
+    if ent is None and isinstance(cfg, dict):
+        ent = get_path(cfg, "ppo.ent_coef")
+    if isinstance(ent, (int, float)) and not isinstance(ent, bool) and math.isfinite(ent):
+        parts.append(f"Ent{ent:g}")
+    if include_seed and entry.get("seed") is not None:
+        parts.append(f"S{entry['seed']}")
+    if len(parts) <= 1:
+        return entry.get("name") or entry.get("id") or "Model"
+    return " ".join(parts)
+
+
+def resolve_display_names(entries, custom_names=None):
+    """Assign auto_display_name, custom_name, and display_name across a catalogue, disambiguating collisions by objective/seed."""
+    custom_names = custom_names if isinstance(custom_names, dict) else {}
+    flags = {}
+    for e in entries:
+        d = e.get("_detail") or {}
+        meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
+        sidecar = (custom_names.get(e["id"]) or {}).get("name") if isinstance(custom_names.get(e["id"]), dict) else None
+        meta_custom = meta.get("custom_name") or meta.get("display_name")
+        custom = clip(sidecar, MAX_DISPLAY_NAME) or clip(meta_custom, MAX_DISPLAY_NAME)
+        auto = model_display_name(e, cfg=d.get("config"), full_lineage=d.get("lineage"))
+        e["auto_display_name"] = auto
+        e["custom_name"] = custom or None
+        e["display_name"] = custom or auto
+        flags[e["id"]] = {"obj": False, "seed": False}
+
+    def _groups():
+        by = {}
+        for e in entries:
+            by.setdefault(e["display_name"], []).append(e)
+        return [g for g in by.values() if len(g) > 1]
+
+    # Pass 1: disambiguate colliding auto-named entries that differ in reward objective.
+    for group in _groups():
+        objs = {e.get("objective") for e in group}
+        if len(objs) > 1:
+            for e in group:
+                if not e["custom_name"]:
+                    d = e.get("_detail") or {}
+                    flags[e["id"]]["obj"] = True
+                    e["auto_display_name"] = model_display_name(e, cfg=d.get("config"), full_lineage=d.get("lineage"), include_objective=True)
+                    e["display_name"] = e["auto_display_name"]
+
+    # Pass 2: disambiguate remaining collisions by seed.
+    for group in _groups():
+        seeds = {e.get("seed") for e in group if e.get("seed") is not None}
+        if len(seeds) > 1 or any(e.get("seed") is not None for e in group):
+            for e in group:
+                if not e["custom_name"] and e.get("seed") is not None:
+                    d = e.get("_detail") or {}
+                    f = flags[e["id"]]
+                    f["seed"] = True
+                    e["auto_display_name"] = model_display_name(e, cfg=d.get("config"), full_lineage=d.get("lineage"),
+                                                                include_objective=f["obj"], include_seed=True)
+                    e["display_name"] = e["auto_display_name"]
+
+    # Pass 3: if identical config+seed exists across different sources (e.g. local vs reference), append source.
+    for group in _groups():
+        sources = {e.get("source") for e in group}
+        if len(sources) > 1:
+            for e in group:
+                if not e["custom_name"] and e.get("source"):
+                    e["auto_display_name"] = f"{e['auto_display_name']} ({e['source']})"
+                    e["display_name"] = e["auto_display_name"]
+
+    for e in entries:
+        for r in e.get("replays") or []:
+            r["owner_display_name"] = e["display_name"]
+    return entries
 
 
 class LibraryError(ValueError):
@@ -619,22 +850,35 @@ def experiment_summary(x, parsed):
             "problems": [clip(p, 300) for p in problems][:10], "warnings": [clip(p, 300) for p in (parsed.get("experiment_warnings") or [])][:10]}
 
 
+def scoped_replay_url(owner, file):
+    return f"/api/library/replay/{owner}/{file}"
+
+
 def replay_summary(file, title, parsed, url):
     s = parsed.get("source") if isinstance(parsed.get("source"), dict) else {}
     o = parsed.get("outcome") if isinstance(parsed.get("outcome"), dict) else {}
-    pellets = o.get("pellets_per_level") if isinstance(o.get("pellets_per_level"), list) else []
+    pellets = o.get("pellets_per_level") if isinstance(o.get("pellets_per_level"), list) else None
     ticks = o.get("level_clear_ticks") if isinstance(o.get("level_clear_ticks"), list) else []
+    fetch_url = url.split("?replay_url=", 1)[1] if "?replay_url=" in url else f"/replays/{file}"
+    engine = parsed.get("engine") if isinstance(parsed.get("engine"), dict) else {}
+    cap = engine.get("max_episode_steps")
+    reason = ("game_over" if o.get("terminated") is True else
+              "time_limit" if o.get("truncated") is True and cap is not None and o.get("steps") == cap else
+              "truncated" if o.get("truncated") is True else None)
     return {
         "file": file, "title": clip(title or parsed.get("title") or file, 300), "url": url, "kind": "single_episode",
+        "recording_id": fetch_url, "fetch_url": fetch_url, "source_run": s.get("run"), "training": s.get("training"),
         "checkpoint": s.get("checkpoint"), "timesteps": s.get("timesteps"), "suite": s.get("suite"),
         "deterministic": s.get("deterministic"), "episode": s.get("episode"), "selected_by": s.get("selected_by"),
+        "rank": s.get("rank"), "of": s.get("of"),
         "eval_seed": s.get("eval_seed"), "eval_hash": s.get("eval_hash"), "training_hash": s.get("training_hash"),
         "noop_start": parsed.get("noop_start"), "actions": parsed.get("n_actions"), "engine": parsed.get("engine"),
         "experiment": experiment_summary(parsed["experiment"], parsed) if parsed.get("experiment") else None,
         "outcome": {"score": o.get("score"), "levels_cleared": o.get("levels_cleared"), "level_clear_ticks": ticks,
-                    "pellets_total": sum(p for p in pellets if _number(p)), "pellets_per_level": pellets,
+                    "pellets_total": sum(pellets) if pellets is not None and all(_number(p) for p in pellets) else None, "pellets_per_level": pellets,
                     "deaths": o.get("deaths"), "steps": o.get("steps"), "game_ticks": o.get("game_ticks"),
-                    "terminated": o.get("terminated"), "truncated": o.get("truncated")},
+                    "dots_eaten_final_level": o.get("dots_eaten_final_level"),
+                    "terminated": o.get("terminated"), "truncated": o.get("truncated"), "termination_reason": o.get("termination_reason") or reason},
     }
 
 
@@ -661,6 +905,75 @@ def budget_options(entry, replay=None):
 
 # ---- the library -----------------------------------------------------------------------------------------------
 
+EVAL_FILE_RE = re.compile(r"^eval_([A-Za-z0-9._-]+?)(?:__([A-Za-z0-9_-]+))?\.json$")
+
+
+def standalone_evaluations(d):
+    """Repeated standalone evaluations (eval_<label>.json and eval_<label>__<eval_id>.json) in run directory `d`, newest first."""
+    if not d or not os.path.isdir(d):
+        return []
+    out = []
+    for f in sorted(os.listdir(d)):
+        m = EVAL_FILE_RE.match(f)
+        if not m:
+            continue
+        p = os.path.join(d, f)
+        if not os.path.isfile(p):
+            continue
+        rec = cached(p, read_json)
+        if not isinstance(rec, dict) or not isinstance(rec.get("suites"), dict):
+            continue
+        suites = {}
+        for sname, sdata in rec["suites"].items():
+            if isinstance(sdata, dict) and isinstance(sdata.get("summary"), dict):
+                suites[sname] = sdata["summary"]
+        mp = rec.get("model_provenance") if isinstance(rec.get("model_provenance"), dict) else None
+        out.append({
+            "file": f,
+            "evaluation_id": rec.get("evaluation_id") or m.group(2) or f[:-5],
+            "label": rec.get("label") or m.group(1),
+            "timesteps": rec.get("timesteps"),
+            "created": rec.get("created"),
+            "policy": rec.get("policy"),
+            "eval_hash": rec.get("eval_hash"),
+            "training_hash": rec.get("training_hash"),
+            "eval_protocol": rec.get("eval_protocol"),
+            "model_provenance": mp,
+            "suites": suites,
+            "bytes": os.path.getsize(p),
+        })
+    out.sort(key=lambda r: (r.get("created") or "", r["file"]), reverse=True)
+    return out
+
+
+def effective_lifecycle(d, *, is_active=False, has_summary=False):
+    """Resolve lifecycle state for a run directory `d` (checking pipeline root if `d` is `<pipeline>/ppo`)."""
+    if not d:
+        return None
+    proot = pipeline_root(d)
+    if proot:
+        has_ps = has_summary or os.path.isfile(os.path.join(proot, "pipeline_summary.json"))
+        lc = lifecycle_mod.effective_state(proot, is_active_job=is_active, has_summary=has_ps)
+        if lc is not None:
+            return lc
+    return lifecycle_mod.effective_state(d, is_active_job=is_active, has_summary=has_summary)
+
+
+def status_from_lifecycle(lc, *, is_active=False, has_summary=False):
+    """Map lifecycle state to Lab run status ('finished' | 'running' | 'failed' | 'cancelled' | 'interrupted' | 'incomplete')."""
+    if has_summary:
+        return "finished"
+    if is_active:
+        return "running"
+    if isinstance(lc, dict):
+        st = lc.get("status")
+        if st == "completed":
+            return "finished"
+        if st in ("running", "failed", "cancelled", "interrupted"):
+            return st
+    return "incomplete"
+
+
 class Library:
     """The experiment catalogue over a set of directories (defaults: this repository). running: a callable returning
     the names of runs being trained right now."""
@@ -686,15 +999,17 @@ class Library:
             index = cached(os.path.join(self.replay_dir, name), read_json)
             entries += (index or {}).get("replays", []) if isinstance(index, dict) else []
         out = []
+        seen = set()
         for e in entries:
             f = e.get("file") if isinstance(e, dict) else None
-            if not isinstance(f, str) or not FILE_RE.match(f):
+            if not isinstance(f, str) or not FILE_RE.match(f) or f in seen:
                 continue
             parsed = cached(os.path.join(self.replay_dir, f), parse_replay)
             if parsed is None:
                 self.problems.append(f"replay {f} is missing or not a valid replay")
                 continue
             out.append((f, e.get("title"), parsed))
+            seen.add(f)
         return out
 
     # -- shared pieces ------------------------------------------------------------------------------------------
@@ -735,20 +1050,26 @@ class Library:
                 p = os.path.join(d, "checkpoints", f"model_{n}_steps.zip")
                 if os.path.isfile(p):
                     files.append({"name": f"checkpoints/model_{n}_steps.zip", "bytes": os.path.getsize(p), "kind": "checkpoint", "export": "optional (weights)"})
+            for ev in standalone_evaluations(d):
+                files.append({"name": ev["file"], "bytes": ev["bytes"], "kind": "standalone evaluation", "export": "optional"})
+        standalone_count = len(standalone_evaluations(d)) if d and os.path.isdir(d) else 0
         return {"files": files, "config": has("config.json"), "meta": has("meta.json"), "model": has("model.zip") if model is None else model,
                 "checkpoints": checkpoints, "training_progress": has("progress.csv"),
-                "evaluation_history": bool(hist and hist["rows"]), "training_summary": has("train_summary.json"),
+                "evaluation_history": bool(hist and hist["rows"]), "standalone_evaluations": standalone_count,
+                "training_summary": has("train_summary.json"),
                 "replays": len(replays), "live": has("live.json")}
 
     def _header(self, cfg, meta, summary, name, source, entry_id):
         reward = (cfg or {}).get("reward") or {}
         mask = config_mod.mask_mode(cfg) if cfg and isinstance(cfg.get("mask", {}), dict) else None
         budget = get_path(cfg, "train.total_timesteps") if cfg else None
+        ent = get_path(cfg, "ppo.ent_coef") if cfg else None
         return {
             "format": FORMAT_ENTRY, "id": entry_id, "source": source, "name": name, "environment": "pacman",
             "objective": reward.get("objective", (meta or {}).get("objective")),
             "weights": reward.get("weights"), "seed": get_path(cfg, "train.seed") if cfg else (meta or {}).get("seed"),
             "training_budget": budget if isinstance(budget, int) else None,
+            "ent_coef": ent if isinstance(ent, (int, float)) and not isinstance(ent, bool) else None,
             "n_envs": get_path(cfg, "train.n_envs") if cfg else None,
             "algorithm": (meta or {}).get("algorithm") or (("MaskablePPO" if mask == "stationary" else "PPO") if mask else None),
             "action_mask": mask or (meta or {}).get("action_mask"),
@@ -786,6 +1107,19 @@ class Library:
         e["provenance"] = self._provenance(meta, e.get("status"), replays, **(extra_prov or {}))
         e["hybrid"] = hybrid_summary(cfg, meta)
         e["classification"] = model_class.classify(cfg, meta, e.get("algorithm"))
+        for r in replays:
+            r["owner_id"] = e["id"]
+            r["owner_name"] = e["name"]
+            verified = cfg and cs["verification"] != "mismatch" and all(
+                r.get(key) and r[key] == (meta or {}).get(key) for key in ("training_hash", "eval_hash"))
+            if verified:
+                r["classification"] = e["classification"]
+                r["classification_source"] = "matching owner training and evaluation hashes"
+            if r.get("selected_by") == "max_score" and r.get("checkpoint") == "final" and verified:
+                best = (((summary or {}).get("final_eval") or {}).get(r.get("suite")) or {}).get("score") or {}
+                score = r["outcome"].get("score")
+                if _number(score) and _number(best.get("max")) and score != best["max"]:
+                    r["metadata_notes"] = [f"Recorded selection is max_score, but the saved final evaluation maximum is {best['max']:,} (recording: {score:,})."]
         lin = None
         if run_dir and os.path.isdir(run_dir):
             lin = lineage_mod.for_run(run_dir, current_steps=e.get("timesteps_done"))
@@ -802,7 +1136,10 @@ class Library:
               else "legacy")
         e["collision_mode"] = cm
         e["pipeline"] = pipeline_info(run_dir)
-        e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin}
+        standalone = standalone_evaluations(run_dir) if run_dir and os.path.isdir(run_dir) else []
+        e["standalone_evaluations"] = standalone
+        e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin,
+                        "standalone_evaluations": standalone, "lifecycle": e.get("lifecycle")}
         return e
 
     # -- bundled ------------------------------------------------------------------------------------------------
@@ -931,12 +1268,32 @@ class Library:
 
     # -- local --------------------------------------------------------------------------------------------------
 
-    def _run_replays(self, run):
+    def _run_replays(self, run, folder=None):
         out = []
+        meta = cached(os.path.join(folder, "meta.json"), read_json) if folder else None
+        meta = meta if isinstance(meta, dict) else {}
+        owned_path = "runs/" + os.path.relpath(folder, self.runs_dir).replace(os.sep, "/") + "/config.json" if folder else None
+        actual_path = os.path.relpath(os.path.join(folder, "config.json"), ROOT).replace(os.sep, "/") if folder else None
         for f, title, parsed in self.replay_index():
             s = parsed.get("source")
-            if isinstance(s, dict) and s.get("run") == run:
+            if not isinstance(s, dict):
+                continue
+            training = s.get("training") if isinstance(s.get("training"), dict) else {}
+            recorded_path = str(training.get("from") or "").replace("\\", "/")
+            path_matches = owned_path and (recorded_path in (owned_path, actual_path) or recorded_path.endswith("/" + owned_path))
+            owner_matches = path_matches if recorded_path and folder else s.get("run") == run
+            if owner_matches and not any(meta.get(k) and s.get(k) and meta[k] != s[k] for k in ("training_hash", "eval_hash")):
                 out.append(replay_summary(f, title, parsed, f"/replay.html?replay={f}"))
+        return out
+
+    def _folder_replays(self, folder, owner):
+        out = []
+        rdir = os.path.join(folder, "replays")
+        if os.path.isdir(rdir):
+            for f in sorted(os.listdir(rdir)):
+                parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
+                if parsed:
+                    out.append(replay_summary(f, parsed.get("title"), parsed, f"/replay.html?replay_url={scoped_replay_url(owner, f)}"))
         return out
 
     def local(self):
@@ -947,14 +1304,60 @@ class Library:
         for name in sorted(os.listdir(self.runs_dir)):
             if name[0] in "_." or not NAME_RE.match(name) or not os.path.isdir(os.path.join(self.runs_dir, name)):
                 continue
+            top_dir = os.path.join(self.runs_dir, name)
             d = run_folder(self.runs_dir, name)                 # runs/<name>, or the PPO stage of a hybrid BC->PPO pipeline run
             cfg = cached(os.path.join(d, "config.json"), read_json)
-            if not isinstance(cfg, dict) or not isinstance(cfg.get("train"), dict) or not isinstance(cfg.get("reward"), dict):
-                continue                                       # not an experiment folder (references/, discovery runs, ...)
-            out.append(self._run_dir_entry(f"local:{name}", "local", name, d, cfg, running=running,
-                                           replays=self._run_replays(name)))
-        out.sort(key=lambda e: e["provenance"].get("started") or "", reverse=True)
+            if isinstance(cfg, dict) and isinstance(cfg.get("train"), dict) and isinstance(cfg.get("reward"), dict):
+                out.append(self._run_dir_entry(f"local:{name}", "local", name, d, cfg, running=running,
+                                               replays=self._folder_replays(d, f"local:{name}") + self._run_replays(name, d)))
+            elif os.path.isfile(os.path.join(top_dir, "pipeline_config.json")):
+                out.append(self._pipeline_only_entry(name, top_dir, running=running))
+        out.sort(key=lambda e: e["provenance"].get("started") or (e.get("lifecycle") or {}).get("started_at") or "", reverse=True)
         return out
+
+    def _pipeline_only_entry(self, name, top_dir, running=()):
+        """Entry for a hybrid BC->PPO pipeline run whose PPO stage has not written ppo/config.json yet
+        (e.g., running, failed, cancelled, or interrupted during demos or BC)."""
+        pc = cached(os.path.join(top_dir, "pipeline_config.json"), read_json) or {}
+        bc_dir = os.path.join(top_dir, "bc")
+        bc_meta = cached(os.path.join(bc_dir, "meta.json"), read_json) if os.path.isdir(bc_dir) else None
+        bc_cfg = cached(os.path.join(bc_dir, "config.json"), read_json) if os.path.isdir(bc_dir) else None
+        pipe = pc.get("pipeline") if isinstance(pc.get("pipeline"), dict) else {}
+        ppo = pc.get("ppo") if isinstance(pc.get("ppo"), dict) else {}
+        has_ps = os.path.isfile(os.path.join(top_dir, "pipeline_summary.json"))
+        lc = lifecycle_mod.effective_state(top_dir, is_active_job=(name in running), has_summary=has_ps)
+        st = status_from_lifecycle(lc, is_active=(name in running), has_summary=has_ps)
+        cs = config_status(bc_cfg if isinstance(bc_cfg, dict) else None, "original",
+                           f"runs/{name}/pipeline_config.json",
+                           (bc_meta or {}).get("training_hash"), (bc_meta or {}).get("eval_hash"))
+        e = {
+            "format": FORMAT_ENTRY, "id": f"local:{name}", "source": "local", "name": name, "environment": "pacman",
+            "objective": pipe.get("objective"), "weights": (pc.get("reward") or {}).get("weights"),
+            "seed": ppo.get("seed"), "training_budget": ppo.get("total_timesteps"),
+            "ent_coef": ppo.get("ent_coef"), "n_envs": ppo.get("n_envs"),
+            "algorithm": "MaskablePPO" if pipe.get("mask_mode") == "stationary" else "PPO",
+            "action_mask": pipe.get("mask_mode"), "timesteps_done": 0,
+            "status": st, "suites": [], "started": (lc or {}).get("started_at") or (bc_meta or {}).get("started"),
+            "folder": f"runs/{name}", "lifecycle": lc,
+        }
+        files = []
+        for rel, kind in (("pipeline_config.json", "pipeline configuration"), ("lifecycle.json", "lifecycle state"),
+                          ("pipeline_status.json", "pipeline progress"), ("demos/meta.json", "demonstrations metadata"),
+                          ("demos/demos.npz", "demonstrations dataset"), ("bc/config.json", "BC configuration"),
+                          ("bc/meta.json", "BC provenance"), ("bc/model.zip", "BC model")):
+            p = os.path.join(top_dir, *rel.split("/"))
+            if os.path.isfile(p):
+                files.append({"name": rel, "bytes": os.path.getsize(p), "kind": kind, "export": "not exported"})
+        art = {"files": files, "config": False, "meta": isinstance(bc_meta, dict), "model": os.path.isfile(os.path.join(bc_dir, "model.zip")),
+               "checkpoints": [], "training_progress": False, "evaluation_history": False, "standalone_evaluations": 0,
+               "training_summary": False, "replays": 0, "live": False}
+        e = self._finish(e, bc_cfg if isinstance(bc_cfg, dict) else None, cs, [], art, bc_meta, None, None,
+                         extra_prov={"original_name": name}, run_dir=top_dir)
+        e["collision_mode"] = pipe.get("collision_mode") or e.get("collision_mode") or "legacy"
+        e["lifecycle"] = lc
+        e["_detail"]["lifecycle"] = lc
+        e["_detail"]["pipeline_config"] = pc
+        return e
 
     def reference(self):
         """Tracked reference runs (reference_runs/<name>): the same experiment folders as runs/, listed as source "reference" and never modified
@@ -969,18 +1372,7 @@ class Library:
             cfg = cached(os.path.join(d, "config.json"), read_json)
             if not isinstance(cfg, dict) or not isinstance(cfg.get("train"), dict) or not isinstance(cfg.get("reward"), dict):
                 continue
-            replays, seen = [], set()
-            rdir = os.path.join(d, "replays")
-            if os.path.isdir(rdir):
-                for f in sorted(os.listdir(rdir)):
-                    parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
-                    if parsed:
-                        replays.append(replay_summary(f, parsed.get("title"), parsed,
-                                                      f"/replay.html?replay_url=/api/library/replay/reference:{name}/{f}"))
-                        seen.add(f)
-            for r in self._run_replays(name):
-                if r["file"] not in seen:
-                    replays.append(r)
+            replays = self._folder_replays(d, f"reference:{name}")
             e = self._run_dir_entry(f"reference:{name}", "reference", name, d, cfg, replays=replays)
             e["read_only"] = True
             out.append(e)
@@ -1005,10 +1397,12 @@ class Library:
             cs = config_status(cfg, "exported", detail, (meta or {}).get("training_hash") or hashes.get("training"),
                                (meta or {}).get("eval_hash") or hashes.get("evaluation"))
         e = self._header(cfg, meta, summary, name, source, entry_id)
+        lc = effective_lifecycle(d, is_active=(source == "local" and name in running), has_summary=bool(summary))
         if source == "local":
-            e["status"] = "finished" if summary else "running" if name in running else "incomplete"
+            e["status"] = status_from_lifecycle(lc, is_active=(name in running), has_summary=bool(summary))
         else:
             e["status"] = "finished" if summary else "incomplete"
+        e["lifecycle"] = lc
         if e["timesteps_done"] is None and hist and hist["rows"]:
             e["timesteps_done"] = hist["rows"][-1].get("timesteps")
         if e["timesteps_done"] is None and e["status"] == "running":
@@ -1042,14 +1436,7 @@ class Library:
             cfg = cfg if isinstance(cfg, dict) else None
             imp = cached(os.path.join(d, "import.json"), read_json)
             imp = imp if isinstance(imp, dict) else None
-            replays = []
-            rdir = os.path.join(d, "replays")
-            if os.path.isdir(rdir):
-                for f in sorted(os.listdir(rdir)):
-                    parsed = FILE_RE.match(f) and cached(os.path.join(rdir, f), parse_replay)
-                    if parsed:
-                        replays.append(replay_summary(f, parsed.get("title"), parsed,
-                                                      f"/replay.html?replay_url=/api/library/replay/{name}/{f}"))
+            replays = self._folder_replays(d, f"imported:{name}")
             e = self._run_dir_entry(f"imported:{name}", "imported", clip(exp.get("name"), 120) or name, d, cfg,
                                     replays=replays, exp=exp, imported=imp)
             e["import_folder_id"] = name
@@ -1066,10 +1453,56 @@ class Library:
         out.sort(key=lambda e: (e["provenance"].get("import") or {}).get("imported_at") or "", reverse=True)
         return out
 
+    # -- custom display names (sidecar in runs/_lab/model_names.json; never alters experiment artifacts) --------
+
+    def names_path(self):
+        return os.path.join(self.runs_dir, *MODEL_NAMES_FILE)
+
+    def custom_names(self):
+        try:
+            data = read_json(self.names_path())
+        except (OSError, ValueError):
+            return {}
+        models = data.get("models") if isinstance(data, dict) else None
+        return {k: v for k, v in (models or {}).items() if isinstance(k, str) and isinstance(v, dict)}
+
+    def set_custom_name(self, entry_id, name):
+        """Set or clear (empty string) a custom display name for a model. Only the sidecar changes."""
+        self.find(entry_id)
+        cleaned = clip(name, MAX_DISPLAY_NAME)
+        path = self.names_path()
+        with _names_file_lock(f"{path}.lock"):
+            data = self.custom_names()
+            if cleaned:
+                data[entry_id] = {"name": cleaned, "updated": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            else:
+                data.pop(entry_id, None)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}"
+            try:
+                with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump({"schema": "skillforge-model-names/1", "models": data}, f, indent=2)
+                    f.flush()
+                    try:
+                        os.fsync(f.fileno())
+                    except OSError:
+                        pass
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+        updated = self.find(entry_id)
+        return {"id": updated["id"], "name": updated["name"], "display_name": updated["display_name"],
+                "auto_display_name": updated["auto_display_name"], "custom_name": updated["custom_name"]}
+
     # -- catalogue ----------------------------------------------------------------------------------------------
 
     def all(self):
-        return self.bundled() + self.reference() + self.local() + self.imported()
+        entries = self.bundled() + self.reference() + self.local() + self.imported()
+        return resolve_display_names(entries, self.custom_names())
 
     def entries(self):
         """All experiments, without the heavy fields (configuration and histories); see get() for those."""
@@ -1094,8 +1527,7 @@ class Library:
         source, _, name = entry_id.partition(":")
         if source not in SOURCES or not NAME_RE.match(name):
             raise LibraryError(f"bad experiment id {entry_id!r}", 400)
-        entry = next((e for e in {"bundled": self.bundled, "reference": self.reference, "local": self.local, "imported": self.imported}[source]()
-                      if e["id"] == entry_id), None)
+        entry = next((e for e in self.all() if e["id"] == entry_id), None)
         if entry is None:
             raise LibraryError(f"no experiment {entry_id!r}", 404)
         return entry
@@ -1125,11 +1557,11 @@ class Library:
         return f"{name}.config.json", (json.dumps(cfg, indent=2) + "\n").encode()
 
     def replay_file(self, entry_id, file):
-        """Path of a replay stored inside an imported or reference experiment folder."""
+        """Path of a recording stored inside its owning experiment folder."""
         e = self.find(entry_id)
-        if e["source"] not in ("imported", "reference") or not FILE_RE.match(file or "") or not any(r["file"] == file for r in e["replays"]):
+        if e["source"] not in ("imported", "reference", "local") or not FILE_RE.match(file or "") or not any(r["fetch_url"] == scoped_replay_url(entry_id, file) for r in e["replays"]):
             raise LibraryError("no such replay", 404)
-        base = os.path.join(self.import_dir, e["import_folder_id"]) if e["source"] == "imported" else run_folder(self.reference_dir, e["name"])
+        base = os.path.join(self.import_dir, e["import_folder_id"]) if e["source"] == "imported" else run_folder(self.reference_dir if e["source"] == "reference" else self.runs_dir, e["name"])
         path = os.path.join(base, "replays", file)
         if not os.path.isfile(path):
             raise LibraryError("no such replay", 404)
@@ -1202,8 +1634,26 @@ class Library:
         if folder:
             for f in ("meta.json", "train_summary.json", "eval_history.csv") + \
                      (("evals.jsonl", "hybrid_eval.jsonl", "hybrid_telemetry.json") if include_evaluations else ()):
-                if os.path.isfile(os.path.join(folder, f)):
-                    files[f] = os.path.join(folder, f)
+                fp = os.path.join(folder, f)
+                if os.path.isfile(fp):
+                    if f == "meta.json":
+                        # Exclude local source snapshot paths/uncommitted file lists from exported packages by default
+                        m_obj = read_json(fp)
+                        if isinstance(m_obj, dict) and isinstance(m_obj.get("source_provenance"), dict):
+                            m_clean = json.loads(json.dumps(m_obj))
+                            sp = m_clean["source_provenance"]
+                            sp.pop("snapshot_dir", None)
+                            sp.pop("modified_files", None)
+                            sp.pop("untracked_files", None)
+                            sp["snapshot_exported"] = False
+                            files[f] = (json.dumps(m_clean, indent=2) + "\n").encode("utf-8")
+                        else:
+                            files[f] = fp
+                    else:
+                        files[f] = fp
+            if include_evaluations:
+                for ev in standalone_evaluations(folder):
+                    files[ev["file"]] = os.path.join(folder, ev["file"])
             if include_models:
                 if os.path.isfile(os.path.join(folder, "model.zip")):
                     files["model.zip"] = os.path.join(folder, "model.zip")
@@ -1226,21 +1676,20 @@ class Library:
                             files[member] = os.path.join(base, n)
             else:
                 files.update(self.capability_files(d["config"]))
+        replay_members = []
         for r in e["replays"]:
-            if e["source"] == "imported":
-                path = os.path.join(self.import_dir, e["import_folder_id"], "replays", r["file"])
-            elif e["source"] == "reference":
-                ref_path = os.path.join(run_folder(self.reference_dir, e["name"]), "replays", r["file"])
-                path = ref_path if os.path.isfile(ref_path) else os.path.join(self.replay_dir, r["file"])
-            else:
-                path = os.path.join(self.replay_dir, r["file"])
+            path = self.replay_file(e["id"], r["file"]) if r["fetch_url"].startswith("/api/library/replay/") else os.path.join(self.replay_dir, r["file"])
             if os.path.isfile(path):
-                files[f"replays/{r['file']}"] = path
+                name = r["file"]
+                if f"replays/{name}" in files:
+                    name = f"{name[:-5][:90]}_{hashlib.sha256(r['recording_id'].encode()).hexdigest()[:12]}.json"
+                files[f"replays/{name}"] = path
+                replay_members.append({"file": name, "title": r["title"]})
         cs = e["config_status"]
         exp = {"format": FORMAT_ENTRY, "name": e["name"], "environment": e["environment"], "algorithm": e["algorithm"],
                "config_source": {"kind": cs["kind"], "detail": cs["detail"]},
                "hashes": {"training": e["hashes"]["training"], "evaluation": e["hashes"]["evaluation"]},
-               "replays": [{"file": r["file"], "title": r["title"]} for r in e["replays"] if f"replays/{r['file']}" in files],
+               "replays": replay_members,
                "origin": {"id": e["id"], "source": e["source"], "name": e["name"], "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                           "exporter": "skillforge-lab", "includes_model_weights": bool(include_models and any(
                               k == "model.zip" or k.startswith("checkpoints/") for k in files))},
@@ -1321,6 +1770,11 @@ class Library:
         for name in ("meta.json", "train_summary.json"):
             if name in blobs and self._json(blobs, name) is None:
                 raise LibraryError(f"{name} is not a JSON object")
+        for name in blobs:
+            if EVAL_FILE_RE.match(name):
+                ev = self._json(blobs, name)
+                if ev is None or not isinstance(ev.get("suites"), dict):
+                    raise LibraryError(f"{name} is not a valid standalone evaluation JSON object")
         for jl in ("evals.jsonl", "hybrid_eval.jsonl"):
             if jl in blobs:
                 try:
@@ -1388,6 +1842,8 @@ class Library:
     def _limit(name):
         if name in PACKAGE_FILES:
             return PACKAGE_FILES[name][1]
+        if EVAL_FILE_RE.match(name):
+            return MAX_TEXT_BYTES
         if name.startswith("capabilities/"):
             return MAX_SOURCE_MEMBER if name.endswith(".py") else MAX_TEXT_BYTES
         return MAX_REPLAY_BYTES if name.startswith("replays/") else MAX_MODEL_BYTES
@@ -1404,8 +1860,9 @@ class Library:
                 raise LibraryError(f"duplicate entry {n!r}")
             if "\\" in n or n.startswith("/") or ".." in n.split("/") or ":" in n or "\x00" in n:
                 raise LibraryError(f"unsafe path {n!r}")
-            if n not in PACKAGE_FILES and not REPLAY_MEMBER_RE.match(n) and not CHECKPOINT_MEMBER_RE.match(n) and not CAPABILITY_MEMBER_RE.match(n):
-                raise LibraryError(f"unexpected file {n!r} (allowed: {', '.join(sorted(PACKAGE_FILES))}, replays/*.json, checkpoints/model_<N>_steps.zip, "
+            is_eval = len(n) <= 128 and bool(EVAL_FILE_RE.match(n))
+            if n not in PACKAGE_FILES and not is_eval and not REPLAY_MEMBER_RE.match(n) and not CHECKPOINT_MEMBER_RE.match(n) and not CAPABILITY_MEMBER_RE.match(n):
+                raise LibraryError(f"unexpected file {n!r} (allowed: {', '.join(sorted(PACKAGE_FILES))}, eval_<label>[__<id>].json, replays/*.json, checkpoints/model_<N>_steps.zip, "
                                    "capabilities/manifest.json, capabilities/<skill>/v<N>/skill.py|record.json)")
             if i.flag_bits & 0x1:
                 raise LibraryError(f"{n!r} is encrypted")

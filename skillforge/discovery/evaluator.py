@@ -88,6 +88,7 @@ class SkillEvaluator:
         # PPO-relative protocol: one runner per pinned reference, pools and reference branches per (reference, pool)
         self._runners, self._ref_prov, self._pcf_points, self._pcf_facts, self._pcf_cache = None, None, {}, {}, {}
         self.ledger = SeedLedger(self.ev.get("seed_ledger", ""))
+        self._session_seed_users = {}
 
     def set_known_skills(self, skills):
         """[(skill_id, source)] of the accepted library skills; a specialist candidate must not duplicate their behaviour."""
@@ -356,7 +357,7 @@ class SkillEvaluator:
             "accepted": False, "feedback": "",
         }
         obj = objective if isinstance(objective, dict) else objective.to_dict()
-        report["protocol"] = self._protocol()
+        report["protocol"] = self._protocol(source_sha256=report["source_sha256"])
         try:
             skill = compile_skill(source)
         except SkillValidationError as e:
@@ -434,23 +435,59 @@ class SkillEvaluator:
         reqs += spec_mod.requirements(cf["summary"], self.ev["specialist"], self.acc, "heldout_cf:")
         return self._finish(report, reqs, "heldout_cf")
 
-    def _protocol(self):
+    def _seed_freshness(self, seeds, source_sha256=None):
+        """Check whether every seed in `seeds` is fresh across both static `inspected_seeds` and the persistent ledger."""
+        inspected = {int(x) for x in self.ev["inspected_seeds"]}
+        inspected_hits = [int(s) for s in seeds if int(s) in inspected]
+        prior_other = {}
+        for s in seeds:
+            si = int(s)
+            others = set(self.ledger.others(si, sha256=source_sha256))
+            sess = self._session_seed_users.get(si, set())
+            others |= {u for u in sess if source_sha256 is None or u != source_sha256}
+            prior_other[str(si)] = len(others)
+        reused_hits = [int(s) for s in seeds if prior_other[str(int(s))] > 0]
+        fresh = (not inspected_hits) and (not reused_hits)
+        return fresh, inspected_hits, prior_other, reused_hits
+
+    def _protocol(self, source_sha256=None):
         """What a reader needs to judge how strong the evidence is: the methodology, the seeds, and whether the confirmatory seed was fresh."""
         spec = self.ev["specialist"]
         specialist = self.acc["mode"] == "specialist"
         if self.acc["mode"] == "ppo_relative":
             p = self.ev["ppo_relative"]
-            fresh = not (set(p["confirm_seeds"]) & set(self.ev["inspected_seeds"]))
+            fresh, inspected_hits, prior_other, reused_hits = self._seed_freshness(p["confirm_seeds"], source_sha256=source_sha256)
+            if fresh:
+                ev_level = "confirmatory"
+            elif inspected_hits:
+                ev_level = "exploratory (a confirmatory seed was inspected before)"
+            else:
+                s0 = reused_hits[0]
+                ev_level = f"exploratory (confirmatory seed {s0} was already used by {prior_other[str(s0)]} other candidate(s))"
             return {"mode": "ppo_relative", "evaluator_version": EVALUATOR_VERSION, "ppo_relative_protocol": ppo_mod.version(p), "outcome": p["outcome"], "confirm_seeds": list(p["confirm_seeds"]),
-                    "confirm_seeds_fresh": fresh, "inspected_seeds": list(self.ev["inspected_seeds"]), "config_hash": config_hash(self.cfg),
+                    "confirm_seeds_fresh": fresh, "inspected_seeds": list(self.ev["inspected_seeds"]), "seed_ledger": self.ev.get("seed_ledger") or None,
+                    "seed_prior_candidates": prior_other, "config_hash": config_hash(self.cfg),
                     "protocol_hash": protocol_hash(self.cfg, EVALUATOR_VERSION), "references": self.references(),
-                    "evidence_level": "confirmatory" if fresh else "exploratory (a confirmatory seed was inspected before)"}
-        fresh = spec["confirm_seed"] not in set(self.ev["inspected_seeds"])
+                    "evidence_level": ev_level}
+        fresh, inspected_hits, prior_other, reused_hits = (
+            self._seed_freshness([spec["confirm_seed"]], source_sha256=source_sha256) if specialist else (None, [], {}, [])
+        )
+        if not specialist:
+            ev_level = "baseline (original gates)"
+        elif fresh:
+            ev_level = "confirmatory"
+        elif inspected_hits:
+            ev_level = "exploratory (the confirmatory seed was inspected before)"
+        else:
+            s0 = reused_hits[0]
+            ev_level = f"exploratory (confirmatory seed {s0} was already used by {prior_other[str(s0)]} other candidate(s))"
         return {"mode": self.acc["mode"], "evaluator_version": EVALUATOR_VERSION, "specialist_protocol": spec_mod.PROTOCOL_VERSION if specialist else None,
                 "confirm_seed": spec["confirm_seed"] if specialist else None, "confirm_seed_fresh": fresh if specialist else None,
-                "inspected_seeds": list(self.ev["inspected_seeds"]), "config_hash": config_hash(self.cfg),
+                "inspected_seeds": list(self.ev["inspected_seeds"]),
+                **({"seed_ledger": self.ev.get("seed_ledger") or None, "seed_prior_candidates": prior_other} if specialist else {}),
+                "config_hash": config_hash(self.cfg),
                 "protocol_hash": protocol_hash(self.cfg, EVALUATOR_VERSION),
-                "evidence_level": ("confirmatory" if fresh else "exploratory (the confirmatory seed was inspected before)") if specialist else "baseline (original gates)"}
+                "evidence_level": ev_level}
 
     # -- PPO-relative protocol
     def references(self):
@@ -495,15 +532,30 @@ class SkillEvaluator:
                 "references": by_ref, "primary": names[0], "summary": by_ref[names[0]], "examples": examples}
 
     def _use_seeds(self, report, seeds, sha, stage):
-        """Record confirmatory seed use in the persistent ledger; a seed another candidate used before makes the evidence exploratory."""
+        """Persist confirmatory seed allocation and usage; any previously inspected or reused seed forces exploratory evidence."""
         proto = report["protocol"]
         prior = proto.setdefault("seed_prior_candidates", {})
+        inspected = {int(x) for x in self.ev["inspected_seeds"]}
+        self.ledger.allocate(seeds, owner=sha, protocol=proto["mode"], protocol_hash=proto["protocol_hash"], stage=stage)
         for s in seeds:
-            others = self.ledger.others(s, sha)
-            prior[str(s)] = len(others)
-            self.ledger.record(s, sha, proto["mode"], proto["protocol_hash"], stage)
-            if others:
-                proto["evidence_level"] = f"exploratory (confirmatory seed {s} was already used by {len(others)} other candidate(s))"
+            si = int(s)
+            others = set(self.ledger.others(si, sha))
+            others |= {u for u in self._session_seed_users.get(si, set()) if u != sha}
+            prior[str(si)] = len(others)
+            self.ledger.record(si, sha, proto["mode"], proto["protocol_hash"], stage)
+            self._session_seed_users.setdefault(si, set()).add(sha)
+            if si in inspected:
+                if "confirm_seeds_fresh" in proto:
+                    proto["confirm_seeds_fresh"] = False
+                if "confirm_seed_fresh" in proto:
+                    proto["confirm_seed_fresh"] = False
+                proto["evidence_level"] = f"exploratory (confirmatory seed {si} was inspected before)"
+            elif others:
+                if "confirm_seeds_fresh" in proto:
+                    proto["confirm_seeds_fresh"] = False
+                if "confirm_seed_fresh" in proto:
+                    proto["confirm_seed_fresh"] = False
+                proto["evidence_level"] = f"exploratory (confirmatory seed {si} was already used by {len(others)} other candidate(s))"
 
     def _ppo_tail(self, report, skill, obj, reqs, outputs):
         """dev_pcf, held-out behaviour, then every confirmatory pool (heldout_pcf). Returns the finished report."""

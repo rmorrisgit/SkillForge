@@ -6,7 +6,8 @@ import { mountPublicNav } from "./public/nav.mjs";
 import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
 import { el, emptyState } from "./public/ui.mjs";
 import { ALL_REWARD_TERMS } from "./rewards_card.mjs";
-import { publicModels, trainingLineage, trainingParams } from "./public/model_info.mjs";
+import { formatObjectiveLabel, modelDisplayName, publicModels, trainingLineage, trainingParams } from "./public/model_info.mjs";
+import { catalogueRecordings, replayWatchHref } from "./public/replay_catalogue.mjs";
 import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
@@ -33,6 +34,8 @@ const REWARD_DESCRIPTIONS = {
   isolation: "Potential-based shaping against leaving isolated stray pellets.",
   exploration: "Potential-based shaping toward the maze region with the most pellets left.",
 };
+
+const objectiveLabel = formatObjectiveLabel;
 
 function formatRewardLabel(key) {
   return String(key || "")
@@ -77,7 +80,6 @@ const FILTERS = [
 const state = {
   models: [],
   skills: [],
-  replayIndex: [],
   error: null,
   filter: "all",
   selectedId: null,
@@ -135,49 +137,8 @@ async function fetchJson(url) {
   return res.json();
 }
 
-async function loadReplayIndex() {
-  const getList = (p) =>
-    fetch(p, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => (Array.isArray(d?.replays) ? d.replays : []))
-      .catch(() => []);
-  const [tracked, local] = await Promise.all([getList("/replays/index.json"), getList("/replays/index.local.json")]);
-  const seen = new Set();
-  const out = [];
-  for (const r of [...tracked, ...local]) {
-    if (r && r.file && !seen.has(r.file)) {
-      seen.add(r.file);
-      out.push(r);
-    }
-  }
-  state.replayIndex = out;
-}
-
 function replaysForModel(m) {
-  if (!m?.name) return [];
-  const out = [];
-  const seen = new Set();
-  for (const r of m.replays || []) {
-    if (r && r.file && !seen.has(r.file)) {
-      seen.add(r.file);
-      out.push(r);
-    }
-  }
-  const prefixFile = `${m.name}_`;
-  const prefixTitle = `${m.name} |`;
-  for (const r of state.replayIndex) {
-    if (r && r.file && !seen.has(r.file) && (r.file.startsWith(prefixFile) || (r.title && r.title.startsWith(prefixTitle)))) {
-      seen.add(r.file);
-      out.push(r);
-    }
-  }
-  return out;
-}
-
-function replayWatchHref(r) {
-  const m = /replay_url=([^&]+)/.exec(r?.url || "");
-  if (m) return `/?mode=replay&replay_url=${encodeURIComponent(decodeURIComponent(m[1]))}`;
-  return `/?mode=replay&replay=${encodeURIComponent(r.file)}`;
+  return m ? catalogueRecordings([m]) : [];
 }
 
 function loadModelEval(m) {
@@ -291,7 +252,7 @@ function openRewardObjectives() {
   const m = state.models.find((x) => x.id === state.selectedId) || null;
   openRewardObjectivesModal({
     selected: m?.objective || null,
-    modelName: m?.name || "",
+    modelName: modelDisplayName(m),
     modelWeights: m?.weights && typeof m.weights === "object" ? m.weights : null,
     formatLabel: formatRewardLabel,
     formatWeight,
@@ -405,7 +366,7 @@ function renderModelList() {
       el(
         "div",
         { class: "sf-set-card-head" },
-        el("span", { class: "sf-set-card-name" }, m.name)
+        el("span", { class: "sf-set-card-name", title: m.name }, modelDisplayName(m))
       ),
       icons.length ? el("div", { class: "sf-set-icons-row" }, icons) : null,
       el(
@@ -413,7 +374,7 @@ function renderModelList() {
         { class: "sf-set-card-meta" },
         el("span", {}, policyLabel(m)),
         steps ? el("span", {}, `${fmtSteps(steps)} PPO`) : null,
-        m.objective ? el("span", {}, m.objective) : null
+        m.objective ? el("span", { title: m.objective !== objectiveLabel(m.objective) ? m.objective : null }, objectiveLabel(m.objective)) : null
       )
     );
   });
@@ -473,7 +434,7 @@ function buildLineageSection(m, detail) {
 
   // PPO environment steps: three separate numbers, each shown only when recorded
   const ppo = [
-    L.cumulative != null ? metaItem("Cumulative PPO steps", fmtInt(L.cumulative), { mono: true }) : metaItem("Cumulative PPO steps", unknown("not verified"), {}),
+    L.cumulative != null ? metaItem(L.inherited > 0 ? "Cumulative PPO steps" : "PPO steps", fmtInt(L.cumulative), { mono: true }) : metaItem("Cumulative PPO steps", unknown("not verified"), {}),
     L.current != null ? metaItem("Current run PPO steps", fmtInt(L.current), { mono: true }) : null,
     L.inherited != null ? metaItem("Inherited PPO steps", fmtInt(L.inherited), { mono: true }) : (L.cumulative != null ? null : metaItem("Inherited PPO steps", unknown("not verified"), {})),
   ].filter(Boolean);
@@ -513,14 +474,17 @@ function buildLineageSection(m, detail) {
     : null;
 
   const params = trainingParams(detail);
+  const engineVal = m.collision_mode === "strict" ? "Strict collision" : "Legacy";
+  const paramItems = [
+    metaItem("Engine", engineVal),
+    ...params.rows.map(([k, v]) => metaItem(k, v, { mono: true })),
+  ];
   const paramBox = el(
     "details",
     { class: "sf-rew-disabled-toggle", style: "margin-top: 12px;", id: "sf-model-training-params" },
     el("summary", {}, "Training parameters"),
-    params.rows.length
-      ? el("div", { class: "sf-meta-list", style: "margin-top: 8px;" }, params.rows.map(([k, v]) => metaItem(k, v, { mono: true })))
-      : el("div", { class: "sf-note", style: "margin-top: 8px;" }, params.note || "No recorded training settings."),
-    params.rows.length && params.note ? el("div", { class: "sf-note", style: "margin-top: 8px;" }, params.note) : null
+    el("div", { class: "sf-meta-list", style: "margin-top: 8px;" }, paramItems),
+    params.note ? el("div", { class: "sf-note", style: "margin-top: 8px;" }, params.note) : null
   );
 
   const sub = (text) => el("div", { class: "sf-lineage-sub" }, text);
@@ -554,12 +518,11 @@ function renderModelDetail(m, compareRun, detail) {
   if (!host) return;
   state.shown = [m, compareRun, detail];
 
-  const isStrict = m.collision_mode === "strict";
-
+  const displayName = modelDisplayName(m);
   const metaItems = [
+    m.name && m.name !== displayName ? metaItem("Experiment ID", m.name, { mono: true }) : null,
     metaItem("Policy architecture", policyLabel(m)),
-    metaItem("Engine", isStrict ? "Strict collision" : "Legacy"),
-    m.objective ? metaItem("Reward objective", m.objective, { mono: true }) : null,
+    m.objective ? metaItem("Reward objective", objectiveLabel(m.objective), { mono: true }) : null,
     m.hybrid?.action_space_size ? metaItem("Action space", `${m.hybrid.action_space_size} actions (5 primitive + ${m.hybrid.skills?.length || 0})`, { mono: true }) : metaItem("Action space", "5 primitive actions", { mono: true }),
   ].filter(Boolean);                    // step counts and behaviour-cloning samples are in the Training Lineage section
 
@@ -646,7 +609,7 @@ function renderModelDetail(m, compareRun, detail) {
       ? el(
           "div",
           { class: "sf-models-list" },
-          replays.slice(0, 6).map((r) =>
+          replays.map((r) =>
             el(
               "div",
               { class: "sf-model-row" },
@@ -667,7 +630,7 @@ function renderModelDetail(m, compareRun, detail) {
       el(
         "section",
         { class: "sf-selected-card", style: "margin-bottom:0;" },
-        el("h2", { class: "sf-model-detail-title" }, m.name),
+        el("h2", { class: "sf-model-detail-title" }, displayName),
         el("div", { class: "sf-meta-list" }, metaItems),
         evalSection
       )
@@ -690,13 +653,13 @@ function renderModelDetail(m, compareRun, detail) {
     el(
       "section",
       { class: "sf-selected-card", style: "margin-bottom:0;" },
-      el("h2", { class: "sf-model-detail-title" }, m.name),
+      el("h2", { class: "sf-model-detail-title" }, displayName),
       el("div", { class: "sf-meta-list" }, metaItems),
       buildLineageSection(m, detail),
       evalSection,
       capSection,
       rewardSection,
-      replaySection
+      replaySection,
     )
   );
   // the charts live on the Training charts tab only
@@ -743,9 +706,10 @@ function buildRewardDesignSection(m) {
     el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Reward Design"),
     objective
       ? el("button", {
-          type: "button", class: "sf-rew-obj sf-rew-obj-btn mono", title: "Compare reward objectives",
-          "aria-label": `Reward objective ${objective}. Compare reward objectives`, onClick: openRewardObjectives,
-        }, objective)
+          type: "button", class: "sf-rew-obj sf-rew-obj-btn mono",
+          title: objective !== objectiveLabel(objective) ? `${objective} — Compare reward objectives` : "Compare reward objectives",
+          "aria-label": `Reward objective ${objectiveLabel(objective)}. Compare reward objectives`, onClick: openRewardObjectives,
+        }, objectiveLabel(objective))
       : null
   );
 
@@ -812,7 +776,6 @@ async function init() {
     const [lib, skillsRes] = await Promise.all([
       fetchJson("/api/library"),
       fetchJson("/api/skills").catch(() => ({ entries: [] })),
-      loadReplayIndex(),
     ]);
     state.models = publicModels(lib.entries);
     state.skills = skillsRes.entries || [];

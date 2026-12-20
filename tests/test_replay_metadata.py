@@ -23,7 +23,7 @@ ACTIONS = [0] * 12
 def suite_summary(score, completion):
     return {"episodes": 30, "completion_rate": completion, "score": {"mean": score, "std": 10.0, "max": score + 100},
             "levels_cleared": {"mean": 0.1}, "first_level_fraction": {"mean": 0.8}, "deaths": {"mean": 3.0}, "steps": {"mean": 900.0},
-            "first_level_clear_ticks": {"mean": 4000.0}}
+            "first_level_clear_ticks": {"mean": 4000.0, "min": 3500.0}}
 
 
 class Base(unittest.TestCase):
@@ -105,6 +105,7 @@ class Embedding(Base):
         r = self.make()
         agg = r["experiment"]["evaluation"]["aggregate"]
         self.assertEqual((agg["label"], agg["suite"], agg["score_mean"], agg["completion_rate"], agg["episodes"]), ("final", "sto_fixed", 900.0, 0.1, 30))
+        self.assertEqual(agg["first_level_clear_ticks_min"], 3500.0)
         self.assertEqual(r["experiment"]["evaluation"]["reference"]["records"], "evals.jsonl")
         ck = self.make(checkpoint=1000, timesteps=1000)["experiment"]["evaluation"]["aggregate"]
         self.assertEqual((ck["label"], ck["score_mean"]), ("1000", 500.0))

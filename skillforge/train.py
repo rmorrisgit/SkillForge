@@ -17,10 +17,10 @@ Writes runs/<name>/ (default name <objective>_<budget>_seed<N>, never overwritte
     live.json           with --live only: a snapshot of every training env, replaced a few times per second"""
 import argparse, csv, glob, hashlib, json, os, sys, time
 
-from skillforge import config as config_mod, curriculum, experiment_meta, lineage as lineage_mod
+from skillforge import config as config_mod, curriculum, experiment_meta, lifecycle as lifecycle_mod, lineage as lineage_mod, normalization
 from skillforge import cli_util
 from skillforge.envs import make_training_env
-from skillforge.evaluate import (algorithm, close_all, evaluate_model, history_header, history_row, make_eval_envs,
+from skillforge.evaluate import (algorithm, checkpoint_provenance, close_all, evaluate_model, history_header, history_row, make_eval_envs,
                                  print_results, record)
 from skillforge.metrics import reliable
 
@@ -85,7 +85,7 @@ def training_level_clears(run_dir, n_envs):
     return out
 
 
-def make_evaluator(cfg, run_dir):
+def make_evaluator(cfg, run_dir, *, defer_final=False):
     from stable_baselines3.common.callbacks import BaseCallback
 
     class PeriodicEval(BaseCallback):
@@ -100,6 +100,7 @@ def make_evaluator(cfg, run_dir):
             self.first_completion = {s["name"]: None for s in cfg["eval"]["suites"]}
             self.first_reliable = {s["name"]: None for s in cfg["eval"]["suites"]}
             self.final = None
+            self._finalized = False
 
         def _init_callback(self):
             self.envs = make_eval_envs(cfg)
@@ -115,10 +116,22 @@ def make_evaluator(cfg, run_dir):
             return True
 
         def _on_training_end(self):
-            # periodic evaluations happen during rollout collection, before that rollout's gradient update,
-            # so the final model always gets its own evaluation
-            self.final = self.evaluate("final")
-            close_all(self.envs)
+            if not defer_final:
+                self.finalize()
+
+        def finalize(self):
+            """Evaluate the final model (after model.zip and normalization have been saved when defer_final=True)
+            and close the evaluation environments."""
+            if self._finalized:
+                return self.final
+            self._finalized = True
+            try:
+                # periodic evaluations happen during rollout collection, before that rollout's gradient update,
+                # so the final model always gets its own evaluation
+                self.final = self.evaluate("final")
+            finally:
+                close_all(self.envs)
+            return self.final
 
         def evaluate(self, label):
             from skillforge.skills.hybrid_env import collect_telemetry, reset_telemetry
@@ -131,10 +144,12 @@ def make_evaluator(cfg, run_dir):
             if any(v is not None for v in tele.values()):         # hybrid run: what the policy selected, what was available, how long it kept a skill
                 with open(os.path.join(run_dir, "hybrid_eval.jsonl"), "a") as f:
                     f.write(json.dumps({"label": label, "timesteps": self.num_timesteps, "suites": tele}) + "\n")
-            eval_lin = lineage_mod.for_run(run_dir, checkpoint=None if label == "final" else int(self.num_timesteps),
-                                           current_steps=int(self.num_timesteps))
+            ckpt = None if label == "final" else int(self.num_timesteps)
+            mp = checkpoint_provenance(run_dir, checkpoint=ckpt, in_memory=False)
+            eval_lin = lineage_mod.for_run(run_dir, checkpoint=ckpt, current_steps=int(self.num_timesteps))
             with open(os.path.join(run_dir, "evals.jsonl"), "a") as f:
-                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps, lineage=eval_lin)) + "\n")
+                f.write(json.dumps(record(cfg, "ppo", results, label=label, timesteps=self.num_timesteps,
+                                          lineage=eval_lin, model_provenance=mp)) + "\n")
             with open(os.path.join(run_dir, "eval_history.csv"), "a", newline="") as f:
                 csv.writer(f).writerow(history_row(cfg, label, self.num_timesteps, round(time.perf_counter() - self.t0, 1), results))
             for name, r in results.items():
@@ -195,7 +210,9 @@ def StepCheckpoint(freq, path):
                 while self.next <= self.num_timesteps:
                     self.next += freq
                 os.makedirs(path, exist_ok=True)
-                self.model.save(os.path.join(path, f"model_{self.num_timesteps}_steps.zip"))
+                checkpoint = os.path.join(path, f"model_{self.num_timesteps}_steps.zip")
+                self.model.save(checkpoint)
+                normalization.save(self.model, checkpoint)
             return True
 
     return _StepCheckpoint()
@@ -219,94 +236,141 @@ def train(cfg, run_dir, live_hz=None):
     if os.path.isdir(run_dir) and os.listdir(run_dir):
         raise FileExistsError(f"{run_dir} already exists; choose another --name")
     os.makedirs(run_dir, exist_ok=True)
-    with open(os.path.join(run_dir, "config.json"), "w") as f:
-        json.dump(cfg, f, indent=2)
-    with open(os.path.join(run_dir, "meta.json"), "w") as f:
-        json.dump(run_metadata(cfg), f, indent=2)
+    lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="setup")
+    venv = None
+    model = None
+    evaluator = None
+    logger_closed = False
+    venv_closed = False
+    try:
+        with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        with open(os.path.join(run_dir, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(run_metadata(cfg), f, indent=2)
 
-    t = cfg["train"]
-    venv = make_training_env(cfg, monitor_dir=os.path.join(run_dir, "monitor"))
-    model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
-                           policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
-    model.set_logger(configure(run_dir, ["csv"]))
-    if t.get("init_model"):                       # warm start (e.g. a planner-cloned policy, diagnostics/planner_bc.py): policy and value weights only
-        src = algorithm(cfg).load(t["init_model"], device="cpu")
-        model.policy.load_state_dict(src.policy.state_dict())
-        del src
-    from skillforge.skills.hybrid_env import collect_telemetry, hybrid_wrappers
-    hybrids = hybrid_wrappers(venv)
-    if hybrids:                                   # hybrid run: tie the checkpoint to the exact skills and action mapping it trains with
+        t = cfg["train"]
+        venv = make_training_env(cfg, monitor_dir=os.path.join(run_dir, "monitor"))
+        norm_init = normalization.restore(venv, t["init_model"], cfg) if t.get("init_model") else {"status": "fresh" if venv.norm_reward else "disabled"}
+        model = algorithm(cfg)("MultiInputPolicy", venv, seed=t["seed"], device="cpu", verbose=0,
+                               policy_kwargs=dict(net_arch=cfg["policy"]["net_arch"]), **cfg["ppo"])
+        model.set_logger(configure(run_dir, ["csv"]))
+        if t.get("init_model"):                       # warm start (e.g. a planner-cloned policy, diagnostics/planner_bc.py): policy and value weights only
+            src = algorithm(cfg).load(t["init_model"], device="cpu")
+            model.policy.load_state_dict(src.policy.state_dict())
+            del src
+        from skillforge.skills.hybrid_env import collect_telemetry, hybrid_wrappers
+        hybrids = hybrid_wrappers(venv)
         meta_path = os.path.join(run_dir, "meta.json")
-        meta = json.load(open(meta_path))
-        meta["hybrid"] = hybrids[0].space.training_metadata()
-        if config_mod.option_steps(cfg) > 1:                       # multi-step hybrid PPO: how a selection executes (absent for single-step runs)
-            from skillforge.skills.option_ppo import OPTION_PPO_VERSION
-            from skillforge.skills.options import VERSION as OPTION_VERSION
-            meta["hybrid"]["steps_per_selection"] = "variable"
-            meta["hybrid"]["options"] = {"max_option_steps": config_mod.option_steps(cfg), "semantics": OPTION_VERSION, "trainer": OPTION_PPO_VERSION,
-                                         "timesteps": "primitive environment steps", "gamma": cfg["ppo"]["gamma"]}
-        meta["timer_features"] = bool(cfg.get("features", {}).get("timers"))
-        if cfg["hybrid"].get("skill_obs"):                            # only runs that use the option carry the key
-            meta["skill_obs"] = _skill_obs_meta(hybrids[0].space, cfg)
-        json.dump(meta, open(meta_path, "w"), indent=2)
-    elif cfg.get("hybrid", {}).get("availability_only"):          # information control: skills observed, not selectable
-        meta_path = os.path.join(run_dir, "meta.json")
-        meta = json.load(open(meta_path))
-        meta["skill_availability_features"] = {"manifest": cfg["hybrid"]["manifest"], "allow_experimental": bool(cfg["hybrid"].get("allow_experimental"))}
-        if cfg["hybrid"].get("skill_obs"):
-            from skillforge.skills.hybrid_env import build_space
-            meta["skill_obs"] = _skill_obs_meta(build_space(cfg), cfg)
-        json.dump(meta, open(meta_path, "w"), indent=2)
-    meta_path = os.path.join(run_dir, "meta.json")
-    with open(meta_path, encoding="utf-8") as f:
-        meta_cur = json.load(f)
-    meta_cur["lineage"] = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=None, meta=meta_cur)
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(meta_cur, f, indent=2)
-    if config_mod.option_steps(cfg) > 1:          # decisions are not environment steps: checkpoint by environment steps
-        checkpoints = StepCheckpoint(t["checkpoint_freq"], os.path.join(run_dir, "checkpoints"))
-    else:
-        checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
-                                         save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model")
-    evaluator = make_evaluator(cfg, run_dir)
-    callbacks = [checkpoints, evaluator]
-    if live_hz:
-        from skillforge.live import LiveView
-        callbacks.append(LiveView(run_dir, live_hz, total_timesteps=t["total_timesteps"]))
+        if hybrids:                                   # hybrid run: tie the checkpoint to the exact skills and action mapping it trains with
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+            meta["hybrid"] = hybrids[0].space.training_metadata()
+            if config_mod.option_steps(cfg) > 1:                       # multi-step hybrid PPO: how a selection executes (absent for single-step runs)
+                from skillforge.skills.option_ppo import OPTION_PPO_VERSION
+                from skillforge.skills.options import VERSION as OPTION_VERSION
+                meta["hybrid"]["steps_per_selection"] = "variable"
+                meta["hybrid"]["options"] = {"max_option_steps": config_mod.option_steps(cfg), "semantics": OPTION_VERSION, "trainer": OPTION_PPO_VERSION,
+                                             "timesteps": "primitive environment steps", "gamma": cfg["ppo"]["gamma"]}
+            meta["timer_features"] = bool(cfg.get("features", {}).get("timers"))
+            if cfg["hybrid"].get("skill_obs"):                            # only runs that use the option carry the key
+                meta["skill_obs"] = _skill_obs_meta(hybrids[0].space, cfg)
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(meta, f, indent=2)
+        elif cfg.get("hybrid", {}).get("availability_only"):          # information control: skills observed, not selectable
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+            meta["skill_availability_features"] = {"manifest": cfg["hybrid"]["manifest"], "allow_experimental": bool(cfg["hybrid"].get("allow_experimental"))}
+            if cfg["hybrid"].get("skill_obs"):
+                from skillforge.skills.hybrid_env import build_space
+                meta["skill_obs"] = _skill_obs_meta(build_space(cfg), cfg)
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(meta, f, indent=2)
+        with open(meta_path, encoding="utf-8") as f:
+            meta_cur = json.load(f)
+        meta_cur["lineage"] = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=None, meta=meta_cur)
+        meta_cur["reward_normalization"] = {"enabled": venv.norm_reward, "gamma": venv.gamma, "clip_reward": venv.clip_reward,
+                                            "epsilon": venv.epsilon, "initialization": norm_init}
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta_cur, f, indent=2)
+        if config_mod.option_steps(cfg) > 1:          # decisions are not environment steps: checkpoint by environment steps
+            checkpoints = StepCheckpoint(t["checkpoint_freq"], os.path.join(run_dir, "checkpoints"))
+        else:
+            checkpoints = CheckpointCallback(save_freq=max(t["checkpoint_freq"] // t["n_envs"], 1),
+                                             save_path=os.path.join(run_dir, "checkpoints"), name_prefix="model", save_vecnormalize=venv.norm_reward)
+        evaluator = make_evaluator(cfg, run_dir, defer_final=True)
+        callbacks = [checkpoints, evaluator]
+        if live_hz:
+            from skillforge.live import LiveView
+            callbacks.append(LiveView(run_dir, live_hz, total_timesteps=t["total_timesteps"]))
 
-    t0 = time.perf_counter()
-    model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList(callbacks))
-    wall = time.perf_counter() - t0
-    model.save(os.path.join(run_dir, "model.zip"))
-    model.logger.close()                          # releases progress.csv (an open handle blocks moving or removing the run on Windows)
-    hybrid_training = collect_telemetry(venv)
-    venv.close()
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="setup", stage_status="completed")
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="training")
+        t0 = time.perf_counter()
+        model.learn(total_timesteps=t["total_timesteps"], callback=CallbackList(callbacks))
+        final_model_path = os.path.join(run_dir, "model.zip")
+        model.save(final_model_path)
+        normalization.save(model, final_model_path)
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="training", stage_status="completed")
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="evaluation")
+        evaluator.finalize()
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="running", stage="evaluation", stage_status="completed")
+        wall = time.perf_counter() - t0
+        model.logger.close()                          # releases progress.csv (an open handle blocks moving or removing the run on Windows)
+        logger_closed = True
+        hybrid_training = collect_telemetry(venv)
+        venv.close()
+        venv_closed = True
 
-    steps = int(model.num_timesteps)
-    if hybrid_training is not None:
-        with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w") as f:
-            json.dump(hybrid_training, f, indent=2)
-    with open(meta_path, encoding="utf-8") as f:
-        meta_final = json.load(f)
-    final_lineage = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=steps, meta=meta_final)
-    meta_final["lineage"] = final_lineage
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(meta_final, f, indent=2)
-    summary = {
-        "total_timesteps": steps, "wall_seconds": round(wall, 1), "steps_per_second": round(steps / wall, 1),
-        "steps_per_second_excluding_eval": round(steps / max(wall - evaluator.eval_seconds, 1e-9), 1),
-        "eval_seconds": round(evaluator.eval_seconds, 1),
-        "first_eval_completion_timesteps": evaluator.first_completion,
-        "first_eval_reliable_completion_timesteps": evaluator.first_reliable,
-        "training_episodes": training_level_clears(run_dir, t["n_envs"]),
-        "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
-        "hybrid_training": hybrid_training,        # None for a standard run
-        "lineage": final_lineage,
-    }
-    with open(os.path.join(run_dir, "train_summary.json"), "w") as f:
-        json.dump(summary, f, indent=2)
-    print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
-    return summary
+        steps = int(model.num_timesteps)
+        if hybrid_training is not None:
+            with open(os.path.join(run_dir, "hybrid_telemetry.json"), "w", encoding="utf-8") as f:
+                json.dump(hybrid_training, f, indent=2)
+        with open(meta_path, encoding="utf-8") as f:
+            meta_final = json.load(f)
+        final_lineage = lineage_mod.for_training_cfg(cfg, run_dir, current_steps=steps, meta=meta_final)
+        meta_final["lineage"] = final_lineage
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta_final, f, indent=2)
+        summary = {
+            "total_timesteps": steps, "wall_seconds": round(wall, 1), "steps_per_second": round(steps / wall, 1),
+            "steps_per_second_excluding_eval": round(steps / max(wall - evaluator.eval_seconds, 1e-9), 1),
+            "eval_seconds": round(evaluator.eval_seconds, 1),
+            "first_eval_completion_timesteps": evaluator.first_completion,
+            "first_eval_reliable_completion_timesteps": evaluator.first_reliable,
+            "training_episodes": training_level_clears(run_dir, t["n_envs"]),
+            "final_eval": {name: r["summary"] for name, r in evaluator.final.items()},
+            "hybrid_training": hybrid_training,        # None for a standard run
+            "lineage": final_lineage,
+        }
+        with open(os.path.join(run_dir, "train_summary.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+        lifecycle_mod.write_state(run_dir, kind="ppo", status="completed", stage="completed")
+        print(f"done: {steps} steps in {wall:.0f}s ({summary['steps_per_second']} steps/s) -> {run_dir}")
+        return summary
+    except KeyboardInterrupt:
+        lifecycle_mod.mark_terminal_if_running(run_dir, "cancelled", error="interrupted by user (KeyboardInterrupt)")
+        raise
+    except BaseException as exc:
+        lifecycle_mod.mark_terminal_if_running(run_dir, "failed", error=str(exc))
+        raise
+    finally:
+        if evaluator is not None and not evaluator._finalized and hasattr(evaluator, "envs"):
+            try:
+                close_all(evaluator.envs)
+            except Exception:
+                pass
+        if model is not None and not logger_closed:
+            logger = getattr(model, "logger", None)
+            if logger is not None:
+                try:
+                    logger.close()
+                except Exception:
+                    pass
+        if venv is not None and not venv_closed:
+            try:
+                venv.close()
+            except Exception:
+                pass
 
 
 def main(argv=None):

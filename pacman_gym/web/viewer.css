@@ -85,16 +85,18 @@ body.sfv { margin: 0; background: var(--page-bg); }
 .sfv .bad { color: var(--red); }
 
 .sfv:not(.in-lab) #viewer-shell { padding: 12px 24px 36px; max-width: 1760px; margin: 0 auto; }
-.sfv #viewer-shell[hidden], .sfv #landing-screen[hidden] { display: none; }
-/* index.html sets html[data-sf-start] before the first paint: when it is not the splash, the static splash must not show while the module loads */
+.sfv #viewer-shell[hidden], .sfv #landing-screen[hidden], .sfv #replays-loader[hidden] { display: none; }
+/* index.html sets html[data-sf-start] before the first paint: hide the splash or page loader immediately when not in that mode */
 html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"] .sfv #landing-screen { display: none; }
+html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline"] .sfv #replays-loader { display: none; }
+.sfv #replays-loader { min-height: 45vh; }
 
 /* ---- arcade-style splash screen (standalone site root only) -------------------------------------------------------------- */
 .sfv #landing-screen {
   min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 28px; padding: 48px 16px 32px;
   background: radial-gradient(circle at 50% 48%, rgba(255, 255, 0, 0.045) 0%, rgba(0, 0, 0, 0) 56%), #000;
-  cursor: pointer;
+  cursor: pointer; touch-action: manipulation;
 }
 .sfv #landing-screen:focus-visible { outline: none; }
 .sfv .landing-banner {
@@ -199,6 +201,11 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
+  }
+  /* Match #main's minimum 3-column span so the leaderboard stays aligned with About and Heatmap/Activity
+     across intermediate wide viewports (1720px–2054px) where #main's min track width exceeds #viewer-shell. */
+  .sfv:not(.in-lab) #leaderboard-section {
+    min-width: calc(clamp(270px, 21vw, 360px) + 600px + clamp(280px, 22vw, 390px) + 40px);
   }
 }
 
@@ -458,13 +465,19 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 @media (max-width: 520px) { .sfv .tl-hints { display: none; } }
 
 /* heatmap overlay panel (right sidebar, directly above Activity) */
-.sfv #heat-row { font-size: 12px; }
+.sfv #heat-row { font-size: 12px; overflow: visible; }
 .sfv #heat-row[hidden] { display: none; }
 .sfv #heat-head {
+  position: relative;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 7px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  border-radius: 5px 5px 0 0;
 }
 .sfv #heat-head b { color: var(--yellow); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+.sfv .heat-title { display: inline-flex; align-items: center; gap: 6px; }
+.sfv .heat-title .sfv-tip { position: static; }
+.sfv.sfv .heat-title .sfv-tip-btn { width: 15px; height: 15px; min-width: 15px; font-size: 9.5px; }
+.sfv .heat-title .sfv-tip-pop { left: 8px; right: 8px; width: auto; max-width: none; transform: none; top: calc(100% + 4px); }
 .sfv .heat-toggle {
   display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-size: 11px; cursor: pointer;
 }
@@ -477,11 +490,15 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv .heat-toggle:has(#heat-on:disabled) { color: var(--muted); cursor: default; }
 .sfv.sfv #heat-row select:disabled { cursor: default; }      /* the normal arrow, not the "not allowed" sign, on a disabled heatmap picker */
 .sfv #heat-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.sfv .heat-controls { display: flex; flex-direction: column; gap: 5px; }
+.sfv .heat-controls { display: flex; flex-direction: column; gap: 6px; }
+.sfv .heat-field { display: flex; flex-direction: column; gap: 2px; }
+.sfv .heat-field[hidden] { display: none; }
+.sfv .heat-label { color: var(--dim); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; line-height: 1.2; }
 .sfv #heat-row select { width: 100%; max-width: 100%; }
 .sfv #heat-name, .sfv .heat-foot { font-size: 11px; overflow-wrap: anywhere; }
 .sfv #heat-name:empty { display: none; }
-.sfv .heat-foot:empty { display: none; }
+.sfv .heat-foot:empty,
+.sfv .heat-foot:not(:has(#heat-legend:not(:empty), #heat-note:not(:empty))) { display: none; }
 .sfv #heat-legend { display: inline-flex; gap: 6px; align-items: center; }
 .sfv .overlay-ramp { display: inline-block; width: 110px; height: 8px; border-radius: 4px; background-color: #000; border: 1px solid #222b52; }
 .sfv #heat-note a { color: var(--yellow); }
@@ -501,13 +518,15 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 }
 .sfv .act-rew-row .rew-num { font-size: 13.5px; font-weight: bold; }
 .sfv .act-rew-sub {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  margin-top: 2px; font-size: 10.5px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px;
+  margin: 0 0 6px; font-family: var(--mono); font-size: 10.5px;
 }
+.sfv .act-rew-sub[hidden] { display: none; }
 .sfv .act-rew-obj {
-  color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); min-width: 0; overflow-wrap: anywhere;
 }
-.sfv .act-rew-scale { color: var(--dim); font-size: 10px; white-space: nowrap; cursor: help; }
+.sfv .act-rew-provenance { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; white-space: nowrap; }
+.sfv .act-rew-scale { color: var(--dim); font-size: 10px; text-align: right; }
 .sfv .rew-num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sfv .rew-num.pos { color: var(--green); }
 .sfv .rew-num.neg { color: var(--red); }
@@ -548,9 +567,19 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 .sfv #replay-meta .ab-ico {
   display: inline-flex; align-items: center; justify-content: center; padding: 2px; border-radius: 4px;
   background: var(--surface-2); border: 1px solid var(--status-border, var(--border-hi));
+  color: var(--status-border, var(--ink)); text-decoration: none;
+}
+.sfv #replay-meta a.ab-ico:hover,
+.sfv #replay-meta a.ab-ico:focus-visible {
+  background: var(--surface-hover);
+  outline: 1.5px solid var(--yellow);
+  outline-offset: 1px;
 }
 .sfv #replay-meta .ab-recorded {
   margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2);
+}
+.sfv #replay-meta .ab-eval-facts {
+  margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border);
 }
 .sfv #replay-meta .ab-rhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .sfv #replay-meta .ab-rhead b { color: var(--yellow); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -698,6 +727,8 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   text-align: left; text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; cursor: auto;
 }
 .sfv .sfv-tip-pop::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+.sfv .sfv-tip-pop p { margin: 0; }
+.sfv .sfv-tip-pop p + p { margin-top: 6px; }
 .sfv .sfv-tip:is(:hover, :focus-within, .open) { z-index: 46; }
 .sfv .sfv-tip:is(:hover, :focus-within, .open) > .sfv-tip-pop { display: block; }
 /* the Activity note's help icon sits at the right end of the row, and its tip spans the row (the panel clips anything wider) */
@@ -818,7 +849,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
   font-size: 9px; font-weight: bold; color: #000; background: var(--yellow);
   border-radius: 3px; padding: 0 5px; letter-spacing: 0.06em;
 }
-.sfv .lb-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 3px; font-size: 10.5px; }
+.sfv .lb-sub { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 3px; font-size: 10.5px; }
 .sfv .lb-pol { color: var(--violet); }
 .sfv .lb-pol.hybrid { color: var(--cyan); }
 .sfv .lb-scope {
@@ -1124,12 +1155,22 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv #replay-skill,
 :root[data-theme="light"] .sfv #act-summary,
 :root[data-theme="light"] .sfv #act-rew-head,
+:root[data-theme="light"] .sfv #rl-filters,
 :root[data-theme="light"] .sfv .rgroup-head,
 :root[data-theme="light"] .sfv .rrow,
-:root[data-theme="light"] .sfv .arow,
 :root[data-theme="light"] .sfv .lb-table td,
 :root[data-theme="light"] .sfv .lb-filters,
 :root[data-theme="light"] .sfv .lb-foot {
+  border-color: var(--border-subtle);
+}
+:root[data-theme="light"] .sfv.sfv .rrow:hover {
+  border-bottom-color: var(--border-subtle);
+}
+:root[data-theme="light"] .sfv.sfv .rrow.is-hybrid {
+  border-left-color: var(--cyan);
+}
+/* Use zero-specificity :where() for the light-mode theme qualifier so .sfv .arow event/skill/reward border-left-color rules still win */
+:where(:root[data-theme="light"]) .sfv .arow {
   border-color: var(--border-subtle);
 }
 :root[data-theme="light"] .sfv .bar-track {
@@ -1178,7 +1219,7 @@ html[data-sf-start="replay"] .sfv #landing-screen, html[data-sf-start="baseline"
 :root[data-theme="light"] .sfv .arow.latest {
   background: var(--row-selected);
 }
-:root[data-theme="light"] .sfv .rrow[aria-selected="true"] {
+:root[data-theme="light"] .sfv.sfv .rrow[aria-selected="true"] {
   border-left-color: #111114;
   box-shadow: inset 3px 0 0 var(--yellow);
 }

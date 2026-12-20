@@ -20,6 +20,7 @@ import os
 import re
 
 from skillforge import config as config_mod
+from skillforge import normalization as norm_mod
 
 SCHEMA = "skillforge-lineage/1"
 CHECKPOINT_FILE_RE = re.compile(r"^model_(\d+)_steps\.zip$")
@@ -95,6 +96,21 @@ def _parse_discrete(val):
         if m:
             return int(m.group(1))
     return None
+
+
+def _checkpoint_artifact_identity(run_dir, checkpoint=None, *, root=None):
+    """Exact artifact identity (model_file, model_sha256, normalization) for `final` or an intermediate checkpoint.
+    Never falls back to `model.zip` when an intermediate checkpoint does not exist on disk."""
+    model_path = (
+        os.path.join(run_dir, "model.zip") if checkpoint is None
+        else os.path.join(run_dir, "checkpoints", f"model_{int(checkpoint)}_steps.zip")
+    )
+    exists = os.path.isfile(model_path)
+    return {
+        "model_file": _rel(model_path, root=root) if exists else None,
+        "model_sha256": _sha256(model_path) if exists else None,
+        "normalization": norm_mod.artifact_ref(model_path, root=root) if exists else None,
+    }
 
 
 def _checkpoint_from_model_path(path):
@@ -453,6 +469,7 @@ def _trace_run_dir(run_dir, *, checkpoint=None, expected_model_sha=None, root=No
     hy_meta = meta.get("hybrid") if isinstance(meta.get("hybrid"), dict) else {}
     action_space = hy_meta.get("action_space_size") or (5 + len(caps) if caps else 5)
     cm = config_mod.collision_mode(cfg)
+    norm_ref = norm_mod.artifact_ref(model_file, root=root) if os.path.isfile(model_file) else None
     stage = {
         "kind": "ppo",
         "experiment_type": exp_type or ("hybrid_ppo" if caps else "standard_ppo"),
@@ -460,6 +477,7 @@ def _trace_run_dir(run_dir, *, checkpoint=None, expected_model_sha=None, root=No
         "checkpoint": "final" if checkpoint is None else int(checkpoint),
         "model_file": _rel(model_file, root=root) if os.path.isfile(model_file) else None,
         "model_sha256": model_sha,
+        **({"normalization": norm_ref} if norm_ref is not None else {}),
         "verified": bool(model_ok and ppo_steps is not None),
         "ppo_steps": ppo_steps,
         "objective": (cfg.get("reward") or {}).get("objective") or meta.get("objective"),
@@ -646,6 +664,7 @@ def for_training_cfg(cfg, run_dir, *, current_steps=None, meta=None, root=None):
     hy_meta = meta.get("hybrid") if isinstance(meta.get("hybrid"), dict) else {}
     action_space = hy_meta.get("action_space_size") or (5 + len(caps) if caps else 5)
     model_file = os.path.join(run_dir, "model.zip") if run_dir else None
+    norm_ref = norm_mod.artifact_ref(model_file, root=root) if (model_file and os.path.isfile(model_file)) else None
     cm = config_mod.collision_mode(cfg)
     stage = {
         "kind": "ppo",
@@ -654,6 +673,7 @@ def for_training_cfg(cfg, run_dir, *, current_steps=None, meta=None, root=None):
         "checkpoint": "final",
         "model_file": _rel(model_file, root=root) if (model_file and os.path.isfile(model_file)) else None,
         "model_sha256": _sha256(model_file) if (model_file and os.path.isfile(model_file)) else None,
+        **({"normalization": norm_ref} if norm_ref is not None else {}),
         "verified": current_steps is not None,
         "ppo_steps": int(current_steps) if isinstance(current_steps, int) else None,
         "objective": (cfg.get("reward") or {}).get("objective") or meta.get("objective"),
@@ -686,12 +706,24 @@ def for_run(run_dir, *, checkpoint=None, current_steps=None, root=None, prefer_s
     stored = meta.get("lineage")
     if prefer_stored and isinstance(stored, dict) and stored.get("schema") == SCHEMA:
         out = json.loads(json.dumps(stored))
-        if eff_steps is not None:
+        ckpt_id = _checkpoint_artifact_identity(ap, checkpoint=checkpoint, root=root)
+        if out.get("stages"):
+            last = out["stages"][-1]
+            last["checkpoint"] = "final" if checkpoint is None else int(checkpoint)
+            last["model_file"] = ckpt_id["model_file"]
+            last["model_sha256"] = ckpt_id["model_sha256"]
+            if ckpt_id["normalization"] is not None:
+                last["normalization"] = ckpt_id["normalization"]
+            else:
+                last.pop("normalization", None)
+            if last.get("kind") == "ppo" and eff_steps is not None:
+                out["current_ppo_steps"] = int(eff_steps)
+                last["ppo_steps"] = int(eff_steps)
+                last["verified"] = True
+                inh = out.get("inherited_ppo_steps")
+                out["cumulative_ppo_steps"] = (int(inh) + int(eff_steps)) if isinstance(inh, int) else None
+        elif eff_steps is not None:
             out["current_ppo_steps"] = int(eff_steps)
-            if out.get("stages"):
-                out["stages"][-1]["ppo_steps"] = int(eff_steps)
-                out["stages"][-1]["checkpoint"] = "final" if checkpoint is None else int(checkpoint)
-                out["stages"][-1]["verified"] = True
             inh = out.get("inherited_ppo_steps")
             out["cumulative_ppo_steps"] = (int(inh) + int(eff_steps)) if isinstance(inh, int) else None
         if out.get("predictive_simulation") is None:
@@ -715,18 +747,16 @@ def for_run(run_dir, *, checkpoint=None, current_steps=None, root=None, prefer_s
     caps = extract_capabilities(cfg, meta, root=root)
     hy_meta = meta.get("hybrid") if isinstance(meta.get("hybrid"), dict) else {}
     action_space = hy_meta.get("action_space_size") or (5 + len(caps) if caps else 5)
-    model_file = (
-        os.path.join(ap, "model.zip") if checkpoint is None
-        else os.path.join(ap, "checkpoints", f"model_{int(checkpoint)}_steps.zip")
-    )
+    ckpt_id = _checkpoint_artifact_identity(ap, checkpoint=checkpoint, root=root)
     cm = config_mod.collision_mode(cfg)
     current_stage = {
         "kind": "ppo",
         "experiment_type": exp_type or ("hybrid_ppo" if caps else "standard_ppo"),
         "run": _rel(ap, root=root),
         "checkpoint": "final" if checkpoint is None else int(checkpoint),
-        "model_file": _rel(model_file, root=root) if os.path.isfile(model_file) else None,
-        "model_sha256": _sha256(model_file) if os.path.isfile(model_file) else None,
+        "model_file": ckpt_id["model_file"],
+        "model_sha256": ckpt_id["model_sha256"],
+        **({"normalization": ckpt_id["normalization"]} if ckpt_id["normalization"] is not None else {}),
         "verified": eff_steps is not None,
         "ppo_steps": int(eff_steps) if isinstance(eff_steps, int) else None,
         "objective": (cfg.get("reward") or {}).get("objective") or meta.get("objective"),

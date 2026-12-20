@@ -2,33 +2,44 @@
 // replay belongs to, and the training lineage of a model. Pure functions over the existing /api/library data (list entry, and the entry's detail
 // from /api/library/<id> when loaded); nothing is computed that the library did not record, and nothing is invented for a missing value.
 
-const SOURCE_RANK = { local: 0, reference: 1, imported: 2, bundled: 3 };
-const rank = (m) => SOURCE_RANK[m.source] ?? 9;
+import { catalogueRecordings, findRecording, recordingRef, recordingUrl } from "./replay_catalogue.mjs";
 
-// The models the public Models page lists: a bundled example or reference run is hidden when a local run of the same name exists.
+export function modelDisplayName(m) {
+  return m?.display_name || m?.name || m?.id || "";
+}
+
+export function formatObjectiveLabel(objective) {
+  if (!objective || typeof objective !== "string") return "";
+  const raw = objective.trim().replace(/^profile_/, "");
+  const words = raw.split(/[_\-\s]+/).filter(Boolean);
+  return words.length ? words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : objective;
+}
+
+// Separate experiment IDs remain visible even when names match. Suppress bundled aliases only when their recordings are already owned.
 export function publicModels(entries) {
   const all = (entries || []).filter((e) => ["local", "reference", "bundled", "imported"].includes(e.source));
-  const localNames = new Set(all.filter((e) => e.source === "local").map((e) => e.name));
-  return all.filter((e) => !((e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name))
-                            || (e.source === "reference" && localNames.has(e.name))));
+  return all.filter(e => e.source !== "bundled" || !(e.replays || []).length || !all.some(other => other.source === "local"
+      && (e.replays || []).every(r => { const id = recordingRef(r)?.recording_id; return id && (other.replays || []).some(x => recordingRef(x)?.recording_id === id); })));
 }
 
 // The catalogue id (local:<run>, reference:<run>, imported:<folder>, bundled:<run>) of the model a replay belongs to, or null.
-// Order: the id the replay list already carries, the experiment named in a /api/library/replay/ URL, a model that lists this replay file, a model of
-// the replay's run name. Among several matches a local model comes before a reference, imported and bundled one.
+// Scoped retrieval addresses identify the owner. Older references may fall back to an unambiguous recording or run name.
 export function modelForReplay(models, { file = null, run = null, modelId = null, url = null } = {}) {
-  if (modelId && models.some((m) => m.id === modelId)) return modelId;
-  const u = /\/api\/library\/replay\/((?:(?:imported|reference):)?[A-Za-z0-9][A-Za-z0-9._-]*)\//.exec(url || "");
+  const canonical = recordingUrl(url);
+  const u = /\/api\/library\/replay\/([^/]+)\//.exec(canonical || "");
   if (u) {
-    const id = u[1].includes(":") ? u[1] : `imported:${u[1]}`;
-    if (models.some((m) => m.id === id)) return id;
+    return models.some(m => m.id === u[1]) ? u[1] : null;
   }
-  const best = (list) => list.slice().sort((a, b) => rank(a) - rank(b))[0]?.id ?? null;
+  if (modelId && models.some((m) => m.id === modelId)) return modelId;
+  const unique = list => list.length === 1 ? list[0].id : null;
+  if (canonical) {
+    return findRecording(catalogueRecordings(models), canonical)?.owner_id ?? null;
+  }
   if (file) {
-    const byFile = best(models.filter((m) => (m.replays || []).some((r) => r.file === file)));
-    if (byFile) return byFile;
+    const matches = models.filter(m => (m.replays || []).some(r => r.file === file));
+    if (matches.length) return unique(matches);
   }
-  if (run) return best(models.filter((m) => m.name === run || m.provenance?.original_name === run || m.original_run === run));
+  if (run) return unique(models.filter((m) => m.name === run || m.provenance?.original_name === run || m.original_run === run));
   return null;
 }
 
@@ -64,7 +75,7 @@ export function trainingLineage(m, detail, models = []) {
   const fromRun = (path, checkpoint) => {
     const name = runName(path);
     const hit = name ? models.find((x) => x.name === name && x.source === m?.source) ?? models.find((x) => x.name === name) : null;
-    return { path: path ?? null, name, checkpoint: checkpoint ?? null, modelId: hit && hit.id !== m?.id ? hit.id : null, inCatalogue: Boolean(hit) };
+    return { path: path ?? null, name, displayName: hit ? modelDisplayName(hit) : name, checkpoint: checkpoint ?? null, modelId: hit && hit.id !== m?.id ? hit.id : null, inCatalogue: Boolean(hit) };
   };
   if (pipeline) {
     out.init = { kind: "bc_pipeline", label: "Behaviour cloning, then PPO (one pipeline run)" };
@@ -92,8 +103,77 @@ export function trainingLineage(m, detail, models = []) {
     out.init = { kind: "unknown", label: "Initialised from a model whose lineage could not be verified" };
     out.parent = fromRun(prev.run ?? prev.artifact ?? full?.parent?.source_run, prev.checkpoint);
   }
-  if (out.parent) out.parent.label = `${out.parent.name ?? out.parent.path ?? "unknown model"} · ${ckLabel(out.parent.checkpoint)}`;
+  if (out.parent) out.parent.label = `${out.parent.displayName ?? out.parent.name ?? out.parent.path ?? "unknown model"} · ${ckLabel(out.parent.checkpoint)}`;
   return out;
+}
+
+const ORIGIN_STATUS = {
+  llm_experimental: "experimental",
+  human_reference: "human_reference",
+  llm_predictive: "predictive_dev",
+  diagnostic: "diagnostic",
+  llm: "registered_production",
+};
+
+// Resolve a model/replay skill reference ({skill_id, version, sha256, ...}) against /api/skills entries.
+export function resolveSkillEntry(sk, skills = [], fallbackCaps = []) {
+  if (!sk) return null;
+  if (sk.sha256) {
+    const bySha = skills.find((e) => e.kind === "library" && e.sha256 === sk.sha256)
+      || skills.find((e) => e.sha256 === sk.sha256);
+    if (bySha) return { ...bySha, skill_id: bySha.skill_id ?? sk.skill_id ?? null, version: bySha.version ?? sk.version ?? null };
+  }
+  if (sk.skill_id && sk.version != null) {
+    const byVer = skills.find((e) => e.kind === "library" && e.skill_id === sk.skill_id && Number(e.version) === Number(sk.version));
+    if (byVer) return { ...byVer, skill_id: byVer.skill_id ?? sk.skill_id, version: byVer.version ?? sk.version };
+  }
+  const fb = fallbackCaps.find((c) => c && ((sk.skill_id && c.skill_id === sk.skill_id && (sk.version == null || c.version == null || Number(c.version) === Number(sk.version)))
+    || (sk.name && c.name === sk.name)));
+  const origin = sk.origin ?? fb?.origin ?? null;
+  return {
+    id: sk.id ?? null,
+    name: sk.name || fb?.name || sk.skill_id || "capability",
+    skill_id: sk.skill_id ?? fb?.skill_id ?? null,
+    version: sk.version ?? fb?.version ?? null,
+    origin,
+    status: sk.status ?? fb?.status ?? ORIGIN_STATUS[origin] ?? "registered_other",
+    capability_kind: sk.capability_kind ?? fb?.capability_kind ?? null,
+    description: sk.description ?? fb?.description ?? null,
+    objective: sk.objective ?? fb?.objective ?? null,
+  };
+}
+
+// Effective capabilities for a replay: prefers the owning model's authoritative hybrid.skills when present,
+// falling back to embedded replay capability metadata. Standard PPO models (no hybrid skills) return [].
+export function effectiveReplayCapabilities(replayCaps = [], model = null, skills = []) {
+  const raw = Array.isArray(model?.hybrid?.skills) && model.hybrid.skills.length
+    ? model.hybrid.skills
+    : Array.isArray(replayCaps) ? replayCaps : [];
+  return raw
+    .filter((c) => c && (c.skill_id || c.name))
+    .map((c) => resolveSkillEntry(c, skills, replayCaps))
+    .filter(Boolean);
+}
+
+// Effective training lineage for a replay: preserves the replay's own checkpoint timesteps while filling in
+// authoritative inherited PPO steps, verification status, and separate BC sample counts from the owning model.
+export function effectiveReplayLineage(replayLin, model = null, detail = null) {
+  const r = replayLin || {};
+  if (!model && !detail) return r;
+  const m = trainingLineage(model, detail);
+  const current = num(r.current) ?? num(m.current);
+  const inherited = num(r.inherited) ?? num(m.inherited);
+  const status = r.status ?? m.status ?? null;
+  const cumulative = r.verified && num(r.cumulative) != null
+    ? r.cumulative
+    : (status === "complete" && current != null && inherited != null ? current + inherited : (num(r.cumulative) ?? num(m.cumulative)));
+  const verified = status === "complete" && current != null && inherited != null && cumulative != null && cumulative === current + inherited;
+  const hasInherited = verified && inherited > 0;
+  const incomplete = status != null && !verified;
+  const reasons = Array.isArray(r.reasons) && r.reasons.length ? r.reasons : (m.reasons || []);
+  const bcSamples = num(r.bcSamples) ?? num(m.bcSamples);
+  const bcStages = (r.bcStages > 0 ? r.bcStages : 0) || (m.bcStages > 0 ? m.bcStages : 0) || (bcSamples != null && bcSamples > 0 ? 1 : 0);
+  return { current, inherited, cumulative, status, verified, hasInherited, incomplete, reasons, bcStages, bcSamples };
 }
 
 // Recorded training settings of a model: [[label, value]] for what its own configuration has, never defaults. A reconstructed configuration

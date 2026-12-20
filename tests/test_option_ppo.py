@@ -267,8 +267,12 @@ class OptionEnvTests(unittest.TestCase):
             run = os.path.join(d, "run")
             summary = train(cfg, run)
             self.assertGreaterEqual(summary["total_timesteps"], 256)
-            self.assertEqual(sorted(os.listdir(os.path.join(run, "checkpoints"))), [f for f in sorted(os.listdir(os.path.join(run, "checkpoints")))
-                                                                                    if f.startswith("model_") and f.endswith("_steps.zip")])
+            from skillforge.normalization import path_for_model
+            checkpoint_dir = os.path.join(run, "checkpoints")
+            model_files = [f for f in os.listdir(checkpoint_dir) if f.startswith("model_") and f.endswith("_steps.zip")]
+            stats = [path_for_model(os.path.join(checkpoint_dir, f)).name for f in model_files] if cfg["normalize"]["reward"] else []
+            self.assertEqual(sorted(os.listdir(checkpoint_dir)), sorted(model_files + stats))
+            self.assertTrue(model_files)
             r = rp.record(run, "det_fixed")
             t = r["telemetry"]
             self.assertEqual(rp.hard_problems(rp.verify(r)), [])
@@ -276,6 +280,8 @@ class OptionEnvTests(unittest.TestCase):
             for name in ("action_probs", "value", "action_mask", "decisions", "option_step", "option_end"):
                 self.assertEqual(len(t[name]), len(r["actions"]), name)
             self.assertEqual(t["hybrid"]["max_option_steps"], 6)
+            self.assertEqual(len(t["rewards"]["step_total"]), len(r["actions"]))
+            self.assertEqual(t["rewards"]["provenance"], "reconstructed")
             for i, s in enumerate(t["option_step"]):                                    # a continuation step repeats the decision that started it
                 if s > 0:
                     self.assertEqual(t["decisions"][i], t["decisions"][i - 1])
@@ -283,6 +289,7 @@ class OptionEnvTests(unittest.TestCase):
             games = run_replays.record_games(run, "det_fixed", games=1)
             self.assertEqual(rp.hard_problems(rp.verify(games[0])), [])
             self.assertIn("hybrid", games[0]["telemetry"])
+            self.assertEqual(games[0]["telemetry"]["rewards"]["step_total"], t["rewards"]["step_total"])
             h = heatmap.record(run, "det_fixed", log=lambda *a: None)
             self.assertEqual(h["totals"]["visits"], h["summary"]["steps"]["mean"])     # one visit per primitive step
 

@@ -180,6 +180,18 @@ class DecoyTests(unittest.TestCase):
 
 
 class ExperimentalTierTests(unittest.TestCase):
+    def test_experimental_registration_records_the_validated_source_kind(self):
+        from skillforge.predictive.language import compose
+        predictive = compose("def score(state, outcome):\n    return outcome.pellets_eaten\n")
+        with tempfile.TemporaryDirectory() as d:
+            lib = ExperimentalLibrary(d)
+            for name, source, kind in (("a", SRC, "reactive"), ("b", predictive, "predictive")):
+                rec = lib.register_experimental(source, name, "d", {}, qualified_record(source), PROVENANCE)
+                persisted, stored = lib.get(rec["skill_id"])
+                self.assertEqual(persisted["capability_kind"], kind)
+                self.assertEqual((persisted["tier"], persisted["status"]), ("experimental", "experimental"))
+                self.assertEqual(source_hash(stored), source_hash(source))
+
     def rows(self, origin):
         return [{"action_index": 5, "skill_id": "s", "version": 1, "sha256": "0" * 64, "name": "n", "origin": origin, "acceptance_mode": None, "profile": None}]
 

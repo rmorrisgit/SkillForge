@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -105,8 +106,11 @@ class ReferenceConfigParityTests(unittest.TestCase):
             with open(fake_init, "wb") as f:
                 f.write(b"dummy-bc-weights-for-hash-check")
             # Override train.init_model in both so the test doesn't depend on ignored runs/ files
+            path = Path(fake_init).absolute()
+            repo = Path(ROOT).absolute()
+            init_ref = (path.relative_to(repo) if path.is_relative_to(repo) else path).as_posix()
             exp_sets = [s for s in exp["sets"] if not s.startswith("train.init_model=")] + [
-                f"train.init_model={json.dumps(fake_init.replace(os.sep, '/'))}"
+                f"train.init_model={json.dumps(init_ref)}"
             ]
             exp_cfg = config_mod.load_config(
                 None,
@@ -298,8 +302,16 @@ class EndToEndSmokeTests(unittest.TestCase):
             # Check all expected artifacts exist and no unrelated variants were created
             self.assertEqual(
                 set(os.listdir(out_dir)),
-                {"pipeline_config.json", "pipeline_summary.json", "demos", "bc", "ppo"},
+                {"pipeline_config.json", "pipeline_summary.json", "lifecycle.json", "demos", "bc", "ppo"},
             )
+            with open(os.path.join(out_dir, "lifecycle.json"), encoding="utf-8") as f:
+                lc = json.load(f)
+            self.assertEqual(lc["schema"], "skillforge-lifecycle/1")
+            self.assertEqual(lc["kind"], "hybrid_pipeline")
+            self.assertEqual(lc["status"], "completed")
+            self.assertEqual(lc["stage"], "completed")
+            for stage_name in ("validation", "demos", "bc", "ppo"):
+                self.assertEqual(lc["stages"][stage_name]["status"], "completed")
             demos_npz = os.path.join(out_dir, "demos", "demos.npz")
             bc_model = os.path.join(out_dir, "bc", "model.zip")
             ppo_model = os.path.join(out_dir, "ppo", "model.zip")

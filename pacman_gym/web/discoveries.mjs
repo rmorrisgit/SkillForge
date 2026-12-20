@@ -9,22 +9,27 @@
 import { mountPublicNav } from "./public/nav.mjs";
 import { tokenizePython, highlightPython } from "./public/highlight.mjs";
 import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
+import { modelDisplayName, publicModels } from "./public/model_info.mjs";
+import { catalogueRecordings, ownerRecordings, replayWatchHref } from "./public/replay_catalogue.mjs";
 import {
   el,
   emptyState,
   capabilityTypeLabel,
+  capsetDisplayName,
   sourceCategory,
   evalSummaryText,
 } from "./public/ui.mjs";
 
 const LEGEND_GROUPS = [
   { key: "registered", label: "Registered", color: "#1df098", match: (e) => Boolean(e.registered) },
-  { key: "predictive_dev", label: "Predictive", color: "#00f0ff", match: (e) => e.status === "predictive_dev" },
+  { key: "predictive_dev", label: "Predictive dev", color: "#00f0ff", match: (e) => e.status === "predictive_dev" },
   { key: "human_reference", label: "Human ref", color: "#c4a5ff", match: (e) => e.status === "human_reference" || e.status === "diagnostic" },
   { key: "experimental", label: "Experimental", color: "#ffb84d", match: (e) => e.status === "experimental" },
   { key: "screened", label: "Screened", color: "#5b9bff", match: (e) => e.status === "screened" || e.status === "accepted_unregistered" || e.status === "registered_other" },
   { key: "rejected", label: "Rejected", color: "#e05263", match: (e) => e.status === "rejected" || e.status === "invalid" },
   { key: "duplicate", label: "Duplicate", color: "#667091", match: (e) => e.status === "duplicate" || e.status === "unclassified" },
+  { key: "reactive", label: "Reactive", color: null, match: (e) => e.capability_kind === "reactive" },
+  { key: "predictive", label: "Predictive", color: null, match: (e) => e.capability_kind === "predictive" },
   { key: "all", label: "All", color: null, match: () => true },
 ];
 
@@ -36,7 +41,8 @@ const state = {
   tab: "capabilities",       // "capabilities" | "sets"
   catalogue: null,
   capsets: null,             // { sets: [...] }
-  replayIndex: [],           // [{ file, title }] from replays/index*.json (lightweight)
+  models: [],                // public model catalogue from /api/library
+  recordings: [],            // normalized owner-scoped recordings from catalogueRecordings(models)
   error: null,
   filter: "registered",
   selectedId: null,
@@ -190,31 +196,14 @@ async function fetchJson(url) {
   return res.json();
 }
 
-async function loadReplayIndex() {
-  const getList = (p) =>
-    fetch(p, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => (Array.isArray(d?.replays) ? d.replays : []))
-      .catch(() => []);
-  const [tracked, local] = await Promise.all([getList("/replays/index.json"), getList("/replays/index.local.json")]);
-  const seen = new Set();
-  const out = [];
-  for (const r of [...tracked, ...local]) {
-    if (r && r.file && !seen.has(r.file)) {
-      seen.add(r.file);
-      out.push(r);
-    }
-  }
-  state.replayIndex = out;
+async function loadReplayCatalogue() {
+  const lib = await fetchJson("/api/library").catch(() => null);
+  state.models = publicModels(lib?.entries);
+  state.recordings = catalogueRecordings(state.models);
 }
 
-function replaysForModel(modelName) {
-  if (!modelName) return [];
-  const prefixFile = `${modelName}_`;
-  const prefixTitle = `${modelName} |`;
-  return state.replayIndex.filter(
-    (r) => r.file.startsWith(prefixFile) || (r.title && r.title.startsWith(prefixTitle))
-  );
+function replaysForModel(model) {
+  return ownerRecordings(state.recordings, model, state.models);
 }
 
 // ---- Core preloading & caching ------------------------------------------------------------------------------------------
@@ -535,7 +524,7 @@ function renderCapabilitiesView() {
   const spellbook = el(
     "aside",
     { class: "sf-spellbook", "aria-label": "Capability collection" },
-    el("div", { class: "sf-status-legend", role: "group", "aria-label": "Filter capabilities by status" }, legendItems),
+    el("div", { class: "sf-status-legend", role: "group", "aria-label": "Filter capabilities by status or type" }, legendItems),
     el("div", { class: "sf-icon-grid", id: "sf-icon-grid", role: "listbox", "aria-label": "Capabilities" })
   );
 
@@ -566,13 +555,13 @@ function renderIconGrid() {
 
   const matched = filteredEntries();
   if (!matched.length) {
-    gridEl.replaceChildren(el("div", { class: "sf-note", style: "grid-column: 1 / -1;" }, "No capabilities in this status group."));
+    gridEl.replaceChildren(el("div", { class: "sf-note", style: "grid-column: 1 / -1;" }, "No capabilities match this filter."));
     return;
   }
 
   const slots = matched.slice(0, 240).map((entry) => {
     const isSel = entry.id === state.selectedId;
-    const tipText = shortDescription(entry);
+    const tipText = [capabilityTypeLabel(entry.capability_kind), shortDescription(entry)].filter(Boolean).join(" · ");
     const frame = el(
       "div",
       { class: "sf-icon-frame", style: `--status-border:${statusColor(entry.status)}` },
@@ -593,7 +582,7 @@ function renderIconGrid() {
         class: "sf-icon-slot" + (isSel ? " selected" : ""),
         "aria-selected": String(isSel),
         title: tipText,
-        dataset: { entryId: entry.id },
+        dataset: { entryId: entry.id, capabilityKind: entry.capability_kind || "" },
         onPointerenter: prefetchOnIntent,
         onFocus: prefetchOnIntent,
         onClick: () => selectCapability(entry.id, { pushUrl: true }),
@@ -605,7 +594,7 @@ function renderIconGrid() {
 
   if (matched.length > 240) {
     slots.push(
-      el("div", { class: "sf-note", style: "grid-column: 1 / -1;" }, `Showing first 240 of ${matched.length} capabilities. Select a narrower status above.`)
+      el("div", { class: "sf-note", style: "grid-column: 1 / -1;" }, `Showing first 240 of ${matched.length} capabilities. Select a narrower filter above.`)
     );
   }
   gridEl.replaceChildren(...slots);
@@ -739,7 +728,7 @@ function renderCodeSection(d, code) {
     return;
   }
 
-  // the public page shows the saved source only, under its (single, active) tab; the Lab keeps the other views
+  // the public page shows the saved source only, labelled with a non-interactive status badge; the Lab keeps the other views
   // (normalized, original and repaired replies)
   const currentFullSource = initialSrc;
   const shownView = (code?.views || []).find((v) => v.key === code.view && v.available);
@@ -773,7 +762,7 @@ function renderCodeSection(d, code) {
           "div",
           { class: "sf-badges" },
           el("h2", { style: "margin:0 8px 0 0;" }, "Implementation"),
-          shownView ? el("button", { type: "button", class: "sf-btn sf-btn-accent", "aria-pressed": "true" }, shownView.label) : null
+          shownView ? el("span", { class: "sf-status-label" }, shownView.label) : null
         ),
         el(
           "div",
@@ -856,8 +845,8 @@ function renderCapsetCard(s) {
     el(
       "div",
       { class: "sf-set-card-head" },
-      el("span", { class: "sf-set-card-name" }, s.name || s.id),
-      el("span", { class: `sf-set-prod-tag ${isProd ? "prod" : "nonprod"}` }, isProd ? "Production" : "Non-production")
+      el("span", { class: "sf-set-card-name" }, capsetDisplayName(s)),
+      el("span", { class: `sf-set-prod-tag ${isProd ? "prod" : "nonprod"}` }, isProd ? "Production" : "Experimental")
     ),
     icons.length ? el("div", { class: "sf-set-icons-row" }, icons) : null,
     el(
@@ -916,8 +905,8 @@ function renderCapsetDetail(s) {
   const prodLabel = isProd
     ? "Production"
     : s.tier === "mixed"
-      ? "Non-production (mixed tier)"
-      : "Non-production";
+      ? "Experimental (mixed tier)"
+      : "Experimental";
 
   const metaItems = [
     metaItem("Status", prodLabel),
@@ -958,8 +947,9 @@ function renderCapsetDetail(s) {
   const seenModels = new Set();
   const models = [];
   for (const m of rawModels) {
-    if (!m || !m.name || seenModels.has(m.name)) continue;
-    seenModels.add(m.name);
+    const key = m?.id || m?.name;
+    if (!m || !m.name || seenModels.has(key)) continue;
+    seenModels.add(key);
     models.push(m);
   }
 
@@ -972,13 +962,13 @@ function renderCapsetDetail(s) {
           "div",
           { class: "sf-models-list" },
           models.map((m) => {
-            const replays = replaysForModel(m.name);
+            const replays = replaysForModel(m);
             const links = [];
             if (replays.length) {
               links.push(
                 el(
                   "a",
-                  { class: "sf-card-link", href: `/?mode=replay&replay=${encodeURIComponent(replays[0].file)}` },
+                  { class: "sf-card-link", href: replayWatchHref(replays[0]) },
                   replays.length > 1 ? `Watch replay (${replays.length}) →` : "Watch replay →"
                 )
               );
@@ -986,7 +976,7 @@ function renderCapsetDetail(s) {
             return el(
               "div",
               { class: "sf-model-row" },
-              el("span", { class: "sf-model-name" }, m.name),
+              el("span", { class: "sf-model-name", title: m.name }, modelDisplayName(m)),
               el("div", { class: "sf-model-links" }, links.length ? links : el("span", { class: "sf-text-muted", style: "font-size:12px;" }, "No recorded replay"))
             );
           })
@@ -1001,7 +991,7 @@ function renderCapsetDetail(s) {
       el(
         "div",
         { class: "sf-cap-hero-text sf-set-hero-text" },
-        el("h2", {}, s.name || s.id),
+        el("h2", {}, capsetDisplayName(s)),
         el("p", { class: "sf-cap-hero-desc" }, capsetSummaryDescription(s))
       ),
       el("div", { class: "sf-meta-list" }, metaItems),
@@ -1023,7 +1013,7 @@ async function init() {
     const [catalogue, capsets] = await Promise.all([
       fetchJson("/api/skills"),
       fetchJson("/api/capsets").catch(() => ({ sets: [] })),
-      loadReplayIndex(),
+      loadReplayCatalogue(),
     ]);
     state.catalogue = catalogue;
     state.capsets = capsets;

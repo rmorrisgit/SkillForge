@@ -7,7 +7,9 @@ a model; if the server or the model is missing it raises LLMUnavailable. Retries
 with exponential back-off. MockProvider answers from a script or function so the whole workflow runs without a model.
 
 Every call (success or failure) is appended to a CallRecorder, which the workflow writes into the run directory."""
+import hashlib
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -36,15 +38,54 @@ class LLMResponse:
 
 
 class CallRecorder:
-    """Ordered log of every model call, with who asked (role), what settings applied and what came back."""
+    """Ordered log of every model call, with who asked (role), what settings and schema applied, and what came back.
+    When attached to a JSONL path (`llm_calls.jsonl`), every call and parse annotation is flushed and fsynced immediately
+    so completed calls remain recoverable after unexpected termination."""
 
-    def __init__(self):
+    def __init__(self, jsonl_path=None):
         self.calls = []
+        self.jsonl_path = None
+        if jsonl_path:
+            self.attach(jsonl_path)
+
+    def attach(self, jsonl_path):
+        """Attach an incremental JSONL log file (creates parent dir; writes any calls already buffered)."""
+        self.jsonl_path = os.path.abspath(jsonl_path) if jsonl_path else None
+        if self.jsonl_path and self.calls:
+            for c in self.calls:
+                self._append_jsonl(c)
+
+    def _append_jsonl(self, record):
+        if not self.jsonl_path:
+            return
+        os.makedirs(os.path.dirname(self.jsonl_path), exist_ok=True)
+        line = json.dumps(record, sort_keys=True, default=str) + "\n"
+        with open(self.jsonl_path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
 
     def add(self, **fields):
         fields["call_index"] = len(self.calls)
         self.calls.append(fields)
+        self._append_jsonl(fields)
         return fields
+
+    def annotate(self, call_index, **parse_fields):
+        """Attach parse results to an existing call record and persist the update incrementally."""
+        if not (0 <= call_index < len(self.calls)):
+            return None
+        call = self.calls[call_index]
+        call.setdefault("parse", {}).update(parse_fields)
+        if parse_fields:
+            self._append_jsonl({"_patch": True, "call_index": call_index, "parse": dict(call["parse"])})
+        return call
+
+
+from skillforge.llm_calls import load_calls
 
 
 def public_settings(settings):
@@ -167,10 +208,12 @@ class Agents:
         if options.get("seed") is not None:
             s["seed"] = options["seed"]
         schema = options.get("schema")
+        schema_sha = hashlib.sha256(json.dumps(schema, sort_keys=True).encode("utf-8")).hexdigest() if schema is not None else None
         started = time.time()
         chars = sum(len(m.get("content", "")) for m in messages)
         common = dict(role=role, settings=public_settings(s), started=started, meta=meta or {}, messages=messages, seed=s["seed"],
-                      structured=schema is not None, prompt_chars=chars, est_prompt_tokens=int(round(chars / CHARS_PER_TOKEN)))
+                      structured=schema is not None, schema=schema, schema_sha256=schema_sha,
+                      prompt_chars=chars, est_prompt_tokens=int(round(chars / CHARS_PER_TOKEN)))
         try:
             r = self.provider.complete(s, messages, schema=schema) if schema is not None else self.provider.complete(s, messages)
         except LLMUnavailable as e:

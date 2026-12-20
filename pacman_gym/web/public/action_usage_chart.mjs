@@ -145,8 +145,8 @@ async function drawUsage(host, cfg) {
         data: {
           datasets: cfg.series.map((s, k) => ({
             label: s.label, data: cfg.points.map((p, i) => ({ x: p.x, y: 100 * s.values[i] })), parsing: false,
-            borderColor: s.colorOf(pal), backgroundColor: rgba(s.colorOf(pal), 0.85), borderWidth: 1, tension: 0,
-            fill: k === 0 ? "origin" : "-1", pointRadius: 0, pointHoverRadius: 3, pointBackgroundColor: s.colorOf(pal),
+            borderColor: s.colorOf(pal), backgroundColor: rgba(s.colorOf(pal), 0.78), borderWidth: 1, tension: 0,
+            fill: k === 0 ? "origin" : "-1", pointRadius: 0, pointHoverRadius: 3.5, pointBackgroundColor: s.colorOf(pal),
           })),
         },
         options: {
@@ -192,9 +192,11 @@ async function drawUsage(host, cfg) {
         type: "bar",
         data: {
           labels: [p.label === "final" ? "Final model" : `${fmtSteps(p.x)} steps`],
-          datasets: cfg.series.map((s) => ({
+          datasets: cfg.series.map((s, i) => ({
             label: s.label, data: [100 * s.values[0]], backgroundColor: s.colorOf(pal), borderColor: c.panel,
-            borderWidth: { right: 1 }, borderSkipped: false, barPercentage: 0.9, categoryPercentage: 0.9,
+            borderWidth: { right: i === cfg.series.length - 1 ? 0 : 1.5 }, borderSkipped: false,
+            borderRadius: i === 0 ? { topLeft: 4, bottomLeft: 4 } : i === cfg.series.length - 1 ? { topRight: 4, bottomRight: 4 } : 0,
+            barPercentage: 0.88, categoryPercentage: 0.88,
           })),
         },
         options: {

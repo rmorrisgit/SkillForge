@@ -82,24 +82,57 @@ try {
     await js("refreshState()");
 
     if (!BUNDLED) {
-        // the empty states only show when the workspace really holds nothing of that kind (a fresh installation); otherwise they are skipped
-        const noModels = (await (await fetch(base + "/api/library")).json()).entries.length === 0;
+        const entries = (await (await fetch(base + "/api/library")).json()).entries || [];
+        const refEntries = entries.filter((e) => e.source === "reference");
+        const refRecordings = refEntries.flatMap((e) => (e.replays || []).map((r) => r.recording_id));
         const replayList = async (n) => { try { const r = await fetch(`${base}/replays/${n}`); return r.ok ? ((await r.json()).replays || []) : []; } catch { return []; } };
-        const noReplays = [...await replayList("index.json"), ...await replayList("index.local.json")].length === 0;
+        const allReplays = [...await replayList("index.json"), ...await replayList("index.local.json"), ...entries.flatMap((e) => e.replays || [])];
         let pageErrors = [];
         await open("/library.html", "document.getElementById('models-empty') || document.querySelector('.lib-item')");
-        if (noModels) check("Model Library: empty state with Train and Import actions", await js("(() => { const t = document.getElementById('models-empty').textContent; return t.includes('Train your first model') && t.includes('Import a model'); })()"));
-        else console.log("SKIP  Model Library empty state: the workspace has models");
         check("Model Library: no Bundled examples tab", await js("![...document.querySelectorAll('#tabs button')].some((b) => b.textContent.startsWith('Bundled'))"));
         pageErrors.push(...errors);
-        await open("/compare.html", "document.querySelector('#runs-table tbody tr')");
-        if (noModels) check("Compare: empty state links to Training and the Model Library", await js("!!document.querySelector('#runs-table a[href=\"/experiments.html\"]') && !!document.querySelector('#runs-table a[href=\"/library.html\"]')"));
-        else console.log("SKIP  Compare empty state: the workspace has models");
-        pageErrors.push(...errors);
-        await open("/replay.html", "document.body.dataset.replayList");
-        if (noReplays) check("Replay: an empty list says how to get a replay", (await js("document.body.dataset.replayList")) === "empty" && (await js("document.getElementById('replay-meta').textContent.includes('No replays yet')")));
-        else console.log("SKIP  Replay empty state: the workspace has replays");
-        pageErrors.push(...errors);
+
+        // Curated reference recordings in the unified catalogue must be accessible on /replay.html
+        if (refRecordings.length) {
+            await open("/replay.html", "document.body.dataset.replayList");
+            const sidebarIds = await js("[...document.querySelectorAll('#replay-list .rrow')].map((r) => r.dataset.recordingId)");
+            check("Replay: all 7 curated reference recordings are listed in the unified catalogue",
+                refRecordings.length === 7 && refRecordings.every((id) => sidebarIds.includes(id)),
+                `${refRecordings.length} reference recordings; ${sidebarIds.length} sidebar rows`);
+            await js(`document.querySelector('#replay-list .rrow[data-recording-id=${JSON.stringify(refRecordings[0])}]')?.click()`);
+            const verified = await waitFor("document.body.dataset.replayVerified === 'ok'", 30000);
+            check("Replay: curated reference recording opens and verifies in WASM", verified, String(await js("document.body.dataset.replayVerified")));
+            pageErrors.push(...errors);
+        }
+
+        // Preserve empty-state coverage even when the workspace contains curated reference runs by mocking an isolated empty catalogue
+        const mockScript = await send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `(() => {
+                const orig = window.fetch.bind(window);
+                window.fetch = async (input, init) => {
+                    const u = typeof input === "string" ? input : input?.url || "";
+                    if (/\\/api\\/library(?:\\?|$)/.test(u)) return new Response(JSON.stringify({ entries: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+                    if (/\\/replays\\/index(?:\\.local)?\\.json(?:\\?|$)/.test(u)) return new Response(JSON.stringify({ format: "skillforge-replay-index/1", replays: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+                    return orig(input, init);
+                };
+            })();`,
+        });
+        try {
+            await open("/library.html", "document.getElementById('models-empty') || document.querySelector('.lib-item')");
+            check("Model Library: empty state with Train and Import actions", await js("(() => { const t = document.getElementById('models-empty')?.textContent || ''; return t.includes('Train your first model') && t.includes('Import a model'); })()"));
+            pageErrors.push(...errors);
+            await open("/compare.html", "document.querySelector('#runs-table tbody tr')");
+            check("Compare: empty state links to Training and the Model Library", await js("!!document.querySelector('#runs-table a[href=\"/experiments.html\"]') && !!document.querySelector('#runs-table a[href=\"/library.html\"]')"));
+            pageErrors.push(...errors);
+            await open("/replay.html", "document.body.dataset.replayList");
+            check("Replay: an empty list shows the empty-state message and zero count",
+                (await js("document.body.dataset.replayList")) === "empty" &&
+                (await js("document.getElementById('replay-list').textContent.includes('No recorded replays')")) &&
+                (await js("document.getElementById('rl-count').textContent.trim()")) === "0");
+            pageErrors.push(...errors);
+        } finally {
+            if (mockScript?.identifier) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: mockScript.identifier });
+        }
         check("Empty states: errors", pageErrors.length === 0, pageErrors.join(" | "));
     } else {
     // load settings from the first example (what the Library's "Fill the training form" link does through /?load=)

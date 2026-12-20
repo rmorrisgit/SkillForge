@@ -12,6 +12,13 @@ NATIVE = os.path.exists(LIB)
 needs_native = unittest.skipUnless(NATIVE, "native core not built (python bootstrap.py)")
 
 
+def require_historical_artifacts(test, *paths):
+    """Exact reproduction tests report missing inputs individually; ordinary tests use isolated fixtures."""
+    missing = [os.fspath(p).replace(os.sep, "/") for p in paths if not os.path.isfile(p)]
+    if missing:
+        test.skipTest("historical artifacts unavailable: " + ", ".join(missing))
+
+
 def synthetic_raw(player=(5, 5), direction=2, ghosts=None, lives=3):
     """A small hand-made raw observation (31 x 28 tiles: wall border, open interior, a few dots), no native core needed.
     player: tile (x, y); ghosts: list of (tile, state) for up to 4 ghosts (state 1 chase, 3 frightened, ...)."""
@@ -74,6 +81,13 @@ def _zig_paths():
     return [p for p in found if os.path.isdir(p)]
 
 
+def zig_test_env(directory, zig_path):
+    """Isolate each compiler invocation from shared and system-managed Zig caches."""
+    return dict(os.environ, PYTHONPATH=zig_path,
+                ZIG_GLOBAL_CACHE_DIR=os.path.join(directory, "zig-global"),
+                ZIG_LOCAL_CACHE_DIR=os.path.join(directory, "zig-local"))
+
+
 def snapshot_library():
     """Path of a native library with snapshot support, or None. The library in pacman_gym/ is used when it already has the snapshot functions; otherwise the current
     pacman_core.c is compiled once per process into a temp directory (zig, or $CC)."""
@@ -109,7 +123,7 @@ def snapshot_library():
             if not zig:
                 return None
             subprocess.run([sys.executable, "-m", "ziglang", "cc", "-O2", "-shared", "-fPIC", inc, src, "-o", out], check=True, capture_output=True,
-                           env=dict(os.environ, PYTHONPATH=zig[0]))
+                           env=zig_test_env(d, zig[0]), timeout=180)
     except Exception:
         return None
     _SNAP["path"] = out

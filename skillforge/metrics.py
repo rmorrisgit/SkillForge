@@ -86,6 +86,10 @@ class EpisodeTracker:
             "longest_stop": self.longest_stop,
             "stalls": self.stalls,
             "stall_deaths": self.stall_deaths,
+            **({"reward": {"scale": "raw", "total": float(info["reward_episode_raw"]),
+                           "components": {k[len("reward_"):]: float(v) for k, v in info.items()
+                                          if k.startswith("reward_") and k not in ("reward_terms", "reward_episode_raw")}}}
+               if "reward_episode_raw" in info else {}),
         }
 
 

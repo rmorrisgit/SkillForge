@@ -6,6 +6,8 @@
 //   - Cumulative PPO steps vs Current-run steps (never guessing when lineage is incomplete or unrecorded)
 // Pure DOM (textContent only for all external/recorded strings); no dependencies.
 import { formatClock, replayVariant, replayLineage, replayEngineMode, TICKS_PER_SECOND } from "./activity.mjs";
+import { catalogueRecordings, recordingRef, replayWatchHref, sameCheckpoint } from "./public/replay_catalogue.mjs";
+import { formatObjectiveLabel, modelDisplayName, publicModels } from "./public/model_info.mjs";
 
 const LB_STORE = "sf.viewer.leaderboard.v1";
 const PAGE_SIZES = [5, 10];
@@ -43,7 +45,7 @@ const fmtNum = (v, d = 1) => (num(v) === null ? "—" : Number(v).toFixed(d));
 const fmtPct = (v, d = 0) => (num(v) === null ? "—" : `${(100 * v).toFixed(d)}%`);
 const fmtStepsShort = (v) => {
     if (num(v) === null) return "—";
-    if (v >= 1e6) return `${(v / 1e6).toFixed(v % 1e6 === 0 ? 0 : 2).replace(/\.?0+$/, "")}M`;
+    if (v >= 1e6) return `${Number((v / 1e6).toFixed(2))}M`;
     if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e5 || v % 1e3 === 0 ? 0 : 1).replace(/\.0$/, "")}k`;
     return String(Math.round(v));
 };
@@ -51,6 +53,36 @@ const fmtTicksClock = (ticks) => {
     if (num(ticks) === null) return "—";
     return formatClock(ticks / TICKS_PER_SECOND, ticks / TICKS_PER_SECOND >= 3600);
 };
+const objectiveLabel = formatObjectiveLabel;
+
+export function selectAggregateReplay(replays, row) {
+    const matches = (replays || []).filter((x) => sameCheckpoint(x, row));
+    if (!matches.length) return null;
+    let best = matches[0], bestScore = num(best.outcome?.score) ?? -Infinity;
+    for (let i = 1; i < matches.length; i++) {
+        const s = num(matches[i].outcome?.score) ?? -Infinity;
+        if (s > bestScore) { best = matches[i]; bestScore = s; }
+    }
+    return best;
+}
+
+export function replayTooltip(rep, row = null) {
+    if (!rep) return "";
+    const parts = [];
+    const total = num(rep.of) ?? num(row?.episodes);
+    const ep = num(rep.episode);
+    if (ep !== null) parts.push(total !== null ? `Game ${ep + 1} of ${total}` : `Episode ${ep}`);
+    const repScore = num(rep.outcome?.score);
+    const bestScore = row?.kind === "aggregate" ? num(row.scoreMax) : null;
+    const differsFromBest = repScore !== null && bestScore !== null && repScore !== bestScore;
+    const rank = num(rep.rank);
+    if (!differsFromBest && rank !== null && (rank !== 1 || bestScore === null || repScore === bestScore)) {
+        parts.push(`Rank ${rank} by score`);
+    }
+    if (repScore !== null) parts.push(`Score ${fmtInt(repScore)}`);
+    if (differsFromBest) parts.push(`Suite best ${fmtInt(bestScore)}`);
+    return parts.length ? parts.join(" · ") : (rep.title || `Watch ${rep.file}`);
+}
 
 function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -76,37 +108,37 @@ function policyLabel(e) {
 }
 
 function entryEngineMode(e, replay = null) {
-    if (replay?.engine?.collision_mode === "strict") return "strict";
+    if (replay?.engine?.collision_mode) return replay.engine.collision_mode;
     if (e?.collision_mode === "strict") return "strict";
     if (e?.provenance?.engine?.collision_mode === "strict") return "strict";
     return "legacy";
 }
 
-function normalizeLineage(e, replay = null) {
+export function normalizeLineage(e, replay = null, at = null) {
     const rx = replay?.experiment;
-    const lin = e?.lineage || rx?.lineage || null;
-    const isN = (x) => typeof x === "number" && Number.isFinite(x);
-    const current = isN(lin?.current_ppo_steps) ? lin.current_ppo_steps
-        : isN(replay?.timesteps) ? replay.timesteps
-        : isN(e?.timesteps_done) ? e.timesteps_done
-        : isN(rx?.trained_timesteps) ? rx.trained_timesteps
-        : isN(e?.training_budget) ? e.training_budget : null;
-    const status = lin?.status ?? rx?.lineage_status ?? null;
-    const inherited = isN(lin?.inherited_ppo_steps) ? lin.inherited_ppo_steps : (isN(rx?.inherited_ppo_steps) ? rx.inherited_ppo_steps : null);
-    const cumulative = isN(lin?.cumulative_ppo_steps) ? lin.cumulative_ppo_steps : (isN(rx?.cumulative_ppo_steps) ? rx.cumulative_ppo_steps : null);
-    const verified = status === "complete" && isN(cumulative) && isN(inherited);
+    const st = replay?.training || {};
+    const lin = replay ? rx?.lineage : e?.lineage;
+    const current = replay ? num(rx?.checkpoint_timesteps) ?? num(replay.timesteps) ?? num(st.timesteps) ?? num(lin?.current_ppo_steps)
+        : num(at) ?? num(lin?.current_ppo_steps) ?? num(e?.timesteps_done);
+    const owner = replay?.classification ? e?.lineage : null;
+    const status = lin?.status ?? st.lineage_status ?? rx?.lineage_status ?? owner?.status ?? null;
+    const inherited = num(lin?.inherited_ppo_steps) ?? num(st.inherited_ppo_steps) ?? num(rx?.inherited_ppo_steps) ?? num(owner?.inherited_ppo_steps);
+    const recorded = num(lin?.cumulative_ppo_steps) ?? num(st.cumulative_ppo_steps) ?? num(rx?.cumulative_ppo_steps);
+    const cumulative = current !== null && inherited !== null && status === "complete" && (!replay || recorded === null || recorded === current + inherited)
+        ? current + inherited : null;
+    const verified = status === "complete" && cumulative !== null && inherited !== null;
     const hasInherited = verified && inherited > 0;
-    const incomplete = status != null && status !== "complete";
-    const bcSamples = isN(lin?.bc_samples) ? lin.bc_samples : (isN(lin?.behaviour_cloning?.total_samples) ? lin.behaviour_cloning.total_samples : null);
+    const incomplete = status != null && !verified;
+    const bcSamples = num(lin?.bc_samples) ?? num(lin?.behaviour_cloning?.total_samples) ?? num(owner?.bc_samples);
     const reasons = Array.isArray(lin?.unknown_reasons) ? lin.unknown_reasons : [];
     return { current, inherited, cumulative, status, verified, hasInherited, incomplete, bcSamples, reasons };
 }
 
-function aggregateRow(e, c, suite) {
+export function aggregateRow(e, c, suite) {
     const fe = c?.summary?.final_eval?.[suite];
     // the evaluated run's own engine (/api/compare reads it from the run's config), else the Library entry's
     const engineMode = c?.collision_mode === "strict" ? "strict" : entryEngineMode(e);
-    const lineage = normalizeLineage(e);
+    const lineage = normalizeLineage(e, null, c?.summary?.total_timesteps);
     const base = {
         rowId: `agg:${entryKey(e)}:${suite}`,
         kind: "aggregate", e, c, suite, engineMode, lineage,
@@ -127,66 +159,45 @@ function aggregateRow(e, c, suite) {
     if (last && num(last[`${suite}_score`]) !== null) {
         const label = String(last.label ?? "");
         return {
-            ...base, source: "latest", at: num(last.timesteps), episodes: null,
+            ...base, source: "latest", at: num(last.timesteps), lineage: normalizeLineage(e, null, last.timesteps), episodes: null,
             checkpoint: /^\d+$/.test(label) ? Number(label) : label || null,
             score: num(last[`${suite}_score`]), scoreMax: num(last[`${suite}_score_max`]),
             pellets: num(last[`${suite}_first_level_fraction`]), pelletsMax: num(last[`${suite}_first_level_fraction_max`]),
             levelsMax: null, completion: num(last[`${suite}_completion_rate`]),
-            fastest: null, deaths: num(last[`${suite}_deaths`]), steps: num(last[`${suite}_steps`]),
+            fastest: num(last[`${suite}_first_level_clear_ticks_min`]), deaths: num(last[`${suite}_deaths`]), steps: num(last[`${suite}_steps`]),
         };
     }
     // fallback: embedded replay aggregate evaluation (e.g. standalone mode without Lab /api/compare)
-    const emb = (e.replays || []).find((r) => r.experiment?.aggregate?.suite === suite)?.experiment?.aggregate;
+    const embeddedReplay = (e.replays || []).filter(r => r.experiment?.aggregate?.suite === suite)
+        .sort((a, b) => (b.experiment.aggregate.timesteps ?? 0) - (a.experiment.aggregate.timesteps ?? 0))[0];
+    const emb = embeddedReplay?.experiment?.aggregate;
     if (emb) {
         return {
-            ...base, source: emb.label === "final" ? "final" : "checkpoint", at: num(emb.timesteps),
-            episodes: num(emb.episodes), checkpoint: emb.label === "final" ? "final" : (num(Number(emb.label)) ?? emb.label ?? null),
+            ...base, source: emb.label === "final" ? "final" : "checkpoint", at: num(emb.timesteps), lineage: normalizeLineage(e, embeddedReplay),
+            evalHash: emb.eval_hash || base.evalHash,
+            episodes: num(emb.episodes), checkpoint: emb.label === "final" ? "final" : (/^\d+$/.test(String(emb.label)) ? Number(emb.label) : null),
             score: num(emb.score_mean), scoreMax: num(emb.score_max),
-            pellets: num(emb.first_level_fraction_mean), pelletsMax: null,
+            pellets: num(emb.first_level_fraction_mean), pelletsMax: num(emb.first_level_fraction_max),
             levelsMax: num(emb.levels_cleared_max), completion: num(emb.completion_rate),
-            fastest: num(emb.first_level_clear_ticks_mean), deaths: num(emb.deaths_mean), steps: num(emb.steps_mean),
+            fastest: num(emb.first_level_clear_ticks_min), deaths: num(emb.deaths_mean), steps: num(emb.steps_mean),
         };
     }
     return null;
 }
 
-// a same-site page other than the three public ones (Replays, Models, Discoveries): a Lab page, which the public deployment does not serve
-const PUBLIC_PAGES = new Set(["/", "/index.html", "/models", "/models.html", "/discoveries", "/discoveries.html"]);
-function isLabPage(url) {
-    try {
-        const u = new URL(url, location.href);
-        return u.origin === location.origin && !PUBLIC_PAGES.has(u.pathname);
-    } catch { return true; }
-}
-
-function gameRowsFor(e, gamesMap) {
+function gameRowsFor(e) {
     const out = [];
     for (const r of e.replays || []) {
         const o = r.outcome || {};
         const ticks = (o.level_clear_ticks || []).filter((t) => num(t) !== null);
         out.push({
-            rowId: `rep:${r.file || r.url || `${e.id}:${r.episode}`}`,
+            rowId: `rep:${recordingRef(r, e)?.recording_id}`,
             kind: "game", e, suite: r.suite || null, checkpoint: r.checkpoint ?? null, episode: r.episode ?? null,
-            origin: "replay", file: r.file || null, url: r.url || null, title: r.title || "",
+            recording: recordingRef(r, e), termination: o.termination_reason || (o.terminated ? "game_over" : o.truncated ? "truncated" : null),
             engineMode: entryEngineMode(e, r), lineage: normalizeLineage(e, r),
             evalHash: r.eval_hash || e?.hashes?.evaluation || null,
             score: num(o.score), pellets: num(o.pellets_total), levels: num(o.levels_cleared),
             fastest: ticks.length ? Math.min(...ticks) : null, deaths: num(o.deaths), steps: num(o.steps),
-        });
-    }
-    for (const g of gamesMap[e.name] || []) {
-        const pp = (g.pellets_per_level || []).filter((p) => num(p) !== null);
-        const gTicks = (g.level_clear_ticks || []).filter((t) => num(t) !== null);   // same field and units as the replay rows above
-        out.push({
-            rowId: `tr:${e.name}:${g.file}`,
-            kind: "game", e, suite: g.suite || null,
-            checkpoint: g.policy === "final" ? "final" : Number(String(g.policy).replace(/^ckpt/, "")) || g.policy,
-            episode: g.episode ?? null, origin: "games", file: null, gameFile: g.file || null,
-            url: `/runs.html?run=${encodeURIComponent(e.name)}&tab=room&model=${encodeURIComponent(g.policy)}`,
-            title: g.file || "", engineMode: entryEngineMode(e), lineage: normalizeLineage(e),
-            evalHash: e?.hashes?.evaluation || null,
-            score: num(g.score), pellets: pp.length ? pp.reduce((a, b) => a + b, 0) : null,
-            levels: num(g.levels_cleared), fastest: gTicks.length ? Math.min(...gTicks) : null, deaths: num(g.deaths), steps: num(g.steps),
         });
     }
     return out;
@@ -196,7 +207,7 @@ function gameRowsFor(e, gamesMap) {
 function entriesFromReplays(listEntries, replayDataMap) {
     const byRun = new Map();
     for (const item of listEntries || []) {
-        const data = replayDataMap.get(item.file);
+        const data = replayDataMap.get(item.recording_id);
         if (!data) continue;
         const s = data.source || {}, o = data.outcome || {};
         const run = s.run || item.file.replace(/\.json$/, "");
@@ -205,7 +216,8 @@ function entriesFromReplays(listEntries, replayDataMap) {
         const cm = replayEngineMode(data);
         const pellets = Array.isArray(o.pellets_per_level) ? o.pellets_per_level : [];
         const replayObj = {
-            file: item.file, title: data.title || item.title || item.file, url: `/?replay=${encodeURIComponent(item.file)}`,
+            ...item, file: item.file, title: data.title || item.title || item.file, url: `/?replay=${encodeURIComponent(item.file)}`,
+            training: s.training || null,
             checkpoint: s.checkpoint ?? null, timesteps: lin.current, suite: s.suite ?? null,
             episode: s.episode ?? null, eval_hash: s.eval_hash ?? null, engine: data.engine || null,
             experiment: data.experiment ? {
@@ -216,7 +228,8 @@ function entriesFromReplays(listEntries, replayDataMap) {
             } : null,
             outcome: {
                 score: o.score, levels_cleared: o.levels_cleared, level_clear_ticks: o.level_clear_ticks || [],
-                pellets_total: pellets.reduce((a, b) => a + (num(b) || 0), 0), deaths: o.deaths, steps: o.steps,
+                pellets_total: Array.isArray(o.pellets_per_level) ? pellets.reduce((a, b) => a + (num(b) || 0), 0) : null, deaths: o.deaths, steps: o.steps,
+                terminated: o.terminated, truncated: o.truncated, termination_reason: o.termination_reason || (o.terminated ? "game_over" : o.truncated ? (o.steps === data.engine?.max_episode_steps ? "time_limit" : "truncated") : null),
             },
         };
         if (!byRun.has(run)) {
@@ -242,9 +255,8 @@ function entriesFromReplays(listEntries, replayDataMap) {
 }
 
 export function mountLeaderboard(host, opts = {}) {
-    // publicSite: the public-only deployment (lab/server.py --public). Its server answers 404 for every Lab page, so no row links into the Lab:
-    // a recorded game opens in the viewer above, and a row whose only link is a Lab page has no Watch button.
-    const { hasLab = false, inLab = false, publicSite = false, onWatchFile = null, onWatchUrl = null, getActiveFile = () => null } = opts;
+    // A recorded game opens in the shared viewer. Model links point to the public Models page.
+    const { hasLab = false, onWatchRecording = null, getPlayback = () => ({}) } = opts;
     const saved = (() => { try { return JSON.parse(localStorage.getItem(LB_STORE)) || {}; } catch { return {}; } })();
     const state = {
         view: "games",          // always opens on Individual Replays (the Aggregate Evaluations tab is one click away)
@@ -255,7 +267,7 @@ export function mountLeaderboard(host, opts = {}) {
         pageSize: PAGE_SIZES.includes(saved.pageSize) ? saved.pageSize : 10,
         search: "",
     };
-    const lb = { entries: [], compare: {}, games: {}, page: 0, loaded: false, error: null };
+    const lb = { entries: [], compare: {}, page: 0, loaded: false, error: null };
 
     host.replaceChildren();
     const head = el("div", { class: "lb-head" },
@@ -303,18 +315,18 @@ export function mountLeaderboard(host, opts = {}) {
 
     // every suite an entry has results or replays for
     function suitesOf(e) {
+        if (state.view === "games") return (e.replays || []).map(r => r.suite).filter(Boolean);
         const c = lb.compare[entryKey(e)];
         return [...(e.suites || []), ...(c?.suites || []), ...Object.keys(c?.summary?.final_eval || {}),
             ...(c?.history?.columns || []).map((col) => col.match(/^(.*)_completion_rate$/)?.[1]),
-            ...(e.replays || []).flatMap((r) => [r.suite, r.experiment?.aggregate?.suite]),
-            ...(lb.games[e.name] || []).map((g) => g.suite)].filter((s) => typeof s === "string" && s);
+            ...(e.replays || []).flatMap((r) => [r.suite, r.experiment?.aggregate?.suite])].filter((s) => typeof s === "string" && s);
     }
 
     function refreshFilters() {
         const es = lb.entries;
         const uniq = (xs) => [...new Set(xs.filter((x) => x !== null && x !== undefined && x !== ""))];
         const objectives = uniq(es.map((e) => e.objective)).sort();
-        setSelectOptions(q("sfv-lb-objective"), [["", "All objectives"], ...objectives.map((o) => [o, o])], state.objective);
+        setSelectOptions(q("sfv-lb-objective"), [["", "All objectives"], ...objectives.map((o) => [o, objectiveLabel(o)])], state.objective);
         state.objective = q("sfv-lb-objective").value;
 
         const suites = uniq(es.flatMap(suitesOf)).sort();
@@ -334,7 +346,7 @@ export function mountLeaderboard(host, opts = {}) {
         for (const o of sortSel.options) {
             const ok = agg ? !!SORTS[o.value].a : !!SORTS[o.value].g;
             o.disabled = !ok;
-            o.textContent = SORTS[o.value].label + (ok ? "" : " (aggregate only)");
+            o.textContent = (o.value === "fastest" ? (agg ? "Fastest first-level clear" : "Fastest level clear") : SORTS[o.value].label) + (ok ? "" : " (aggregate only)");
         }
         if (sortSel.selectedOptions[0]?.disabled) sortSel.value = "score_max";
         state.sort = sortSel.value;
@@ -352,13 +364,14 @@ export function mountLeaderboard(host, opts = {}) {
         const es = lb.entries.filter((e) => {
             if (state.objective && e.objective !== state.objective) return false;
             if (state.type && (state.type === "hybrid" ? e.classification?.policy !== "hybrid" : e.classification?.variant !== state.type)) return false;
-            if (needle && !`${e.name || ""} ${e.id || ""} ${e.objective || ""}`.toLowerCase().includes(needle)) return false;
+            if (needle && !`${e.display_name || ""} ${e.name || ""} ${e.id || ""} ${e.objective || ""}`.toLowerCase().includes(needle)) return false;
             return true;
         });
         const suitesFor = (e) => (state.suite === ALL_SUITES ? [...new Set(suitesOf(e))].sort() : [state.suite]);
+        const owners = new Map(catalogueRecordings(lb.entries).map(r => [r.recording_id, r.owner_id]));
         let rows = agg
             ? es.flatMap((e) => suitesFor(e).map((s) => aggregateRow(e, lb.compare[entryKey(e)], s))).filter(Boolean)
-            : es.flatMap((e) => gameRowsFor(e, lb.games)).filter((r) => !state.suite || r.suite === state.suite);
+            : es.flatMap(gameRowsFor).filter(r => r.recording && owners.get(r.recording.recording_id) === r.e.id && (!state.suite || r.suite === state.suite));
 
         const s = SORTS[state.sort] || SORTS.score_max;
         const get = agg ? s.a : s.g;
@@ -374,49 +387,25 @@ export function mountLeaderboard(host, opts = {}) {
     }
 
     function matchingReplay(row) {
-        if (row.kind === "game") {
-            // a recorded game (/api/games): in the Lab it is played in the Runs page's Training room; on the public site it opens in the viewer
-            // (a Standard PPO run's recordings come this way; the Lab also keeps its Training room link as the url fallback)
-            const watchUrl = row.origin === "games" && row.gameFile
-                ? `/api/games/${encodeURIComponent(row.e.name)}/${encodeURIComponent(row.gameFile)}` : null;
-            return { file: row.file, url: publicSite && row.origin === "games" ? null : row.url, watchUrl, origin: row.origin, title: row.title };
-        }
-        const list = row.e.replays || [];
-        const exact = list.find((x) => x.suite === row.suite && (x.checkpoint === row.checkpoint
-            || (x.checkpoint == null && row.at !== null && x.timesteps === row.at)));
-        const fallback = exact || list.find((x) => x.suite === row.suite) || list[0] || null;
-        return fallback ? { file: fallback.file, url: fallback.url, origin: "replay", title: fallback.title, exact: Boolean(exact) } : null;
+        if (row.kind === "game") return row.recording;
+        return recordingRef(selectAggregateReplay(row.e.replays, row), row.e);
     }
 
     function openRowReplay(rep) {
         if (!rep) return;
-        if (rep.file && onWatchFile) {
-            onWatchFile(rep.file);
-            return;
-        }
-        if (rep.watchUrl && onWatchUrl) {                   // public site: a recorded game's JSON, opened in the viewer
-            onWatchUrl(rep.watchUrl);
-            return;
-        }
-        if (rep.url && rep.url.includes("replay_url=") && onWatchUrl) {
-            const m = rep.url.match(/replay_url=([^&]+)/);
-            if (m) { onWatchUrl(decodeURIComponent(m[1])); return; }
-        }
-        if (rep.url && !(publicSite && isLabPage(rep.url))) window.location.href = rep.url;
+        if (onWatchRecording) onWatchRecording(rep);
+        else window.location.href = replayWatchHref(rep);
     }
 
     // whether a row can be opened at all: on the public site a link that only leads to a Lab page cannot
     function watchable(rep) {
-        if (!rep) return false;
-        if (rep.origin === "games") return Boolean(rep.watchUrl);
-        if (!publicSite || rep.file) return true;
-        return Boolean(rep.url && (rep.url.includes("replay_url=") || !isLabPage(rep.url)));
+        return Boolean(rep?.fetch_url);
     }
 
     function stepsCell(lin) {
         const tipParts = [];
         if (lin.verified) {
-            tipParts.push(`Cumulative PPO: ${fmtInt(lin.cumulative)} steps`);
+            tipParts.push(`${lin.hasInherited ? "Cumulative PPO" : "PPO"}: ${fmtInt(lin.cumulative)} steps`);
             if (lin.current !== null) tipParts.push(`Current run: ${fmtInt(lin.current)} steps`);
             if (lin.hasInherited) tipParts.push(`Inherited PPO: ${fmtInt(lin.inherited)} steps`);
             if (lin.bcSamples) tipParts.push(`BC (separate): ${fmtInt(lin.bcSamples)} samples`);
@@ -436,7 +425,7 @@ export function mountLeaderboard(host, opts = {}) {
         } else if (lin.verified) {
             td.append(
                 el("div", { class: "lb-cum-single" }, fmtStepsShort(lin.cumulative)),
-                el("div", { class: "lb-cum-label" }, "Cumulative PPO"),
+                el("div", { class: "lb-cum-label" }, "PPO steps"),
                 el("div", { class: "lb-cur" }, "single run"),
             );
         } else if (lin.incomplete) {
@@ -477,7 +466,7 @@ export function mountLeaderboard(host, opts = {}) {
         lb.page = Math.min(Math.max(0, lb.page), pages - 1);
         const first = lb.page * state.pageSize;
         const shown = rows.slice(first, first + state.pageSize);
-        const activeFile = getActiveFile();
+        const playback = getPlayback();
 
         q("sfv-lb-note").textContent = agg
             ? `Showing multi-episode aggregate evaluations ${state.suite === ALL_SUITES ? "on all suites, one row per model and suite"
@@ -525,7 +514,7 @@ export function mountLeaderboard(host, opts = {}) {
             ["Pellets", "num" + sortCls("pellets"), "pellets", "First-level pellet fraction (mean / max)"],
             ["Max Lvl", "num" + sortCls("level"), "level", "Highest levels cleared in one episode (final evaluations)"],
             ["Clear %", "num" + sortCls("completion"), "completion", "Share of evaluation episodes clearing Level 1"],
-            ["Fastest", "num" + sortCls("fastest"), "fastest", "Fastest Level 1 clear (game time / 60 Hz ticks)"],
+            ["Fastest L1", "num" + sortCls("fastest"), "fastest", "Fastest Level 1 clear (game time / 60 Hz ticks)"],
             ["Deaths", "num" + sortCls("survival"), "survival", "Mean lives lost (fewer is better survival)"],
             ["Replay", "lb-c-act", null, "Watch associated replay in the viewer above"],
         ] : [
@@ -535,7 +524,7 @@ export function mountLeaderboard(host, opts = {}) {
             ["Replay Score", "num" + sortCls("score_max"), "score_max", "Single-game replay score (not an evaluation average)"],
             ["Pellets", "num" + sortCls("pellets"), "pellets", "Total pellets collected in this replay"],
             ["Levels", "num" + sortCls("level"), "level", "Levels cleared in this replay"],
-            ["Fastest", "num" + sortCls("fastest"), "fastest", "Fastest level clear in this replay"],
+            ["Fastest level", "num" + sortCls("fastest"), "fastest", "Fastest clear of any level in this replay"],
             ["Deaths", "num" + sortCls("survival"), "survival", "Lives lost in this replay"],
             ["Steps", "num", null, "Agent steps in this replay"],
             ["Replay", "lb-c-act", null, "Watch this replay in the viewer above"],
@@ -543,21 +532,23 @@ export function mountLeaderboard(host, opts = {}) {
 
         const renderRow = (r, idx) => {
             const rep = matchingReplay(r);
-            const isActive = Boolean(activeFile && rep?.file && rep.file === activeFile);
+            const isActive = Boolean(playback.recordingId && rep?.recording_id === playback.recordingId);
+            const phase = isActive ? playback.status : null;
             const isHybrid = r.e.classification?.policy === "hybrid";
             const scopeDetail = agg
                 ? `${state.suite === ALL_SUITES ? `${suiteLabel(r.suite)} · ` : ""}${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} game${r.episodes === 1 ? "" : "s"}` : ""}`
-                : `${r.suite ? suiteLabel(r.suite) : "—"}${r.episode !== null ? ` · ep ${r.episode}` : ""}`;
+                : [r.checkpoint === "final" ? "final" : r.checkpoint != null ? `checkpoint ${r.checkpoint}` : null, r.suite ? suiteLabel(r.suite) : null,
+                    r.episode !== null ? `ep ${r.episode}` : null, r.termination === "game_over" ? "Game over" : r.termination === "time_limit" ? "Time limit" : r.termination === "truncated" ? "Truncated" : null].filter(Boolean).join(" · ");
             const polCell = el("td", { class: "lb-policy" },
                 el("div", { class: "lb-name-row" },
                     hasLab
-                        ? el("a", { class: "lb-name", href: `/models.html?id=${encodeURIComponent(r.e.id)}`, title: "Open in Models" }, r.e.name || r.e.id)
-                        : el("span", { class: "lb-name" }, r.e.name || r.e.id),
-                    isActive ? el("span", { class: "lb-playing-tag" }, "LOADED") : null,
+                        ? el("a", { class: "lb-name", href: `/models.html?id=${encodeURIComponent(r.e.id)}`, title: r.e.name ? `Open in Models (${r.e.name})` : "Open in Models" }, modelDisplayName(r.e))
+                        : el("span", { class: "lb-name", title: r.e.name || "" }, modelDisplayName(r.e)),
+                    phase ? el("span", { class: "lb-playing-tag" }, phase.toUpperCase()) : null,
                 ),
                 el("div", { class: "lb-sub" },
                     el("span", { class: `lb-pol ${isHybrid ? "hybrid" : "standard"}` }, policyLabel(r.e)),
-                    el("span", { class: "lb-meta-txt" }, [scopeDetail, r.e.objective].filter(Boolean).join(" · ")),
+                    el("span", { class: "lb-meta-txt" }, [scopeDetail, objectiveLabel(r.e.objective)].filter(Boolean).join(" · ")),
                 ),
             );
             const actionCell = el("td", { class: "lb-c-act" },
@@ -565,11 +556,11 @@ export function mountLeaderboard(host, opts = {}) {
                     ? el("button", {
                         type: "button",
                         class: `lb-watch-btn${isActive ? " active" : ""}`,
-                        title: rep.title || (rep.file ? `Watch ${rep.file}` : "Open replay"),
+                        title: replayTooltip(rep, r),
+                        disabled: phase === "loading",
                         onclick: () => openRowReplay(rep),
-                    }, isActive ? "Playing" : "Watch")
-                    : el("span", { class: "lb-na", title: rep ? (publicSite ? "No replay is published for this row" : "Played in the Lab's Training room") : NR },
-                        rep && !publicSite ? "—" : "no replay"),
+                    }, ({ loading: "Loading…", loaded: "Play", playing: "Pause", paused: "Resume", completed: "Replay" })[phase] || "Watch")
+                    : el("span", { class: "lb-na", title: agg ? "No recording matches this checkpoint and evaluation suite" : NR }, agg ? "No matching replay" : "No replay"),
             );
             const rank = first + idx;
             const rankCls = rank === 0 ? "lb-rank r1" : rank === 1 ? "lb-rank r2" : rank === 2 ? "lb-rank r3" : "lb-rank";
@@ -597,7 +588,7 @@ export function mountLeaderboard(host, opts = {}) {
                 el("td", { class: "num" }, v(r.steps, fmtInt)),
                 actionCell,
             ];
-            return el("tr", { class: isActive ? "lb-active" : null }, ...cells);
+            return el("tr", { class: isActive ? "lb-active" : null, "data-recording-id": rep?.recording_id }, ...cells);
         };
 
         tbl.replaceChildren(
@@ -643,10 +634,7 @@ export function mountLeaderboard(host, opts = {}) {
             const r = await fetch("/api/library");
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const lib = await r.json();
-            const all = (lib.entries || []).filter((e) => ["local", "reference", "bundled", "imported"].includes(e.source));
-            const localNames = new Set(all.filter((e) => e.source === "local").map((e) => e.name));
-            lb.entries = all.filter((e) => !((e.source === "bundled" && localNames.has(e.original_run || e.provenance?.original_name))
-                                             || (e.source === "reference" && localNames.has(e.name))));
+            lb.entries = publicModels(lib.entries);
         } catch (err) {
             lb.error = `Leaderboard unavailable: ${err.message}`;
             lb.loaded = false;
@@ -661,13 +649,6 @@ export function mountLeaderboard(host, opts = {}) {
                 const cr = await fetch(`/api/compare?runs=${encodeURIComponent(evaluated.join(","))}`);
                 if (cr.ok) take(await cr.json());
             } catch { /* fall back gracefully */ }
-        }
-        lb.games = {};
-        const standard = lb.entries.filter((e) => e.source === "local" && !e.hybrid);
-        for (let i = 0; i < standard.length; i += 6) {
-            await Promise.all(standard.slice(i, i + 6).map((e) =>
-                fetch(`/api/games/${encodeURIComponent(e.name)}`).then((g) => g.ok ? g.json() : null)
-                    .then((g) => { if (g?.files?.length) lb.games[e.name] = g.files; }).catch(() => {})));
         }
         lb.loaded = true;
         lb.error = null;
@@ -685,7 +666,6 @@ export function mountLeaderboard(host, opts = {}) {
         if (hasLab) return;
         lb.entries = entriesFromReplays(listEntries, replayDataMap);
         lb.compare = {};
-        lb.games = {};
         lb.loaded = true;
         lb.error = null;
         refreshFilters();

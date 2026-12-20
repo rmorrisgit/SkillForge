@@ -1,7 +1,9 @@
 """Targeted compatibility and behavioural tests for Capability 3 (abstain_escape_h40) packaging,
 3-capability mixed-tier manifest, 7->8 hybrid warm-start, 3-capability marginal ablation, and saved configs."""
+import argparse
 import json
 import os
+import tempfile
 import unittest
 
 import numpy as np
@@ -16,9 +18,11 @@ from skillforge.predictive.simulator import SimContext, Simulator
 from skillforge.predictive.ties import policy_of
 from skillforge.skills.api import build_state
 from skillforge.skills.hybrid_env import build_space, find_hybrid
-from skillforge.skills.library import Library, MixedLibrary, load_manifest, normalize_source, source_hash
+from skillforge.skills.library import Library, MixedLibrary, load_manifest, normalize_source, resolve_path, source_hash
 from skillforge.skills.runtime import compile_skill
 from skillforge.train import load_experiment
+from tests.cap3_fixtures import stage_config, tiny_two_capability_run
+from tests.helpers import require_historical_artifacts
 
 LIB_CAP3 = "runs/scratch/abstain_escape_h40_library"
 MANIFEST_3CAP = "runs/scratch/exp001_h60_abstain_escape_h40_mixed/mixed_manifest.json"
@@ -77,7 +81,7 @@ def _danger_raw(env):
 
 class TestCap3BehaviouralParity(unittest.TestCase):
     def test_packaged_source_matches_screened_prototype_and_provenance(self):
-        lib = Library(LIB_CAP3)
+        lib = Library(resolve_path(LIB_CAP3))
         rec, src = lib.get("pred_002", 1)
         expected_src = normalize_source(EXISTING_API_SOURCES["p1_abstain_escape_h40"])
         self.assertEqual(src, expected_src)
@@ -89,7 +93,7 @@ class TestCap3BehaviouralParity(unittest.TestCase):
         self.assertEqual(policy_of(src), "abstain_v2")
 
     def test_tie_abstention_survival_scoring_and_death_step_fallback(self):
-        _, src = Library(LIB_CAP3).get("pred_002", 1)
+        _, src = Library(resolve_path(LIB_CAP3)).get("pred_002", 1)
         packaged = compile_skill(src)
         prototype = compile_skill(EXISTING_API_SOURCES["p1_abstain_escape_h40"])
 
@@ -167,7 +171,25 @@ class TestCap3BehaviouralParity(unittest.TestCase):
 
 
 class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
+    def _fixture_models(self, directory):
+        from diagnostics import hybrid_warmstart as hw
+        source = os.path.join(directory, "source")
+        output = os.path.join(directory, "expanded")
+        tiny_two_capability_run(source)
+        hw.main(argparse.Namespace(run=source, out=output, capabilities=3, checkpoint=None,
+                 manifest=resolve_path(MANIFEST_3CAP), init_prob=0.02, bias=None, sample_steps=12))
+        return source, output
+
     def test_three_cap_mixed_manifest_and_warmstart_preserve_weights_and_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._check_warmstart(*self._fixture_models(tmp))
+
+    def test_historical_three_cap_warmstart_preserves_weights_and_policy(self):
+        require_historical_artifacts(self, os.path.join(SRC_2CAP_RUN, "config.json"), os.path.join(SRC_2CAP_RUN, "meta.json"), os.path.join(SRC_2CAP_RUN, "model.zip"),
+                                     os.path.join(WARMSTART_8ACT, "model.zip"))
+        self._check_warmstart(SRC_2CAP_RUN, WARMSTART_8ACT)
+
+    def _check_warmstart(self, source_run, warmstart):
         manifest = load_manifest(MANIFEST_3CAP)
         self.assertEqual(manifest["tier"], "mixed")
         self.assertEqual(manifest["action_space_size"], 8)
@@ -177,7 +199,7 @@ class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
         self.assertEqual([s["origin"] for s in manifest["skills"]], ["llm_experimental", "human_reference", "human_reference"])
 
         # Rows 5 and 6 match the 2-cap source run exactly
-        with open(os.path.join(SRC_2CAP_RUN, "meta.json"), encoding="utf-8") as f:
+        with open(os.path.join(source_run, "meta.json"), encoding="utf-8") as f:
             src_meta = json.load(f)
         for i in range(2):
             s = src_meta["hybrid"]["skills"][i]
@@ -190,8 +212,8 @@ class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
 
         # Warm-start model preserves ALL weights and rows 0..6 bit-identically, zero weight on row 7
         from sb3_contrib import MaskablePPO
-        src_model = load_model(SRC_2CAP_RUN)
-        ws_model = MaskablePPO.load(os.path.join(WARMSTART_8ACT, "model.zip"), device="cpu")
+        src_model = load_model(source_run)
+        ws_model = MaskablePPO.load(os.path.join(warmstart, "model.zip"), device="cpu")
         self.assertEqual(int(src_model.action_space.n), 7)
         self.assertEqual(int(ws_model.action_space.n), 8)
         sd_s, sd_w = src_model.policy.state_dict(), ws_model.policy.state_dict()
@@ -224,6 +246,14 @@ class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
             env8.close()
 
     def test_three_cap_ablation_conditions_and_without7_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._check_ablation(*self._fixture_models(tmp))
+
+    def test_historical_three_cap_ablation_conditions_and_without7_execution(self):
+        require_historical_artifacts(self, os.path.join(SRC_2CAP_RUN, "config.json"), os.path.join(WARMSTART_8ACT, "model.zip"))
+        self._check_ablation(SRC_2CAP_RUN, WARMSTART_8ACT)
+
+    def _check_ablation(self, source_run, warmstart):
         exp = load_experiment("bcft_3cap_abstain_escape_h40_200k")
         cfg8 = C.load_config(None, C.cli_sets(exp["sets"], exp["objective"], exp["timesteps"], exp["seed"], None, None))
         cfg8["env"]["max_episode_steps"] = 25
@@ -260,14 +290,14 @@ class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
         )
 
         # 2-cap backward compatibility check
-        cfg7 = run_config(SRC_2CAP_RUN)
+        cfg7 = run_config(source_run)
         c7 = ablation_conditions(cfg7, ablate_capabilities=True)
         self.assertEqual(len(c7), 4)
         self.assertEqual([m for m, _, _ in c7], ["available", "only_5_ra_safe_pellet_0_s1", "only_6_safe_looping_h60", "removed"])
 
         # Live execution of without_7 condition reports per_capability for 5, 6, 7 with 7 disabled
         from sb3_contrib import MaskablePPO
-        ws_model = MaskablePPO.load(os.path.join(WARMSTART_8ACT, "model.zip"), device="cpu")
+        ws_model = MaskablePPO.load(os.path.join(warmstart, "model.zip"), device="cpu")
         caps = capability_info(cfg8)
         venv = make_vec_env(cfg8, 1, noop_max=0)
         try:
@@ -285,11 +315,17 @@ class TestCap3ManifestWarmstartAndAblation(unittest.TestCase):
             venv.close()
 
     def test_saved_experiment_configs_cleanly_separate_stability_tuning(self):
+        self._check_stability(stage_config("bcft_2cap_exp001_h60_200k"))
+
+    def test_historical_saved_run_config_matches_stability_comparison(self):
+        require_historical_artifacts(self, os.path.join(SRC_2CAP_RUN, "config.json"))
+        self._check_stability(run_config(SRC_2CAP_RUN))
+
+    def _check_stability(self, c_2cap):
         e_base = load_experiment("bcft_3cap_abstain_escape_h40_200k")
         e_stab = load_experiment("bcft_3cap_abstain_escape_h40_stable_200k")
         c_base = C.load_config(None, C.cli_sets(e_base["sets"], e_base["objective"], e_base["timesteps"], e_base["seed"], None, None))
         c_stab = C.load_config(None, C.cli_sets(e_stab["sets"], e_stab["objective"], e_stab["timesteps"], e_stab["seed"], None, None))
-        c_2cap = run_config(SRC_2CAP_RUN)
 
         # Reward weights, mask, features, and observation setup unchanged from 2-cap run
         self.assertEqual(c_base["reward"], c_2cap["reward"])

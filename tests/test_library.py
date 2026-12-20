@@ -646,7 +646,11 @@ class CompareIntegration(Base):
         d = S.compare(["plain"])
         self.assertEqual(d["runs"][0]["name"], "plain")
         self.assertEqual(len(d["runs"][0]["history"]["rows"]), 2)
-        self.assertEqual(S.compare(["local:plain"])["runs"][0]["label"], "plain")
+        local_cmp = S.compare(["local:plain"])["runs"][0]
+        self.assertEqual(local_cmp["name"], "plain")
+        self.assertEqual(local_cmp["source"], "local")
+        self.assertEqual(local_cmp["label"], local_cmp["display_name"])
+        self.assertEqual(local_cmp["label"], "Standard Score 2K Ent0.05")
         self.assertEqual(d["runs"][0]["summary"]["training_episodes"]["first_level_clear_timesteps"], None)
 
 
@@ -717,7 +721,9 @@ class Pages(unittest.TestCase):
     def test_viewer_accepts_only_library_replay_urls(self):
         html = open(os.path.join(ROOT, "pacman_gym", "web", "viewer.mjs"), encoding="utf-8").read()
         self.assertIn("replay_url", html)
-        self.assertIn("api\\/library\\/replay", html)
+        self.assertIn("recordingUrl", html)
+        resolver = open(os.path.join(ROOT, "pacman_gym", "web", "public", "replay_catalogue.mjs"), encoding="utf-8").read()
+        self.assertIn("api\\/library\\/replay", resolver)
 
     def test_replay_page_and_standalone_page_share_one_viewer(self):
         web = lambda n: open(os.path.join(ROOT, "pacman_gym", "web", n), encoding="utf-8").read()
@@ -811,6 +817,53 @@ class ServerRoutes(Base):
         self.assertTrue(os.path.isdir(os.path.join(self.runs, "_library", "imported")))
         replay = self.route("GET", ["library", "replay", res["id"].split(":")[1], "score_seed1_final_sto_fixed_ep25.json"])
         self.assertEqual(json.loads(replay.body)["format"], "skillforge-replay/1")
+
+
+class DisplayNameTests(Base):
+    def test_auto_display_names_for_standard_hybrid_continued_and_seed_collisions(self):
+        std_a = {"id": "reference:a", "name": "a", "source": "reference", "objective": "profile_combined",
+                 "training_budget": 1_000_000, "timesteps_done": 1_001_472, "ent_coef": 0.01, "seed": 1,
+                 "classification": {"policy": "standard"}, "replays": [{}], "_detail": {}}
+        std_b = {"id": "reference:b", "name": "b", "source": "reference", "objective": "profile_combined",
+                 "training_budget": 1_000_000, "timesteps_done": 1_001_472, "ent_coef": 0.01, "seed": 2,
+                 "classification": {"policy": "standard"}, "replays": [], "_detail": {}}
+        std_5m = {"id": "reference:c", "name": "c", "source": "reference", "objective": "speedrun",
+                  "training_budget": 5_000_000, "timesteps_done": 5_001_216, "ent_coef": 0.01, "seed": 1,
+                  "classification": {"policy": "standard"}, "replays": [], "_detail": {}}
+        hyb_pipe = {"id": "reference:p", "name": "p", "source": "reference", "objective": "profile_combined",
+                    "training_budget": 50_000, "timesteps_done": 51_200, "ent_coef": 0.005, "seed": 1,
+                    "hybrid": {"enabled": True}, "pipeline": {"bc_samples": 15_000},
+                    "lineage": {"bc_samples": 15_000, "inherited_ppo_steps": 0, "cumulative_ppo_steps": 51_200},
+                    "classification": {"policy": "hybrid"}, "replays": [{}], "_detail": {}}
+        hyb_cont = {"id": "reference:k", "name": "k", "source": "reference", "objective": "profile_combined",
+                    "training_budget": 100_000, "timesteps_done": 100_352, "ent_coef": 0.005, "seed": 1,
+                    "hybrid": {"enabled": True},
+                    "lineage": {"bc_samples": 15_000, "inherited_ppo_steps": 51_200, "cumulative_ppo_steps": 151_552},
+                    "classification": {"policy": "hybrid"}, "replays": [],
+                    "_detail": {"lineage": {"behaviour_cloning": {"total_samples": 15_000, "details": [{"teacher": "strict_joint_hybrid_bc(priority, aux=0.5)"}]}}}}
+        entries = L.resolve_display_names([std_a, std_b, std_5m, hyb_pipe, hyb_cont])
+        by_id = {e["id"]: e for e in entries}
+        self.assertEqual(by_id["reference:a"]["display_name"], "Standard Combined 1Mil Ent0.01 S1")
+        self.assertEqual(by_id["reference:b"]["display_name"], "Standard Combined 1Mil Ent0.01 S2")
+        self.assertEqual(by_id["reference:c"]["display_name"], "Standard Speedrun 5Mil Ent0.01")
+        self.assertEqual(by_id["reference:p"]["display_name"], "Hybrid Pipeline BC15K PPO50K Ent0.005")
+        self.assertEqual(by_id["reference:k"]["display_name"], "Hybrid Joint BC15K PPO150K Ent0.005")
+        self.assertEqual(by_id["reference:p"]["replays"][0]["owner_display_name"], "Hybrid Pipeline BC15K PPO50K Ent0.005")
+
+    def test_custom_display_name_sidecar_preserves_id_and_hashes(self):
+        cfg = self.sample_cfg(**{"reward.objective": "profile_combined", "train.total_timesteps": 1_000_000, "ppo.ent_coef": 0.01})
+        make_run(self.runs, "my_run", cfg)
+        before = self.lib.find("local:my_run")
+        res = self.lib.set_custom_name("local:my_run", "Custom Pacman Agent")
+        self.assertEqual(res["display_name"], "Custom Pacman Agent")
+        self.assertEqual(res["custom_name"], "Custom Pacman Agent")
+        after = self.lib.find("local:my_run")
+        self.assertEqual(after["id"], "local:my_run")
+        self.assertEqual(after["name"], "my_run")
+        self.assertEqual(after["hashes"], before["hashes"])
+        cleared = self.lib.set_custom_name("local:my_run", "")
+        self.assertIsNone(cleared["custom_name"])
+        self.assertEqual(cleared["display_name"], cleared["auto_display_name"])
 
 
 if __name__ == "__main__":

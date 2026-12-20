@@ -212,13 +212,13 @@ class PublicModeServerTests(ServerCase):
         """The leaderboard opens recorded games in the viewer and never navigates to a Lab page; the viewer's empty list says nothing about the Lab."""
         with open(os.path.join(ROOT, "pacman_gym", "web", "leaderboard.mjs"), encoding="utf-8") as f:
             lb = f.read()
-        self.assertIn("publicSite && isLabPage(rep.url)", lb)
-        self.assertIn("/api/games/${encodeURIComponent(row.e.name)}/${encodeURIComponent(row.gameFile)}", lb)
-        self.assertIn('const watchUrl = row.origin === "games" && row.gameFile', lb)       # a Watch button for recorded games in both modes
+        self.assertIn("onWatchRecording(rep)", lb)
+        self.assertIn("replayWatchHref(rep)", lb)
+        self.assertIn("sameCheckpoint(x, row)", lb)
         with open(os.path.join(ROOT, "pacman_gym", "web", "viewer.mjs"), encoding="utf-8") as f:
             viewer = f.read()
         self.assertIn("No replays have been published yet", viewer)
-        self.assertIn("publicSite: PUBLIC_SITE", viewer)
+        self.assertIn("onWatchRecording: watchRecording", viewer)
         self.assertIn("hasLab: hasLab && !PUBLIC_SITE", viewer)
         _, _, body = self.request("GET", "/?load=x&config=y")             # the old Lab deep links do not redirect into the Lab
         self.assertIn(b'id="viewer-root"', body)

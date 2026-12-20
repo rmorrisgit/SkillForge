@@ -38,7 +38,7 @@ async function loadRuns() {
     try {
         const d = await api("library");
         RUNS = d.entries.map((e) => ({
-            name: e.source === "local" ? e.name : e.id, label: e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
+            name: e.source === "local" ? e.name : e.id, label: e.display_name || e.name, source: e.source, status: e.status, objective: e.objective, weights: e.weights,
             timesteps: e.training_budget, timesteps_done: e.timesteps_done, seed: e.seed, started: e.provenance.started,
             eval_hash: e.hashes.evaluation || e.hashes.stored_evaluation, hybrid: e.hybrid || null, classification: e.classification || null,
             lineage: e.lineage || null, replay_only: !e.artifacts.evaluation_history && !e.artifacts.training_summary,

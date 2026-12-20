@@ -30,7 +30,7 @@ export function extractRewardConfig(replay) {
         ? trn.reward_weights
         : (expReward.weights && typeof expReward.weights === "object" ? expReward.weights : null);
     const objective = trn.objective || src.objective || expReward.objective || null;
-    return { objective, weights };
+    return { objective, weights, gamma: trn.gamma ?? replay?.experiment?.config?.ppo?.gamma ?? null };
 }
 
 export function activeComponentsFromWeights(weights) {
@@ -130,10 +130,8 @@ export function reconstructCoreRewards(engine, replay) {
 export function buildRewardTimeline(rewardsObj, source = "recorded") {
     if (!rewardsObj || !Array.isArray(rewardsObj.step_total)) return null;
     const n = rewardsObj.step_total.length;
-    const rawComps = Array.isArray(rewardsObj.components) && rewardsObj.components.length
-        ? rewardsObj.components
-        : Object.keys(rewardsObj.step_components || {});
-    const components = rawComps.filter((c) => Array.isArray(rewardsObj.step_components?.[c]) && rewardsObj.step_components[c].length === n);
+    if (rewardProblems(rewardsObj, n)) return null;
+    const components = rewardsObj.components;
     const weights = rewardsObj.weights && typeof rewardsObj.weights === "object" ? rewardsObj.weights : {};
 
     const stepTotal = new Float64Array(n);
@@ -153,7 +151,7 @@ export function buildRewardTimeline(rewardsObj, source = "recorded") {
             cumComp[c][i + 1] = cleanFloat(cumComp[c][i] + v);
             sum += v;
         }
-        const tot = components.length ? cleanFloat(sum) : cleanFloat(rewardsObj.step_total[i] ?? 0);
+        const tot = cleanFloat(sum);
         stepTotal[i] = tot;
         cumTotal[i + 1] = cleanFloat(cumTotal[i] + tot);
     }
@@ -163,6 +161,7 @@ export function buildRewardTimeline(rewardsObj, source = "recorded") {
         source,
         objective: rewardsObj.objective || null,
         scale: rewardsObj.scale || "raw",
+        termsVersion: typeof rewardsObj.terms_version === "string" ? rewardsObj.terms_version : null,
         weights,
         components,
         stepTotal,
@@ -170,6 +169,29 @@ export function buildRewardTimeline(rewardsObj, source = "recorded") {
         stepComp,
         cumComp,
     };
+}
+
+function rewardProblems(telemetry, n, expectedWeights = null, objective = null, gamma = null) {
+    if (!telemetry || !telemetry.weights || typeof telemetry.weights !== "object") return "missing reward weights";
+    const weights = telemetry.weights;
+    const validWeights = (w) => Object.entries(w).every(([k, v]) => ALL_REWARD_TERMS.includes(k) && Number.isFinite(v));
+    if (!validWeights(weights) || (expectedWeights && !validWeights(expectedWeights))) return "invalid reward weights";
+    const active = activeComponentsFromWeights(weights);
+    if (expectedWeights && (active.length !== activeComponentsFromWeights(expectedWeights).length || active.some(c => weights[c] !== expectedWeights[c]))) return "reward weights differ from the recording";
+    if (telemetry.objective != null && objective != null && telemetry.objective !== objective) return "reward objective differs from the recording";
+    if (telemetry.gamma != null && (!Number.isFinite(telemetry.gamma) || (gamma != null && telemetry.gamma !== gamma))) return "reward gamma differs from the recording";
+    if (telemetry.scale != null && telemetry.scale !== "raw") return "reward telemetry must use raw environment rewards";
+    if (telemetry.provenance != null && (!["captured", "reconstructed"].includes(telemetry.provenance) || typeof telemetry.terms_version !== "string" || !telemetry.terms_version || !Number.isFinite(telemetry.gamma))) return "invalid reward implementation version, gamma or provenance";
+    const components = telemetry.components;
+    const series = telemetry.step_components;
+    if (!Array.isArray(components) || components.length !== active.length || new Set(components).size !== active.length || active.some(c => !components.includes(c))) return "incomplete reward components";
+    if (!series || Object.keys(series).length !== active.length) return "incomplete reward component series";
+    const valid = (v) => Array.isArray(v) && v.length === n && v.every(Number.isFinite);
+    if (!valid(telemetry.step_total) || active.some(c => !valid(series[c]))) return "invalid step count or non-finite reward value";
+    for (let i = 0; i < n; i++) {
+        if (Math.abs(active.reduce((s, c) => s + series[c][i], 0) - telemetry.step_total[i]) > 0.000002) return "reward component sums differ from step totals";
+    }
+    return null;
 }
 
 // Query reward values at playback position k (0 = initial state before action 0; k >= 1 = after action k-1).
@@ -272,7 +294,7 @@ export function valueTone(value) {
 }
 
 // Non-DOM reward loader/cache shared by the Activity panel's Rewards tab.
-export function createRewardStore({ hasLab = false, onChange = null } = {}) {
+export function createRewardStore({ hasLab = false, hasPublishedRewards = false, onChange = null } = {}) {
     const cache = new Map();
     let activeToken = 0;
     let state = { status: "idle", objective: null, reason: "", timeline: null, events: [] };
@@ -289,16 +311,22 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
             return;
         }
 
-        const { objective, weights } = extractRewardConfig(replay);
+        const { objective, weights, gamma } = extractRewardConfig(replay);
         const n = Array.isArray(replay.actions) ? replay.actions.length : 0;
 
         // 1. Prefer recorded per-step reward telemetry when present in the replay file.
         const rec = replay.telemetry?.rewards;
-        if (rec && Array.isArray(rec.step_total) && rec.step_total.length === n) {
-            const tl = buildRewardTimeline({ ...rec, objective: rec.objective || objective }, "recorded");
+        if (rec != null) {
+            const problem = rewardProblems(rec, n, weights, objective, gamma);
+            if (problem) {
+                setState({ status: "unavailable", objective, reason: `Invalid reward telemetry: ${problem}.`, timeline: null, events: [] });
+                return;
+            }
+            const captured = rec.provenance === "captured";
+            const tl = buildRewardTimeline({ ...rec, objective: rec.objective || objective }, captured ? "recorded" : rec.provenance === "reconstructed" ? "reconstructed" : "saved");
             if (tl) {
                 setState({ status: "ready", objective: tl.objective || objective, reason: "", timeline: tl, events: buildRewardEvents(tl),
-                           exact: true, note: "Recorded while the game was played." });
+                           exact: captured || rec.provenance === "reconstructed", note: captured ? "Captured during gameplay." : rec.provenance === "reconstructed" ? "Reconstructed after gameplay with the evaluation reward implementation." : "Saved reward telemetry; capture method is unspecified." });
                 return;
             }
         }
@@ -326,7 +354,7 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
                 const tl = buildRewardTimeline(core, "reconstructed");
                 if (token === activeToken && tl) {
                     setState({ status: "ready", objective: tl.objective || objective, reason: "", timeline: tl, events: buildRewardEvents(tl),
-                               exact: true, note: "Reconstructed from the core reward terms, which are not versioned." });
+                               exact: true, note: "Reconstructed using the recording’s saved reward weights and the current core reward formulas." });
                     return;
                 }
             } catch { localProblem = "the in-browser reconstruction failed"; }
@@ -335,7 +363,8 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
         }
 
         // 4. Shaped-reward historical replays via Lab server (cached in memory).
-        const cacheKey = file ? `file:${file}` : url ? `url:${url}` : null;
+        const address = file ? `file:${file}` : url ? `url:${url}` : null;
+        const cacheKey = address && JSON.stringify([address, replay.noop_start, replay.actions, replay.engine, weights, gamma, objective, recordedVersion]);
         if (cacheKey && cache.has(cacheKey)) {
             const hit = cache.get(cacheKey);
             if (token !== activeToken) return;
@@ -343,8 +372,8 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
             return;
         }
 
-        if (hasLab && cacheKey) {
-            setState({ status: "loading", objective, reason: "Reconstructing exact reward telemetry…", timeline: null, events: [] });
+        if ((hasLab || hasPublishedRewards) && cacheKey) {
+            setState({ status: "loading", objective, reason: "Loading reward telemetry…", timeline: null, events: [] });
             try {
                 const qs = file ? `file=${encodeURIComponent(file)}` : `url=${encodeURIComponent(url)}`;
                 const resp = await fetch(`/api/replay/rewards?${qs}`);
@@ -352,6 +381,15 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
                 const payload = await resp.json();
                 if (token !== activeToken) return;
                 if (payload.available && payload.rewards) {
+                    if (payload.recording_id && payload.recording_id !== url) {
+                        setState({ status: "unavailable", objective, reason: "Reward reconstruction belongs to a different recording.", timeline: null, events: [] });
+                        return;
+                    }
+                    const problem = rewardProblems(payload.rewards, n, weights, objective, gamma);
+                    if (problem) {
+                        setState({ status: "unavailable", objective, reason: `Invalid reward telemetry: ${problem}.`, timeline: null, events: [] });
+                        return;
+                    }
                     const tl = buildRewardTimeline(
                         { ...payload.rewards, objective: payload.rewards.objective || objective },
                         payload.source || "reconstructed",
@@ -388,7 +426,7 @@ export function createRewardStore({ hasLab = false, onChange = null } = {}) {
         } else if (hasLab && !cacheKey) {
             reason = "This replay was not opened from a file the SkillForge server can read, so its shaped reward terms cannot be reconstructed.";
         } else {
-            reason = "This historical recording uses shaped reward terms and has no saved per-step reward telemetry. Open via the SkillForge server to reconstruct exact reward events.";
+            reason = "This historical recording uses shaped reward terms and has no saved per-step reward telemetry. Open via the SkillForge server to reconstruct reward events where compatible.";
         }
         setState({ status: "unavailable", objective, reason, timeline: null, events: [] });
     }

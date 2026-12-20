@@ -127,8 +127,8 @@
     // store: where the page keeps its on/off and layer choice (pages with their own heatmap keep their own);
     // defaultOn: whether it starts switched on before the user has chosen.
     // name (optional): an element that names the heatmap being drawn (run · model · suite · games, and its file).
-    function controls({ on, file, layer, legend, note, name, onChange, store = STORE, defaultOn = false }) {
-        let files = [], run = null, checkpoint = null, overlay = null, chosen = false;
+    function controls({ on, file, fileWrap = null, layer, legend, note, name, onChange, store = STORE, defaultOn = false }) {
+        let files = [], run = null, runDisplayName = null, checkpoint = null, overlay = null, chosenSource = null, reqSeq = 0;
         const savedOn = localStorage.getItem(store + "on");
         let wantOn = savedOn === null ? defaultOn : savedOn === "1";          // the user's on/off choice; the box itself is off until a heatmap is chosen
         // the layer picker starts on a blank placeholder (nothing is chosen for the user); a layer the user chose on an earlier visit and the
@@ -158,34 +158,52 @@
             const keep = file.value;
             const mine = run ? files.filter((f) => f.run === run) : [];
             const order = (f) => (f.policy === "final" ? -1 : /^ckpt(\d+)$/.test(f.policy || "") ? Number(f.policy.slice(4)) : Infinity);
-            mine.sort((a, b) => (a.kind === "reference") - (b.kind === "reference") || order(b) - order(a) || String(a.suite).localeCompare(String(b.suite)));
-            file.replaceChildren(...mine.map((f) => new Option(`${policyName(f.policy)} · ${f.suite} · ${games(f.episodes)}`, `${f.run}/${f.file}`)));
+            mine.sort((a, b) => (a.kind === "reference") - (b.kind === "reference") || order(b) - order(a) || String(a.suite).localeCompare(String(b.suite)) || String(b.created || "").localeCompare(String(a.created || "")));
+            const keyCounts = new Map();
+            for (const f of mine) {
+                const k = `${f.policy}|${f.suite}|${f.episodes}`;
+                keyCounts.set(k, (keyCounts.get(k) || 0) + 1);
+            }
+            const optionLabel = (f) => {
+                const base = `${policyName(f.policy)} · ${f.suite} · ${games(f.episodes)}`;
+                const dup = (keyCounts.get(`${f.policy}|${f.suite}|${f.episodes}`) || 0) > 1;
+                if (!dup) return base;
+                const tag = f.created || f.heatmap_id || f.file;
+                return `${base} · ${tag}`;
+            };
+            file.replaceChildren(...mine.map((f) => new Option(optionLabel(f), `${f.run}/${f.file}`)));
+            if (fileWrap) fileWrap.hidden = !mine.length;
             file.hidden = !mine.length;
             file.disabled = mine.length < 2;
-            file.title = mine.length ? `heatmaps of ${run} (${mine.length})` : "";
+            file.title = mine.length ? `Evaluation heatmaps of ${runDisplayName || run} (${mine.length})` : "";
             const best = pick(files, run, checkpoint);
-            // keep the user's choice while it still exists (it is always this run's), else the best fit
-            if (chosen && mine.some((f) => `${f.run}/${f.file}` === keep)) file.value = keep;
-            else { file.value = best ? `${best.run}/${best.file}` : ""; chosen = false; }
+            // Preserve the user's evaluation source if it remains valid for this model (exact file on same model,
+            // or same policy+suite on another model); otherwise fall back to the new model's best fit.
+            if (keep && mine.some((f) => `${f.run}/${f.file}` === keep)) {
+                file.value = keep;
+            } else if (chosenSource) {
+                const match = mine.find((f) => f.policy === chosenSource.policy && f.suite === chosenSource.suite);
+                file.value = match ? `${match.run}/${match.file}` : (best ? `${best.run}/${best.file}` : "");
+            } else {
+                file.value = best ? `${best.run}/${best.file}` : "";
+            }
             syncOverlayBox();
         }
 
-        function showLegend() {
+        function showLegend(errorText = "") {
             legend.replaceChildren();
             if (note) note.textContent = "";
             if (name) { name.textContent = ""; name.title = ""; }
+            if (errorText) {
+                if (note) note.textContent = errorText;
+                return;
+            }
+            if (!file.value) {
+                if (note && run) note.textContent = "No heatmap available for this model.";
+                return;
+            }
             if (!on.checked) return;
-            if (!files.length) {
-                if (note) note.textContent = "No heatmaps yet. The Lab makes them when a run finishes "
-                                             + "(or: python -m skillforge.heatmap runs/<run>).";
-                return;
-            }
-            if (!overlay) {
-                if (note && !file.value) note.textContent = run
-                    ? `${run} has no heatmap yet (python -m skillforge.heatmap runs/${run}).`
-                    : "This game does not say which run it is from, so no heatmap is shown.";
-                return;
-            }
+            if (!overlay) return;
             const L = overlay.layer, ramp = document.createElement("span");
             ramp.className = "overlay-ramp";
             ramp.style.background = `linear-gradient(90deg,${Array.from({ length: 11 }, (_, i) => heatColor(i / 10, 0.75, 0.25)).join(",")})`;
@@ -193,25 +211,45 @@
             // which of the run's heatmaps is drawn: the replay's own model when it has one, else the run's best match
             const f = files.find((x) => `${x.run}/${x.file}` === file.value);
             const want = checkpoint === null ? null : checkpoint === "final" ? "final" : `ckpt${checkpoint}`;
-            if (name && f) { name.textContent = `Heatmap: ${fileLabel(f)}`; name.title = `runs/${f.run}/heatmaps/${f.file}`; }
+            if (name && f) {
+                const dup = files.filter((x) => x.run === f.run && x.policy === f.policy && x.suite === f.suite && x.episodes === f.episodes).length > 1;
+                const tag = dup ? ` · ${f.created || f.heatmap_id || f.file}` : "";
+                const label = `${runDisplayName || f.run} · ${policyName(f.policy)} · ${f.suite} · ${games(f.episodes)}${tag}`;
+                name.textContent = `Heatmap: ${label}`;
+                name.title = `runs/${f.run}/heatmaps/${f.file}`;
+            }
             if (!note) return;
-            note.textContent = overlay.h.run !== run ? `This heatmap is from another run (${overlay.h.run}), not ${run}.`
-                : f && want && f.policy !== want ? (chosen ? `Not this replay's model (${policyName(want)}).`
+            note.textContent = (f ? f.run !== run : overlay.h.run !== run) ? `This heatmap is from another run (${f ? f.run : overlay.h.run}), not ${runDisplayName || run}.`
+                : f && want && f.policy !== want ? (chosenSource ? `Not this replay's model (${policyName(want)}).`
                     : `No heatmap of this replay's ${policyName(want)} yet; showing the ${policyName(f.policy)}'s.`)
                 : "";
         }
 
         async function update() {
+            const seq = ++reqSeq;
+            const hadOverlay = Boolean(overlay);
             overlay = null;
             syncOverlayBox();
-            const k = file.value;
-            if (on.checked && k && layer.value) {
-                const [r, f] = k.split("/");
-                try { overlay = image(await load(r, f), layer.value); }
-                catch (e) { if (note) note.textContent = `Cannot load heatmap ${k}: ${e.message}`; }
-                if (file.value !== k) return;            // a newer choice is loading
+            const k = file.value, lkey = layer.value;
+            if (!on.checked || !k || !lkey) {
+                showLegend();
+                onChange();
+                return;
             }
-            showLegend();
+            // Clear any previous model's overlay immediately while the new heatmap loads.
+            if (hadOverlay) onChange();
+            const [r, f] = k.split("/");
+            let errText = "";
+            try {
+                const h = await load(r, f);
+                if (seq !== reqSeq || !on.checked || file.value !== k || layer.value !== lkey) return;
+                if (h?.layers && Array.isArray(h.layers[lkey])) overlay = image(h, lkey);
+                else errText = `Heatmap layer "${layerOf(lkey).label}" is unavailable for this evaluation source.`;
+            } catch (e) {
+                if (seq !== reqSeq) return;
+                errText = `Cannot load heatmap ${k}: ${e.message}`;
+            }
+            showLegend(errText);
             onChange();
         }
 
@@ -225,21 +263,34 @@
         on.addEventListener("change", () => {
             wantOn = on.checked;
             localStorage.setItem(store + "on", wantOn ? "1" : "0");
-            on.checked ? refresh() : update();
+            update();
         });
-        layer.addEventListener("change", () => { wantLayer = layer.value; localStorage.setItem(store + "layer", layer.value); update(); });
-        file.addEventListener("change", () => { chosen = true; update(); });
+        layer.addEventListener("change", () => {
+            wantLayer = layer.value;
+            localStorage.setItem(store + "layer", layer.value);
+            if (layer.value) {
+                wantOn = true;
+                localStorage.setItem(store + "on", "1");
+            }
+            update();
+        });
+        file.addEventListener("change", () => {
+            const f = files.find((x) => `${x.run}/${x.file}` === file.value);
+            chosenSource = f ? { policy: f.policy, suite: f.suite, key: file.value } : null;
+            update();
+        });
         syncOverlayBox();
 
         return {
             refresh,
             current: () => overlay,
-            // the board now shows this run (and model checkpoint, when known): offer its heatmaps first
-            setRun(name, ck) {
-                if (name === run && ck === checkpoint) return;
-                if (name !== run || (ck ?? null) !== checkpoint) chosen = false;   // another model: show its heatmap
-                run = name; checkpoint = ck ?? null;
-                fillFiles(); update();
+            // the board now shows this run (and model checkpoint, when known): offer its heatmaps only
+            setRun(name, ck, displayName = null) {
+                const nextRun = name || null, nextCk = ck ?? null, nextDisp = displayName || null;
+                if (nextRun === run && nextCk === checkpoint && nextDisp === runDisplayName) return;
+                run = nextRun; checkpoint = nextCk; runDisplayName = nextDisp;
+                fillFiles();
+                update();
             },
         };
     }

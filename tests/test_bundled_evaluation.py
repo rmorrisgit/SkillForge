@@ -4,7 +4,7 @@ recorder's engine/hybrid metadata.
     .\\.venv\\Scripts\\python -W ignore -m unittest tests.test_bundled_evaluation -v
 
 Everything runs on synthetic bundled examples (tests/example_fixtures.py) and synthetic runs in temporary folders; no training, no model loading."""
-import copy, io, json, os, shutil, sys, tempfile, unittest, zipfile
+import copy, io, json, os, re, shutil, sys, tempfile, unittest, zipfile
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -373,12 +373,21 @@ class DiffHygiene(unittest.TestCase):
         return out
 
     def test_no_personal_machine_paths(self):
-        needles = ("C:\\\\Users", "C:/Users", "/Users/", "/home/", "ryanm", "AppData")
+        # Match an actual account path, including escaped Windows paths. A regex
+        # spelling a directory prefix alone is not a recorded machine path.
+        account_path = re.compile(r"(?:(?i:[A-Za-z]:[\\/]+Users[\\/]+)|(?<![\w/])/(?:Users|home)/)[A-Za-z0-9_.-]+")
+        self.assertRegex(r"C:\Users\somebody\model.zip", account_path)
+        self.assertRegex(r"C:\\Users\\somebody\\model.zip", account_path)
+        self.assertRegex("/home/somebody/model.zip", account_path)
+        self.assertNotRegex(r"[A-Za-z]:\\\\Users|[A-Za-z]:/Users|/home/", account_path)
+        self.assertNotRegex("ArrowLeft/ArrowRight/Home/End", account_path)
         for p in self.tracked_candidates():
             if p.endswith(os.path.join("tests", "test_bundled_evaluation.py")):
                 continue                                           # this file names the needles
             text = open(p, encoding="utf-8", errors="ignore").read()
-            for n in needles:
+            match = account_path.search(text)
+            self.assertIsNone(match, f"{os.path.relpath(p, ROOT)} contains {match.group() if match else ''!r}")
+            for n in ("ryanm", "AppData"):
                 self.assertNotIn(n, text, f"{os.path.relpath(p, ROOT)} contains {n!r}")
 
     def test_no_binary_or_large_files(self):

@@ -39,6 +39,7 @@ if ROOT not in sys.path:
 
 from skillforge import config as config_mod          # noqa: E402  (light: stable_baselines3 is imported lazily)
 from skillforge import experiment_meta              # noqa: E402
+from skillforge import lifecycle as lifecycle_mod   # noqa: E402
 from skillforge import lineage as lineage_mod       # noqa: E402
 from lab import library as library_mod              # noqa: E402
 from lab import skills as skills_mod                # noqa: E402
@@ -1039,6 +1040,16 @@ START_LOCK = threading.Lock()
 EXCLUSIVE_HEAVY = True
 
 
+def _mark_job_lifecycle(job, status, error=None):
+    """Best-effort lifecycle transition on disk when a Lab-managed training job is stopped or orphaned."""
+    if not job or job.kind != "train" or not job.name:
+        return
+    top_dir = os.path.join(RUNS_DIR, job.name)
+    for d in (top_dir, os.path.join(top_dir, "ppo")):
+        if os.path.isdir(d):
+            lifecycle_mod.mark_terminal_if_running(d, status, error=error)
+
+
 def _pid_alive(pid):
     """Best-effort check that an OS process id still exists."""
     if not pid:
@@ -1145,6 +1156,7 @@ class Worker:
                         j.finished = now
                         j.proc = None
                         j.log.append(f"[lab] {j.status}: orphaned process reconciled")
+                        _mark_job_lifecycle(j, "cancelled" if j.stop_requested else "failed", error=j.error)
                         changed = True
                 elif not j._launching and j.started and (now - j.started) > 5.0:
                     j.status = "stopped" if j.stop_requested else "failed"
@@ -1152,6 +1164,7 @@ class Worker:
                         j.error = "orphaned: no active process"
                     j.finished = now
                     j.log.append(f"[lab] {j.status}: orphaned job reconciled")
+                    _mark_job_lifecycle(j, "cancelled" if j.stop_requested else "failed", error=j.error)
                     changed = True
             if changed:
                 self.cond.notify_all()
@@ -1198,6 +1211,7 @@ class Worker:
                 if not j._launching:
                     j.status = "stopped"
                     j.finished = time.time()
+                    _mark_job_lifecycle(j, "cancelled", error="stopped from Lab")
                     self.cond.notify_all()
                 return True
             if proc.poll() is not None or not _pid_alive(proc.pid):
@@ -1205,9 +1219,11 @@ class Worker:
                 j.status = "stopped"
                 j.finished = time.time()
                 j.proc = None
+                _mark_job_lifecycle(j, "cancelled", error="stopped from Lab")
                 self.cond.notify_all()
                 return True
         _terminate_proc(proc)
+        _mark_job_lifecycle(j, "cancelled", error="stopped from Lab")
         return True
 
     def stop_all(self):
@@ -1411,14 +1427,26 @@ def checkpoints(run):
 
 
 def local_run_names():
-    """Training runs under runs/: folders with a config.json (skillforge.train writes it first), plus the run being trained now.
-    Capability libraries, discovery runs and the Lab's own folders (_archive, _lab, ...) are not training runs."""
+    """Training runs under runs/: folders with a config.json, pipeline_config.json (including interrupted hybrid
+    pipelines before PPO starts), or lifecycle.json, plus the run being trained now.
+    Capability libraries, discovery runs and the Lab's own folders (_archive, _lab, _source_snapshots, ...) are excluded."""
     if not os.path.isdir(RUNS_DIR):
         return []
     r = TRAIN.running()
     live = r.name if r is not None else None
-    return sorted(n for n in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, n))
-                  and (n == live or os.path.isfile(os.path.join(library_mod.run_folder(RUNS_DIR, n), "config.json"))))
+    out = []
+    for n in os.listdir(RUNS_DIR):
+        if not n or n[0] in "_.":
+            continue
+        top = os.path.join(RUNS_DIR, n)
+        if not os.path.isdir(top):
+            continue
+        if (n == live
+                or os.path.isfile(os.path.join(library_mod.run_folder(RUNS_DIR, n), "config.json"))
+                or os.path.isfile(os.path.join(top, "pipeline_config.json"))
+                or os.path.isfile(os.path.join(top, lifecycle_mod.FILENAME))):
+            out.append(n)
+    return sorted(out)
 
 
 def reference_run_names():
@@ -1440,12 +1468,11 @@ def run_names():
 
 def run_status(name):
     d = run_path(name)
-    if os.path.exists(os.path.join(d, "train_summary.json")):
-        return "finished"
+    has_summary = os.path.exists(os.path.join(d, "train_summary.json")) or os.path.exists(os.path.join(RUNS_DIR, name, "pipeline_summary.json"))
     r = TRAIN.running()
-    if r is not None and r.name == name:
-        return "running"
-    return "incomplete"
+    is_active = r is not None and r.name == name
+    lc = library_mod.effective_lifecycle(d, is_active=is_active, has_summary=has_summary)
+    return library_mod.status_from_lifecycle(lc, is_active=is_active, has_summary=has_summary)
 
 
 def run_info(name):
@@ -1454,7 +1481,13 @@ def run_info(name):
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
     hist = cached(os.path.join(d, "eval_history.csv"), read_history)
-    status = run_status(name)
+    pcfg = cached(os.path.join(RUNS_DIR, name, "pipeline_config.json"), read_json) if not cfg else None
+    pcfg = pcfg if isinstance(pcfg, dict) else {}
+    has_summary = bool(summary) or os.path.exists(os.path.join(RUNS_DIR, name, "pipeline_summary.json"))
+    r = TRAIN.running()
+    is_active = r is not None and r.name == name
+    lc = library_mod.effective_lifecycle(d, is_active=is_active, has_summary=has_summary)
+    status = library_mod.status_from_lifecycle(lc, is_active=is_active, has_summary=has_summary)
     done = summary["total_timesteps"] if summary else None
     if done is None:
         # an active or incomplete run (no train_summary.json yet): the latest recorded PPO step count, from progress.csv (written after
@@ -1469,18 +1502,39 @@ def run_info(name):
     if lin_c is not None:
         lin_c["provisional"] = summary is None          # current-run steps (and so cumulative PPO) are not final until training finishes
     ref = is_reference_run(name)
+    src = "reference" if ref else "local"
+    display_name = name
+    try:
+        display_name = library().find(f"{src}:{name}").get("display_name") or name
+    except library_mod.LibraryError:
+        stub = {
+            "name": name, "objective": reward.get("objective", meta.get("objective")),
+            "training_budget": get_path(cfg, "train.total_timesteps"), "timesteps_done": done,
+            "ent_coef": get_path(cfg, "ppo.ent_coef") if cfg else None,
+            "seed": get_path(cfg, "train.seed") if cfg else meta.get("seed"),
+            "hybrid": library_mod.hybrid_summary(cfg, meta),
+            "classification": model_class.classify(cfg, meta),
+            "lineage": lin_c, "pipeline": library_mod.pipeline_info(d),
+        }
+        display_name = library_mod.model_display_name(stub, cfg=cfg, full_lineage=lin)
+    pipe_sec = pcfg.get("pipeline") if isinstance(pcfg.get("pipeline"), dict) else {}
+    ppo_sec = pcfg.get("ppo") if isinstance(pcfg.get("ppo"), dict) else {}
     return {
-        "name": name, "source": "reference" if ref else "local", "read_only": ref,
-        "status": status, "objective": reward.get("objective", meta.get("objective")),
-        "weights": reward.get("weights"), "timesteps": get_path(cfg, "train.total_timesteps"), "timesteps_done": done,
-        "seed": get_path(cfg, "train.seed") if cfg else meta.get("seed"), "started": meta.get("started"),
+        "name": name, "display_name": display_name, "source": src, "read_only": ref,
+        "status": status, "lifecycle": lc,
+        "objective": reward.get("objective", meta.get("objective") or pipe_sec.get("objective")),
+        "weights": reward.get("weights"), "timesteps": get_path(cfg, "train.total_timesteps") or ppo_sec.get("total_timesteps"), "timesteps_done": done,
+        "seed": get_path(cfg, "train.seed") if cfg else (meta.get("seed") if meta.get("seed") is not None else ppo_sec.get("seed")),
+        "started": meta.get("started") or (lc or {}).get("started_at"),
         "eval_hash": meta.get("eval_hash"), "training_hash": meta.get("training_hash"),
         "suites": [s["name"] for s in get_path(cfg, "eval.suites") or []],
         "has_model": os.path.exists(os.path.join(d, "model.zip")), "checkpoints": checkpoints(name),
-        "evaluations": len(hist["rows"]) if hist else 0, "has_config": bool(cfg),
+        "evaluations": len(hist["rows"]) if hist else 0,
+        "standalone_evaluations": library_mod.standalone_evaluations(d),
+        "has_config": bool(cfg),
         "has_live": os.path.exists(os.path.join(d, LIVE_FILE)),          # trained with --live (the Runs page polls only these)
         "classification": model_class.classify(cfg, meta),
-        "collision_mode": config_mod.collision_mode(cfg) if cfg else (meta.get("collision_mode") or "legacy"),
+        "collision_mode": config_mod.collision_mode(cfg) if cfg else (meta.get("collision_mode") or pipe_sec.get("collision_mode") or "legacy"),
         "lineage": lin_c,
     }
 
@@ -1505,7 +1559,7 @@ def run_results(name):
                                 "pellets": last.get(f"{suite}_first_level_fraction"), "deaths": last.get(f"{suite}_deaths"),
                                 "episodes": None, "source": f"latest evaluation ({last.get('timesteps')} steps)"}
     cls = info["classification"] or {}
-    return {k: info[k] for k in ("name", "source", "read_only", "status", "objective", "timesteps", "timesteps_done", "seed", "started", "eval_hash")} | {
+    return {k: info[k] for k in ("name", "display_name", "source", "read_only", "status", "objective", "timesteps", "timesteps_done", "seed", "started", "eval_hash")} | {
         "policy": cls.get("policy"), "label": cls.get("label"), "results": final}
 
 
@@ -1533,7 +1587,7 @@ def local_source(name):
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
     rinfo = run_info(name)
     src = rinfo.get("source", "local")
-    info = {**rinfo, "label": name, "source": src, "replay_only": False}
+    info = {**rinfo, "label": rinfo.get("display_name") or name, "display_name": rinfo.get("display_name") or name, "source": src, "replay_only": False}
     try:
         replays = library().get(f"{src}:{name}")["replays"]
     except library_mod.LibraryError:
@@ -1546,7 +1600,7 @@ def library_source(entry_id):
     cfg = e["config"] or {}
     hist = e["history"] or {"columns": [], "rows": []}
     summary = e["summary"]
-    info = {"name": entry_id, "label": e["name"], "source": e["source"], "status": e["status"], "objective": e["objective"],
+    info = {"name": entry_id, "label": e.get("display_name") or e["name"], "display_name": e.get("display_name") or e["name"], "source": e["source"], "status": e["status"], "objective": e["objective"],
             "weights": e["weights"], "timesteps": e["training_budget"], "timesteps_done": e["timesteps_done"], "seed": e["seed"],
             "started": e["provenance"].get("started"), "eval_hash": e["hashes"]["evaluation"] or e["hashes"]["stored_evaluation"],
             "training_hash": e["hashes"]["training"] or e["hashes"]["stored_training"], "suites": e.get("suites") or
@@ -1747,20 +1801,23 @@ def run_replay_records(run_name):
     out = []
     seen = set()
     for r in game_files(run_name):
-        url = f"/replay.html?replay_url=/api/games/{urllib.parse.quote(run_name, safe='')}/{urllib.parse.quote(r['file'], safe='')}"
+        url = f"/replay.html?replay_url={r['fetch_url']}"
         entry = _replay_entry(
             r.get("policy"), r.get("suite"), r.get("episode"), r.get("file"), url,
             r.get("score"), r.get("levels_cleared"), r.get("pellets_per_level"),
             r.get("steps"), r.get("game_ticks"), r.get("dots_eaten_final_level"),
             deaths=r.get("deaths"), rank=r.get("rank"), of=r.get("of"), in_run=True,
         )
-        key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
+        key = r["recording_id"]
+        entry.update(recording_id=key, fetch_url=r["fetch_url"], owner_id=r["owner_id"],
+                     checkpoint=r.get("checkpoint"), timesteps=r.get("timesteps"), eval_hash=r.get("eval_hash"))
         if key not in seen:
             seen.add(key)
             out.append(entry)
     try:
         lib = library()
-        cat_replays = list(lib.get(f"reference:{run_name}")["replays"]) if is_reference_run(run_name) else list(lib._run_replays(run_name))
+        owner = f"{'reference' if is_reference_run(run_name) else 'local'}:{run_name}"
+        cat_replays = lib.get(owner)["replays"]
     except Exception:
         cat_replays = []
     for r in cat_replays:
@@ -1770,9 +1827,11 @@ def run_replay_records(run_name):
         entry = _replay_entry(
             policy, r.get("suite"), r.get("episode"), r.get("file"), r.get("url"),
             o.get("score"), o.get("levels_cleared"), o.get("pellets_per_level"),
-            o.get("steps"), o.get("game_ticks"), deaths=o.get("deaths"),
+            o.get("steps"), o.get("game_ticks"), o.get("dots_eaten_final_level"), deaths=o.get("deaths"), rank=r.get("rank"), of=r.get("of"),
         )
-        key = (entry["policy"], entry["suite"], entry["episode"], entry["score"], entry["steps"])
+        key = r["recording_id"]
+        entry.update(recording_id=key, fetch_url=r["fetch_url"], owner_id=r["owner_id"],
+                     checkpoint=r.get("checkpoint"), timesteps=r.get("timesteps"), eval_hash=r.get("eval_hash"))
         if key not in seen:
             seen.add(key)
             out.append(entry)
@@ -1921,8 +1980,11 @@ def heatmap_files():
                 continue
             s = h.get("summary") or {}
             mean = lambda k: (s.get(k) or {}).get("mean")
-            out.append({"run": name, "file": f, "policy": h.get("policy"), "kind": h.get("kind"), "suite": h.get("suite"),
-                        "episodes": h.get("episodes"), "timesteps": h.get("timesteps"), "created": h.get("created"),
+            mp = h.get("model_provenance") if isinstance(h.get("model_provenance"), dict) else {}
+            out.append({"run": name, "file": f, "heatmap_id": h.get("heatmap_id"), "policy": h.get("policy"),
+                        "kind": h.get("kind"), "checkpoint": h.get("checkpoint"), "suite": h.get("suite"),
+                        "seed": h.get("seed"), "episodes": h.get("episodes"), "timesteps": h.get("timesteps"),
+                        "model_sha256": mp.get("model_sha256"), "created": h.get("created"),
                         "score": mean("score"), "deaths": mean("deaths"), "completion_rate": s.get("completion_rate")})
     return sorted(out, key=lambda x: x["created"] or "", reverse=True)
 
@@ -1996,6 +2058,7 @@ def game_files(run):
     """The run's game replays: [{file, policy, suite, pick, episode, rank, of, score, steps, deaths, levels_cleared}],
     each set best game first."""
     d = run_path(run, GAMES_DIR)
+    owner = f"{'reference' if is_reference_run(run) else 'local'}:{run}"
     out = []
     if os.path.isdir(d):
         for f in os.listdir(d):
@@ -2006,8 +2069,15 @@ def game_files(run):
             if not r or "actions" not in r:
                 continue
             o, s = r.get("outcome") or {}, r.get("source") or {}
-            out.append({"file": f, "policy": m.group(1), "suite": m.group(2), "pick": m.group(3) or "first",
-                        "episode": int(m.group(4)), "rank": s.get("rank"), "of": s.get("of"),
+            recording_id = library_mod.scoped_replay_url(owner, f)
+            checkpoint = s.get("checkpoint")
+            policy = "final" if checkpoint == "final" else f"ckpt{checkpoint}" if isinstance(checkpoint, int) else m.group(1)
+            if checkpoint is None:
+                checkpoint = "final" if policy == "final" else int(policy[4:])
+            out.append({"file": f, "policy": policy, "suite": s.get("suite") or m.group(2), "pick": m.group(3) or "first",
+                        "recording_id": recording_id, "fetch_url": recording_id, "owner_id": owner,
+                        "checkpoint": checkpoint, "timesteps": s.get("timesteps"), "eval_hash": s.get("eval_hash"),
+                        "episode": s.get("episode") if isinstance(s.get("episode"), int) else int(m.group(4)), "rank": s.get("rank"), "of": s.get("of"),
                         "score": o.get("score"), "steps": o.get("steps"), "game_ticks": o.get("game_ticks"),
                         "deaths": o.get("deaths"), "levels_cleared": o.get("levels_cleared"),
                         "pellets_per_level": o.get("pellets_per_level"),
@@ -2055,10 +2125,19 @@ def games_unsupported(run):
     return hybrid_unsupported(cfg)
 
 
+def point_heatmaps(run, policy):
+    """All heatmap files of a run's model at one training point, newest first."""
+    return [
+        {k: f.get(k) for k in ("file", "heatmap_id", "suite", "episodes", "seed", "created", "model_sha256")}
+        for f in heatmap_files()
+        if f["run"] == run and f["policy"] == policy
+    ]
+
+
 def point_heatmap(run, policy):
     """The heatmap file of a run's model at one training point on the Games tab's suite (the most games), or None."""
     hs = [f for f in heatmap_files() if f["run"] == run and f["policy"] == policy and f["suite"] == GAME_SUITE]
-    return max(hs, key=lambda f: f["episodes"] or 0)["file"] if hs else None
+    return max(hs, key=lambda f: (f["episodes"] or 0, f["created"] or ""))["file"] if hs else None
 
 
 def heatmap_job(run, policy):
@@ -2092,7 +2171,9 @@ def games_state(run):
         points.append(dict(p, recorded=sum(1 for f in files if f["policy"] == p["policy"] and f["suite"] == GAME_SUITE
                                           and f["pick"] == GAME_PICK),
                            job=job.to_dict(tail=6) if job else None,
-                           heatmap=point_heatmap(run, p["policy"]), heatmap_job=hjob.to_dict(tail=6) if hjob else None))
+                           heatmap=point_heatmap(run, p["policy"]),
+                           heatmaps=point_heatmaps(run, p["policy"]),
+                           heatmap_job=hjob.to_dict(tail=6) if hjob else None))
     return {"run": run, "source": info["source"], "read_only": info["read_only"], "status": info["status"],
             "has_model": info["has_model"], "files": files, "points": points,
             "games": GAME_REPLAYS, "suite": GAME_SUITE, "pick": GAME_PICK, "unsupported": games_unsupported(run)}
@@ -2996,18 +3077,26 @@ _REPLAY_REWARDS_MAX = 64
 def replay_rewards(file_name=None, url=None):
     """Return recorded or accurately reconstructed raw reward telemetry for a replay file served by this server.
     Cached in memory by (path, mtime_ns, size) so repeated seeks/switches are instant."""
-    path = None
+    from skillforge import reward_telemetry
+    path, recording_id = None, None
     if file_name:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json", file_name):
             raise ApiError(400, "invalid replay filename")
         path = os.path.join(WEB_DIR, "replays", file_name)
+        if PUBLIC_MODE and not any(r[0] == file_name for r in library().replay_index(bundled_only=True)):
+            raise ApiError(404, "replay file not found")
     elif url:
-        m_lib = re.fullmatch(r"/api/library/replay/((?:(?:imported|reference):)?[A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
+        m_lib = re.fullmatch(r"/api/library/replay/((?:(?:imported|reference|local):)?[A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
         m_game = re.fullmatch(r"/api/games/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*\.json)", url)
         if m_lib:
             eid = m_lib.group(1) if ":" in m_lib.group(1) else f"imported:{m_lib.group(1)}"
+            if PUBLIC_MODE and eid.split(":", 1)[0] not in PUBLIC_SOURCES:
+                raise ApiError(404, public_mode.DENIED_MESSAGE)
             path = library().replay_file(eid, m_lib.group(2))
+            recording_id = library_mod.scoped_replay_url(eid, m_lib.group(2))
         elif m_game:
+            if PUBLIC_MODE:
+                raise ApiError(404, public_mode.DENIED_MESSAGE)
             path = run_path(m_game.group(1), GAMES_DIR, m_game.group(2))
         else:
             raise ApiError(400, "unsupported replay URL")
@@ -3017,6 +3106,22 @@ def replay_rewards(file_name=None, url=None):
     if not path or not os.path.isfile(path):
         raise ApiError(404, "replay file not found")
 
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        data = json.loads(raw)
+    except (OSError, ValueError) as e:
+        raise ApiError(400, f"unreadable replay JSON: {e}")
+    embedded = reward_telemetry.saved_result(data)
+    if embedded is not None:
+        return embedded
+    if recording_id:
+        saved = reward_telemetry.read_sidecar(path, recording_id, data, raw)
+        if saved is not None:
+            return saved
+    if PUBLIC_MODE:
+        return {"available": False, "reason": "No compatible published reward reconstruction is available for this recording."}
+
     st = os.stat(path)
     key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
     with _REPLAY_REWARDS_LOCK:
@@ -3025,16 +3130,18 @@ def replay_rewards(file_name=None, url=None):
         return hit
 
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception as e:
-        raise ApiError(400, f"unreadable replay JSON: {e}")
-
-    try:
         from skillforge import replay as replay_mod            # needs the training stack (torch, stable-baselines3, the native core)
     except ImportError as e:
         raise ApiError(503, f"reward reconstruction is not available here ({e.name or 'a dependency'} is not installed)")
-    res = replay_mod.reconstruct_rewards_from_replay(data)
+    owner = None
+    if recording_id:
+        try:
+            owner = reward_telemetry.owner_metadata(path, data)
+        except (FileNotFoundError, reward_telemetry.OwnerEvidenceUnavailable):
+            pass  # Some historical recordings do not have a verifiable owning configuration.
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            return {"available": False, "reason": f"Incompatible owning-model reward metadata: {e}"}
+    res = replay_mod.reconstruct_rewards_from_replay(data, owner=owner)
     with _REPLAY_REWARDS_LOCK:
         if len(_REPLAY_REWARDS_CACHE) >= _REPLAY_REWARDS_MAX:
             _REPLAY_REWARDS_CACHE.pop(next(iter(_REPLAY_REWARDS_CACHE)))
@@ -3120,6 +3227,9 @@ def _library_route(self, method, parts, query):
             return RawResponse(f.read(), "application/json")
     if method == "POST" and head == "import":
         return lib.import_package(self._raw_body(library_mod.MAX_PACKAGE_BYTES + 1))
+    if method == "POST" and head == "name":
+        b = self._json_body()
+        return lib.set_custom_name(b.get("id"), b.get("name") or "")
     if method == "GET" and len(parts) == 1:
         e = lib.get(head)
         replays = [{**r, "budget_options": library_mod.budget_options(e, r)} for r in e["replays"]]
@@ -3365,7 +3475,7 @@ def clear_queues(body):
     statuses = [str(x) for x in (body or {}).get("statuses") or []]
     if [s for s in statuses if s not in workspace_mod.FINISHED]:
         raise ApiError(400, f"statuses must be among {list(workspace_mod.FINISHED)}")
-    workers = [QUEUE_WORKERS[n] for n in names] if names else list(JOB_WORKERS)
+    workers = [QUEUE_WORKERS[n] for n in names] if names else [w for w in JOB_WORKERS if w is not GAMES]
     removed = {w.kind: w.clear_finished(statuses or None) for w in workers}
     return {"ok": True, "removed": sum(removed.values()), "by_queue": removed, "queues": [w.kind for w in workers]}
 

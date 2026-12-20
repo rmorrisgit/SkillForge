@@ -116,6 +116,7 @@
         "stroke-linecap": "round",
         "stroke-linejoin": "round",
         class: "sf-ability-svg",
+        "data-capability-kind": entry && entry.capability_kind,
         "aria-hidden": "true",
       },
       children

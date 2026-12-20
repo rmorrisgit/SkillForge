@@ -255,9 +255,13 @@ class Feed:
         except OSError:
             pass
         ev_next = ev_from + len(events)
-        calls = c["cached"](os.path.join(p, "llm_calls.json"), c["read_json"])
-        calls = calls.get("calls") if isinstance(calls, dict) else calls
-        calls = calls if isinstance(calls, list) else []
+        from skillforge.llm_calls import load_calls
+        calls = load_calls(p)
+        if not calls:
+            raw_calls = c["cached"](os.path.join(p, "llm_calls.json"), c["read_json"])
+            raw_calls = raw_calls.get("calls") if isinstance(raw_calls, dict) else raw_calls
+            calls = raw_calls if isinstance(raw_calls, list) else []
+        has_incremental = os.path.isfile(os.path.join(p, "llm_calls.jsonl"))
         summaries = [call_summary(x, i) for i, x in enumerate(calls[calls_from:calls_from + MAX_CALLS], start=calls_from) if isinstance(x, dict)]
         result = c["cached"](os.path.join(p, "result.json"), c["read_json"])
         agents = run.get("agents") or {}
@@ -274,7 +278,8 @@ class Feed:
         return {"dir": self.rel(p), "source": source, "header": redact(header), "events": events, "events_next": ev_next, "events_total": n,
                 "candidates_sig": csig, "candidates": crows,
                 "calls": summaries, "calls_next": calls_from + len(summaries), "calls_total": len(calls),
-                "calls_note": "llm_calls.json is written after each objective, so model calls appear in batches; responses are not streamed",
+                "calls_note": ("llm_calls.jsonl records each completed model call incrementally" if has_incremental
+                               else "llm_calls.json is written after each objective, so model calls appear in batches; responses are not streamed"),
                 "finished": result is not None, "status": (result or {}).get("status")}
 
     # -- activity outside the Lab, from files only
@@ -348,8 +353,11 @@ def call_detail(feed, dir_text, index):
     p = feed.run_dir(dir_text)
     if p is None:
         raise LookupError(f"{dir_text!r} is not a discovery run directory under runs/")
-    calls = feed.ctx["cached"](os.path.join(p, "llm_calls.json"), feed.ctx["read_json"])
-    calls = calls.get("calls") if isinstance(calls, dict) else calls
+    from skillforge.llm_calls import load_calls
+    calls = load_calls(p)
+    if not calls:
+        raw_calls = feed.ctx["cached"](os.path.join(p, "llm_calls.json"), feed.ctx["read_json"])
+        calls = raw_calls.get("calls") if isinstance(raw_calls, dict) else raw_calls
     if not isinstance(calls, list) or not 0 <= int(index) < len(calls):
         raise LookupError(f"no recorded LLM call {index} in {feed.rel(p)}/llm_calls.json")
     c = calls[int(index)]
@@ -364,7 +372,8 @@ def call_detail(feed, dir_text, index):
     return redact({"summary": call_summary(c, int(index)), "messages": [{"role": m.get("role"), "content": m.get("content")} for m in c.get("messages") or [] if isinstance(m, dict)],
                    "response": c.get("response"), "parse": {"ok": (c.get("parse") or {}).get("ok"), "problems": (c.get("parse") or {}).get("problems"),
                                                             "parsed": parsed if isinstance(parsed, dict) else None},
-                   "settings": c.get("settings"), "knowledge_sections": sections, "run": feed.rel(p),
+                   "settings": c.get("settings"), "schema": c.get("schema"), "schema_sha256": c.get("schema_sha256"),
+                   "knowledge_sections": sections, "run": feed.rel(p),
                    "labels": {"messages": "the prompts the application sent (system prompt = role text and knowledge sections; user prompt = objective, evidence, research, feedback)",
                               "response": "the model's reply exactly as recorded", "parse": "the application's reading of that reply (parsed fields, normalized source, problems)"}})
 

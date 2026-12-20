@@ -20,6 +20,7 @@ import os
 import numpy as np
 
 from skillforge import config as config_mod
+from skillforge import normalization as norm_mod
 from skillforge import snapshots as snaps
 from skillforge.config import mask_mode
 from skillforge.discovery import selective as sel
@@ -59,6 +60,68 @@ def _safe(fn, cfg):
         return None
 
 
+def _rel(path):
+    try:
+        if os.path.commonpath([os.path.abspath(path), ROOT]) == ROOT:
+            return os.path.relpath(path, ROOT).replace(os.sep, "/")
+    except ValueError:
+        pass
+    return os.path.abspath(path).replace(os.sep, "/")
+
+
+def check_availability(spec):
+    """Non-throwing availability and hash-pin check for one reference checkpoint spec.
+    Preserves the configured reference identity and never substitutes an unrelated model."""
+    if not isinstance(spec, dict) or not spec.get("name") or not spec.get("run"):
+        return {
+            "name": spec.get("name") if isinstance(spec, dict) else None,
+            "run": spec.get("run") if isinstance(spec, dict) else None,
+            "checkpoint": spec.get("checkpoint") if isinstance(spec, dict) else None,
+            "pinned_sha256": spec.get("sha256") if isinstance(spec, dict) else None,
+            "model_file": None,
+            "available": False,
+            "status": "invalid_spec",
+            "model_sha256": None,
+            "sha256_verified": None,
+            "normalization": None,
+            "reason": f"reference spec needs 'name' and 'run': {spec!r}",
+        }
+    d = run_dir_of(spec)
+    path = model_path(d, spec.get("checkpoint"))
+    cfg_path = os.path.join(d, "config.json")
+    pinned = spec.get("sha256")
+    base = {
+        "name": spec["name"],
+        "run": spec["run"],
+        "checkpoint": spec.get("checkpoint"),
+        "pinned_sha256": pinned,
+        "model_file": _rel(path),
+    }
+    if not os.path.isfile(path):
+        return {**base, "available": False, "status": "missing_model", "model_sha256": None,
+                "sha256_verified": None, "normalization": None,
+                "reason": f"reference {spec['name']!r}: model file not found at {path}"}
+    if not os.path.isfile(cfg_path):
+        return {**base, "available": False, "status": "missing_config", "model_sha256": _sha256(path),
+                "sha256_verified": None, "normalization": norm_mod.artifact_ref(path),
+                "reason": f"reference {spec['name']!r}: config.json not found at {cfg_path}"}
+    sha = _sha256(path)
+    norm_ref = norm_mod.artifact_ref(path)
+    if pinned and pinned != sha:
+        return {**base, "available": False, "status": "sha256_mismatch", "model_sha256": sha,
+                "sha256_verified": False, "normalization": norm_ref,
+                "reason": f"reference {spec['name']!r}: model file hash {sha} differs from pinned {pinned}"}
+    return {**base, "available": True, "status": "available", "model_sha256": sha,
+            "sha256_verified": True if pinned else None, "normalization": norm_ref, "reason": None}
+
+
+def validate_references(specs):
+    """Validate availability and pinned identities of all configured references without substituting missing ones."""
+    checked = [check_availability(s) for s in (specs or [])]
+    unavailable = [r for r in checked if not r["available"]]
+    return {"all_available": bool(checked) and not unavailable, "references": checked, "unavailable": unavailable}
+
+
 def provenance(spec):
     """Hashes and settings that identify one reference checkpoint. spec: {"name", "run", optional "checkpoint" (timestep), optional "sha256"}."""
     for k in ("name", "run"):
@@ -75,7 +138,11 @@ def provenance(spec):
     sha = _sha256(path)
     if spec.get("sha256") and spec["sha256"] != sha:
         raise ReferenceError(f"reference {spec['name']!r}: model file hash {sha} differs from the pinned {spec['sha256']} (the checkpoint changed)")
-    out = {"name": spec["name"], "run": spec["run"], "checkpoint": spec.get("checkpoint"), "model_sha256": sha, "config_sha256": _sha256(cfg_path),
+    norm_ref = norm_mod.artifact_ref(path)
+    out = {"name": spec["name"], "run": spec["run"], "checkpoint": spec.get("checkpoint"), "model_file": _rel(path),
+           "model_sha256": sha, "pinned_sha256": spec.get("sha256"), "sha256_verified": True if spec.get("sha256") else None,
+           "available": True, "config_sha256": _sha256(cfg_path),
+           **({"normalization": norm_ref} if norm_ref is not None else {}),
            "algorithm": "PPO" if mask_mode(cfg) == "none" else "MaskablePPO", "mask_mode": mask_mode(cfg),
            "reward_objective": cfg.get("reward", {}).get("objective"), "training_hash": _safe(config_mod.training_hash, cfg), "eval_hash": _safe(config_mod.eval_hash, cfg),
            "seed": cfg.get("train", {}).get("seed"), "total_timesteps": cfg.get("train", {}).get("total_timesteps")}

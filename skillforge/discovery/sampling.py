@@ -22,6 +22,7 @@ from skillforge.discovery import params as params_mod
 from skillforge.discovery.evaluator import rank_key, summary_metrics
 from skillforge.discovery.llm import LLMUnavailable
 from skillforge.discovery.schemas import SchemaError
+from skillforge.capability_kind import source_kind
 from skillforge.skills.library import RegistrationError
 from skillforge.skills.runtime import code_fingerprint, source_hash
 
@@ -172,7 +173,7 @@ def run_independent(wf, index, objective):
         _text(os.path.join(cdir, "skill.py"), proposal.source)
         _dump(os.path.join(cdir, "proposal.json"), {"name": proposal.name, "description": proposal.description, "applicability": proposal.applicability, "notes": proposal.notes})
         fp = code_fingerprint(proposal.source)
-        cand.update(sha256=source_hash(proposal.source), fingerprint=fp, **wf.normalization_of(proposal.source))
+        cand.update(sha256=source_hash(proposal.source), capability_kind=source_kind(proposal.source), fingerprint=fp, **wf.normalization_of(proposal.source))
         if fp in by_fp:
             cand.update(outcome="duplicate", duplicate_of=by_fp[fp]["cid"])
             stats["code_duplicates"] += 1
@@ -279,7 +280,7 @@ def run_independent(wf, index, objective):
                 vcid = f"{cid}_p"
                 vdir = os.path.join(wf.run_dir, "candidates", vcid)
                 vcand = {"candidate_id": vcid, "objective_index": index, "version": e["version"], "revision": 0, "proposal": e["k"], "duplicate_attempt": 0, "outcome": None,
-                         "sha256": source_hash(res["chosen_source"]), "search": "independent", "skill_class": "llm_parameter_optimized", "base_candidate": cid,
+                         "sha256": source_hash(res["chosen_source"]), "capability_kind": source_kind(res["chosen_source"]), "search": "independent", "skill_class": "llm_parameter_optimized", "base_candidate": cid,
                          "parameters": record["chosen_values"], "fingerprint": code_fingerprint(res["chosen_source"]), "generation_s": 0.0,
                          **wf.normalization_of(res["chosen_source"])}
                 wf.candidates.append(vcand)
@@ -304,6 +305,17 @@ def run_independent(wf, index, objective):
         stats["full_evaluations"] += 1
         _dump(os.path.join(final["cdir"], "evaluation.json"), report)
         fc.update(outcome=report["status"], failed_requirements=report["failed_requirements"], last_stage=report["last_stage"], behaviour_fingerprint=report.get("behaviour_fingerprint"))
+        proto = report.get("protocol") if isinstance(report.get("protocol"), dict) else {}
+        if proto.get("evidence_level") is not None:
+            fc["evidence_level"] = proto["evidence_level"]
+        if "confirm_seeds_fresh" in proto:
+            fc["confirm_seeds_fresh"] = proto["confirm_seeds_fresh"]
+        elif "confirm_seed_fresh" in proto:
+            fc["confirm_seed_fresh"] = proto["confirm_seed_fresh"]
+        if report.get("last_stage") in ("heldout_pcf", "heldout_cf"):
+            stats["confirmatory_stage_evaluations"] = stats.get("confirmatory_stage_evaluations", 0) + 1
+            if str(proto.get("evidence_level") or "").startswith("exploratory"):
+                stats["exploratory_reused_seed_evaluations"] = stats.get("exploratory_reused_seed_evaluations", 0) + 1
         wf.log("evaluated", candidate=final["cid"], status=report["status"], last_stage=report["last_stage"], failed=report["failed_requirements"][:8], sha256=fc["sha256"][:12])
         entry = dict(final, report=report, summary=summary_metrics(report))
         evaluated.append(entry)
