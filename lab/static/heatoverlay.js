@@ -271,9 +271,11 @@
             onChange();
         }
 
-        async function refresh() {
-            try { files = (await getJson("/api/heatmaps")).files || []; }
-            catch { files = []; }
+        async function refresh(prefetched = null) {
+            try {
+                const data = prefetched && typeof prefetched === "object" ? prefetched : await getJson("/api/heatmaps");
+                files = Array.isArray(data?.files) ? data.files : [];
+            } catch { files = []; }
             fillFiles();
             await update();
         }

@@ -35,6 +35,7 @@ import argparse, hashlib, json, os, sys
 
 from skillforge import config as config_mod
 from skillforge import experiment_meta
+from skillforge import replay_meta
 from skillforge import cli_util
 from skillforge.envs import raw_observation, vec_action_masks
 from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config, verify_run_manifest
@@ -522,6 +523,10 @@ def write_verified_replay(replay_obj, out_path, index_if_web=False):
     if bad:
         os.remove(out_path)
         raise RuntimeError(f"written replay failed verification ({out_path}): {'; '.join(bad)}")
+    try:
+        replay_meta.write_sidecar(out_path, written)
+    except OSError:
+        pass
     if index_if_web and os.path.abspath(os.path.dirname(out_path)) == os.path.abspath(REPLAY_DIR):
         add_to_index(REPLAY_DIR, os.path.basename(out_path), replay_obj.get("title", ""), LOCAL_INDEX)
     return out_path
@@ -834,6 +839,10 @@ def main(argv=None):
             os.remove(out)
             print(f"error: the written replay does not validate, so it was removed: {'; '.join(bad)}", file=sys.stderr)
             return 1
+        try:
+            replay_meta.write_sidecar(out, written)
+        except OSError:
+            pass
         indexed = os.path.abspath(os.path.dirname(out)) == os.path.abspath(REPLAY_DIR)
         if indexed:
             add_to_index(REPLAY_DIR, os.path.basename(out), a.title, LOCAL_INDEX)
@@ -875,6 +884,10 @@ def main(argv=None):
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(updated, f, separators=(",", ":"))
                 os.replace(tmp, path)
+                try:
+                    replay_meta.write_sidecar(path, updated)
+                except OSError:
+                    pass
             tag = "DRY " if a.dry_run else "OK  "
             print(f"{tag}  {path}  status={lin['status']} run={lin['current_ppo_steps']} inh={lin['inherited_ppo_steps']} cum={lin['cumulative_ppo_steps']}")
         return 1 if bad else 0
