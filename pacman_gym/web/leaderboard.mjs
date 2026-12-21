@@ -264,7 +264,7 @@ function entriesFromReplays(listEntries, replayDataMap) {
 
 export function mountLeaderboard(host, opts = {}) {
     // A recorded game opens in the shared viewer. Model links point to the public Models page.
-    const { hasLab = false, onWatchRecording = null, getPlayback = () => ({}) } = opts;
+    const { hasLab = false, initialEntries = null, onWatchRecording = null, getPlayback = () => ({}) } = opts;
     const saved = (() => { try { return JSON.parse(localStorage.getItem(LB_STORE)) || {}; } catch { return {}; } })();
     const state = {
         view: "games",          // always opens on Individual Replays (the Aggregate Evaluations tab is one click away)
@@ -621,6 +621,7 @@ export function mountLeaderboard(host, opts = {}) {
             lb.page = 0;
             refreshFilters();
             render();
+            if (state.view === "aggregate" && hasLab) ensureCompare();
         });
     }
     for (const [id, key] of [["sfv-lb-sort", "sort"], ["sfv-lb-suite", "suite"], ["sfv-lb-type", "type"], ["sfv-lb-objective", "objective"]]) {
@@ -639,37 +640,62 @@ export function mountLeaderboard(host, opts = {}) {
     q("sfv-lb-prev").addEventListener("click", () => { lb.page -= 1; render(); });
     q("sfv-lb-next").addEventListener("click", () => { lb.page += 1; render(); });
 
-    async function loadFromLab() {
-        try {
-            const r = await fetch("/api/library");
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const lib = await r.json();
-            lb.entries = publicModels(lib.entries);
-        } catch (err) {
-            lb.error = `Leaderboard unavailable: ${err.message}`;
-            lb.loaded = false;
-            render();
+    let compareLoaded = false;
+    let comparePromise = null;
+
+    async function ensureCompare() {
+        if (!hasLab || compareLoaded) return;
+        if (comparePromise) return comparePromise;
+        const evaluated = lb.entries.filter((e) => e.artifacts?.evaluation_history || e.artifacts?.training_summary).map(entryKey);
+        if (!evaluated.length) {
+            compareLoaded = true;
             return;
         }
-        const evaluated = lb.entries.filter((e) => e.artifacts?.evaluation_history || e.artifacts?.training_summary).map(entryKey);
-        lb.compare = {};
-        const take = (d) => { for (const r of d.runs || []) lb.compare[r.name] = r; };
-        if (evaluated.length) {
+        comparePromise = (async () => {
             try {
                 const cr = await fetch(`/api/compare?runs=${encodeURIComponent(evaluated.join(","))}`);
-                if (cr.ok) take(await cr.json());
+                if (cr.ok) {
+                    const d = await cr.json();
+                    for (const r of d.runs || []) lb.compare[r.name] = r;
+                }
             } catch { /* fall back gracefully */ }
+            compareLoaded = true;
+            comparePromise = null;
+            refreshFilters();
+            if (state.view === "aggregate" && filteredRows().length === 0) {
+                state.view = "games";
+                state.suite = "";
+                refreshFilters();
+            }
+            render();
+        })();
+        return comparePromise;
+    }
+
+    async function loadFromLab(prefetched = null) {
+        if (Array.isArray(prefetched)) {
+            lb.entries = publicModels(prefetched);
+        } else {
+            try {
+                const r = await fetch("/api/library");
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const lib = await r.json();
+                lb.entries = publicModels(lib.entries);
+            } catch (err) {
+                lb.error = `Leaderboard unavailable: ${err.message}`;
+                lb.loaded = false;
+                render();
+                return;
+            }
         }
+        lb.compare = {};
+        compareLoaded = false;
+        comparePromise = null;
         lb.loaded = true;
         lb.error = null;
-        // If no aggregate evaluations exist at all, default gracefully to Individual Replays
         refreshFilters();
-        if (state.view === "aggregate" && filteredRows().length === 0) {
-            state.view = "games";
-            state.suite = "";
-            refreshFilters();
-        }
         render();
+        if (state.view === "aggregate") await ensureCompare();
     }
 
     function setReplayFallback(listEntries, replayDataMap) {
@@ -683,8 +709,12 @@ export function mountLeaderboard(host, opts = {}) {
     }
 
     if (hasLab) {
-        render();
-        loadFromLab();
+        if (Array.isArray(initialEntries)) {
+            loadFromLab(initialEntries);
+        } else {
+            render();
+            loadFromLab();
+        }
     } else {
         render();
     }

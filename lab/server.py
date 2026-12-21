@@ -27,7 +27,7 @@ viewer inside the Lab, one module shared with the standalone page). /live.html a
 (earlier pages) redirect to Runs. The standalone page (pacman_gym/web: pathfinding baseline and replays) is the site root /.
 The queue lives in server memory and is lost when the server stops; finished runs stay on disk. Subprocess output is
 also written to lab/logs/ (git-ignored)."""
-import argparse, atexit, csv, hashlib, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
+import argparse, atexit, csv, gzip, hashlib, itertools, json, os, posixpath, re, subprocess, sys, tempfile, threading, time, tomllib
 import urllib.parse
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -50,6 +50,7 @@ from lab import capsets as capsets_mod              # noqa: E402
 from lab import console as console_mod              # noqa: E402
 from lab import model_class                          # noqa: E402
 from lab import public_mode                          # noqa: E402
+from lab import public_catalogue                     # noqa: E402
 from lab.library import cached, read_json, number, read_history, read_progress, trimmed_summary   # noqa: E402,F401
 
 STATIC_DIR = os.path.join(LAB_DIR, "static")
@@ -1475,7 +1476,7 @@ def run_status(name):
     return library_mod.status_from_lifecycle(lc, is_active=is_active, has_summary=has_summary)
 
 
-def run_info(name):
+def run_info(name, entries=None):
     d = run_path(name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
@@ -1505,7 +1506,7 @@ def run_info(name):
     src = "reference" if ref else "local"
     display_name = name
     try:
-        display_name = library().find(f"{src}:{name}").get("display_name") or name
+        display_name = library().find(f"{src}:{name}", entries=entries).get("display_name") or name
     except library_mod.LibraryError:
         stub = {
             "name": name, "objective": reward.get("objective", meta.get("objective")),
@@ -1584,24 +1585,24 @@ def flatten(obj, prefix=""):
 DIFF_ORDER = ["reward.", "train.", "ppo.", "policy.", "env.", "normalize.", "eval.", "meta."]
 
 
-def local_source(name):
+def local_source(name, lib=None, entries=None):
     d = run_path(name)
     cfg = cached(os.path.join(d, "config.json"), read_json) or {}
     meta = cached(os.path.join(d, "meta.json"), read_json) or {}
     summary = cached(os.path.join(d, "train_summary.json"), read_json)
     hist = cached(os.path.join(d, "eval_history.csv"), read_history) or {"columns": [], "rows": []}
-    rinfo = run_info(name)
+    rinfo = run_info(name, entries=entries)
     src = rinfo.get("source", "local")
     info = {**rinfo, "label": rinfo.get("display_name") or name, "display_name": rinfo.get("display_name") or name, "source": src, "replay_only": False}
     try:
-        replays = library().get(f"{src}:{name}")["replays"]
+        replays = (lib or library()).get(f"{src}:{name}", entries=entries)["replays"]
     except library_mod.LibraryError:
         replays = []                                   # a folder in runs/ that is not an experiment (no config.json)
     return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays, "folder": d}
 
 
-def library_source(entry_id):
-    e = library().get(entry_id)
+def library_source(entry_id, lib=None, entries=None):
+    e = (lib or library()).get(entry_id, entries=entries)
     cfg = e["config"] or {}
     hist = e["history"] or {"columns": [], "rows": []}
     summary = e["summary"]
@@ -1623,13 +1624,13 @@ def library_source(entry_id):
             "replays": e["replays"], "folder": folder, "full_meta": e["_detail"]["meta"] if "_detail" in e else None}
 
 
-def compare_source(key):
+def compare_source(key, lib=None, entries=None):
     """A run to compare: a bare name or local:<name> (a folder in runs/), or a Library id (bundled:/imported:)."""
     if key.startswith("local:"):
         key = key[len("local:"):]
     if ":" in key:
-        return library_source(key)
-    return local_source(key)
+        return library_source(key, lib=lib, entries=entries)
+    return local_source(key, lib=lib, entries=entries)
 
 
 def read_eval_episodes(path):
@@ -1694,10 +1695,55 @@ def compare_outcomes(folder):
             "skill_history": cached(os.path.join(folder, "hybrid_eval.jsonl"), read_skill_history)}
 
 
-def compare(names):
+def _public_catalogue():
+    if not PUBLIC_MODE:
+        return None
+    return public_catalogue.load_public_catalogue(
+        reference_dir=reference_dir(),
+        replay_dir=os.path.join(WEB_DIR, "replays"),
+        examples_dir=library_mod.EXAMPLES_DIR,
+    )
+
+
+def _compare_from_sources(names, sources_by_name):
     runs, flat = [], {}
     for name in names:
-        src = compare_source(name)
+        src = sources_by_name[name]
+        runs.append({
+            **src["info"],
+            "history": src["history"],
+            "summary": src["summary"],
+            "replays": src["replays"],
+            "metrics": src["metrics"],
+            "episodes": src.get("episodes"),
+            "skill_history": src.get("skill_history"),
+        })
+        f = flatten(src["cfg"])
+        for k in ("eval_hash", "training_hash", "git_commit"):
+            if k in src["meta"]:
+                f[f"meta.{k}"] = src["meta"][k]
+        flat[name] = f
+    keys = sorted(set().union(*flat.values()) if flat else [],
+                  key=lambda k: (next((i for i, p in enumerate(DIFF_ORDER) if k.startswith(p)), 99), k))
+    diff = []
+    for k in keys:
+        values = [flat[n].get(k, None) for n in names]
+        if any(json.dumps(v, sort_keys=True) != json.dumps(values[0], sort_keys=True) for v in values[1:]):
+            diff.append({"key": k, "values": dict(zip(names, values))})
+    hashes = {r["name"]: r["eval_hash"] for r in runs}
+    known = {h for h in hashes.values() if h}
+    return {"runs": runs, "diff": diff, "eval_hashes": hashes,
+            "eval_hash_mismatch": len(known) > 1,
+            "eval_hash_unknown": [n for n, h in hashes.items() if not h]}
+
+
+def compare(names, lib=None, entries=None):
+    lib = lib or library()
+    if entries is None:
+        entries = {e["id"]: e for e in lib.all()}
+    runs, flat = [], {}
+    for name in names:
+        src = compare_source(name, lib=lib, entries=entries)
         runs.append({**src["info"], "history": src["history"], "summary": src["summary"], "replays": src["replays"],
                      "metrics": library_mod.run_metrics(src["folder"], src["cfg"], src.get("full_meta") or src["meta"], src["summary"]),
                      **compare_outcomes(src["folder"])})
@@ -2044,10 +2090,26 @@ def heatmap_plan(body):
     return {"run": run, "args": args, "command": display_command(args), "suite": suite, "policy": policy, "episodes": episodes}
 
 
+def _heatmap_run_summary(name):
+    d = run_path(name)
+    cfg = cached(os.path.join(d, "config.json"), read_json)
+    if not isinstance(cfg, dict) or not cfg:
+        return None
+    return {
+        "name": name,
+        "status": run_status(name),
+        "suites": [s["name"] for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict) and "name" in s],
+        "checkpoints": checkpoints(name),
+        "has_model": os.path.exists(os.path.join(d, "model.zip")),
+    }
+
+
 def heatmaps_state():
-    runs = [run_info(n) for n in run_names()]
-    return {"runs": [{k: r[k] for k in ("name", "status", "suites", "checkpoints", "has_model")} for r in runs if r["has_config"]],
-            "files": heatmap_files(), "jobs": [j.to_dict(tail=8) for j in list(HEATMAP.jobs)]}
+    cat = _public_catalogue()
+    if cat is not None:
+        return cat["heatmaps_response"]
+    runs = [r for n in run_names() if (r := _heatmap_run_summary(n)) is not None]
+    return {"runs": runs, "files": heatmap_files(), "jobs": [j.to_dict(tail=8) for j in list(HEATMAP.jobs)]}
 
 
 # ---- run replays (Runs page, Games tab) ---------------------------------------------------------------------------
@@ -2073,8 +2135,8 @@ def game_files(run):
             m = GAME_FILE_RE.match(f)
             if not m:
                 continue
-            r = cached(os.path.join(d, f), read_json)
-            if not r or "actions" not in r:
+            r = cached(os.path.join(d, f), library_mod.parse_replay)
+            if not r or not isinstance(r.get("n_actions"), int):
                 continue
             o, s = r.get("outcome") or {}, r.get("source") or {}
             recording_id = library_mod.scoped_replay_url(owner, f)
@@ -2095,15 +2157,25 @@ def game_files(run):
                                       x["rank"] if x["rank"] is not None else x["episode"], x["episode"]))
 
 
+def _stream_replay_file(path, cat=None, immutable=False):
+    if not os.path.isfile(path):
+        raise ApiError(404, f"{os.path.basename(path)} not found")
+    st = os.stat(path)
+    gz_path = public_catalogue.precompressed_gzip_path(path, cat) if cat is not None else None
+    etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+    cc = "public, max-age=3600" if (PUBLIC_MODE and immutable) else None
+    return RawResponse(None, "application/json", size=st.st_size, file_path=path, gzip_path=gz_path, etag=etag, cache_control=cc)
+
+
 def game_file(run, file):
     if run not in run_names():
         raise ApiError(404, f"unknown run {run!r}")
     if not GAME_FILE_RE.match(file):
         raise ApiError(400, "bad replay file name")
-    r = cached(run_path(run, GAMES_DIR, file), read_json)
-    if r is None:
+    path = run_path(run, GAMES_DIR, file)
+    if not os.path.isfile(path):
         raise ApiError(404, f"runs/{run}/{GAMES_DIR}/{file} not found")
-    return r
+    return _stream_replay_file(path, cat=_public_catalogue(), immutable=is_reference_run(run))
 
 
 def games_job(run, policy=None):
@@ -2243,7 +2315,8 @@ def after_training(job):
 def library():
     """The experiment catalogue over this server's directories (looked up per call, so tests can point them elsewhere)."""
     return library_mod.Library(runs_dir=RUNS_DIR, reference_dir=reference_dir(), replay_dir=os.path.join(WEB_DIR, "replays"),
-                               running=lambda: {j.name for j in list(TRAIN.jobs) if j.status == "running"})
+                               running=lambda: {j.name for j in list(TRAIN.jobs) if j.status == "running"},
+                               sources=PUBLIC_SOURCES if PUBLIC_MODE else None)
 
 
 def with_actions(lib, e):
@@ -2463,10 +2536,20 @@ def evaluate_plan(body):
 
 
 class RawResponse:
-    """A non-JSON API answer: bytes or an open file, sent with the given type and optional download name."""
+    """A non-JSON API answer: bytes, an open file, or a streamable file_path, sent with the given type and optional
+    download name."""
 
-    def __init__(self, body, content_type, filename=None, size=None):
-        self.body, self.content_type, self.filename, self.size = body, content_type, filename, size
+    def __init__(self, body, content_type, filename=None, size=None, file_path=None, gzip_path=None, etag=None, cache_control=None):
+        self._body = body
+        self.content_type, self.filename, self.size = content_type, filename, size
+        self.file_path, self.gzip_path, self.etag, self.cache_control = file_path, gzip_path, etag, cache_control
+
+    @property
+    def body(self):
+        if self._body is None and self.file_path:
+            with open(self.file_path, "rb") as f:
+                return f.read()
+        return self._body
 
 
 # ---- HTTP ------------------------------------------------------------------------------------------------------
@@ -2727,8 +2810,25 @@ class Handler(SimpleHTTPRequestHandler):
                                    + (f": {self._last_error}" if getattr(self, "_last_error", None) else ""))
             self._last_error = None
 
+    def _default_cache_control(self):
+        if not PUBLIC_MODE:
+            return "no-store"
+        override = getattr(self, "_cache_control", None)
+        if override:
+            return override
+        path = urllib.parse.urlsplit(getattr(self, "path", "")).path
+        if path.startswith("/vendor/") or path.endswith((".wasm", ".svg")):
+            return "public, max-age=3600"
+        if path.endswith((".mjs", ".js", ".css")):
+            return "public, max-age=300"
+        return "no-store"
+
+    def _accepts_gzip(self):
+        return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", self._default_cache_control())
+        self._cache_control = None
         if PUBLIC_MODE:
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
@@ -2933,26 +3033,98 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _json(self, status, obj):
         body = json.dumps(obj).encode()
+        use_gzip = status == 200 and len(body) >= 1024 and self._accepts_gzip()
+        if use_gzip:
+            body = gzip.compress(body, compresslevel=5)
+        self._cache_control = "public, max-age=60" if (PUBLIC_MODE and status == 200) else "no-store"
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_raw(self, r):
-        size = r.size if r.size is not None else len(r.body)
+        if r.etag and self.headers.get("If-None-Match") == r.etag:
+            if r._body is not None and not isinstance(r._body, bytes):
+                try:
+                    r._body.close()
+                except OSError:
+                    pass
+            self._cache_control = r.cache_control or ("public, max-age=3600" if PUBLIC_MODE else "no-store")
+            self.send_response(304)
+            self.send_header("ETag", r.etag)
+            self.end_headers()
+            return
+        use_pre_gz = bool(r.gzip_path and self._accepts_gzip() and os.path.isfile(r.gzip_path))
+        if use_pre_gz:
+            if r._body is not None and not isinstance(r._body, bytes):
+                try:
+                    r._body.close()
+                except OSError:
+                    pass
+            size = os.path.getsize(r.gzip_path)
+            self._cache_control = r.cache_control or ("public, max-age=3600" if PUBLIC_MODE else "no-store")
+            self.send_response(200)
+            self.send_header("Content-Type", r.content_type)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+            if r.etag:
+                self.send_header("ETag", r.etag)
+            self.send_header("Content-Length", str(size))
+            if r.filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{r.filename}"')
+            self.end_headers()
+            if self.command != "HEAD":
+                with open(r.gzip_path, "rb") as f:
+                    while chunk := f.read(1 << 20):
+                        self.wfile.write(chunk)
+            return
+        if r.file_path:
+            size = r.size if r.size is not None else os.path.getsize(r.file_path)
+            self._cache_control = r.cache_control or ("public, max-age=300" if PUBLIC_MODE else "no-store")
+            self.send_response(200)
+            self.send_header("Content-Type", r.content_type)
+            if r.etag:
+                self.send_header("ETag", r.etag)
+            self.send_header("Content-Length", str(size))
+            if r.filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{r.filename}"')
+            self.end_headers()
+            if self.command != "HEAD":
+                with open(r.file_path, "rb") as f:
+                    while chunk := f.read(1 << 20):
+                        self.wfile.write(chunk)
+            return
+        body = r._body
+        size = r.size if r.size is not None else len(body)
+        use_mem_gz = isinstance(body, bytes) and r.content_type == "application/json" and size >= 1024 and self._accepts_gzip()
+        if use_mem_gz:
+            body = gzip.compress(body, compresslevel=5)
+            size = len(body)
+        self._cache_control = r.cache_control or ("public, max-age=300" if PUBLIC_MODE else "no-store")
         self.send_response(200)
         self.send_header("Content-Type", r.content_type)
+        if use_mem_gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        if r.etag:
+            self.send_header("ETag", r.etag)
         self.send_header("Content-Length", str(size))
         if r.filename:
             self.send_header("Content-Disposition", f'attachment; filename="{r.filename}"')
         self.end_headers()
-        if isinstance(r.body, bytes):
-            self.wfile.write(r.body)
+        if isinstance(body, bytes):
+            if self.command != "HEAD":
+                self.wfile.write(body)
         else:
-            with r.body as f:
-                while chunk := f.read(1 << 20):
-                    self.wfile.write(chunk)
+            with body as f:
+                if self.command != "HEAD":
+                    while chunk := f.read(1 << 20):
+                        self.wfile.write(chunk)
 
     def _raw_body(self, limit):
         n = int(self.headers.get("Content-Length") or 0)
@@ -3099,14 +3271,21 @@ class Handler(SimpleHTTPRequestHandler):
             return training_detail(parts[1])
         if route == ("GET", "compare"):
             names = [n for n in ",".join(query.get("runs", [])).split(",") if n]
+            names = [n[len("local:"):] if n.startswith("local:") else n for n in names]
+            cat = _public_catalogue()
+            if cat is not None:
+                sources = cat["compare_sources"]
+                missing = [n for n in names if n not in sources]
+                if missing:
+                    raise ApiError(404, f"unknown runs: {', '.join(missing)}")
+                return _compare_from_sources(names, sources)
             known = set(run_names())
             lib = library()
-            ids = {e["id"] for e in lib.entries() if not PUBLIC_MODE or e.get("source") in PUBLIC_SOURCES}
-            names = [n[len("local:"):] if n.startswith("local:") else n for n in names]
-            missing = [n for n in names if n not in known and n not in ids]
+            by_id = {e["id"]: e for e in lib.all() if not PUBLIC_MODE or e.get("source") in PUBLIC_SOURCES}
+            missing = [n for n in names if n not in known and n not in by_id]
             if missing:
                 raise ApiError(404, f"unknown runs: {', '.join(missing)}")
-            return compare(names)
+            return compare(names, lib=lib, entries=by_id)
         if route == ("GET", "heatmaps") and len(parts) == 1:
             return heatmaps_state()
         if route == ("GET", "heatmaps") and len(parts) == 3:
@@ -3271,6 +3450,9 @@ def _library_route(self, method, parts, query):
         if owner.split(":", 1)[0] not in PUBLIC_SOURCES or ":" not in owner:
             raise ApiError(404, public_mode.DENIED_MESSAGE)
     if method == "GET" and not parts:
+        cat = _public_catalogue()
+        if cat is not None:
+            return cat["library_response"]
         entries = [with_actions(lib, e) for e in lib.entries() if not PUBLIC_MODE or e.get("source") in PUBLIC_SOURCES]
         return {"entries": entries, "environments": {k: {"label": v["label"]} for k, v in library_mod.ENVIRONMENTS.items()},
                 "problems": lib.problems, "import_dir": os.path.relpath(lib.import_dir, ROOT).replace(os.sep, "/"),
@@ -3297,15 +3479,29 @@ def _library_route(self, method, parts, query):
         return RawResponse(tmp, "application/zip", f"{stem}.skillforge.zip", size=size)
     if method == "GET" and head == "replay" and len(parts) == 3:
         eid = parts[1] if ":" in parts[1] else f"imported:{parts[1]}"
-        path = lib.replay_file(eid, parts[2])
-        with open(path, "rb") as f:
-            return RawResponse(f.read(), "application/json")
+        cat = _public_catalogue()
+        path = None
+        if cat is not None:
+            rel = (cat.get("replay_file_map") or {}).get(f"{eid}/{parts[2]}")
+            if rel:
+                cand = os.path.join(ROOT, *rel.split("/"))
+                if os.path.isfile(cand):
+                    path = cand
+        if path is None:
+            path = lib.replay_file(eid, parts[2])
+        return _stream_replay_file(path, cat=cat, immutable=eid.startswith(("reference:", "bundled:")))
     if method == "POST" and head == "import":
         return lib.import_package(self._raw_body(library_mod.MAX_PACKAGE_BYTES + 1))
     if method == "POST" and head == "name":
         b = self._json_body()
         return lib.set_custom_name(b.get("id"), b.get("name") or "")
     if method == "GET" and len(parts) == 1:
+        cat = _public_catalogue()
+        if cat is not None:
+            detail = (cat.get("entry_details") or {}).get(head)
+            if detail is None:
+                raise ApiError(404, f"no experiment {head!r}")
+            return detail
         e = lib.get(head)
         replays = [{**r, "budget_options": library_mod.budget_options(e, r)} for r in e["replays"]]
         return {**e, "replays": replays, "budget_options": library_mod.budget_options(e, None),

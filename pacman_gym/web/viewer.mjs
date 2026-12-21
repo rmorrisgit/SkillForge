@@ -1580,6 +1580,7 @@ async function loadReplay(data, sourceRef, token) {
 
 // index.json: the bundled examples; index.local.json (optional, git-ignored): replays recorded on this machine
 async function localEntries() {
+    if (PUBLIC_SITE) return [];
     try {
         const r = await fetch(REPLAY_DIR + "index.local.json", { cache: "no-cache" });
         const list = r.ok ? (await r.json()).replays : [];
@@ -1594,22 +1595,20 @@ async function catalogueEntries() {
 
 // Model-owned recordings come from the same catalogue used by Models and the leaderboard.
 // Legacy static indexes are a fallback for standalone recordings, identified by their global URL.
-async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true } = {}) {
+async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true, forceReload = false } = {}) {
     const myListToken = ++listLoadToken;
     const sel = $("replay-select");
     if (!listReady) showListLoading();
     const entries = new Map();
-    aboutCatalogue = null;
+    if (forceReload) aboutCatalogue = null;
     for (const ref of await catalogueEntries()) {
         entries.set(ref.recording_id, ref);
-        if (ref.classification) {
-            const source = {run: ref.source_run, checkpoint: ref.checkpoint, timesteps: ref.timesteps,
-                            training: ref.training, suite: ref.suite, episode: ref.episode,
-                            deterministic: ref.deterministic, eval_hash: ref.eval_hash,
-                            max_episode_steps: ref.max_episode_steps, configured_max_episode_steps: ref.configured_max_episode_steps,
-                            extended_evaluation: ref.extended_evaluation};
-            listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine, experiment: ref.experiment}, ref));
-        }
+        const source = {run: ref.source_run, checkpoint: ref.checkpoint, timesteps: ref.timesteps,
+                        training: ref.training, suite: ref.suite, episode: ref.episode,
+                        deterministic: ref.deterministic, eval_hash: ref.eval_hash,
+                        max_episode_steps: ref.max_episode_steps, configured_max_episode_steps: ref.configured_max_episode_steps,
+                        extended_evaluation: ref.extended_evaluation};
+        listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine, experiment: ref.experiment}, ref));
     }
     try {
         const r = await fetch(REPLAY_DIR + "index.json", { cache: "no-cache" });
@@ -1654,7 +1653,7 @@ root.addEventListener("sfv:reload", (ev) => {
     const open = ev.detail && ev.detail.open;
     listLoaded = true;                                // before setMode, so switching mode does not load the list a second time
     if (mode !== "replay") setMode("replay");
-    loadList(open ? { want: open, select: true } : { want: null, select: !player });
+    loadList(open ? { want: open, select: true, forceReload: true } : { want: null, select: !player, forceReload: true });
 });
 
 async function requestReplay(ref) {
@@ -1742,30 +1741,38 @@ window.addEventListener("pointercancel", () => { if (!timelineScrubbing) return;
 // full-width leaderboard reuses /api/library + /api/compare. Opened on its own (pacman_gym/web), the viewer works cleanly
 // with a standalone replay-derived leaderboard and zero Lab requests.
 let heat = null, leaderboard = null, rewardStore = null, pendingRewardLoad = null;
+let backendInitStarted = false;
 function watchRecording(ref) {
     const entry = findRecording(listEntries, ref.recording_id) || ref;
     if (loadedRecording?.recording_id === entry.recording_id && !pendingRecording) togglePlay();
     else requestReplay(entry);
     (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
 }
-async function initBackendFeatures() {
+async function initHeatmaps() {
     try {
-        await import(new URL("/heatoverlay.js", location.href).href);
-        const r = await fetch("/api/heatmaps");
+        const [, r] = await Promise.all([
+            import(new URL("/heatoverlay.js", location.href).href),
+            fetch("/api/heatmaps"),
+        ]);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const heatData = await r.json();
         // The main page always opens with the overlay off (a choice saved by an earlier visit is not restored); the Lab's Replay page keeps its saved choice.
         // (nor a layer: the heatmap picker starts on "Select heatmap…")
         if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); localStorage.removeItem("skillforge.overlay.layer"); } catch { /* ignore */ } }
         heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), fileWrap: $("heat-file-wrap"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
                                       note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
         $("heat-row").hidden = false;
-        heat.refresh();
+        heat.refresh(heatData);
         if (loadedRecording && replay) {
             heat.setRun(loadedRecording.owner_name ?? canonicalReplayRun(replay) ?? replay.source?.run ?? null, replay.source?.checkpoint ?? null, loadedRecording.owner_display_name ?? null, replayHeatContext(replay, loadedRecording));
         }
-    } catch { heat = null; }
-
-    const hasLab = Boolean(heat !== null || root.classList.contains("in-lab") || (await aboutModels()).length);
+        return true;
+    } catch {
+        heat = null;
+        return false;
+    }
+}
+function mountLabStores(hasLab, initialEntries = null) {
     rewardStore = createRewardStore({
         // Public hosting can read published reconstruction artifacts, but cannot reconstruct shaped rewards on demand.
         hasLab: hasLab && !PUBLIC_SITE,
@@ -1782,10 +1789,30 @@ async function initBackendFeatures() {
         rewardStore.load(d, opts);
     }
     leaderboard = mountLeaderboard($("leaderboard-section"), {
-        hasLab, onWatchRecording: watchRecording, getPlayback: playbackState,
+        hasLab,
+        initialEntries: hasLab ? initialEntries : null,
+        onWatchRecording: watchRecording,
+        getPlayback: playbackState,
     });
     if (listReady && listEntries.length) leaderboard.setReplayFallback(listEntries, replayDataMap);
     if (loadedRecording) leaderboard.syncActive();
+}
+async function initBackendFeatures() {
+    if (backendInitStarted) return;
+    backendInitStarted = true;
+    const models = await aboutModels();
+    const hasLab = Boolean(root.classList.contains("in-lab") || models.length);
+    mountLabStores(hasLab, models);
+    // Initialize heatmaps non-blockingly in the background (single /api/heatmaps request).
+    // If the server had no published models yet (e.g. fresh Lab with empty runs/), check heatmaps too.
+    const heatOk = await initHeatmaps();
+    if (heatOk && !hasLab) mountLabStores(true, null);
+}
+function scheduleBackendFeatures() {
+    if (backendInitStarted) return;
+    const run = () => { initBackendFeatures(); };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(run, 0));
+    else setTimeout(run, 0);
 }
 
 // ---- modes and main loop -----------------------------------------------------------------------------------------
@@ -1834,9 +1861,13 @@ function setMode(m) {
             const autoSelect = !hasReplayUrl && (root.classList.contains("in-lab") || hasReplayParam);
             if (!autoSelect && !hasReplayUrl && !player) drawReplay();
             const token = loadToken;
-            loadList({ select: autoSelect }).then(() => { if (loadToken === token) openUrlParam(); });
-        } else if (!player) {
-            drawReplay();
+            loadList({ select: autoSelect }).then(() => {
+                scheduleBackendFeatures();
+                if (loadToken === token) openUrlParam();
+            });
+        } else {
+            scheduleBackendFeatures();
+            if (!player) drawReplay();
         }
         startLoop();
     } else if (m === "baseline") {
@@ -1915,7 +1946,6 @@ if (mode === "landing" && document.documentElement.dataset.sfStart === "replay")
     mode = "replay";
 }
 setMode(mode);
-initBackendFeatures();
 
 function frame(now) {
     if (mode === "landing") { loopRunning = false; return; }

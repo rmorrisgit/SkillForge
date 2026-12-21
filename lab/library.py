@@ -27,7 +27,7 @@ Standard library only (skillforge.config is imported for the hash functions; sta
 
     python -m lab.library check                          verify every bundled example (hashes, files)
     python -m lab.library freeze <replay.json> [...]     write configs/examples/<run>.json for a new bundled replay"""
-import argparse, contextlib, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, threading, time, tomllib, zipfile
+import argparse, collections, contextlib, copy, csv, hashlib, io, json, math, os, re, stat, sys, tempfile, threading, time, tomllib, zipfile
 
 LAB_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(LAB_DIR)
@@ -38,6 +38,7 @@ from skillforge import config as config_mod          # noqa: E402
 from skillforge import experiment_meta               # noqa: E402
 from skillforge import lifecycle as lifecycle_mod    # noqa: E402
 from skillforge import lineage as lineage_mod        # noqa: E402
+from skillforge import replay_meta                   # noqa: E402
 try:
     from lab import model_class                      # noqa: E402
 except ImportError:                                  # run as `python lab/library.py`
@@ -322,6 +323,7 @@ def model_display_name(entry, *, cfg=None, full_lineage=None, include_objective=
 
 def resolve_display_names(entries, custom_names=None):
     """Assign auto_display_name, custom_name, and display_name across a catalogue, disambiguating collisions by objective/seed."""
+    entries = [{**e} for e in entries]
     custom_names = custom_names if isinstance(custom_names, dict) else {}
     flags = {}
     for e in entries:
@@ -391,25 +393,34 @@ class LibraryError(ValueError):
 
 # ---- reading files (shared with lab.server) --------------------------------------------------------------------
 
-_cache = {}
+_cache = collections.OrderedDict()
+_cache_lock = threading.Lock()
+_CACHE_MAX = 512
 
 
 def cached(path, parse):
-    """parse(path) cached by (mtime, size); returns None when missing or unreadable mid-write. One entry per file and
-    parser: the same file can be read in more than one way (progress.csv: its latest row, or its whole history)."""
+    """parse(path) cached by (mtime, size) in a bounded, thread-safe LRU; returns None when missing or unreadable
+    mid-write. One entry per file and parser: the same file can be read in more than one way."""
     try:
         st = os.stat(path)
     except OSError:
         return None
     key = (st.st_mtime_ns, st.st_size)
-    hit = _cache.get((path, parse))
-    if hit and hit[0] == key:
-        return hit[1]
+    ckey = (path, parse)
+    with _cache_lock:
+        hit = _cache.get(ckey)
+        if hit and hit[0] == key:
+            _cache.move_to_end(ckey)
+            return hit[1]
     try:
         value = parse(path)
     except (OSError, ValueError, KeyError, TypeError, csv.Error, UnicodeDecodeError):
         return hit[1] if hit else None
-    _cache[(path, parse)] = (key, value)
+    with _cache_lock:
+        _cache[ckey] = (key, value)
+        _cache.move_to_end(ckey)
+        while len(_cache) > _CACHE_MAX:
+            _cache.popitem(last=False)
     return value
 
 
@@ -656,9 +667,13 @@ def clip(value, limit=200):
     return value[:limit] if isinstance(value, str) else value
 
 
-def raw_defaults(path=None):
-    with open(path or config_mod.DEFAULT, "rb") as f:
+def _read_toml(path):
+    with open(path, "rb") as f:
         return tomllib.load(f)
+
+
+def raw_defaults(path=None):
+    return cached(path or config_mod.DEFAULT, _read_toml)
 
 
 # ---- configuration: hashes, verification, reconstruction -------------------------------------------------------
@@ -762,7 +777,7 @@ def reconstruct_config(source, budget=None, defaults_path=None):
     interpolated into text, so untrusted metadata cannot inject settings."""
     source = source if isinstance(source, dict) else {}
     t = source.get("training") if isinstance(source.get("training"), dict) else {}
-    raw = raw_defaults(defaults_path)
+    raw = copy.deepcopy(raw_defaults(defaults_path))
     known, missing, notes = set(), [], []
     objective = t.get("objective", source.get("objective"))
     if objective in config_mod.OBJECTIVES:
@@ -816,14 +831,13 @@ def reconstruct_config(source, budget=None, defaults_path=None):
 # ---- slim replay metadata --------------------------------------------------------------------------------------
 
 def parse_replay(path):
-    d = read_json(path)
-    if not isinstance(d, dict) or d.get("format") != FORMAT_REPLAY or not isinstance(d.get("actions"), list):
-        raise ValueError("not a skillforge-replay/1 file")
-    exp = d.get("experiment") if isinstance(d.get("experiment"), dict) else None     # absent in replays recorded earlier
-    errors, warnings = experiment_meta.validate_experiment(d) if exp is not None else ([], [])
-    return {"title": d.get("title"), "engine": d.get("engine"), "source": d.get("source"), "noop_start": d.get("noop_start"),
-            "n_actions": len(d["actions"]), "outcome": d.get("outcome"), "experiment": exp,
-            "experiment_problems": errors, "experiment_warnings": warnings}
+    """Read lightweight metadata for a skillforge-replay/1 file.
+    Uses a verified skillforge-replay-meta/1 sidecar when present and matching the replay's exact byte size and
+    SHA-256; otherwise parses the full replay JSON cleanly without modifying the original recording."""
+    sidecar = replay_meta.read_verified_sidecar(path)
+    if sidecar is not None:
+        return sidecar
+    return replay_meta.extract_metadata(read_json(path))
 
 
 def experiment_summary(x, parsed):
@@ -1036,7 +1050,7 @@ class Library:
     """The experiment catalogue over a set of directories (defaults: this repository). running: a callable returning
     the names of runs being trained right now."""
 
-    def __init__(self, runs_dir=None, replay_dir=None, examples_dir=None, import_dir=None, running=None, defaults_path=None, reference_dir=None):
+    def __init__(self, runs_dir=None, replay_dir=None, examples_dir=None, import_dir=None, running=None, defaults_path=None, reference_dir=None, sources=None):
         self.runs_dir = runs_dir if runs_dir is not None else RUNS_DIR
         # reference_runs/ sits next to runs/ (a test's temporary runs folder therefore has none)
         self.reference_dir = reference_dir if reference_dir is not None else (REFERENCE_DIR if runs_dir is None else os.path.join(os.path.dirname(os.path.abspath(runs_dir)), "reference_runs"))
@@ -1045,6 +1059,7 @@ class Library:
         self.import_dir = import_dir if import_dir is not None else os.path.join(self.runs_dir, "_library", "imported")
         self.running = running or (lambda: set())
         self.defaults_path = defaults_path
+        self.sources = tuple(s for s in SOURCES if sources is None or s in sources)
         self.problems = []                                    # files that were skipped, with the reason
 
     # -- replays ------------------------------------------------------------------------------------------------
@@ -1086,7 +1101,7 @@ class Library:
                 out.append({"key": key, "value": value, "default": default})
         return out
 
-    def _artifacts(self, d, replays, model=None, checkpoints=None):
+    def _artifacts(self, d, replays, model=None, checkpoints=None, standalone=None):
         has = lambda f: os.path.exists(os.path.join(d, f)) if d else False
         hist = cached(os.path.join(d, "eval_history.csv"), read_history) if d else None
         if checkpoints is None:
@@ -1094,6 +1109,8 @@ class Library:
             ck_dir = os.path.join(d, "checkpoints") if d else None
             if ck_dir and os.path.isdir(ck_dir):
                 checkpoints = sorted(int(m.group(1)) for f in os.listdir(ck_dir) if (m := CHECKPOINT_RE.match(f)))
+        if standalone is None:
+            standalone = standalone_evaluations(d) if d and os.path.isdir(d) else []
         files = []
         if d and os.path.isdir(d):
             for name, kind, export in (("config.json", "configuration", "default"), ("meta.json", "provenance", "default"),
@@ -1108,9 +1125,9 @@ class Library:
                 p = os.path.join(d, "checkpoints", f"model_{n}_steps.zip")
                 if os.path.isfile(p):
                     files.append({"name": f"checkpoints/model_{n}_steps.zip", "bytes": os.path.getsize(p), "kind": "checkpoint", "export": "optional (weights)"})
-            for ev in standalone_evaluations(d):
+            for ev in standalone:
                 files.append({"name": ev["file"], "bytes": ev["bytes"], "kind": "standalone evaluation", "export": "optional"})
-        standalone_count = len(standalone_evaluations(d)) if d and os.path.isdir(d) else 0
+        standalone_count = len(standalone)
         return {"files": files, "config": has("config.json"), "meta": has("meta.json"), "model": has("model.zip") if model is None else model,
                 "checkpoints": checkpoints, "training_progress": has("progress.csv"),
                 "evaluation_history": bool(hist and hist["rows"]), "standalone_evaluations": standalone_count,
@@ -1157,7 +1174,7 @@ class Library:
                                if prov[k] is None]
         return prov
 
-    def _finish(self, e, cfg, cs, replays, artifacts, meta, summary, hist, extra_prov=None, run_dir=None):
+    def _finish(self, e, cfg, cs, replays, artifacts, meta, summary, hist, extra_prov=None, run_dir=None, standalone=None):
         e.update({"config_status": cs, "artifacts": artifacts, "replays": replays, "notable": self._notable(cfg),
                   "hashes": {"training": cs["training_hash"]["computed"], "evaluation": cs["eval_hash"]["computed"],
                              "stored_training": cs["training_hash"]["stored"], "stored_evaluation": cs["eval_hash"]["stored"]},
@@ -1200,7 +1217,8 @@ class Library:
         e["collision_mode"] = cm
         e["pipeline"] = pipeline_info(run_dir)
         e["max_episode_steps"] = get_path(cfg, "env.max_episode_steps") if isinstance(cfg, dict) else None
-        standalone = standalone_evaluations(run_dir) if run_dir and os.path.isdir(run_dir) else []
+        if standalone is None:
+            standalone = standalone_evaluations(run_dir) if run_dir and os.path.isdir(run_dir) else []
         e["standalone_evaluations"] = standalone
         e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin,
                         "standalone_evaluations": standalone, "lifecycle": e.get("lifecycle")}
@@ -1450,11 +1468,12 @@ class Library:
         return out
 
     def _run_dir_entry(self, entry_id, source, name, d, cfg, running=(), replays=(), exp=None, imported=None):
+        is_active = (source == "local" and name in running)
+        replays = list(replays)
         meta = cached(os.path.join(d, "meta.json"), read_json)
         meta = meta if isinstance(meta, dict) else None
         summary = cached(os.path.join(d, "train_summary.json"), read_json)
         hist = cached(os.path.join(d, "eval_history.csv"), read_history)
-        replays = list(replays)
         if source in ("local", "reference"):
             base, top = (self.runs_dir, "runs") if source == "local" else (self.reference_dir, "reference_runs")
             cs = config_status(cfg, "original", "%s/%s/config.json" % (top, os.path.relpath(d, base).replace(os.sep, "/")), (meta or {}).get("training_hash"),
@@ -1467,9 +1486,9 @@ class Library:
             cs = config_status(cfg, "exported", detail, (meta or {}).get("training_hash") or hashes.get("training"),
                                (meta or {}).get("eval_hash") or hashes.get("evaluation"))
         e = self._header(cfg, meta, summary, name, source, entry_id)
-        lc = effective_lifecycle(d, is_active=(source == "local" and name in running), has_summary=bool(summary))
+        lc = effective_lifecycle(d, is_active=is_active, has_summary=bool(summary))
         if source == "local":
-            e["status"] = status_from_lifecycle(lc, is_active=(name in running), has_summary=bool(summary))
+            e["status"] = status_from_lifecycle(lc, is_active=is_active, has_summary=bool(summary))
         else:
             e["status"] = "finished" if summary else "incomplete"
         e["lifecycle"] = lc
@@ -1480,13 +1499,14 @@ class Library:
             e["timesteps_done"] = prog["timesteps"] if prog else None
         e["suites"] = [s.get("name") for s in get_path(cfg, "eval.suites") or [] if isinstance(s, dict)]
         e["started"] = (meta or {}).get("started")
-        art = self._artifacts(d, replays)
+        standalone = standalone_evaluations(d) if d and os.path.isdir(d) else []
+        art = self._artifacts(d, replays, standalone=standalone)
         extra = {"original_name": name}
         if source == "imported":
             extra.update(export=(exp or {}).get("origin") if isinstance((exp or {}).get("origin"), dict) else None, imported=imported)
             e["models_inert"] = True
         e["folder"] = os.path.relpath(d, ROOT).replace(os.sep, "/") if d.startswith(ROOT) else d
-        return self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov=extra, run_dir=d)
+        return self._finish(e, cfg, cs, replays, art, meta, summary, hist, extra_prov=extra, run_dir=d, standalone=standalone)
 
     # -- imported -----------------------------------------------------------------------------------------------
 
@@ -1571,7 +1591,16 @@ class Library:
     # -- catalogue ----------------------------------------------------------------------------------------------
 
     def all(self):
-        entries = self.bundled() + self.reference() + self.local() + self.imported()
+        self.problems = []
+        entries = []
+        if "bundled" in self.sources:
+            entries += self.bundled()
+        if "reference" in self.sources:
+            entries += self.reference()
+        if "local" in self.sources:
+            entries += self.local()
+        if "imported" in self.sources:
+            entries += self.imported()
         return resolve_display_names(entries, self.custom_names())
 
     def entries(self):
@@ -1591,19 +1620,20 @@ class Library:
             out["lineage"] = d["lineage"]
         return out
 
-    def find(self, entry_id):
+    def find(self, entry_id, entries=None):
         if not isinstance(entry_id, str) or ":" not in entry_id:
             raise LibraryError(f"bad experiment id {entry_id!r}", 400)
         source, _, name = entry_id.partition(":")
         if source not in SOURCES or not NAME_RE.match(name):
             raise LibraryError(f"bad experiment id {entry_id!r}", 400)
-        entry = next((e for e in self.all() if e["id"] == entry_id), None)
+        pool = self.all() if entries is None else entries
+        entry = pool.get(entry_id) if isinstance(pool, dict) else next((e for e in pool if e["id"] == entry_id), None)
         if entry is None:
             raise LibraryError(f"no experiment {entry_id!r}", 404)
         return entry
 
-    def get(self, entry_id):
-        e = self.find(entry_id)
+    def get(self, entry_id, entries=None):
+        e = self.find(entry_id, entries=entries)
         out = self.public(e, detail=True)
         d = e["_detail"]
         if e["source"] in ("local", "imported", "reference"):

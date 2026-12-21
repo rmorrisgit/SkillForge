@@ -38,6 +38,11 @@ def main():
         if problem:
             sys.exit(f"build failed: Chart.js: {problem}")
     os.makedirs(os.path.join(ROOT, "runs"), exist_ok=True)
+    from lab import public_catalogue
+    cat_path, cat_doc = public_catalogue.build_public_catalogue(verify_strict=True)
+    n_models = len(cat_doc["library_response"]["entries"])
+    n_gz = len(cat_doc["compressed_files"])
+    print(f"public catalogue validated: {n_models} models, {n_gz} pre-compressed replays -> {os.path.relpath(cat_path, ROOT)}")
     print("public build complete", flush=True)
 
 

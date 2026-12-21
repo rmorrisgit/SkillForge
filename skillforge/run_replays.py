@@ -20,7 +20,7 @@ import argparse, json, os, sys
 
 from skillforge import config as config_mod
 from skillforge import replay as replay_mod
-from skillforge import cli_util, experiment_meta
+from skillforge import cli_util, experiment_meta, replay_meta
 
 REPLAYS_DIR = "replays"                  # under runs/<run>/
 DEFAULT_GAMES = 8
@@ -144,6 +144,10 @@ def main(argv=None):
             raise FileExistsError(f"{path} exists; replays are never overwritten")
         with open(path, "w") as f:
             json.dump(r, f, separators=(",", ":"))
+        try:
+            replay_meta.write_sidecar(path, r)
+        except OSError:
+            pass
         o, s = r["outcome"], r["source"]
         print(f"recorded {path}: rank {s['rank']} of {s['of']}, {len(r['actions'])} actions, score {o['score']}, "
               f"pellets {o['pellets_per_level']}, levels cleared {o['levels_cleared']}, deaths {o['deaths']}")
