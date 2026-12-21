@@ -7,11 +7,242 @@
 "use strict";
 
 const { plural, short, fmtNum, libName, libTitle, originBadge, eligBadge, entryUrl, setUrl, setKindBadge, msg: capMsg } = CAP;
-let OVERVIEW = null, OPTIONS = null, CAPSETS = [], evalFilter = null;
+let OVERVIEW = null, OPTIONS = null, CAPSETS = [], MODEL_RUNS = [], evalFilter = null;
 let EVAL_PICK = null;                                         // {library, skill_id, version, ...version record}
+let modelPlanTimer = null;
 const msg = (id, text, bad) => capMsg($(id), text, bad);
 const libOf = (library) => OVERVIEW?.libraries.find((l) => l.library === library);
 const qsp = new URLSearchParams(location.search);
+
+// ---- Model suite evaluation (default and extended episode step limits) ------------------------------------------------------------------------------------
+
+function selectedModelRun() {
+    return MODEL_RUNS.find((r) => r.name === $("m-run").value) || null;
+}
+
+function modelDefaultSteps(r) {
+    return Number.isInteger(r?.max_episode_steps) && r.max_episode_steps > 0 ? r.max_episode_steps : 10000;
+}
+
+function modelSuiteDetails(r) {
+    if (Array.isArray(r?.suite_details) && r.suite_details.length) return r.suite_details;
+    return (r?.suites || []).map((name) => ({ name, episodes: null, deterministic: null, noop_max: null }));
+}
+
+function suiteDisplayLabel(s) {
+    let base = s.name;
+    if (typeof s.deterministic === "boolean" && typeof s.noop_max === "number") {
+        const mode = s.deterministic ? "Deterministic" : "Stochastic";
+        const start = s.noop_max === 0 ? "Fixed start" : "Random start delay";
+        base = `${mode} — ${start}`;
+    }
+    const count = Number.isInteger(s.episodes) ? ` (${s.episodes} ${s.episodes === 1 ? "game" : "games"})` : "";
+    return `${base}${count}`;
+}
+
+function selectedSuiteNames() {
+    const boxes = [...document.querySelectorAll('#m-suites input[data-suite]')];
+    return boxes.filter((cb) => cb.checked).map((cb) => cb.dataset.suite);
+}
+
+function syncAllSuitesBox() {
+    const allCb = $("m-suite-all");
+    const boxes = [...document.querySelectorAll('#m-suites input[data-suite]')];
+    if (!allCb || !boxes.length) return;
+    const checked = boxes.filter((cb) => cb.checked).length;
+    allCb.checked = checked === boxes.length;
+    allCb.indeterminate = checked > 0 && checked < boxes.length;
+    const r = selectedModelRun();
+    const details = modelSuiteDetails(r);
+    const picked = new Set(selectedSuiteNames());
+    const games = details.filter((s) => picked.has(s.name)).reduce((acc, s) => acc + (Number.isInteger(s.episodes) ? s.episodes : 0), 0);
+    const hasCounts = details.some((s) => Number.isInteger(s.episodes));
+    $("m-suite-hint").textContent = checked === 0
+        ? "· none selected"
+        : `· ${checked === boxes.length ? "all" : `${checked}/${boxes.length}`} selected${hasCounts ? ` (${games} ${games === 1 ? "game" : "games"})` : ""}`;
+}
+
+function fillModelSuites(r) {
+    const box = $("m-suites");
+    const details = modelSuiteDetails(r);
+    if (!r || !details.length) {
+        box.replaceChildren(el("span", { class: "hint" }, "No evaluation suites configured for this model."));
+        $("m-suite-hint").textContent = "";
+        return;
+    }
+    const totalGames = details.reduce((acc, s) => acc + (Number.isInteger(s.episodes) ? s.episodes : 0), 0);
+    const hasCounts = details.some((s) => Number.isInteger(s.episodes));
+    const allCb = el("input", { type: "checkbox", id: "m-suite-all", checked: true });
+    allCb.addEventListener("change", () => {
+        const want = allCb.checked;
+        document.querySelectorAll('#m-suites input[data-suite]').forEach((cb) => { cb.checked = want; });
+        syncAllSuitesBox();
+        refreshModelPlan();
+    });
+    const items = [
+        el("label", { title: "Evaluate all configured suites for this model" }, allCb, el("b", {}, `All suites${hasCounts ? ` (${totalGames} ${totalGames === 1 ? "game" : "games"})` : ""}`)),
+        ...details.map((s) => {
+            const cb = el("input", { type: "checkbox", "data-suite": s.name, checked: true });
+            cb.addEventListener("change", () => { syncAllSuitesBox(); refreshModelPlan(); });
+            const tip = `${s.name}${s.noop_max != null ? ` · noop_max=${s.noop_max}` : ""}${s.deterministic != null ? ` · ${s.deterministic ? "argmax" : "sampled"}` : ""}`;
+            return el("label", { title: tip }, cb, suiteDisplayLabel(s));
+        }),
+    ];
+    box.replaceChildren(...items);
+    syncAllSuitesBox();
+}
+
+function updatePresetButtons() {
+    const r = selectedModelRun();
+    const def = modelDefaultSteps(r);
+    const val = Number($("m-steps").value);
+    const defBtn = $("m-preset-default");
+    if (defBtn) defBtn.textContent = `Model default (${fmt.int(def)})`;
+    document.querySelectorAll("[data-step-preset]").forEach((btn) => {
+        const p = btn.dataset.stepPreset;
+        const active = p === "default" ? (!val || val === def) : val === Number(p);
+        btn.classList.toggle("primary", active);
+    });
+}
+
+function modelEvalBody() {
+    const r = selectedModelRun();
+    const raw = $("m-steps").value.trim();
+    const steps = raw ? Number(raw) : null;
+    const boxes = [...document.querySelectorAll('#m-suites input[data-suite]')];
+    const picked = selectedSuiteNames();
+    const suites = boxes.length && picked.length < boxes.length ? picked : null;
+    return {
+        run: r ? r.name : "",
+        checkpoint: $("m-ck").value || "final",
+        suites,
+        max_episode_steps: steps,
+        progress: true,
+        record_replay: $("m-replay").checked,
+        replay_select: $("m-replay-sel").value || "auto",
+    };
+}
+
+function refreshModelPlan() {
+    clearTimeout(modelPlanTimer);
+    updatePresetButtons();
+    const r = selectedModelRun();
+    if (!r) {
+        $("m-queue").disabled = true;
+        $("m-why").textContent = "No local trained model with weights or checkpoints.";
+        $("m-limit-hint").replaceChildren();
+        $("m-cmd").textContent = "";
+        return;
+    }
+    const boxes = [...document.querySelectorAll('#m-suites input[data-suite]')];
+    const picked = selectedSuiteNames();
+    if (boxes.length && !picked.length) {
+        $("m-queue").disabled = true;
+        $("m-why").textContent = "Select at least one evaluation suite.";
+        $("m-cmd").textContent = "";
+        return;
+    }
+    modelPlanTimer = setTimeout(async () => {
+        try {
+            const p = await api("evaluate-plan", modelEvalBody());
+            $("m-queue").disabled = false;
+            $("m-why").textContent = "";
+            const hint = $("m-limit-hint");
+            const parts = [];
+            if (p.extended_evaluation) {
+                parts.push(el("span", { class: "badge running", style: "margin-right:6px" }, `Extended · ${fmt.int(p.max_episode_steps)} steps`));
+            } else {
+                parts.push(el("span", { class: "tag", style: "margin-right:6px" }, `Default · ${fmt.int(p.max_episode_steps)} steps`));
+            }
+            if (p.partial_evaluation) {
+                parts.push(el("span", { class: "badge diag", style: "margin-right:6px" }, `Partial · ${p.suites.length}/${p.configured_suites.length} suites (${p.total_episodes} ${p.total_episodes === 1 ? "game" : "games"})`));
+            } else if (p.total_episodes) {
+                parts.push(el("span", { class: "tag", style: "margin-right:6px" }, `All suites (${p.total_episodes} ${p.total_episodes === 1 ? "game" : "games"})`));
+            }
+            parts.push("eval_hash ", el("span", { class: "mono" }, short(p.eval_hash)));
+            hint.replaceChildren(...parts);
+            $("m-cmd").textContent = p.command;
+        } catch (e) {
+            $("m-queue").disabled = true;
+            $("m-why").textContent = e.message;
+            $("m-cmd").textContent = "";
+        }
+    }, 120);
+}
+
+function fillModelRuns() {
+    const want = qsp.get("run");
+    const keep = $("m-run").value;
+    const usable = MODEL_RUNS.filter((r) => !r.read_only && (r.has_model || (r.checkpoints && r.checkpoints.length)));
+    $("m-run").replaceChildren(...(usable.length
+        ? usable.map((r) => el("option", { value: r.name },
+            `${r.display_name || r.name} (${r.classification?.label || r.objective || "?"}, default ${fmt.int(modelDefaultSteps(r))} steps)`))
+        : [el("option", { value: "" }, "no local trained models with weights found")]));
+    if (want && usable.some((r) => r.name === want)) $("m-run").value = want;
+    else if (keep && usable.some((r) => r.name === keep)) $("m-run").value = keep;
+    const fillModelCk = () => {
+        const r = selectedModelRun();
+        $("m-ck").replaceChildren(...ckOptions(r));
+        if (r) {
+            const def = modelDefaultSteps(r);
+            $("m-steps").placeholder = String(def);
+            if (!$("m-steps").value) $("m-steps").value = String(def);
+        }
+        fillModelSuites(r);
+        refreshModelPlan();
+    };
+    $("m-run").onchange = () => {
+        const r = selectedModelRun();
+        if (r) $("m-steps").value = String(modelDefaultSteps(r));
+        fillModelCk();
+    };
+    $("m-ck").onchange = refreshModelPlan;
+    fillModelCk();
+}
+
+function renderModelEvaluations() {
+    const rows = [];
+    for (const r of MODEL_RUNS) {
+        for (const ev of (r.standalone_evaluations || [])) {
+            rows.push({ run: r, ev });
+        }
+    }
+    rows.sort((a, b) => String(b.ev.created || b.ev.file).localeCompare(String(a.ev.created || a.ev.file)));
+    $("mev-count").textContent = rows.length ? `${rows.length} saved` : "";
+    if (!rows.length) {
+        $("model-evals").replaceChildren(el("div", { class: "empty" }, "No standalone model evaluations saved yet. Queue a model suite evaluation above; results are saved in the model's run folder without overwriting history."));
+        return;
+    }
+    const fmtEnding = (sm) => {
+        const eps = sm?.episodes;
+        if (!eps) return "—";
+        const trunc = sm.truncated_episodes ?? Math.round((sm.truncated_rate || 0) * eps);
+        const nat = sm.natural_end_episodes ?? (eps - trunc);
+        return `${nat} natural / ${trunc} truncated`;
+    };
+    $("model-evals").replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "data compact" },
+        el("thead", {}, el("tr", {}, ...["model · checkpoint", "episode limit", "eval_hash", "suite", "score", "levels", "steps (mean / max)", "episode endings", "recorded"].map((h, i) => el("th", { class: i >= 4 && i <= 6 ? "num" : "" }, h)))),
+        el("tbody", {}, ...rows.flatMap(({ run, ev }) => {
+            const entries = Object.entries(ev.suites || {});
+            const effSteps = ev.max_episode_steps ?? ev.eval_protocol?.max_episode_steps;
+            const cfgSteps = ev.configured_max_episode_steps ?? run.max_episode_steps;
+            const ext = !!ev.extended_evaluation || (effSteps != null && cfgSteps != null && Number(effSteps) !== Number(cfgSteps));
+            const limitCell = el("td", {},
+                el("span", { class: ext ? "badge running" : "tag" }, ext ? `Extended · ${fmt.int(effSteps)}` : `Default · ${effSteps != null ? fmt.int(effSteps) : "?"}`),
+                ev.partial_evaluation ? el("span", { class: "badge diag", style: "margin-left:4px" }, `Partial · ${(ev.selected_suites || entries.map(([n]) => n)).length}/${(ev.configured_suites || []).length || "?"}`) : null,
+                ext && cfgSteps != null ? el("div", { class: "hint" }, `model default ${fmt.int(cfgSteps)}`) : null);
+            return (entries.length ? entries : [["—", {}]]).map(([sname, sm], idx) => el("tr", {},
+                el("td", {}, idx === 0 ? [el("a", { href: `/library.html?id=${encodeURIComponent(`local:${run.name}`)}` }, run.display_name || run.name), el("span", { class: "hint" }, ` · ${ckLabel(ev.label)}`)] : ""),
+                idx === 0 ? limitCell : el("td", {}),
+                el("td", { class: "mono hint", title: ev.eval_hash || "" }, idx === 0 ? (ev.eval_hash ? short(ev.eval_hash) : "—") : ""),
+                el("td", {}, sname),
+                el("td", { class: "num" }, sm.score?.mean != null ? `${fmt.int(sm.score.mean)} ± ${fmt.int(sm.score.std ?? 0)}` : "—"),
+                el("td", { class: "num" }, sm.levels_cleared?.mean != null ? fmt.num(sm.levels_cleared.mean, 2) : "—"),
+                el("td", { class: "num" }, sm.steps?.mean != null ? `${fmt.int(sm.steps.mean)} / ${fmt.int(sm.steps.max ?? sm.steps.mean)}` : "—"),
+                el("td", {}, fmtEnding(sm)),
+                el("td", { class: "hint" }, idx === 0 ? (ev.created || "—") : "")));
+        })))));
+}
 
 // ---- Capability evaluation: the compact single-capability picker ------------------------------------------------------------------------------------------
 
@@ -140,7 +371,11 @@ async function loadEvaluations() {
 // terminal come from /api/jobs/<id>/... and the Lab terminal, exactly as on Runs. Finished jobs stay listed until removed; their results are kept either way. ------
 
 const JOB_STATUS = { queued: "queued", running: "running", done: "completed", failed: "failed", stopped: "cancelled" };
-const analysisOfInfo = (i) => (i && i.analysis === "hybrid" ? "Hybrid PPO selection" : "Capability vs Standard PPO");
+const analysisOfJob = (j) => {
+    const i = j.info || {};
+    if (j.kind === "evaluate") return i.extended_evaluation ? "Extended model eval" : "Model suite eval";
+    return i.analysis === "hybrid" ? "Hybrid PPO selection" : "Capability vs Standard PPO";
+};
 function analysisOfResult(r) {
     if (r.request && r.request.kind === "hybrid_selection") return "Hybrid PPO selection";
     if (r.request) return "Capability vs Standard PPO";
@@ -159,11 +394,26 @@ function jobProgress(j) {
     if (j.status === "stopped") return { text: "cancelled before it finished" };
     const lines = (j.log_tail || []).filter((l) => l.trim());
     if (j.status === "failed") return { text: j.error || (lines.length ? lines[lines.length - 1].trim().slice(0, 160) : `exit code ${j.exit_code}`), bad: true };
-    for (let i = lines.length - 1; i >= 0; i--) {                                  // "  <capability>: 15/60 different decisions simulated, 12s"
+    for (let i = lines.length - 1; i >= 0; i--) {
+        // Suite-aware format: "[evaluate] 5/61 episodes (  8.2%) | suite=sto_fixed (5/30) | elapsed 00:10 | ETA unknown (suite ~00:50; 1 suite remaining) | ..."
+        const sm = lines[i].match(/\[evaluate[^\]]*\]\s+(\d+)\/(\d+)\s+episodes\s+\(\s*([\d.]+)%\)\s*\|\s*suite=([^\s|]+)\s+\((\d+\/\d+)\)\s*\|\s*elapsed\s+([^|]+)\|\s*ETA\s+([^|]+)(?:\|\s*(.*))?/);
+        if (sm) {
+            const pct = Math.min(100, Math.round(Number(sm[3])));
+            const tail = sm[8] ? ` · ${sm[8].trim()}` : "";
+            return { pct, text: `${sm[1]}/${sm[2]} games · ${sm[4]} (${sm[5]}) · ETA ${sm[7].trim()}${tail}`.slice(0, 180) };
+        }
+        // Legacy format: "[evaluate] 3/31 episodes (  9.7%) | elapsed 00:45 | ETA 07:00 | suite=sto_fixed ..."
+        const em = lines[i].match(/\[evaluate[^\]]*\]\s+(\d+)\/(\d+)\s+episodes\s+\(\s*([\d.]+)%\)\s*\|\s*elapsed\s+([^|]+)\|\s*ETA\s+([^|]+)(?:\|\s*(.*))?/);
+        if (em) {
+            const pct = Math.min(100, Math.round(Number(em[3])));
+            const tail = em[6] ? ` · ${em[6].trim()}` : "";
+            return { pct, text: `${em[1]}/${em[2]} games · ETA ${em[5].trim()}${tail}`.slice(0, 180) };
+        }
+        // "  <capability>: 15/60 different decisions simulated, 12s"
         const m = lines[i].match(/(\d+)\/(\d+) different decisions simulated/);
         if (m) return { text: lines[i].trim().slice(0, 140), pct: Math.round(100 * Number(m[1]) / Math.max(1, Number(m[2]))) };
     }
-    return { text: lines.length ? lines[lines.length - 1].trim().slice(0, 140) : "starting: playing the games that sample the states" };
+    return { text: lines.length ? lines[lines.length - 1].trim().slice(0, 140) : (j.kind === "evaluate" ? "starting: loading model and evaluation suites" : "starting: playing the games that sample the states") };
 }
 
 async function jobAct(j, action) {
@@ -172,6 +422,10 @@ async function jobAct(j, action) {
 }
 
 function viewResults(j) {
+    if (j.kind === "evaluate") {
+        load().then(() => $("mev-panel").scrollIntoView({ behavior: "smooth", block: "start" })).catch((e) => toast(e.message));
+        return;
+    }
     focusFolder = jobFolder(j);
     loadEvaluations().then(() => $("ev-panel").scrollIntoView({ behavior: "smooth", block: "start" })).catch((e) => toast(e.message));
 }
@@ -183,10 +437,19 @@ function queueRow(j) {
     if (j.status === "running") { const stop = el("button", { class: "small danger", type: "button", "data-act": "cancel" }, "Cancel"); armedClick(stop, () => jobAct(j, "stop")); actions.push(stop); }
     else actions.push(el("button", { class: "small", type: "button", "data-act": "remove", onclick: () => jobAct(j, "remove") }, "Remove"));
     const elapsed = j.started ? fmt.dur((j.finished || Date.now() / 1000) - j.started) : "—";
+    const detailCell = j.kind === "evaluate"
+        ? el("td", {},
+            i.max_episode_steps ? el("span", { class: i.extended_evaluation ? "badge running" : "tag" },
+                `${i.extended_evaluation ? "Extended · " : ""}${fmt.int(i.max_episode_steps)} steps`) : "—",
+            i.partial_evaluation && Array.isArray(i.suites)
+                ? el("span", { class: "badge diag", style: "margin-left:4px" }, `${i.suites.join(", ")}${i.total_episodes ? ` (${i.total_episodes}g)` : ""}`)
+                : (i.total_episodes ? el("span", { class: "hint" }, ` · ${i.total_episodes}g`) : null),
+            i.record_replay ? el("span", { class: "hint" }, " · +replay") : null)
+        : el("td", { class: "mono", title: i.capability_name || "" }, i.capability || (i.analysis === "hybrid" ? "the run's own capabilities" : "—"));
     return el("tr", { "data-job": j.id, class: jobParam && String(j.id) === jobParam ? "sel" : "" },
-        el("td", {}, analysisOfInfo(i)),
-        el("td", {}, i.policy_run ? `${i.policy_run} · ${ckLabel(i.checkpoint)}` : j.name),
-        el("td", { class: "mono", title: i.capability_name || "" }, i.capability || (i.analysis === "hybrid" ? "the run's own capabilities" : "—")),
+        el("td", {}, analysisOfJob(j)),
+        el("td", {}, j.kind === "evaluate" ? `${j.name} · ${ckLabel(i.checkpoint)}` : (i.policy_run ? `${i.policy_run} · ${ckLabel(i.checkpoint)}` : j.name)),
+        detailCell,
         el("td", {}, el("span", { class: `badge ${j.status}` }, JOB_STATUS[j.status] || j.status)),
         el("td", { class: p.bad ? "bad-text" : "" },
             p.pct !== undefined ? el("div", { class: "progress eq-bar", role: "progressbar", "aria-valuenow": p.pct, "aria-valuemin": 0, "aria-valuemax": 100 }, el("div", { style: `width:${p.pct}%` })) : null,
@@ -201,26 +464,30 @@ function renderQueue() {
     $("eq-count").textContent = jobs.length ? `${live} active · ${jobs.length - live} finished` : "";
     $("eq-clear").hidden = live === jobs.length;
     if (!jobs.length) {
-        $("eq").replaceChildren(el("div", { class: "empty" }, "No evaluations queued. Queue one above; it appears here with its progress, and its results are added below when it finishes."));
+        $("eq").replaceChildren(el("div", { class: "empty" }, "No evaluations queued. Queue one above; it appears here with its progress and ETA, and its results are added below when it finishes."));
         return;
     }
     $("eq").replaceChildren(el("table", { class: "data compact eq-table" },
-        el("thead", {}, el("tr", {}, ...["analysis", "policy · checkpoint", "capability", "status", "progress", "elapsed", ""].map((h) => el("th", {}, h)))),
+        el("thead", {}, el("tr", {}, ...["evaluation", "policy · checkpoint", "details", "status", "progress", "elapsed", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...jobs.map(queueRow))));
 }
 
 async function refreshQueue() {
     let st;
     try { st = await api("state"); } catch { return; }
-    evalJobs = (st.eval_jobs || []).filter((j) => j.kind === "capability_eval").sort((a, b) => b.id - a.id);
-    let completed = false;
+    evalJobs = (st.eval_jobs || []).filter((j) => j.kind === "capability_eval" || j.kind === "evaluate").sort((a, b) => b.id - a.id);
+    let capCompleted = false, modelCompleted = false;
     for (const j of evalJobs) {                                                    // a job that has just completed: its results are new
-        if (jobSeen.has(j.id) && jobSeen.get(j.id) !== "done" && j.status === "done") completed = true;
+        if (jobSeen.has(j.id) && jobSeen.get(j.id) !== "done" && j.status === "done") {
+            if (j.kind === "evaluate") modelCompleted = true;
+            else capCompleted = true;
+        }
         jobSeen.set(j.id, j.status);
     }
     const sig = JSON.stringify(evalJobs.map((j) => [j.id, j.status, (j.log_tail || []).slice(-1)[0], j.finished])) + (evalJobs.some((j) => j.status === "running") ? Math.floor(Date.now() / 3000) : "");
     if (sig !== eqSig) { eqSig = sig; renderQueue(); }
-    if (completed) loadEvaluations().catch((e) => toast(e.message));
+    if (capCompleted) loadEvaluations().catch((e) => toast(e.message));
+    if (modelCompleted) api("runs").then((r) => { MODEL_RUNS = r.runs || []; renderModelEvaluations(); }).catch((e) => toast(e.message));
 }
 
 $("eq-clear").addEventListener("click", async () => {
@@ -232,8 +499,12 @@ setInterval(() => { if (!document.hidden) refreshQueue(); }, 2000);
 // ---- start ----------------------------------------------------------------------------------------------------------------------------------------------
 
 async function load() {
+    const runsResp = api("runs").catch(() => ({ runs: [] }));
     [OVERVIEW, OPTIONS] = await Promise.all([api("capabilities/overview"), api("capabilities/options")]);
+    MODEL_RUNS = (await runsResp).runs || [];
     try { CAPSETS = (await api("capsets")).sets; } catch { CAPSETS = []; }
+    fillModelRuns();
+    renderModelEvaluations();
     fillOptions();
     fillEvalLibraries();
     await loadEvaluations();
@@ -243,6 +514,27 @@ $("refresh").addEventListener("click", () => load().catch((e) => toast(e.message
 $("ev-all").addEventListener("click", () => { evalFilter = null; loadEvaluations(); });
 $("e-lib").addEventListener("change", () => fillEvalVersions());
 $("e-ver").addEventListener("change", readEvalPick);
+$("m-steps").addEventListener("input", refreshModelPlan);
+$("m-replay").addEventListener("change", () => {
+    $("m-replay-sel-wrap").hidden = !$("m-replay").checked;
+    refreshModelPlan();
+});
+$("m-replay-sel").addEventListener("change", refreshModelPlan);
+document.querySelectorAll("[data-step-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+        const p = btn.dataset.stepPreset;
+        const r = selectedModelRun();
+        $("m-steps").value = p === "default" ? String(modelDefaultSteps(r)) : p;
+        refreshModelPlan();
+    });
+});
+$("m-queue").addEventListener("click", async () => {
+    try {
+        const j = await api("evaluate", modelEvalBody());
+        msg("m-msg", `Queued evaluation job ${j.id}. Follow progress and ETA in the Evaluation queue below.`);
+        refreshQueue();
+    } catch (e) { msg("m-msg", e.message, true); }
+});
 
 $("e-queue").addEventListener("click", async () => {
     try {

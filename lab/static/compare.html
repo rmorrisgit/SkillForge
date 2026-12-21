@@ -99,6 +99,16 @@
         <div class="table-wrap" style="margin-top:10px"><table class="data" id="skill-table"></table></div>
     </section>
 
+    <section class="panel" id="standalone-panel" style="display:none">
+        <h2>Standalone &amp; extended evaluations <span class="hint" id="standalone-suite"></span></h2>
+        <div class="controls" style="margin-bottom:8px">
+            <label class="field"><span class="lbl">Evaluation protocol &amp; step limit <small>only evaluations with matching eval_hash and episode step limit are shown together</small></span>
+                <select id="standalone-protocol" style="width:auto"></select></label>
+        </div>
+        <div id="standalone-warnings"></div>
+        <div class="table-wrap"><table class="data" id="standalone-table"></table></div>
+    </section>
+
     <section class="panel" id="replay-panel" style="display:none">
         <h2>Individual replays</h2>
         <div class="msg info">Each row is one recorded episode, often picked because it shows interesting or successful play. It is not the model's average performance, and replays from different evaluation suites or protocols are not directly comparable.</div>

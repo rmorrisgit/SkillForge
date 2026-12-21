@@ -1,0 +1,44 @@
+{
+  "error": null,
+  "finished_at": "2026-12-21T11:21:55",
+  "kind": "hybrid_pipeline",
+  "pid": 9192,
+  "schema": "skillforge-lifecycle/1",
+  "stage": "completed",
+  "stages": {
+    "bc": {
+      "finished_at": "2026-12-21T10:39:52",
+      "started_at": "2026-12-21T10:39:19",
+      "status": "completed",
+      "updated_at": "2026-12-21T10:39:52"
+    },
+    "completed": {
+      "finished_at": "2026-12-21T11:21:55",
+      "started_at": "2026-12-21T11:21:55",
+      "status": "completed",
+      "updated_at": "2026-12-21T11:21:55"
+    },
+    "demos": {
+      "finished_at": "2026-12-21T10:39:19",
+      "started_at": "2026-12-21T10:37:30",
+      "status": "completed",
+      "updated_at": "2026-12-21T10:39:19"
+    },
+    "ppo": {
+      "finished_at": "2026-12-21T11:21:55",
+      "started_at": "2026-12-21T10:39:52",
+      "status": "completed",
+      "updated_at": "2026-12-21T11:21:55"
+    },
+    "validation": {
+      "detail": "dependencies validated",
+      "finished_at": "2026-12-21T10:37:30",
+      "started_at": "2026-12-21T10:37:30",
+      "status": "completed",
+      "updated_at": "2026-12-21T10:37:30"
+    }
+  },
+  "started_at": "2026-12-21T10:37:30",
+  "status": "completed",
+  "updated_at": "2026-12-21T11:21:55"
+}

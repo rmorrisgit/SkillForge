@@ -29,6 +29,7 @@ from skillforge.skills import library as SL
 CAP_SRC = os.path.join(ROOT, "capabilities")
 REF_SRC = os.path.join(ROOT, "reference_runs")
 EXPECTED_REFS = [
+    "hybrid_bc_ppo_strict_30k_50k_s1",
     "std_strict_combined_1m_ent010_s1",
     "std_strict_combined_2m_ent010_s1",
     "std_strict_combined_5m_ent010_s1",
@@ -37,7 +38,12 @@ EXPECTED_REFS = [
     "strict_v2_a2_joint_auxprim_15k_50k_s1",
     "strict_v2_a2_joint_auxprim_15k_plus100k_s1",
 ]
-STANDARD_REFS = EXPECTED_REFS[:4]
+STANDARD_REFS = [
+    "std_strict_combined_1m_ent010_s1",
+    "std_strict_combined_2m_ent010_s1",
+    "std_strict_combined_5m_ent010_s1",
+    "std_strict_speedrun_1m_ent010_s1",
+]
 STANDARD_REF = "std_strict_combined_5m_ent010_s1"
 EXPECTED_3CAP_HASH = "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a"
 
@@ -99,6 +105,7 @@ class TestReferenceBundleIntegrity(IsolatedFreshCheckout):
     def test_all_reference_models_load_and_step_cleanly(self):
         self.assertFalse(os.path.exists(self.runs_dir))
         expected = {
+            "hybrid_bc_ppo_strict_30k_50k_s1": (8, "strict"),
             "strict_v2_a2_joint_auxprim_15k_plus100k_s1": (8, "strict"),
             "strict_v2_a2_joint_auxprim_15k_50k_s1": (8, "strict"),
             "strict_pipeline_reference_s1": (8, "strict"),
@@ -212,6 +219,7 @@ class TestReferenceLabIntegration(IsolatedFreshCheckout):
         hr = CAP.hybrid_runs(self.runs_dir)
         self.assertEqual(sorted((r["run"], r["source"]) for r in pr), [(name, "reference") for name in STANDARD_REFS])
         self.assertEqual(sorted(r["run"] for r in hr), [
+            "hybrid_bc_ppo_strict_30k_50k_s1",
             "strict_pipeline_reference_s1",
             "strict_v2_a2_joint_auxprim_15k_50k_s1",
             "strict_v2_a2_joint_auxprim_15k_plus100k_s1",
@@ -230,7 +238,7 @@ class TestReferenceLabIntegration(IsolatedFreshCheckout):
             self.assertEqual(fs["entry"]["source"], "reference")
             self.assertEqual(fs["plan"].get("errors") or [], [], name)
             self.assertTrue(fs["spec"]["name"].endswith("_retrain"))
-            if name == "strict_pipeline_reference_s1":
+            if name in ("strict_pipeline_reference_s1", "hybrid_bc_ppo_strict_30k_50k_s1"):
                 self.assertEqual(fs["spec"].get("init_mode"), "bc")
                 self.assertTrue(fs["plan"]["ok"])
             else:

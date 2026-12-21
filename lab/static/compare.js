@@ -5,6 +5,7 @@ let RUNS = [];
 let selected = [];              // experiment keys in selection order (colours follow this order): run name, or bundled:/imported: id
 let data = null;                // /api/compare result
 let protocol = null;            // eval_hash of the protocol being shown ("" = no hash recorded)
+let standaloneProtocol = null;  // eval_hash of the standalone/extended evaluation group being shown
 const params = new URLSearchParams(location.search);
 let suite = params.get("suite") || "sto_fixed";
 let metrics = (params.get("metrics") || "completion_rate,first_level_fraction").split(",").filter((m) => METRICS[m]);
@@ -156,6 +157,8 @@ function render() {
     $("cost-panel").style.display = show ? "" : "none";
     $("outcome-panel").style.display = show ? "" : "none";
     $("skilluse-panel").style.display = show && data.runs.some((r) => r.skill_history?.length) ? "" : "none";
+    const hasStandalone = show && data.runs.some((r) => (r.standalone_evaluations || []).length);
+    $("standalone-panel").style.display = hasStandalone ? "" : "none";
     $("replay-panel").style.display = show && data.runs.some((r) => r.replays?.length) ? "" : "none";
     if (!show) return;
     renderControls();
@@ -165,6 +168,7 @@ function render() {
     renderOutcomes();
     renderSkillUse();
     renderCost();
+    if (hasStandalone) renderStandalone();
     renderReplays();
     renderDiff();
 }
@@ -179,7 +183,11 @@ function renderControls() {
     const g = groups(), wrap = $("protocol-wrap"), psel = $("protocol");
     wrap.style.display = g.size > 1 ? "" : "none";
     psel.innerHTML = "";
-    for (const [h, rs] of g) psel.append(el("option", { value: h }, `${h ? h.slice(0, 8) : "no hash recorded"} · ${rs.map(labelOf).join(", ")}`));
+    for (const [h, rs] of g) {
+        const limits = [...new Set(rs.map((r) => r.max_episode_steps).filter((v) => Number.isInteger(v)))];
+        const limStr = limits.length === 1 ? ` · ${fmt.int(limits[0])} max steps` : "";
+        psel.append(el("option", { value: h }, `${h ? h.slice(0, 8) : "no hash recorded"}${limStr} · ${rs.map(labelOf).join(", ")}`));
+    }
     psel.value = activeProtocol();
     const sel = $("suite");
     const suites = availableSuites();
@@ -206,8 +214,10 @@ function renderWarnings() {
     if (g.size > 1) {
         const shown = visibleRuns().map(labelOf).join(", ");
         const others = data.runs.filter((r) => (r.eval_hash || "") !== activeProtocol());
+        const allLimits = new Set(data.runs.map((r) => r.max_episode_steps).filter((v) => Number.isInteger(v)));
+        const limitNote = allLimits.size > 1 ? " These runs have different episode step limits, so direct comparison is disabled." : "";
         box.append(el("div", { class: "msg warn" }, el("b", {}, "Different evaluation settings. "),
-            `Evaluation results are only shown together when the evaluation settings match. Showing: ${shown}. Not shown: `,
+            `Evaluation results are only shown together when the evaluation protocol and episode step limit match.${limitNote} Showing: ${shown}. Not shown: `,
             others.map(labelOf).join(", "), ". Pick the other group under Evaluation protocol to see them.",
             el("span", { class: "hint", title: [...g.keys()].map((h) => h || "not recorded").join(", ") }, " (eval_hash)")));
     } else if (data.eval_hash_unknown?.length && data.runs.length > 1) {
@@ -403,7 +413,7 @@ function renderOutcomes() {
         sub: `one dot per game · up and to the left = scores by eating fast, up and to the right = scores by surviving long${note}`,
         help: "Each dot is one evaluation game: how many steps it lasted and how many points it scored.",
         series: runs.map((r) => ({ name: labelOf(r), color: colorOf(r.name),
-            points: episodesOf(r).map((e, k) => ({ x: e.steps, y: e.score ?? 0, label: `game ${k + 1} · ${e.levels_cleared ?? 0} level${e.levels_cleared === 1 ? "" : "s"} cleared · ${e.deaths ?? "?"} lives lost` }))
+            points: episodesOf(r).map((e, k) => ({ x: e.steps, y: e.score ?? 0, label: `game ${k + 1} · ${e.levels_cleared ?? 0} level${e.levels_cleared === 1 ? "" : "s"} cleared · ${e.deaths ?? "?"} lives lost · ${e.truncated ? "truncated at step limit" : "natural game over"}` }))
                 .filter((p) => typeof p.x === "number") })),
         empty: "No game lengths recorded: this chart needs the Lab server restarted after the update, or runs with per-game results.",
     });
@@ -493,25 +503,102 @@ function renderCost() {
             el("td", { class: "num" }, pct(ev?.available_rate)), el("td", { class: "num" }, pct(ev?.chosen_rate))))));
 }
 
+function renderStandalone() {
+    $("standalone-suite").textContent = `· ${suite}`;
+    const all = [];
+    for (const r of data.runs) {
+        for (const ev of (r.standalone_evaluations || [])) {
+            const eff = ev.max_episode_steps ?? ev.eval_protocol?.max_episode_steps ?? r.max_episode_steps ?? null;
+            const cfg = ev.configured_max_episode_steps ?? r.max_episode_steps ?? null;
+            const ext = !!ev.extended_evaluation || (eff != null && cfg != null && Number(eff) !== Number(cfg));
+            all.push({ r, ev, eff, cfg, ext, key: `${ev.eval_hash || ""}|${eff ?? ""}` });
+        }
+    }
+    const groupsMap = new Map();
+    for (const item of all) {
+        groupsMap.set(item.key, [...(groupsMap.get(item.key) || []), item]);
+    }
+    if (standaloneProtocol === null || !groupsMap.has(standaloneProtocol)) {
+        const extFirst = [...groupsMap.entries()].find(([, list]) => list.some((x) => x.ext));
+        standaloneProtocol = extFirst ? extFirst[0] : [...groupsMap.keys()][0];
+    }
+    const psel = $("standalone-protocol");
+    psel.replaceChildren(...[...groupsMap.entries()].map(([k, list]) => {
+        const sample = list[0];
+        const tag = sample.ext ? "Extended" : "Default";
+        const lim = sample.eff != null ? `${fmt.int(sample.eff)} max steps` : "unknown limit";
+        const hash = sample.ev.eval_hash ? sample.ev.eval_hash.slice(0, 8) : "no hash";
+        return el("option", { value: k }, `${tag} · ${lim} · ${hash} (${list.length} eval${list.length === 1 ? "" : "s"})`);
+    }));
+    psel.value = standaloneProtocol;
+    const warnBox = $("standalone-warnings");
+    warnBox.replaceChildren();
+    if (groupsMap.size > 1) {
+        warnBox.append(el("div", { class: "msg warn", style: "margin-bottom:8px" },
+            el("b", {}, "Different episode step limits / evaluation protocols. "),
+            "Standalone and extended evaluations are strictly separated by eval_hash and episode step limit to prevent misleading direct comparisons. Switch the protocol selector above to inspect another group."));
+    }
+    const active = groupsMap.get(standaloneProtocol) || [];
+    const activeSample = active[0];
+    if (activeSample?.ext) {
+        warnBox.append(el("div", { class: "msg info", style: "margin-bottom:8px" },
+            el("span", { class: "badge running", style: "margin-right:6px" }, `Extended · ${fmt.int(activeSample.eff)} steps`),
+            "These results use an evaluation-only extended episode limit and are not directly comparable to training-time final_eval results above."));
+    }
+    const fmtEndings = (sm) => {
+        const eps = sm?.episodes;
+        if (!eps) return "—";
+        const trunc = sm.truncated_episodes ?? Math.round((sm.truncated_rate || 0) * eps);
+        const nat = sm.natural_end_episodes ?? (eps - trunc);
+        return `${nat} natural / ${trunc} truncated`;
+    };
+    const t = $("standalone-table");
+    t.replaceChildren(
+        el("thead", {}, el("tr", {}, ["Experiment", "Checkpoint", "Episode limit", "Score (mean ± std / max)", "Levels cleared", "Steps (mean / max)", "Episode endings", "Completion", "Deaths", "Recorded"].map((h, i) => el("th", { class: (i >= 3 && i <= 5) || i === 7 || i === 8 ? "num" : "" }, h)))),
+        el("tbody", {}, active.map(({ r, ev, eff, ext }) => {
+            const sm = ev.suites?.[suite];
+            const notEvaluated = !sm && ev.partial_evaluation;
+            return el("tr", {},
+                el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
+                el("td", {}, ev.label === "final" ? "final model" : `ckpt ${fmt.int(ev.label)}`,
+                    ev.partial_evaluation ? el("div", {}, el("span", { class: "badge diag" }, `Partial · ${(ev.selected_suites || []).length}/${(ev.configured_suites || []).length || "?"}`)) : null),
+                el("td", {}, el("span", { class: ext ? "badge running" : "tag" }, `${ext ? "Extended · " : "Default · "}${eff != null ? fmt.int(eff) : "?"}`)),
+                notEvaluated
+                    ? el("td", { colspan: 6, class: "hint" }, `Suite ${suite} was not evaluated in this partial run (evaluated: ${(ev.selected_suites || Object.keys(ev.suites || {})).join(", ") || "none"})`)
+                    : [
+                        el("td", { class: "num" }, sm?.score?.mean != null ? `${fmt.int(sm.score.mean)} ± ${fmt.int(sm.score.std ?? 0)} / ${fmt.int(sm.score.max ?? sm.score.mean)}` : "—"),
+                        el("td", { class: "num" }, sm?.levels_cleared?.mean != null ? fmt.num(sm.levels_cleared.mean, 2) : "—"),
+                        el("td", { class: "num" }, sm?.steps?.mean != null ? `${fmt.int(sm.steps.mean)} / ${fmt.int(sm.steps.max ?? sm.steps.mean)}` : "—"),
+                        el("td", {}, fmtEndings(sm)),
+                        el("td", { class: "num" }, sm?.completion_rate != null ? fmt.pct(sm.completion_rate, 0) : "—"),
+                        el("td", { class: "num" }, sm?.deaths?.mean != null ? fmt.num(sm.deaths.mean, 2) : "—"),
+                    ],
+                el("td", { class: "hint" }, ev.created || "—"));
+        })));
+}
+
 function renderReplays() {
     const t = $("replay-table");
     t.innerHTML = "";
     const rows = data.runs.flatMap((r) => (r.replays || []).map((p) => ({ r, p })));
     if (!rows.length) return;
-    const suitesSeen = new Set(rows.map(({ p }) => `${p.suite}|${p.eval_hash}`));
-    t.append(el("thead", {}, el("tr", {}, ["Experiment", "Model", "Suite", "Episode", "Score", "Levels", "Pellets", "Deaths", "Steps", "eval_hash", ""].map((h, i) => el("th", { class: i >= 4 && i <= 8 ? "num" : "" }, h)))));
+    const suitesSeen = new Set(rows.map(({ p }) => `${p.suite}|${p.eval_hash}|${p.max_episode_steps ?? ""}`));
+    const limitsSeen = new Set(rows.map(({ p }) => p.max_episode_steps).filter((v) => Number.isInteger(v)));
+    t.append(el("thead", {}, el("tr", {}, ["Experiment", "Model", "Suite", "Episode", "Score", "Levels", "Pellets", "Deaths", "Steps", "Limit", "eval_hash", ""].map((h, i) => el("th", { class: i >= 4 && i <= 8 ? "num" : "" }, h)))));
     t.append(el("tbody", {}, rows.map(({ r, p }) => { const o = p.outcome; return el("tr", {},
         el("td", { class: "mono" }, el("i", { class: "swatch", style: `background:${colorOf(r.name)}` }), labelOf(r)),
         el("td", {}, p.checkpoint === "final" ? "final model" : `checkpoint ${fmt.int(p.checkpoint)}`),
         el("td", {}, `${p.suite ?? "?"}${p.deterministic === null || p.deterministic === undefined ? "" : p.deterministic ? " (argmax)" : " (sampled)"}`),
         el("td", {}, `${p.episode ?? "?"}${p.selected_by ? ` · ${p.selected_by}` : ""}`),
         el("td", { class: "num" }, fmt.int(o.score)), el("td", { class: "num" }, fmt.int(o.levels_cleared)), el("td", { class: "num" }, fmt.int(o.pellets_total)),
-        el("td", { class: "num" }, fmt.int(o.deaths)), el("td", { class: "num" }, fmt.int(o.steps)),
+        el("td", { class: "num" }, fmt.int(o.deaths)),
+        el("td", { class: "num", title: o.truncated ? "truncated at step limit" : (o.terminated ? "natural game over" : "") }, fmt.int(o.steps), o.truncated ? el("div", { class: "hint" }, "truncated") : null),
+        el("td", {}, p.max_episode_steps != null ? el("span", { class: p.extended_evaluation ? "badge running" : "tag" }, `${p.extended_evaluation ? "Ext " : ""}${fmt.int(p.max_episode_steps)}`) : "—"),
         el("td", { class: "mono hint" }, p.eval_hash ? p.eval_hash.slice(0, 8) : "—"),
         el("td", {}, el("a", { class: "btn", href: p.url, target: "_blank", rel: "noopener" }, "Watch"))); })));
     const msg = $("replay-panel").querySelector(".msg");
     msg.querySelectorAll(".suite-warn").forEach((n) => n.remove());
-    if (suitesSeen.size > 1) msg.append(el("div", { class: "suite-warn" }, el("b", {}, "These replays come from different suites or evaluation protocols. "), "Do not compare their scores directly."));
+    if (suitesSeen.size > 1) msg.append(el("div", { class: "suite-warn" }, el("b", {}, limitsSeen.size > 1 ? "These replays use different episode step limits or evaluation protocols. " : "These replays come from different suites or evaluation protocols. "), "Do not compare their scores directly."));
 }
 
 function renderDiff() {
@@ -528,11 +615,12 @@ function renderDiff() {
         data.runs.map((r) => el("td", { class: "diffval" }, fmt.value(d.values[r.name])))))));
 }
 
-$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderOutcomes(); renderSkillUse(); renderCost(); });
+$("suite").addEventListener("change", () => { suite = $("suite").value; syncUrl(); renderCharts(); renderFinal(); renderOutcomes(); renderSkillUse(); renderCost(); if (data?.runs?.some((r) => (r.standalone_evaluations || []).length)) renderStandalone(); });
 $("group-seeds").checked = groupSeeds;
 $("group-seeds").addEventListener("change", () => { groupSeeds = $("group-seeds").checked; syncUrl(); if (data) { renderCharts(); renderBars(); } });
 $("bar-metric").addEventListener("change", () => { barMetric = $("bar-metric").value; syncUrl(); if (data) renderBars(); });
 $("protocol").addEventListener("change", () => { protocol = $("protocol").value; render(); });
+$("standalone-protocol").addEventListener("change", () => { standaloneProtocol = $("standalone-protocol").value; if (data) renderStandalone(); });
 $("source-filter").addEventListener("change", () => { page = 0; renderRuns(); });
 $("refresh").addEventListener("click", async () => { await loadRuns(); loadCompare(); });
 $("select-none").addEventListener("click", () => { selected = []; syncUrl(); renderRuns(); loadCompare(); });

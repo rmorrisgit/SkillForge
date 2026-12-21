@@ -150,7 +150,7 @@ MAX_PACKAGE_BYTES = 256 * 1024 * 1024          # the uploaded .zip
 MAX_TOTAL_BYTES = 512 * 1024 * 1024            # all files, uncompressed
 MAX_FILES = 200
 MAX_TEXT_BYTES = 32 * 1024 * 1024              # json / csv / jsonl members
-MAX_REPLAY_BYTES = 16 * 1024 * 1024
+MAX_REPLAY_BYTES = 64 * 1024 * 1024
 MAX_MODEL_BYTES = 200 * 1024 * 1024
 MAX_REPLAY_ACTIONS = 200_000
 PACKAGE_FILES = {                              # allowed member name -> (kind, size limit)
@@ -862,6 +862,9 @@ def replay_summary(file, title, parsed, url):
     fetch_url = url.split("?replay_url=", 1)[1] if "?replay_url=" in url else f"/replays/{file}"
     engine = parsed.get("engine") if isinstance(parsed.get("engine"), dict) else {}
     cap = engine.get("max_episode_steps")
+    exp_ev = ((parsed.get("experiment") or {}).get("evaluation") or {}) if isinstance(parsed.get("experiment"), dict) else {}
+    ext_eval = bool(s.get("extended_evaluation") or exp_ev.get("extended"))
+    cfg_cap = s.get("configured_max_episode_steps") or exp_ev.get("configured_max_episode_steps")
     reason = ("game_over" if o.get("terminated") is True else
               "time_limit" if o.get("truncated") is True and cap is not None and o.get("steps") == cap else
               "truncated" if o.get("truncated") is True else None)
@@ -872,6 +875,7 @@ def replay_summary(file, title, parsed, url):
         "deterministic": s.get("deterministic"), "episode": s.get("episode"), "selected_by": s.get("selected_by"),
         "rank": s.get("rank"), "of": s.get("of"),
         "eval_seed": s.get("eval_seed"), "eval_hash": s.get("eval_hash"), "training_hash": s.get("training_hash"),
+        "max_episode_steps": cap, "configured_max_episode_steps": cfg_cap, "extended_evaluation": ext_eval,
         "noop_start": parsed.get("noop_start"), "actions": parsed.get("n_actions"), "engine": parsed.get("engine"),
         "experiment": experiment_summary(parsed["experiment"], parsed) if parsed.get("experiment") else None,
         "outcome": {"score": o.get("score"), "levels_cleared": o.get("levels_cleared"), "level_clear_ticks": ticks,
@@ -908,10 +912,29 @@ def budget_options(entry, replay=None):
 EVAL_FILE_RE = re.compile(r"^eval_([A-Za-z0-9._-]+?)(?:__([A-Za-z0-9_-]+))?\.json$")
 
 
+def _replay_eval_hash_matches(replay_eval_hash, cfg, meta, replay_max_steps=None):
+    """True when a replay's eval_hash matches the owning model's default evaluation protocol or a valid
+    evaluation-only extended episode step limit for the same model configuration."""
+    stored_eh = (meta or {}).get("eval_hash") if isinstance(meta, dict) else None
+    if not replay_eval_hash:
+        return True
+    if stored_eh and replay_eval_hash == stored_eh:
+        return True
+    if isinstance(cfg, dict) and isinstance(replay_max_steps, int) and not isinstance(replay_max_steps, bool) and replay_max_steps >= 1:
+        try:
+            if replay_eval_hash == config_mod.eval_hash(cfg, max_episode_steps=replay_max_steps):
+                return True
+        except (KeyError, TypeError, ValueError):
+            pass
+    return not stored_eh
+
+
 def standalone_evaluations(d):
     """Repeated standalone evaluations (eval_<label>.json and eval_<label>__<eval_id>.json) in run directory `d`, newest first."""
     if not d or not os.path.isdir(d):
         return []
+    cfg = cached(os.path.join(d, "config.json"), read_json)
+    run_configured_steps = get_path(cfg, "env.max_episode_steps") if isinstance(cfg, dict) else None
     out = []
     for f in sorted(os.listdir(d)):
         m = EVAL_FILE_RE.match(f)
@@ -926,8 +949,35 @@ def standalone_evaluations(d):
         suites = {}
         for sname, sdata in rec["suites"].items():
             if isinstance(sdata, dict) and isinstance(sdata.get("summary"), dict):
-                suites[sname] = sdata["summary"]
+                sm = dict(sdata["summary"])
+                eps = sdata.get("episodes") if isinstance(sdata.get("episodes"), list) else None
+                if eps and "truncated_episodes" not in sm:
+                    trunc = sum(1 for ep in eps if isinstance(ep, dict) and ep.get("truncated"))
+                    sm["truncated_episodes"] = trunc
+                    sm["natural_end_episodes"] = len(eps) - trunc
+                    sm["natural_end_rate"] = (len(eps) - trunc) / len(eps)
+                    if "truncated_rate" not in sm:
+                        sm["truncated_rate"] = trunc / len(eps)
+                suites[sname] = sm
         mp = rec.get("model_provenance") if isinstance(rec.get("model_provenance"), dict) else None
+        ep_proto = rec.get("eval_protocol") if isinstance(rec.get("eval_protocol"), dict) else None
+        eff_steps = rec.get("max_episode_steps")
+        if eff_steps is None and ep_proto is not None:
+            eff_steps = ep_proto.get("max_episode_steps")
+        if eff_steps is None:
+            eff_steps = run_configured_steps
+        cfg_steps = rec.get("configured_max_episode_steps")
+        if cfg_steps is None:
+            cfg_steps = run_configured_steps
+        extended = bool(rec.get("extended_evaluation")) if "extended_evaluation" in rec else (
+            eff_steps is not None and cfg_steps is not None and int(eff_steps) != int(cfg_steps)
+        )
+        run_suites = [s["name"] for s in (get_path(cfg, "eval.suites") or []) if isinstance(s, dict) and "name" in s] if isinstance(cfg, dict) else []
+        selected_suites = rec.get("selected_suites") if isinstance(rec.get("selected_suites"), list) else list(suites.keys())
+        configured_suites = rec.get("configured_suites") if isinstance(rec.get("configured_suites"), list) else (run_suites or list(suites.keys()))
+        partial = bool(rec.get("partial_evaluation")) if "partial_evaluation" in rec else (
+            bool(configured_suites) and set(selected_suites) != set(configured_suites)
+        )
         out.append({
             "file": f,
             "evaluation_id": rec.get("evaluation_id") or m.group(2) or f[:-5],
@@ -937,7 +987,15 @@ def standalone_evaluations(d):
             "policy": rec.get("policy"),
             "eval_hash": rec.get("eval_hash"),
             "training_hash": rec.get("training_hash"),
-            "eval_protocol": rec.get("eval_protocol"),
+            "eval_protocol": ep_proto,
+            "max_episode_steps": eff_steps,
+            "configured_max_episode_steps": cfg_steps,
+            "extended_evaluation": extended,
+            "selected_suites": selected_suites,
+            "configured_suites": configured_suites,
+            "partial_evaluation": partial,
+            "suite_eval_hashes": rec.get("suite_eval_hashes"),
+            "recorded_replays": portable(rec.get("recorded_replays")) if isinstance(rec.get("recorded_replays"), dict) else None,
             "model_provenance": mp,
             "suites": suites,
             "bytes": os.path.getsize(p),
@@ -1110,12 +1168,17 @@ class Library:
         for r in replays:
             r["owner_id"] = e["id"]
             r["owner_name"] = e["name"]
-            verified = cfg and cs["verification"] != "mismatch" and all(
-                r.get(key) and r[key] == (meta or {}).get(key) for key in ("training_hash", "eval_hash"))
+            r_steps = r.get("max_episode_steps") or (r.get("engine") or {}).get("max_episode_steps")
+            th_ok = bool(r.get("training_hash") and (meta or {}).get("training_hash") and r["training_hash"] == (meta or {}).get("training_hash"))
+            eh_ok = bool(r.get("eval_hash") and _replay_eval_hash_matches(r["eval_hash"], cfg, meta, replay_max_steps=r_steps))
+            verified = bool(cfg and cs["verification"] != "mismatch" and th_ok and eh_ok)
             if verified:
                 r["classification"] = e["classification"]
-                r["classification_source"] = "matching owner training and evaluation hashes"
-            if r.get("selected_by") == "max_score" and r.get("checkpoint") == "final" and verified:
+                r["classification_source"] = (
+                    "matching owner training and extended evaluation hashes"
+                    if r.get("extended_evaluation") else "matching owner training and evaluation hashes"
+                )
+            if r.get("selected_by") == "max_score" and r.get("checkpoint") == "final" and verified and not r.get("extended_evaluation"):
                 best = (((summary or {}).get("final_eval") or {}).get(r.get("suite")) or {}).get("score") or {}
                 score = r["outcome"].get("score")
                 if _number(score) and _number(best.get("max")) and score != best["max"]:
@@ -1136,6 +1199,7 @@ class Library:
               else "legacy")
         e["collision_mode"] = cm
         e["pipeline"] = pipeline_info(run_dir)
+        e["max_episode_steps"] = get_path(cfg, "env.max_episode_steps") if isinstance(cfg, dict) else None
         standalone = standalone_evaluations(run_dir) if run_dir and os.path.isdir(run_dir) else []
         e["standalone_evaluations"] = standalone
         e["_detail"] = {"config": cfg, "meta": meta, "summary": summary, "history": hist, "lineage": lin,
@@ -1272,6 +1336,8 @@ class Library:
         out = []
         meta = cached(os.path.join(folder, "meta.json"), read_json) if folder else None
         meta = meta if isinstance(meta, dict) else {}
+        cfg = cached(os.path.join(folder, "config.json"), read_json) if folder else None
+        cfg = cfg if isinstance(cfg, dict) else None
         owned_path = "runs/" + os.path.relpath(folder, self.runs_dir).replace(os.sep, "/") + "/config.json" if folder else None
         actual_path = os.path.relpath(os.path.join(folder, "config.json"), ROOT).replace(os.sep, "/") if folder else None
         for f, title, parsed in self.replay_index():
@@ -1282,7 +1348,11 @@ class Library:
             recorded_path = str(training.get("from") or "").replace("\\", "/")
             path_matches = owned_path and (recorded_path in (owned_path, actual_path) or recorded_path.endswith("/" + owned_path))
             owner_matches = path_matches if recorded_path and folder else s.get("run") == run
-            if owner_matches and not any(meta.get(k) and s.get(k) and meta[k] != s[k] for k in ("training_hash", "eval_hash")):
+            th_mismatch = bool(meta.get("training_hash") and s.get("training_hash") and meta["training_hash"] != s["training_hash"])
+            eng = parsed.get("engine") if isinstance(parsed.get("engine"), dict) else {}
+            r_steps = s.get("max_episode_steps") if isinstance(s.get("max_episode_steps"), int) else eng.get("max_episode_steps")
+            eh_matches = _replay_eval_hash_matches(s.get("eval_hash"), cfg, meta, replay_max_steps=r_steps)
+            if owner_matches and not th_mismatch and eh_matches:
                 out.append(replay_summary(f, title, parsed, f"/replay.html?replay={f}"))
         return out
 

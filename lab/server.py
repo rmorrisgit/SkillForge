@@ -1527,7 +1527,12 @@ def run_info(name):
         "seed": get_path(cfg, "train.seed") if cfg else (meta.get("seed") if meta.get("seed") is not None else ppo_sec.get("seed")),
         "started": meta.get("started") or (lc or {}).get("started_at"),
         "eval_hash": meta.get("eval_hash"), "training_hash": meta.get("training_hash"),
+        "max_episode_steps": get_path(cfg, "env.max_episode_steps") if cfg else None,
         "suites": [s["name"] for s in get_path(cfg, "eval.suites") or []],
+        "suite_details": [
+            {"name": s["name"], "episodes": int(s["episodes"]), "deterministic": bool(s["deterministic"]), "noop_max": int(s["noop_max"])}
+            for s in (get_path(cfg, "eval.suites") or []) if isinstance(s, dict) and "name" in s
+        ],
         "has_model": os.path.exists(os.path.join(d, "model.zip")), "checkpoints": checkpoints(name),
         "evaluations": len(hist["rows"]) if hist else 0,
         "standalone_evaluations": library_mod.standalone_evaluations(d),
@@ -1606,6 +1611,8 @@ def library_source(entry_id):
             "training_hash": e["hashes"]["training"] or e["hashes"]["stored_training"], "suites": e.get("suites") or
             [s["name"] for s in (cfg.get("eval") or {}).get("suites", []) if isinstance(s, dict) and "name" in s],
             "has_model": e["artifacts"]["model"], "checkpoints": e["artifacts"]["checkpoints"], "evaluations": len(hist["rows"]),
+            "max_episode_steps": e.get("max_episode_steps"),
+            "standalone_evaluations": e.get("standalone_evaluations") or [],
             "has_config": e["has_config"], "classification": e["classification"], "replay_only": not hist["rows"] and not summary,
             "collision_mode": e.get("collision_mode") or "legacy",
             "lineage": lineage_mod.compact(e.get("lineage")) if isinstance(e.get("lineage"), dict) else None,
@@ -1984,6 +1991,7 @@ def heatmap_files():
             out.append({"run": name, "file": f, "heatmap_id": h.get("heatmap_id"), "policy": h.get("policy"),
                         "kind": h.get("kind"), "checkpoint": h.get("checkpoint"), "suite": h.get("suite"),
                         "seed": h.get("seed"), "episodes": h.get("episodes"), "timesteps": h.get("timesteps"),
+                        "eval_hash": h.get("eval_hash"), "max_episode_steps": h.get("max_episode_steps"),
                         "model_sha256": mp.get("model_sha256"), "created": h.get("created"),
                         "score": mean("score"), "deaths": mean("deaths"), "completion_rate": s.get("completion_rate")})
     return sorted(out, key=lambda x: x["created"] or "", reverse=True)
@@ -2386,6 +2394,9 @@ def evaluate_plan(body):
     if is_reference_run(run):
         raise ApiError(403, f"reference run {run!r} is read-only: evaluating directly into reference_runs/ is not allowed")
     info = run_info(run)
+    cfg = cached(os.path.join(run_path(run), "config.json"), read_json)
+    if not isinstance(cfg, dict):
+        raise ApiError(400, f"runs/{run}/config.json is missing or unreadable")
     checkpoint = body.get("checkpoint")
     if checkpoint in ("", None, "final"):
         checkpoint = None
@@ -2395,10 +2406,60 @@ def evaluate_plan(body):
         checkpoint = int(checkpoint)
         if checkpoint not in info["checkpoints"]:
             raise ApiError(400, f"runs/{run} has no checkpoint at {checkpoint} steps")
+    configured_steps = int(get_path(cfg, "env.max_episode_steps") or 10000)
+    raw_steps = body.get("max_episode_steps")
+    if raw_steps in ("", None):
+        effective_steps = configured_steps
+    else:
+        try:
+            if isinstance(raw_steps, bool):
+                raise ValueError("bool")
+            effective_steps = int(raw_steps)
+        except (TypeError, ValueError):
+            raise ApiError(400, f"max_episode_steps must be a positive integer, got {raw_steps!r}")
+        if effective_steps < 1 or effective_steps > 200_000:
+            raise ApiError(400, f"max_episode_steps must be between 1 and 200,000, got {effective_steps}")
+    configured_suites = [s["name"] for s in (get_path(cfg, "eval.suites") or []) if isinstance(s, dict) and "name" in s]
+    raw_suites = body.get("suites")
+    if raw_suites is None or raw_suites == "" or raw_suites == "all":
+        selected_suite_objs = config_mod.resolve_eval_suites(cfg, None)
+    else:
+        try:
+            selected_suite_objs = config_mod.resolve_eval_suites(cfg, raw_suites)
+        except config_mod.ConfigError as exc:
+            raise ApiError(400, str(exc))
+    selected_suites = [s["name"] for s in selected_suite_objs]
+    partial_evaluation = set(selected_suites) != set(configured_suites)
+    total_episodes = sum(int(s["episodes"]) for s in selected_suite_objs)
+    extended = effective_steps != configured_steps
+    record_replay = bool(body.get("record_replay"))
+    replay_select = str(body.get("replay_select") or "auto").strip() or "auto"
+    if record_replay and replay_select not in ("auto", "cleared", "max_pellets", "max_score") and not re.fullmatch(r"index:\d+", replay_select):
+        raise ApiError(400, f"invalid replay_select {replay_select!r}")
+    progress = bool(body.get("progress"))
     args = ["-m", "skillforge.evaluate", run_arg(run)]
     if checkpoint is not None:
         args += ["--checkpoint", str(checkpoint)]
-    return {"run": run, "args": args, "command": display_command(args), "checkpoint": checkpoint}
+    if partial_evaluation:
+        args += ["--suite", ",".join(selected_suites)]
+    if extended:
+        args += ["--max-episode-steps", str(effective_steps)]
+    if progress:
+        args += ["--progress"]
+    if record_replay:
+        args += ["--record-replay", os.path.relpath(library_mod.REPLAY_DIR, ROOT)]
+        if replay_select != "auto":
+            args += ["--replay-select", replay_select]
+    effective_eval_hash = config_mod.eval_hash(cfg, max_episode_steps=effective_steps)
+    suite_eval_hashes = {s: config_mod.suite_eval_hash(cfg, s, max_episode_steps=effective_steps) for s in selected_suites}
+    return {
+        "run": run, "args": args, "command": display_command(args), "checkpoint": checkpoint,
+        "suites": selected_suites, "configured_suites": configured_suites, "partial_evaluation": partial_evaluation,
+        "total_episodes": total_episodes, "suite_eval_hashes": suite_eval_hashes,
+        "configured_max_episode_steps": configured_steps, "max_episode_steps": effective_steps,
+        "extended_evaluation": extended, "eval_hash": effective_eval_hash,
+        "record_replay": record_replay, "replay_select": replay_select, "progress": progress,
+    }
 
 
 class RawResponse:
@@ -3008,9 +3069,23 @@ class Handler(SimpleHTTPRequestHandler):
             if refused:
                 raise ApiError(403, f"console request refused: {refused}")
             return _console_route(method, parts[1:], query, self._body)
+        if route == ("POST", "evaluate-plan"):
+            return evaluate_plan(self._body())
         if route == ("POST", "evaluate"):
             plan = evaluate_plan(self._body())
-            job = Job("evaluate", plan["run"], plan["args"], plan["command"], info={"checkpoint": plan["checkpoint"]})
+            job = Job("evaluate", plan["run"], plan["args"], plan["command"], info={
+                "checkpoint": plan["checkpoint"],
+                "suites": plan["suites"],
+                "configured_suites": plan["configured_suites"],
+                "partial_evaluation": plan["partial_evaluation"],
+                "total_episodes": plan["total_episodes"],
+                "max_episode_steps": plan["max_episode_steps"],
+                "configured_max_episode_steps": plan["configured_max_episode_steps"],
+                "extended_evaluation": plan["extended_evaluation"],
+                "eval_hash": plan["eval_hash"],
+                "record_replay": plan["record_replay"],
+                "replay_select": plan["replay_select"],
+            })
             return EVALUATE.add(job).to_dict()
         if route == ("GET", "live") and len(parts) == 1:
             return {"runs": live_runs()}

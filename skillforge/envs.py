@@ -164,8 +164,9 @@ class RewardObjective(gym.Wrapper):
         return obs, reward, terminated, truncated, info
 
 
-def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False, track_episode=False):
-    """One environment for a resolved config. noop_max overrides env.noop_max (evaluation suites). With an action
+def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False, track_episode=False, max_episode_steps=None):
+    """One environment for a resolved config. noop_max overrides env.noop_max (evaluation suites). max_episode_steps
+    optionally overrides env.max_episode_steps (evaluation-only extended episodes without mutating cfg). With an action
     mask (mask.mode != "none") the env is wrapped in sb3_contrib's ActionMasker, which only adds the action_masks()
     method that MaskablePPO reads; dynamics, observations and rewards are unchanged.
     curriculum=True (make_training_env only) adds CurriculumStart innermost when the config enables [curriculum]."""
@@ -181,7 +182,8 @@ def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False, track_epis
     if cfg.get("features", {}).get("timers"):
         from skillforge.skills.hybrid_env import TimerFeatures
         env = TimerFeatures(env)
-    env = TimeLimit(env, max_episode_steps=e["max_episode_steps"])
+    limit = int(e["max_episode_steps"]) if max_episode_steps is None else int(max_episode_steps)
+    env = TimeLimit(env, max_episode_steps=limit)
     hy = cfg.get("hybrid", {})
     obs_opts = {"skill_obs": bool(hy.get("skill_obs")), "skill_obs_outcomes": bool(hy.get("skill_obs_outcomes"))}   # both off unless configured
     if hy.get("manifest") and hy.get("availability_only"):
@@ -214,11 +216,11 @@ def vec_action_masks(venv, mode):
     return np.stack([_env_mask(e, mode) for e in venv.envs])
 
 
-def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None, curriculum=False):
+def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None, curriculum=False, max_episode_steps=None):
     if monitor_dir:
         os.makedirs(monitor_dir, exist_ok=True)
     paths = [os.path.join(monitor_dir, f"env{i}") if monitor_dir else None for i in range(n_envs)]
-    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p, curriculum, track_episode=True) for p in paths])
+    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p, curriculum, track_episode=True, max_episode_steps=max_episode_steps) for p in paths])
 
 
 def make_training_env(cfg, monitor_dir=None):

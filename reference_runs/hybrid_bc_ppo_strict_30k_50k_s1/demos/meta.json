@@ -1,0 +1,263 @@
+{
+  "schema": "skillforge-hybrid-pipeline/1",
+  "compatibility_schema": "skillforge-demos-compat/1",
+  "collision_mode": "strict",
+  "mask_mode": "stationary",
+  "action_space_size": 8,
+  "n_capabilities": 3,
+  "pairs": 30000,
+  "trajectories": 33,
+  "validation_pairs": 4000,
+  "seed": 9980,
+  "segment": 1000,
+  "explore": 0.1,
+  "fresh_share": 0.4,
+  "noop_max": 30,
+  "rollout_policy": "alternating",
+  "wall_seconds": 106.8,
+  "manifest": "capabilities/manifests/mixed_634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a.json",
+  "manifest_hash": "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a",
+  "capabilities": [
+    {
+      "action_index": 5,
+      "skill_id": "exp_001",
+      "version": 1,
+      "sha256": "0eff70928a928c606764fbc362fc27f756b054fadaea8cb5be322ec8965d6f9e"
+    },
+    {
+      "action_index": 6,
+      "skill_id": "pred_001",
+      "version": 1,
+      "sha256": "412aa139ec6834e185a5d259328f7d1f60fe75fe86d49d35cd43fc993aa80b4f"
+    },
+    {
+      "action_index": 7,
+      "skill_id": "pred_002",
+      "version": 1,
+      "sha256": "cbfdcc6a83320343223bf63a62d16d3ec26dc4403ca26d41c2b0fa30aae28c52"
+    }
+  ],
+  "action_map": [
+    "noop",
+    "up",
+    "down",
+    "left",
+    "right",
+    "exp_001@v1",
+    "pred_001@v1",
+    "pred_002@v1"
+  ],
+  "features": {
+    "timers": false,
+    "observation_id": "features_v2"
+  },
+  "environment": {
+    "collision_mode": "strict",
+    "mask_mode": "stationary",
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "native_library_sha256": "2c7e3cf3aaea725d3e5aa6442b53cc15a295840f14ea8c0e68e2fe8df7481b2e"
+  },
+  "objective": "profile_combined",
+  "reward": {
+    "objective": "profile_combined",
+    "weights": {
+      "score": 0.0,
+      "pellet": 10.0,
+      "level_clear": 1000.0,
+      "step": -0.5,
+      "life_loss": -50.0,
+      "pellet_progress": 0.3,
+      "stagnation": -1.0,
+      "repetition": -0.5,
+      "region_clear": 15.0,
+      "pill_timing": 15.0,
+      "danger_margin": 10.0,
+      "escape_routes": 10.0,
+      "isolation": 10.0
+    }
+  },
+  "observation_schema": {
+    "ghosts": {
+      "shape": [
+        4,
+        14
+      ],
+      "dtype": "float32"
+    },
+    "local": {
+      "shape": [
+        5,
+        11,
+        11
+      ],
+      "dtype": "float32"
+    },
+    "pacman": {
+      "shape": [
+        8
+      ],
+      "dtype": "float32"
+    },
+    "pellets": {
+      "shape": [
+        31,
+        28
+      ],
+      "dtype": "float32"
+    },
+    "power_pills": {
+      "shape": [
+        31,
+        28
+      ],
+      "dtype": "float32"
+    },
+    "stats": {
+      "shape": [
+        4
+      ],
+      "dtype": "float32"
+    }
+  },
+  "array_schema": {
+    "mask": {
+      "shape": [
+        30000,
+        8
+      ],
+      "dtype": "bool"
+    },
+    "prim_planner": {
+      "shape": [
+        30000
+      ],
+      "dtype": "int64"
+    },
+    "label_priority": {
+      "shape": [
+        30000
+      ],
+      "dtype": "int64"
+    },
+    "cap_prims": {
+      "shape": [
+        30000,
+        3
+      ],
+      "dtype": "int8"
+    },
+    "reward": {
+      "shape": [
+        30000
+      ],
+      "dtype": "float32"
+    },
+    "trajectory": {
+      "shape": [
+        30000
+      ],
+      "dtype": "int32"
+    },
+    "validation": {
+      "shape": [
+        30000
+      ],
+      "dtype": "bool"
+    },
+    "start": {
+      "shape": [
+        30000
+      ],
+      "dtype": "<U12"
+    }
+  },
+  "planner": {
+    "depth": 1,
+    "horizon": 64,
+    "aggregation": "fixed"
+  },
+  "teacher": {
+    "strategy": "priority",
+    "priority_indices": [
+      7,
+      5,
+      6
+    ],
+    "priority_labels": [
+      "pred_002@v1",
+      "exp_001@v1",
+      "pred_001@v1"
+    ]
+  },
+  "planner_sim_steps_per_decision": 132.9,
+  "lives_lost": 15,
+  "levels_cleared": 20,
+  "explored_steps": 2978,
+  "starts": {
+    "close_calls": 3211,
+    "fresh": 15000,
+    "later_levels": 4692,
+    "level1_early": 3000,
+    "level1_late": 1686,
+    "level1_mid": 2411
+  },
+  "capability_avail_rates": {
+    "5": 0.0675,
+    "6": 0.2217,
+    "7": 0.2309
+  },
+  "overlap_histogram": {
+    "5": {
+      "count": 1355,
+      "share": 0.0452
+    },
+    "5,6": {
+      "count": 68,
+      "share": 0.0023
+    },
+    "5,6,7": {
+      "count": 436,
+      "share": 0.0145
+    },
+    "5,7": {
+      "count": 166,
+      "share": 0.0055
+    },
+    "6": {
+      "count": 1517,
+      "share": 0.0506
+    },
+    "6,7": {
+      "count": 4629,
+      "share": 0.1543
+    },
+    "7": {
+      "count": 1697,
+      "share": 0.0566
+    },
+    "none": {
+      "count": 20132,
+      "share": 0.6711
+    }
+  },
+  "pairwise_agreement": {
+    "c5_vs_c6": 0.5198,
+    "c5_vs_c7": 0.7375,
+    "c5_vs_planner": 0.4899,
+    "c6_vs_c7": 0.8047,
+    "c6_vs_planner": 0.1269,
+    "c7_vs_planner": 0.17
+  },
+  "label_priority_hist": [
+    44,
+    5303,
+    4324,
+    5191,
+    5270,
+    1423,
+    1517,
+    6928
+  ],
+  "demos_sha256": "df358cc40d8f6f211d066ae5c2d270d85785a5a9e14179046b0cc10a17067b52"
+}

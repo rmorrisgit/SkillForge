@@ -294,9 +294,65 @@ def training_hash(cfg):
     return _digest(parts)
 
 
-def eval_hash(cfg):
+def eval_max_episode_steps(cfg, max_episode_steps=None):
+    """Effective evaluation episode step limit: explicit override when given, else cfg['env']['max_episode_steps']."""
+    if max_episode_steps is None:
+        return int(cfg["env"]["max_episode_steps"])
+    if isinstance(max_episode_steps, bool) or not isinstance(max_episode_steps, int) or max_episode_steps < 1:
+        raise ConfigError(f"max_episode_steps must be a positive integer, got {max_episode_steps!r}")
+    return int(max_episode_steps)
+
+
+def resolve_eval_suites(cfg, suites=None):
+    """Return the selected suite dicts from cfg['eval']['suites'] in canonical config order.
+    `suites` may be None (all configured suites), a comma-separated string, or an iterable of names."""
+    all_suites = list((cfg.get("eval") or {}).get("suites") or [])
+    if not all_suites:
+        raise ConfigError("configuration has no eval.suites")
+    if suites is None:
+        return all_suites
+    if isinstance(suites, str):
+        raw_items = [suites]
+    else:
+        raw_items = list(suites)
+    requested = []
+    for item in raw_items:
+        if not isinstance(item, str):
+            raise ConfigError(f"suite name must be a string, got {item!r}")
+        for part in item.split(","):
+            name = part.strip()
+            if name and name not in requested:
+                requested.append(name)
+    if not requested:
+        raise ConfigError("select at least one evaluation suite")
+    by_name = {s["name"]: s for s in all_suites}
+    unknown = [n for n in requested if n not in by_name]
+    if unknown:
+        raise ConfigError(f"unknown evaluation suite(s) {', '.join(unknown)} (configured: {', '.join(by_name)})")
+    wanted = set(requested)
+    return [s for s in all_suites if s["name"] in wanted]
+
+
+def suite_eval_hash(cfg, suite_name, max_episode_steps=None):
+    """Protocol hash for a single evaluation suite, ensuring per-suite comparability across partial and full evaluations."""
+    suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), None)
+    if suite is None:
+        raise ConfigError(f"unknown evaluation suite {suite_name!r}")
+    body = {
+        "seed": cfg["eval"]["seed"],
+        "suite": suite,
+        "frame_skip": cfg["env"]["frame_skip"],
+        "max_episode_steps": eval_max_episode_steps(cfg, max_episode_steps),
+    }
+    if collision_mode(cfg) != "legacy":
+        body["collision_mode"] = collision_mode(cfg)
+    return _digest(body)
+
+
+def eval_hash(cfg, max_episode_steps=None):
     ev = {k: v for k, v in cfg["eval"].items() if k != "freq"}
-    body = {"eval": ev, "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"]}
+    body = {"eval": ev, "frame_skip": cfg["env"]["frame_skip"],
+            "max_episode_steps": eval_max_episode_steps(cfg, max_episode_steps)}
     if collision_mode(cfg) != "legacy":
         body["collision_mode"] = collision_mode(cfg)
     return _digest(body)

@@ -363,10 +363,11 @@ function toolbar(e) {
         const btn = el("button", { class: "small", type: "button", title: "Evaluate a trained model: runs python -m skillforge.evaluate on the frozen evaluation suites" }, "Evaluate");
         btn.addEventListener("click", async () => {
             const status = $("eval-status");
-            try { const job = await api("evaluate", { run: e.name, checkpoint: ck.value }); status.textContent = `Queued evaluation job ${job.id}. Results are saved in runs/${e.name}/ and its output is in the Lab terminal.`; }
+            try { const job = await api("evaluate", { run: e.name, checkpoint: ck.value, progress: true }); status.textContent = `Queued evaluation job ${job.id}. Follow progress on Evaluation or in the Lab terminal.`; }
             catch (err) { status.textContent = err.message; }
         });
-        evaluate = el("span", { class: "tb-combo" }, ck, btn);
+        const extLink = tbLink("Extended…", `/evaluation.html?run=${encodeURIComponent(e.name)}`, { title: "Open Evaluation page to run an extended episode-limit evaluation (10k / 25k / 50k / custom)" });
+        evaluate = el("span", { class: "tb-combo" }, ck, btn, extLink);
     } else evaluate = tbOff("Evaluate", `Evaluate a trained model: ${ev.why}`);
 
     const hasModel = e.artifacts.model || e.artifacts.checkpoints.length > 0;
@@ -722,7 +723,9 @@ function replaysBlock(e) {
             el("td", {}, `${r.episode ?? "?"}`, el("div", { class: "hint" }, r.selected_by ? `selected by ${r.selected_by}` : "")),
             el("td", { class: "num" }, fmt.int(o.score)), el("td", {}, o.levels_cleared ? `${o.levels_cleared} (first in ${fmt.int(o.level_clear_ticks?.[0])} ticks)` : "0"),
             el("td", {}, `${fmt.int(o.pellets_total)} (${(o.pellets_per_level || []).join(", ")})`), el("td", {}, fmt.int(o.deaths)),
-            el("td", {}, `${fmt.int(o.steps)} steps · ${fmt.int(o.game_ticks)} ticks`),
+            el("td", {}, `${fmt.int(o.steps)} steps · ${fmt.int(o.game_ticks)} ticks`,
+                r.extended_evaluation ? el("div", {}, el("span", { class: "badge running" }, `Extended · ${fmt.int(r.max_episode_steps)} max steps`)) : null,
+                o.truncated ? el("div", { class: "hint" }, "truncated at step limit") : (o.terminated ? el("div", { class: "hint" }, "natural game over") : null)),
             el("td", {}, el("a", { class: "btn", href: r.url, target: "_blank", rel: "noopener", title: "Watch replay in the replay viewer" }, "Watch"))); })))));
     return sub("Replays (single episodes)", ...parts);
 }
@@ -760,11 +763,28 @@ function replayExperiment(r, e) {
 function standaloneEvaluationsBlock(e) {
     const list = e.standalone_evaluations || [];
     if (!list.length) return null;
+    const cfgLimit = e.max_episode_steps ?? e.config?.env?.max_episode_steps ?? null;
+    const isExt = (ev) => {
+        if (ev.extended_evaluation) return true;
+        const eff = ev.max_episode_steps ?? ev.eval_protocol?.max_episode_steps;
+        const base = ev.configured_max_episode_steps ?? cfgLimit;
+        return eff != null && base != null && Number(eff) !== Number(base);
+    };
     const labelOf = (ev) => {
         const ck = ev.label === "final" ? "final" : `ckpt ${ev.label}`;
+        const eff = ev.max_episode_steps ?? ev.eval_protocol?.max_episode_steps ?? cfgLimit;
+        const limitTag = isExt(ev) ? `Extended ${fmt.int(eff)} steps` : (eff != null ? `Default ${fmt.int(eff)} steps` : "");
+        const partTag = ev.partial_evaluation ? ` · Partial ${(ev.selected_suites || Object.keys(ev.suites || {})).length}/${(ev.configured_suites || []).length || "?"} suites` : "";
         const sha = ev.model_provenance?.model_sha256 ? ` · sha ${String(ev.model_provenance.model_sha256).slice(0, 8)}` : "";
         const when = ev.created || ev.evaluation_id || ev.file;
-        return `${ck} · ${when}${sha} (${ev.evaluation_id})`;
+        return `${ck}${limitTag ? ` · [${limitTag}${partTag}]` : ""} · ${when}${sha} (${ev.evaluation_id})`;
+    };
+    const fmtEndings = (sm) => {
+        const eps = sm?.episodes;
+        if (!eps) return "—";
+        const trunc = sm.truncated_episodes ?? Math.round((sm.truncated_rate || 0) * eps);
+        const nat = sm.natural_end_episodes ?? (eps - trunc);
+        return `${nat} natural / ${trunc} truncated`;
     };
     const sel = el("select", { "aria-label": "Standalone evaluation record", style: "width:auto;max-width:100%" },
         list.map((ev, i) => el("option", { value: String(i) }, labelOf(ev))));
@@ -772,17 +792,30 @@ function standaloneEvaluationsBlock(e) {
     const show = () => {
         const ev = list[Number(sel.value)] || list[0];
         const mp = ev.model_provenance || {};
+        const eff = ev.max_episode_steps ?? ev.eval_protocol?.max_episode_steps ?? cfgLimit;
+        const base = ev.configured_max_episode_steps ?? cfgLimit;
+        const ext = isExt(ev);
         const suiteRows = Object.entries(ev.suites || {}).map(([sname, sm]) => el("tr", {},
             el("td", {}, suiteLabel(sname)),
             el("td", { class: "num" }, sm.episodes ?? "—"),
             el("td", { class: "num" }, sm.score?.mean != null ? `${fmt.int(sm.score.mean)} ± ${fmt.int(sm.score.std ?? 0)}` : "—"),
+            el("td", { class: "num" }, sm.levels_cleared?.mean != null ? fmt.num(sm.levels_cleared.mean, 2) : "—"),
+            el("td", { class: "num" }, sm.steps?.mean != null ? `${fmt.int(sm.steps.mean)} / ${fmt.int(sm.steps.max ?? sm.steps.mean)}` : "—"),
+            el("td", {}, fmtEndings(sm)),
             el("td", { class: "num" }, sm.completion_rate != null ? fmt.pct(sm.completion_rate, 0) : "—"),
-            el("td", { class: "num" }, sm.first_level_fraction?.mean != null ? fmt.pct(sm.first_level_fraction.mean, 1) : "—"),
             el("td", { class: "num" }, sm.deaths?.mean != null ? fmt.num(sm.deaths.mean, 2) : "—")));
         detail.replaceChildren(
+            ext ? el("div", { class: "msg info", style: "margin-bottom:8px" },
+                el("span", { class: "badge running", style: "margin-right:6px" }, `Extended evaluation · ${fmt.int(eff)} steps`),
+                `Evaluated with a ${fmt.int(eff)}-step episode limit (model default: ${base != null ? fmt.int(base) : "?"} steps). Do not compare directly with evaluations using a different episode limit.`)
+                : null,
             kv([
                 ["Evaluation ID", el("span", { class: "mono" }, ev.evaluation_id)],
                 ["File", el("span", { class: "mono" }, ev.file)],
+                ["Episode step limit", eff != null ? [el("span", { class: ext ? "badge running" : "tag" }, ext ? `Extended · ${fmt.int(eff)} steps` : `Default · ${fmt.int(eff)} steps`), ext && base != null ? ` (model default: ${fmt.int(base)} steps)` : ""] : null],
+                ["Selected suites", ev.partial_evaluation
+                    ? [el("span", { class: "badge diag", style: "margin-right:6px" }, `Partial · ${(ev.selected_suites || []).length}/${(ev.configured_suites || []).length || "?"}`), (ev.selected_suites || Object.keys(ev.suites || {})).join(", "), " (unselected suites were not evaluated)"]
+                    : (ev.selected_suites?.length ? `All (${ev.selected_suites.join(", ")})` : null)],
                 ["Checkpoint / steps", `${ev.label}${ev.timesteps != null ? ` (${fmt.int(ev.timesteps)} steps)` : ""}`],
                 ["Recorded", ev.created],
                 ["Evaluation seed", ev.eval_protocol?.seed],
@@ -790,12 +823,14 @@ function standaloneEvaluationsBlock(e) {
                 ["Model SHA-256", mp.model_sha256 ? el("span", { class: "mono" }, mp.model_sha256) : null],
             ]),
             suiteRows.length ? el("div", { class: "table-wrap", style: "margin-top:8px" }, el("table", { class: "data compact" },
-                el("thead", {}, el("tr", {}, ["suite", "episodes", "score", "completion", "first-level pellets", "deaths"].map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
+                el("thead", {}, el("tr", {}, ["suite", "episodes", "score", "levels", "steps (mean / max)", "episode endings", "completion", "deaths"].map((h, i) => el("th", { class: (i >= 1 && i <= 4) || i >= 6 ? "num" : "" }, h)))),
                 el("tbody", {}, suiteRows))) : null);
     };
     sel.addEventListener("change", show);
     show();
-    return sub(`Standalone evaluations (${list.length})`,
+    const extCount = list.filter(isExt).length;
+    const title = extCount ? `Standalone evaluations (${list.length} · ${extCount} extended)` : `Standalone evaluations (${list.length})`;
+    return sub(title,
         el("label", { class: "inline" }, "Evaluation record ", sel), detail);
 }
 

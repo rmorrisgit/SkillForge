@@ -8,10 +8,10 @@
 import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
 import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
 import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant,
-         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode, replayEnding } from "./activity.mjs";
+         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, formatTicks, replayLineage, replayEngineMode, replayEnding } from "./activity.mjs";
 import { mountLeaderboard } from "./leaderboard.mjs";
 import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
-import { formatObjectiveLabel, publicModels, modelForReplay, effectiveReplayCapabilities, effectiveReplayLineage } from "./public/model_info.mjs";
+import { formatObjectiveLabel, modelDisplayName, canonicalReplayRun, publicModels, modelForReplay, effectiveReplayCapabilities, effectiveReplayLineage } from "./public/model_info.mjs";
 import { catalogueRecordings, recordingRef, recordingUrl, findRecording } from "./public/replay_catalogue.mjs";
 import { createRewardStore, rewardStateAt, rewardEventSummary, formatComponentName, formatRewardValue, valueTone } from "./rewards_card.mjs";
 
@@ -340,14 +340,13 @@ function renderHud(items, badge = null) {
     if (key === lastHudKey) return;
     lastHudKey = key;
     const nodes = [];
-    items.forEach(([k, v, cls], idx) => {
-        if (idx > 0) nodes.push(document.createTextNode("  "));
+    items.forEach(([k, v, cls]) => {
         const wrap = el("span", "hud-item");
         wrap.append(el("span", "hud-k", `${k} `), el("span", cls ? `hud-v ${cls}` : "hud-v", String(v)));
         nodes.push(wrap);
     });
     if (badge) {
-        nodes.push(document.createTextNode("  "), el("span", badge[1], badge[0]));
+        nodes.push(el("span", badge[1], badge[0]));
     }
     hud.replaceChildren(...nodes);
 }
@@ -355,12 +354,12 @@ function renderHud(items, badge = null) {
 function drawBaseline() {
     draw(obs);
     renderHud([
-        ["game", games],
-        ["score", obs.score, "hud-score"],
-        ["lives", obs.lives],
-        ["level", obs.level + 1],
-        ["dots", `${obs.dotsEaten}/244`],
-        ["best", best, "hud-score"],
+        ["game", fmtInt(games)],
+        ["score", fmtInt(obs.score), "hud-score"],
+        ["lives", fmtInt(obs.lives)],
+        ["level", fmtInt(obs.level + 1)],
+        ["dots", `${fmtInt(obs.dotsEaten)}/244`],
+        ["best", fmtInt(best), "hud-score"],
     ], done ? ["GAME OVER", "hud-over"] : null);
 }
 
@@ -421,30 +420,30 @@ function eventTitleAndDetail(e) {
 function eventRow(e) {
     const row = el("div", `arow event ${e.type}`);
     const [heading, detail] = eventTitleAndDetail(e);
-    const prefix = `${e.tick !== undefined ? `${tickText(e.tick)} · ` : ""}step ${e.k}  `;
+    const prefix = `${e.tick !== undefined ? `${tickText(e.tick)} · ` : ""}step ${fmtInt(e.k)}  `;
     row.append(el("span", "t", prefix), el("b", "", heading));
     if (detail) row.append(` ${detail}`);
     // Shared provenance ("reconstructed" from verified replay simulation) lives in the Key Moments tooltip;
     // preserve individual provenance badges only where an entry's source genuinely differs (e.g. "recorded").
     if (e.source && e.source !== "reconstructed") row.append(el("span", "src", e.source));
-    row.title = `step ${e.k}: ${e.source === "recorded" ? "recorded replay outcome" : "reconstructed from verified replay simulation"}. Click to go there.`;
+    row.title = `step ${fmtInt(e.k)}: ${e.source === "recorded" ? "recorded replay outcome" : "reconstructed from verified replay simulation"}. Click to go there.`;
     return row;
 }
-function tickText(t) { const s = t / 60, m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; }
+function tickText(t) { return formatTicks(t, Boolean(replay && totalDurationSeconds(replay, analysis) >= 3600)); }
 
 function skillRow(s, A) {
     const row = el("div", "arow skill");
     if (s.subtype === "selected") {
-        row.append(el("span", "t", `step ${s.k}  `), el("span", "sel", s.skill.label), el("span", "pp", s.p !== null ? `  ${pct(s.p)}` : ""),
+        row.append(el("span", "t", `step ${fmtInt(s.k)}  `), el("span", "sel", s.skill.label), el("span", "pp", s.p !== null ? `  ${pct(s.p)}` : ""),
             el("span", "chip skill", s.continuing ? `still running, step ${s.decision.optionStep + 1}` : s.newStreak ? (s.decision.optionStep === 0 ? "started by the policy" : "selected")
-                : `re-selected ×${s.runLength}`),
+                : `re-selected ×${fmtInt(s.runLength)}`),
             el("div", "exec", `skill executed ${arrow(s.executed)} ${actionLabel(A, s.executed)}`));
         row.lastChild.append(el("span", "src", "recorded"));
     } else {
-        const acts = s.actions.map((x) => `${x.action}${x.count > 1 ? "×" + x.count : ""}`).join(" ");
+        const acts = s.actions.map((x) => `${x.action}${x.count > 1 ? "×" + fmtInt(x.count) : ""}`).join(" ");
         const option = A.decisions.some((d) => d.optionStep !== null);       // multi-step recording: one row per execution, with its recorded end
-        row.append(el("span", "t", `steps ${s.startStep}–${s.endStep}  `), el("span", "sel", s.skill.label),
-            el("span", "chip", option ? `ran ${s.length} step${s.length === 1 ? "" : "s"}` : s.length === 1 ? "1 selection" : `${s.length} consecutive selections`),
+        row.append(el("span", "t", `steps ${fmtInt(s.startStep)}–${fmtInt(s.endStep)}  `), el("span", "sel", s.skill.label),
+            el("span", "chip", option ? `ran ${fmtInt(s.length)} step${s.length === 1 ? "" : "s"}` : s.length === 1 ? "1 selection" : `${fmtInt(s.length)} consecutive selections`),
             el("div", "exec", (option ? `execution ended (${s.reason}): ${acts}` : `consecutive selections ended: ${acts}`) +
                 (s.next ? `; next decision: ${s.next.label}` : option ? "" : `; ${s.reason}`)));
         row.lastChild.append(el("span", "src", option ? "recorded" : "Grouped from recorded selections"));
@@ -587,7 +586,7 @@ function renderInfo() {
     line(A.hasMask ? "action mask: recorded for every decision"
         : A.maskMode && A.maskMode !== "none" ? `action mask: this run used "${A.maskMode}" masking; the per-step mask is not recorded in this file`
         : A.maskMode === "none" ? "action mask: none (all actions available)" : "action mask: not recorded");
-    line(`${A.n} policy decisions` + (A.noopStart ? `, after a no-op start of ${A.noopStart} steps (not decisions)` : ""));
+    line(`${fmtInt(A.n)} policy decisions` + (A.noopStart ? `, after a no-op start of ${fmtInt(A.noopStart)} steps (not decisions)` : ""));
     line("Moves and gameplay events are reconstructed by replaying the recorded actions on the engine; the chosen actions, their probabilities, the mask and skill selections are recorded.");
     for (const note of A.notes) line(note, "bad");
     // one-line summary shown while the details are closed
@@ -608,10 +607,10 @@ function renderSummary(k) {
         if (title) c.title = title;
         box.append(c);
     };
-    cell("decisions", String(s.decisions), "policy decisions played so far (the no-op start is not counted)");
+    cell("decisions", fmtInt(s.decisions), "policy decisions played so far (the no-op start is not counted)");
     if (s.hybrid) {                                  // for a standard replay every decision is primitive, so the count would repeat "decisions"
-        cell("primitive", String(s.primitive), "decisions that chose a primitive action", "is-prim");
-        cell("skills", String(s.skill), isMultiStep ? "environment steps executed under capability control" : "decisions that chose a skill", "is-skill");
+        cell("primitive", fmtInt(s.primitive), "decisions that chose a primitive action", "is-prim");
+        cell("skills", fmtInt(s.skill), isMultiStep ? "environment steps executed under capability control" : "decisions that chose a skill", "is-skill");
         cell("skill % decisions", s.skillDecisionPct === null ? "–" : `${s.skillDecisionPct.toFixed(1)}%`, "share of policy decisions that selected a skill", "is-skill");
         cell("skill % env steps", s.skillStepPct === null ? "–" : `${s.skillStepPct.toFixed(1)}%`,
             `share of environment steps executed by a skill (one decision covers ${A.stepsPerSelection} step${A.stepsPerSelection === 1 ? "" : "s"})`, "is-skill");
@@ -621,14 +620,14 @@ function renderSummary(k) {
                 const d = A.decisions[i];
                 if (d.skill && d.optionStep === 0) runs++;
             }
-            cell("option runs", String(runs), "multi-step capability executions started up to this step", "is-skill");
+            cell("option runs", fmtInt(runs), "multi-step capability executions started up to this step", "is-skill");
             if (runs > 0) cell("mean option len", (s.skill / runs).toFixed(1), "average environment steps per capability execution so far", "is-skill");
         }
     }
-    cell("pellets", String(s.pellets), "pellets collected by the decisions so far, reconstructed from the game state" + (A.startPellets ? ` (${A.startPellets} more were eaten during the no-op start)` : ""));
-    if (s.powerPellets > 0) cell("power pellets", String(s.powerPellets), "power pellets collected so far, reconstructed from the game state");
-    if (s.ghostsEaten > 0) cell("ghosts eaten", String(s.ghostsEaten), "frightened ghosts eaten so far, reconstructed from the game state");
-    cell("lives lost", String(s.livesLost), "reconstructed from the game state", s.livesLost > 0 ? "is-warn" : "");
+    cell("pellets", fmtInt(s.pellets), "pellets collected by the decisions so far, reconstructed from the game state" + (A.startPellets ? ` (${fmtInt(A.startPellets)} more were eaten during the no-op start)` : ""));
+    if (s.powerPellets > 0) cell("power pellets", fmtInt(s.powerPellets), "power pellets collected so far, reconstructed from the game state");
+    if (s.ghostsEaten > 0) cell("ghosts eaten", fmtInt(s.ghostsEaten), "frightened ghosts eaten so far, reconstructed from the game state");
+    cell("lives lost", fmtInt(s.livesLost), "reconstructed from the game state", s.livesLost > 0 ? "is-warn" : "");
 }
 
 function setModeButtons() {
@@ -927,12 +926,12 @@ function drawReplay() {
     draw(o, heat?.current());
     renderActivity();
     renderHud([
-        ["step", `${player.k}/${player.n}`],
-        ["score", o.score, "hud-score"],
-        ["lives", o.lives],
-        ["level", o.level + 1],
-        ["pellets left", pelletsLeft(o)],
-        ["deaths", player.deaths()],
+        ["step", `${fmtInt(player.k)}/${fmtInt(player.n)}`],
+        ["score", fmtInt(o.score), "hud-score"],
+        ["lives", fmtInt(o.lives)],
+        ["level", fmtInt(o.level + 1)],
+        ["pellets left", fmtInt(pelletsLeft(o))],
+        ["deaths", fmtInt(player.deaths())],
     ], player.k === player.n ? ["END", "hud-end"] : null);
     $("timeline").value = player.k;
     renderTimeline();
@@ -960,7 +959,7 @@ function drawReplay() {
     const isHybridReplay = Boolean(h || analysis?.isHybrid);
     $("probs-box").classList.toggle("is-hybrid", isHybridReplay);
     const selection = replay.source?.deterministic ? "Deterministic selection" : "Stochastic selection";
-    $("probs-step").textContent = player.k === 0 ? `Next: step 1 · ${selection}` : `Step ${i + 1} · ${selection}`;
+    $("probs-step").textContent = player.k === 0 ? `Next: step 1 · ${selection}` : `Step ${fmtInt(i + 1)} · ${selection}`;
     $("sel-tip-wrap").hidden = false;                // its help tip explains both selection modes
     // the three cells are built once and updated in place every step, so a help tip the pointer is on stays open while the replay plays
     const fact = (k, v, sub = "", title = "", tip = "", vCls = "") => {
@@ -1042,9 +1041,11 @@ async function reachedEnd() {
     document.body.dataset.replayEnds = String(ends);
     const o = r.outcome;
     $("replay-result").className = r.ok ? "ok" : "bad";
+    const pList = Array.isArray(o.pellets_per_level) ? o.pellets_per_level : [];
+    const pText = pList.length > 6 ? `${fmtInt(pList.reduce((a, b) => a + b, 0))} total (${fmtInt(pList.length)} levels)` : JSON.stringify(pList);
     $("replay-result").textContent = r.ok
-        ? `Playback end matches the recording: score ${o.score}, pellets ${JSON.stringify(o.pellets_per_level)}, ` +
-          `levels cleared ${o.levels_cleared}, deaths ${o.deaths}, ${o.game_ticks} ticks, digest ${o.final_obs_digest}`
+        ? `Playback end matches the recording: score ${fmtInt(o.score)}, pellets ${pText}, ` +
+          `levels cleared ${fmtInt(o.levels_cleared)}, deaths ${fmtInt(o.deaths)}, ${fmtInt(o.game_ticks)} ticks, digest ${o.final_obs_digest}`
         : `Playback end differs from the recording: ${r.problems.join("; ")}`;
 }
 
@@ -1152,14 +1153,26 @@ const fmtSteps = (n) => (n >= 1e6 && n % 1e5 === 0 ? `${n / 1e6}M` : n >= 1e3 ? 
 const fmtInt = (n) => Number(n).toLocaleString("en-US");
 const ckName = (ck) => (ck === "final" ? "final model" : ck != null && ck !== "" ? `checkpoint ${typeof ck === "number" ? fmtSteps(ck) : ck}` : "model ?");
 
+function replayStepLimits(data, entry = null) {
+    const s = data?.source ?? {};
+    const expEv = data?.experiment?.evaluation ?? {};
+    const eff = s.max_episode_steps ?? data?.engine?.max_episode_steps ?? entry?.max_episode_steps ?? null;
+    const cfg = s.configured_max_episode_steps ?? expEv.configured_max_episode_steps ?? data?.experiment?.config?.env?.max_episode_steps ?? entry?.configured_max_episode_steps ?? null;
+    const extended = Boolean(s.extended_evaluation || expEv.extended || entry?.extended_evaluation || (eff != null && cfg != null && Number(eff) !== Number(cfg)));
+    return { maxEpisodeSteps: eff, configuredMaxEpisodeSteps: cfg, extendedEvaluation: extended };
+}
+
 function fileInfo(data, entry = null) {
     const s = data.source ?? {};
     let policy = null, isHybrid = false;
     try { const v = replayVariant(data, entry?.classification); policy = v.label + (v.inferred ? " (inferred)" : ""); isHybrid = v.executesCapabilities; } catch { /* no policy line */ }
     const lineage = replayLineage(data);
-    return { run: entry?.owner_display_name ?? entry?.owner_name ?? s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: lineage.current, lineage, isHybrid,
+    const limits = replayStepLimits(data, entry);
+    return { run: entry?.owner_display_name ?? entry?.owner_name ?? canonicalReplayRun(data) ?? null, checkpoint: s.checkpoint ?? null, timesteps: lineage.current, lineage, isHybrid,
              engineMode: replayEngineMode(data),
-             suite: s.suite ?? null, episode: s.episode ?? null,
+             suite: s.suite ?? null, episode: s.episode ?? null, deterministic: s.deterministic ?? entry?.deterministic ?? null,
+             evalHash: s.eval_hash ?? entry?.eval_hash ?? null,
+             ...limits,
              seed: s.seed ?? s.training?.seed ?? null, policy,
              score: data.outcome?.score ?? null,
              levelsCleared: data.outcome?.levels_cleared ?? null };
@@ -1169,15 +1182,26 @@ function fileInfo(data, entry = null) {
 function describe(e) {
     const i = listInfo.get(e.recording_id);
     if (i && !i.missing) {
-        return { run: i.run ?? "run ?", lineage: i.lineage, steps: i.timesteps, policy: i.policy, isHybrid: i.isHybrid,
+        return { run: i.run ?? "run ?", checkpoint: i.checkpoint, suite: i.suite, episode: i.episode,
+                 maxEpisodeSteps: i.maxEpisodeSteps, configuredMaxEpisodeSteps: i.configuredMaxEpisodeSteps, extendedEvaluation: i.extendedEvaluation,
+                 lineage: i.lineage, steps: i.timesteps, policy: i.policy, isHybrid: i.isHybrid,
                  score: i.score, levelsCleared: i.levelsCleared, missing: false };
     }
     const p = (e.title || "").split(" | ");
     const steps = (p[2] || "").match(/^([\d,]+) steps(?: \((.+)\))?/);
     const known = p.length >= 3 && /^seed \d+$/.test(p[1]) && steps;
-    return { run: e.owner_display_name || (known ? p[0] : e.title || e.file), lineage: null,
-             steps: known ? Number(steps[1].replace(/,/g, "")) : null, isHybrid: false,
+    return { run: e.owner_display_name || (known ? p[0] : e.title || e.file), checkpoint: e.checkpoint ?? null, suite: e.suite ?? null, episode: e.episode ?? null,
+             maxEpisodeSteps: e.max_episode_steps ?? null, configuredMaxEpisodeSteps: e.configured_max_episode_steps ?? null, extendedEvaluation: Boolean(e.extended_evaluation),
+             lineage: null, steps: known ? Number(steps[1].replace(/,/g, "")) : null, isHybrid: false,
              policy: null, score: null, levelsCleared: null, missing: Boolean(i?.missing) };
+}
+
+function groupRowTitle(d) {
+    const parts = [];
+    if (d.suite) parts.push(d.suite);
+    if (d.episode != null) parts.push(`ep ${fmtInt(d.episode)}`);
+    if (d.checkpoint != null && d.checkpoint !== "final") parts.push(ckName(d.checkpoint));
+    return parts.length ? parts.join(" · ") : (d.run || "recording");
 }
 
 function listRow(e, inGroup) {
@@ -1185,7 +1209,18 @@ function listRow(e, inGroup) {
     const b = el("button", "rrow" + (inGroup ? " in-group" : "") + (d.isHybrid ? " is-hybrid" : ""));
     b.type = "button"; b.dataset.file = e.file; b.dataset.recordingId = e.recording_id; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
     b.title = e.title || d.run;
-    if (!inGroup) b.append(el("span", "r-run", d.run));
+    const extTag = d.extendedEvaluation && d.maxEpisodeSteps != null
+        ? el("span", "r-tag r-ext", `${fmtInt(d.maxEpisodeSteps)} max steps`)
+        : null;
+    if (!inGroup) {
+        const head = el("span", "r-run", d.run);
+        if (extTag) head.append(extTag);
+        b.append(head);
+    } else {
+        const head = el("span", "r-ck", groupRowTitle(d));
+        if (extTag) head.append(extTag);
+        b.append(head);
+    }
     if (d.policy) b.append(el("span", "r-pol", d.policy));
     const metaParts = [];
     if (d.score != null) metaParts.push(`Score ${fmtInt(d.score)}`);
@@ -1405,9 +1440,9 @@ function showMeta(data, name, ref = {}) {
     const box = $("replay-meta");
 
     const head = el("div", "ab-head");
-    const displayName = ref.owner_display_name ?? ref.owner_name ?? s.run ?? data.title ?? data.note ?? name;
+    const displayName = ref.owner_display_name ?? ref.owner_name ?? canonicalReplayRun(data) ?? data.title ?? data.note ?? name;
     const title = el("div", "ab-title", displayName);
-    title.title = ref.owner_name || data.title || data.note || name;
+    title.title = ref.owner_name || canonicalReplayRun(data) || data.title || data.note || name;
     head.append(title);
     if (checkpoint) head.append(el("div", "ab-sub", checkpoint));
 
@@ -1434,6 +1469,12 @@ function showMeta(data, name, ref = {}) {
         helpTip("start-delay-tip", "About the start delay", "Steps where Pac-Man does nothing before the policy takes over. With variable starting conditions it is chosen at random (up to 30 steps), so each game begins from a different position of the ghosts; with fixed starting conditions it is 0.")));
     if (s.episode != null) evalFacts.append(aboutFact("Episode", String(s.episode)));
     if (s.suite) evalFacts.append(aboutFact("Evaluation suite", s.suite));
+    const limits = replayStepLimits(data, ref);
+    if (limits.extendedEvaluation && limits.maxEpisodeSteps != null) {
+        const cfgNote = limits.configuredMaxEpisodeSteps != null ? ` (extended; model default ${fmtInt(limits.configuredMaxEpisodeSteps)})` : " (extended)";
+        evalFacts.append(aboutFact("Episode step limit", `${fmtInt(limits.maxEpisodeSteps)} steps${cfgNote}`,
+            "Evaluation-only episode step cap, separate from PPO training steps and BC samples"));
+    }
     recorded.append(rhead, stats, small);
     if (evalFacts.childElementCount) recorded.append(evalFacts);
 
@@ -1443,7 +1484,7 @@ function showMeta(data, name, ref = {}) {
     box.replaceChildren(head, facts, recorded, ...notes, link);
     updateAboutDuration();
     document.body.dataset.aboutModel = "";
-    resolveAboutModel(data, name, ref, link, facts);
+    resolveAboutModel(data, name, ref, link, facts, title);
 }
 
 // the model this replay belongs to, from the public catalogue (/api/library): local, reference or imported id. Hidden when there is none (no Lab behind this page, or an unlisted model).
@@ -1457,12 +1498,38 @@ function aboutSkills() {
     aboutSkillsCache ??= fetch("/api/skills", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((d) => (Array.isArray(d?.entries) ? d.entries : [])).catch(() => []);
     return aboutSkillsCache;
 }
-async function resolveAboutModel(data, name, ref, link, factsEl) {
+function replayHeatContext(data, ref = {}) {
+    const limits = replayStepLimits(data, ref);
+    return {
+        evalHash: data?.source?.eval_hash ?? ref?.eval_hash ?? null,
+        maxEpisodeSteps: limits.maxEpisodeSteps,
+        extendedEvaluation: limits.extendedEvaluation,
+    };
+}
+async function resolveAboutModel(data, name, ref, link, factsEl, titleEl = null) {
     const token = loadToken;
     const [models, skills] = await Promise.all([aboutModels(), aboutSkills()]);
     if (token !== loadToken) return;                       // another replay loaded meanwhile
-    const id = modelForReplay(models, { file: ref.file ?? name, run: data.source?.run ?? null, modelId: ref.owner_id ?? null, url: ref.fetch_url ?? null });
+    const id = modelForReplay(models, {
+        file: ref.file ?? name,
+        run: canonicalReplayRun(data) ?? data.source?.run ?? null,
+        modelId: ref.owner_id ?? null,
+        url: ref.fetch_url ?? null,
+        configFrom: data.source?.training?.from ?? data.experiment?.config_source?.from ?? null,
+        artifactsRun: data.experiment?.artifacts?.run ?? null,
+        trainingHash: data.source?.training_hash ?? data.source?.training?.training_hash ?? null,
+    });
     const model = id ? models.find((m) => m.id === id) ?? null : null;
+    if (model && titleEl?.isConnected) {
+        const disp = modelDisplayName(model);
+        if (disp) {
+            titleEl.textContent = disp;
+            titleEl.title = model.name || disp;
+        }
+    }
+    if (model) {
+        heat?.setRun(model.name, data.source?.checkpoint ?? null, modelDisplayName(model), replayHeatContext(data, ref));
+    }
     if (factsEl?.isConnected && (model || skills.length)) {
         factsEl.replaceWith(buildAboutFacts(data, ref, model, skills));
     }
@@ -1483,7 +1550,7 @@ async function loadReplay(data, sourceRef, token) {
     probsBoxMinH = 0; $("probs-box").style.minHeight = "";
     const timing = replayTiming(data);
     $("speed-note").textContent = `(1x = real time, ${fmtStepRate(timing.stepsPerSecond)} steps/s)`;
-    heat?.setRun(sourceRef.owner_name ?? data.source?.run ?? null, data.source?.checkpoint ?? null, sourceRef.owner_display_name ?? null);
+    heat?.setRun(sourceRef.owner_name ?? canonicalReplayRun(data) ?? data.source?.run ?? null, data.source?.checkpoint ?? null, sourceRef.owner_display_name ?? null, replayHeatContext(data, sourceRef));
     analysis = null; analysisError = ""; resetFeed();
     $("timeline").max = player.n;
     hideSeekTip();
@@ -1537,8 +1604,11 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
         entries.set(ref.recording_id, ref);
         if (ref.classification) {
             const source = {run: ref.source_run, checkpoint: ref.checkpoint, timesteps: ref.timesteps,
-                            training: ref.training, suite: ref.suite, episode: ref.episode};
-            listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine}, ref));
+                            training: ref.training, suite: ref.suite, episode: ref.episode,
+                            deterministic: ref.deterministic, eval_hash: ref.eval_hash,
+                            max_episode_steps: ref.max_episode_steps, configured_max_episode_steps: ref.configured_max_episode_steps,
+                            extended_evaluation: ref.extended_evaluation};
+            listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine, experiment: ref.experiment}, ref));
         }
     }
     try {
@@ -1691,7 +1761,7 @@ async function initBackendFeatures() {
         $("heat-row").hidden = false;
         heat.refresh();
         if (loadedRecording && replay) {
-            heat.setRun(loadedRecording.owner_name ?? replay.source?.run ?? null, replay.source?.checkpoint ?? null, loadedRecording.owner_display_name ?? null);
+            heat.setRun(loadedRecording.owner_name ?? canonicalReplayRun(replay) ?? replay.source?.run ?? null, replay.source?.checkpoint ?? null, loadedRecording.owner_display_name ?? null, replayHeatContext(replay, loadedRecording));
         }
     } catch { heat = null; }
 

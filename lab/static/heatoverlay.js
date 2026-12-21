@@ -128,7 +128,15 @@
     // defaultOn: whether it starts switched on before the user has chosen.
     // name (optional): an element that names the heatmap being drawn (run · model · suite · games, and its file).
     function controls({ on, file, fileWrap = null, layer, legend, note, name, onChange, store = STORE, defaultOn = false }) {
-        let files = [], run = null, runDisplayName = null, checkpoint = null, overlay = null, chosenSource = null, reqSeq = 0;
+        let files = [], run = null, runDisplayName = null, checkpoint = null, evalContext = null, overlay = null, chosenSource = null, reqSeq = 0;
+
+        function protocolMatches(f, ctx) {
+            if (!ctx) return true;
+            if (ctx.evalHash && f.eval_hash && f.eval_hash !== ctx.evalHash) return false;
+            if (ctx.maxEpisodeSteps && f.max_episode_steps && Number(f.max_episode_steps) !== Number(ctx.maxEpisodeSteps)) return false;
+            if (ctx.extendedEvaluation && !f.eval_hash && !f.max_episode_steps) return false;
+            return true;
+        }
         const savedOn = localStorage.getItem(store + "on");
         let wantOn = savedOn === null ? defaultOn : savedOn === "1";          // the user's on/off choice; the box itself is off until a heatmap is chosen
         // the layer picker starts on a blank placeholder (nothing is chosen for the user); a layer the user chose on an earlier visit and the
@@ -156,7 +164,8 @@
         // policies), never another run's, which would look like this game's. It starts on the best fit (pick()); hidden when there is none.
         function fillFiles() {
             const keep = file.value;
-            const mine = run ? files.filter((f) => f.run === run) : [];
+            const runFiles = run ? files.filter((f) => f.run === run) : [];
+            const mine = runFiles.filter((f) => protocolMatches(f, evalContext));
             const order = (f) => (f.policy === "final" ? -1 : /^ckpt(\d+)$/.test(f.policy || "") ? Number(f.policy.slice(4)) : Infinity);
             mine.sort((a, b) => (a.kind === "reference") - (b.kind === "reference") || order(b) - order(a) || String(a.suite).localeCompare(String(b.suite)) || String(b.created || "").localeCompare(String(a.created || "")));
             const keyCounts = new Map();
@@ -176,7 +185,7 @@
             file.hidden = !mine.length;
             file.disabled = mine.length < 2;
             file.title = mine.length ? `Evaluation heatmaps of ${runDisplayName || run} (${mine.length})` : "";
-            const best = pick(files, run, checkpoint);
+            const best = pick(mine, run, checkpoint);
             // Preserve the user's evaluation source if it remains valid for this model (exact file on same model,
             // or same policy+suite on another model); otherwise fall back to the new model's best fit.
             if (keep && mine.some((f) => `${f.run}/${f.file}` === keep)) {
@@ -199,7 +208,16 @@
                 return;
             }
             if (!file.value) {
-                if (note && run) note.textContent = "No heatmap available for this model.";
+                if (note && run) {
+                    const hasAnyForRun = files.some((f) => f.run === run);
+                    if (hasAnyForRun && evalContext?.extendedEvaluation && evalContext?.maxEpisodeSteps) {
+                        note.textContent = `No heatmap available for this evaluation protocol (${Number(evalContext.maxEpisodeSteps).toLocaleString("en-US")} max steps).`;
+                    } else if (hasAnyForRun && evalContext?.evalHash) {
+                        note.textContent = "No heatmap available for this evaluation protocol.";
+                    } else {
+                        note.textContent = "No heatmap available for this model.";
+                    }
+                }
                 return;
             }
             if (!on.checked) return;
@@ -284,11 +302,13 @@
         return {
             refresh,
             current: () => overlay,
-            // the board now shows this run (and model checkpoint, when known): offer its heatmaps only
-            setRun(name, ck, displayName = null) {
+            // the board now shows this run (and model checkpoint, when known): offer its compatible heatmaps only
+            setRun(name, ck, displayName = null, nextEvalContext = null) {
                 const nextRun = name || null, nextCk = ck ?? null, nextDisp = displayName || null;
-                if (nextRun === run && nextCk === checkpoint && nextDisp === runDisplayName) return;
-                run = nextRun; checkpoint = nextCk; runDisplayName = nextDisp;
+                const prevKey = evalContext ? `${evalContext.evalHash || ""}|${evalContext.maxEpisodeSteps || ""}|${Boolean(evalContext.extendedEvaluation)}` : "";
+                const nextKey = nextEvalContext ? `${nextEvalContext.evalHash || ""}|${nextEvalContext.maxEpisodeSteps || ""}|${Boolean(nextEvalContext.extendedEvaluation)}` : "";
+                if (nextRun === run && nextCk === checkpoint && nextDisp === runDisplayName && nextKey === prevKey) return;
+                run = nextRun; checkpoint = nextCk; runDisplayName = nextDisp; evalContext = nextEvalContext || null;
                 fillFiles();
                 update();
             },

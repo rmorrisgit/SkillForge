@@ -23,30 +23,60 @@ export function publicModels(entries) {
 }
 
 // The catalogue id (local:<run>, reference:<run>, imported:<folder>, bundled:<run>) of the model a replay belongs to, or null.
-// Scoped retrieval addresses identify the owner. Older references may fall back to an unambiguous recording or run name.
-export function modelForReplay(models, { file = null, run = null, modelId = null, url = null } = {}) {
+// Scoped retrieval addresses identify the owner. Older references may fall back to provenance paths, an unambiguous recording, or run name.
+export function modelForReplay(models, { file = null, run = null, modelId = null, url = null, configFrom = null, artifactsRun = null, trainingHash = null } = {}) {
   const canonical = recordingUrl(url);
   const u = /\/api\/library\/replay\/([^/]+)\//.exec(canonical || "");
   if (u) {
     return models.some(m => m.id === u[1]) ? u[1] : null;
   }
   if (modelId && models.some((m) => m.id === modelId)) return modelId;
-  const unique = list => list.length === 1 ? list[0].id : null;
+  const pickUnique = (list) => {
+    if (list.length === 1) return list[0].id;
+    if (list.length > 1 && trainingHash) {
+      const byHash = list.filter((m) => m.hashes?.training === trainingHash || m.hashes?.stored_training === trainingHash);
+      if (byHash.length === 1) return byHash[0].id;
+    }
+    return null;
+  };
   if (canonical) {
-    return findRecording(catalogueRecordings(models), canonical)?.owner_id ?? null;
+    const hit = findRecording(catalogueRecordings(models), canonical)?.owner_id ?? null;
+    if (hit) return hit;
   }
   if (file) {
     const matches = models.filter(m => (m.replays || []).some(r => r.file === file));
-    if (matches.length) return unique(matches);
+    if (matches.length) {
+      const id = pickUnique(matches);
+      if (id) return id;
+    }
   }
-  if (run) return unique(models.filter((m) => m.name === run || m.provenance?.original_name === run || m.original_run === run));
+  const provRun = runName(configFrom) || runName(artifactsRun);
+  if (provRun) {
+    const id = pickUnique(models.filter((m) => m.name === provRun || m.provenance?.original_name === provRun || m.original_run === provRun));
+    if (id) return id;
+  }
+  if (run) return pickUnique(models.filter((m) => m.name === run || m.provenance?.original_name === run || m.original_run === run));
   return null;
 }
 
-// "runs/<name>", "reference_runs/<name>/ppo" -> "<name>"; a run inside another folder (runs/scratch/x) keeps its folder and so matches no model.
+// "runs/<name>", "runs/<name>/ppo/config.json", "reference_runs/<name>/ppo" -> "<name>"; a run inside another folder keeps its folder.
 function runName(path) {
   if (!path) return null;
-  return String(path).replace(/\\/g, "/").replace(/^(?:runs|reference_runs)\//, "").replace(/\/(?:ppo|bc)$/, "") || null;
+  return String(path)
+    .replace(/\\/g, "/")
+    .replace(/\/config\.json$/, "")
+    .replace(/^(?:runs|reference_runs)\//, "")
+    .replace(/\/(?:ppo|bc)$/, "") || null;
+}
+
+// Authoritative run name for a replay JSON: prefers provenance paths (resolving nested runs/<name>/ppo -> <name>)
+// over bare source.run (which older pipeline recordings wrote as "ppo").
+export function canonicalReplayRun(data) {
+  const s = data?.source || {};
+  const exp = data?.experiment || {};
+  const fromProv = runName(s.training?.from) || runName(exp.config_source?.from) || runName(exp.artifacts?.run);
+  if (fromProv && fromProv !== "ppo" && fromProv !== "bc") return fromProv;
+  return s.run || fromProv || null;
 }
 
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);

@@ -140,11 +140,12 @@ def policy_step_with_telemetry(model, obs, mode, venv, deterministic):
     return action, probs, value, mask
 
 
-def play(run_dir, checkpoint, suite_name, progress=False):
+def play(run_dir, checkpoint, suite_name, progress=False, max_episode_steps=None):
     """Play a suite of a run exactly as evaluation does, with telemetry. Returns (episodes, model, cfg); each
     episode is {noop_start, actions, metrics, telemetry}."""
     from skillforge.progress import ProgressReporter
     cfg = run_config(run_dir)
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), None)
     if suite is None:
         raise ValueError(f"no suite {suite_name!r}; suites: {[s['name'] for s in cfg['eval']['suites']]}")
@@ -152,7 +153,7 @@ def play(run_dir, checkpoint, suite_name, progress=False):
     model = load_model(run_dir, checkpoint)
     model.policy.set_training_mode(False)
     mode = config_mod.mask_mode(cfg)
-    envs = make_eval_envs(cfg)
+    envs = make_eval_envs(cfg, max_episode_steps=effective_steps)
     venv, seed = envs[suite_name], cfg["eval"]["seed"]
     hybrid_env = find_hybrid(venv.envs[0])
     hybrid = hybrid_env is not None
@@ -429,15 +430,30 @@ def selection_label(how, episodes, index):
     return "auto:cleared" if episodes[index]["levels_cleared"] >= 1 else "auto:max_pellets"
 
 
+def canonical_run_name(run_dir):
+    """Owning experiment name for `run_dir`: for a nested BC->PPO pipeline directory (`runs/<name>/ppo`),
+    returns `<name>` instead of the generic `ppo` stage folder so replays identify their model and avoid
+    filename collisions across pipeline models."""
+    norm = os.path.normpath(os.path.abspath(run_dir))
+    base = os.path.basename(norm)
+    parent = os.path.dirname(norm)
+    if base == "ppo" and parent and os.path.isfile(os.path.join(parent, "pipeline_config.json")):
+        return os.path.basename(parent)
+    return base
+
+
 def auto_title(replay):
     """A title in the style of the bundled replays' ('objective | seed N | steps (model) | suite ep N | result') that starts with the
     run name, so replays recorded automatically for different runs never share a title."""
     s, o = replay["source"], replay["outcome"]
     model = "final model" if s["checkpoint"] == "final" else "checkpoint"
-    head = f"{s['run']} | seed {s['seed']} | {s['timesteps']:,} steps ({model}) | {s['suite']} ep {s['episode']}"
+    ext = f" | extended {s['max_episode_steps']:,} max steps" if s.get("extended_evaluation") and s.get("max_episode_steps") else ""
+    head = f"{s['run']} | seed {s['seed']} | {s['timesteps']:,} steps ({model}) | {s['suite']} ep {s['episode']}{ext}"
+    pellets = o.get("pellets_per_level") or []
+    pellets_str = f"{sum(pellets):,} total ({len(pellets)} levels)" if len(pellets) > 6 else f"{pellets}"
     if o["levels_cleared"]:
-        return f"{head} | level cleared: score {o['score']}, pellets {o['pellets_per_level']}, level cleared in {o['level_clear_ticks'][0]} ticks"
-    return f"{head} | highest pellet count, no level cleared: score {o['score']}, pellets {o['pellets_per_level']}"
+        return f"{head} | level cleared: score {o['score']:,}, pellets {pellets_str}, level cleared in {o['level_clear_ticks'][0]} ticks"
+    return f"{head} | highest pellet count, no level cleared: score {o['score']:,}, pellets {pellets_str}"
 
 
 def unique_path(path):
@@ -473,7 +489,8 @@ def training_params(run_dir, checkpoint=None, timesteps=None):
             "training_hash": meta.get("training_hash")}
 
 
-def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extensions=None, extra_telemetry=None, progress=False):
+def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extensions=None, extra_telemetry=None, progress=False,
+           max_episode_steps=None):
     """Build a verified replay dict for one evaluation episode of a run. Besides the episode it embeds the run's complete
     configuration, provenance, hashes, budgets and checkpoint identity (replay["experiment"], see skillforge.experiment_meta),
     all read from the run's own config.json / meta.json / train_summary.json / evals.jsonl; nothing is re-evaluated.
@@ -483,11 +500,12 @@ def record(run_dir, suite_name, how="index:0", checkpoint=None, title="", extens
     if unsupported:
         raise ValueError(f"{run_dir} uses configuration sections ({', '.join(unsupported)}) that skillforge.config does not know; "
                          "it was trained by a different version of SkillForge and cannot be replayed by this one")
-    eps, model, cfg = play(run_dir, checkpoint, suite_name, progress=progress)
+    eps, model, cfg = play(run_dir, checkpoint, suite_name, progress=progress, max_episode_steps=max_episode_steps)
     metrics = [e["metrics"] for e in eps]
     index = select(metrics, how)
     return replay_from_episode(run_dir, cfg, eps[index], index, int(model.num_timesteps), suite_name,
-                               selection_label(how, metrics, index), checkpoint, title, extensions, extra_telemetry)
+                               selection_label(how, metrics, index), checkpoint, title, extensions, extra_telemetry,
+                               max_episode_steps=max_episode_steps)
 
 
 def write_verified_replay(replay_obj, out_path, index_if_web=False):
@@ -510,16 +528,23 @@ def write_verified_replay(replay_obj, out_path, index_if_web=False):
 
 
 def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, how, checkpoint=None, title="", extensions=None,
-                        extra_telemetry=None):
+                        extra_telemetry=None, max_episode_steps=None):
     """The replay for one played episode (ep: noop_start, actions, metrics, telemetry) of run_dir's model, with the run's
     metadata embedded. Needs no model: record() plays the episode, this assembles, re-simulates and validates it."""
     meta = experiment_meta._json(os.path.join(run_dir, "meta.json")) or {}
     suite = next(s for s in cfg["eval"]["suites"] if s["name"] == suite_name)
-    source = {"run": os.path.basename(os.path.normpath(run_dir)), "checkpoint": checkpoint if checkpoint is not None else "final",
+    configured_steps = int(cfg["env"]["max_episode_steps"])
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
+    extended = effective_steps != configured_steps
+    effective_eval_hash = config_mod.eval_hash(cfg, max_episode_steps=effective_steps)
+    source = {"run": canonical_run_name(run_dir), "checkpoint": checkpoint if checkpoint is not None else "final",
               "timesteps": model_timesteps, "objective": cfg["reward"]["objective"], "seed": cfg["train"]["seed"],
               "policy_obs": "features_v2", "action_mask": config_mod.mask_mode(cfg), "training_hash": meta.get("training_hash"),
-              "eval_hash": meta.get("eval_hash"), "suite": suite_name, "deterministic": suite["deterministic"],
+              "eval_hash": effective_eval_hash if extended else meta.get("eval_hash"),
+              "suite": suite_name, "deterministic": suite["deterministic"],
               "eval_seed": cfg["eval"]["seed"], "episode": index, "selected_by": how,
+              **({"max_episode_steps": effective_steps, "configured_max_episode_steps": configured_steps, "extended_evaluation": True}
+                 if extended else {}),
               "training": training_params(run_dir, checkpoint, model_timesteps)}
     telemetry = dict(ep["telemetry"])
     # hybrid runs: the action order and the frozen skills, described only for an episode the hybrid environment played (it has decisions);
@@ -532,13 +557,14 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
             raise ValueError(f"extra telemetry {name!r} must be new and have one value per action ({len(ep['actions'])})")
         telemetry[name] = list(series)
     cm = config_mod.collision_mode(cfg)
-    engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
+    engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": effective_steps,
               "engine_source_sha256": engine_source_sha256(cm), "native_library_sha256": meta.get("native_library_sha256"),
               **({"collision_mode": cm} if cm != "legacy" else {})}
     experiment = experiment_meta.build_experiment(run_dir, cfg, checkpoint=checkpoint, checkpoint_timesteps=model_timesteps,
-                                                  suite_name=suite_name, extensions=extensions, engine=engine)
+                                                  suite_name=suite_name, extensions=extensions, engine=engine,
+                                                  max_episode_steps=effective_steps)
     replay = build(ep["noop_start"], ep["actions"], source, title=title, telemetry=telemetry, frame_skip=cfg["env"]["frame_skip"],
-                   max_episode_steps=cfg["env"]["max_episode_steps"], native_library_sha256=meta.get("native_library_sha256"),
+                   max_episode_steps=effective_steps, native_library_sha256=meta.get("native_library_sha256"),
                    expect=ep["metrics"], experiment=experiment, hybrid=ep.get("hybrid"), collision_mode=cm)
     errors, _ = experiment_meta.validate_experiment(replay)
     if errors:
@@ -774,6 +800,8 @@ def main(argv=None):
     r.add_argument("--out", help=f"output file (default {os.path.relpath(REPLAY_DIR, ROOT)}/<run>_<suite>_<episode>.json)")
     r.add_argument("--torch-threads", type=cli_util.positive_int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster batch=1 inference)")
     r.add_argument("--progress", action="store_true", help="print per-episode elapsed time and ETA while recording")
+    r.add_argument("--max-episode-steps", type=cli_util.positive_int, default=None,
+                   help="evaluation-only episode step limit (default: model's configured env.max_episode_steps)")
     v = sub.add_parser("verify", help="re-simulate replay files")
     v.add_argument("files", nargs="+")
     b = sub.add_parser("backfill-lineage", help="attach verified cumulative lineage metadata to existing replay files without re-simulating games")
@@ -786,6 +814,8 @@ def main(argv=None):
             import torch
             torch.set_num_threads(int(a.torch_threads))
         kwargs = {"progress": True} if a.progress else {}
+        if a.max_episode_steps is not None:
+            kwargs["max_episode_steps"] = a.max_episode_steps
         replay = record(a.run, a.suite, a.select, a.checkpoint, a.title, **kwargs)
         s, o = replay["source"], replay["outcome"]
         if a.auto_title and not a.title:

@@ -3098,6 +3098,38 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav {
   background: var(--sf-surface);
   border: 2px solid var(--sf-series-color, var(--sf-chart-line));
 }
+
+/* Extended Evaluations section on public Models page (Overview + Training charts tabs) */
+.sf-ext-head {
+  margin-bottom: 6px;
+}
+.sf-ext-note {
+  margin-bottom: 10px;
+}
+.sf-ext-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 600 10px/1.3 var(--sf-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sf-muted);
+  background: var(--sf-surface-2, var(--sf-surface));
+  border: 1px solid var(--sf-border);
+  vertical-align: middle;
+}
+.sf-ext-chart-wrap {
+  position: relative;
+  height: 200px;
+  margin-top: 12px;
+}
+.sf-ext-chart-wrap canvas {
+  display: block;
+}
+.sf-ext-chart-wrap:empty {
+  display: none;
+}
 .sf-tp-notes {
   margin-top: 6px;
   font-size: 11.5px;

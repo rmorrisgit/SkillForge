@@ -1,0 +1,37 @@
+{
+  "error": null,
+  "finished_at": "2026-12-21T11:21:55",
+  "kind": "ppo",
+  "pid": 9192,
+  "schema": "skillforge-lifecycle/1",
+  "stage": "completed",
+  "stages": {
+    "completed": {
+      "finished_at": "2026-12-21T11:21:55",
+      "started_at": "2026-12-21T11:21:55",
+      "status": "completed",
+      "updated_at": "2026-12-21T11:21:55"
+    },
+    "evaluation": {
+      "finished_at": "2026-12-21T11:21:55",
+      "started_at": "2026-12-21T10:43:08",
+      "status": "completed",
+      "updated_at": "2026-12-21T11:21:55"
+    },
+    "setup": {
+      "finished_at": "2026-12-21T10:39:55",
+      "started_at": "2026-12-21T10:39:52",
+      "status": "completed",
+      "updated_at": "2026-12-21T10:39:55"
+    },
+    "training": {
+      "finished_at": "2026-12-21T10:43:08",
+      "started_at": "2026-12-21T10:39:55",
+      "status": "completed",
+      "updated_at": "2026-12-21T10:43:08"
+    }
+  },
+  "started_at": "2026-12-21T10:39:52",
+  "status": "completed",
+  "updated_at": "2026-12-21T11:21:55"
+}
