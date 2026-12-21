@@ -1,0 +1,88 @@
+{
+  "pipeline": {
+    "collision_mode": "strict",
+    "objective": "profile_combined",
+    "mask_mode": "stationary",
+    "timers": false
+  },
+  "reward": {
+    "weights": {}
+  },
+  "hybrid": {
+    "manifest": "capabilities/manifests/mixed_634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a.json",
+    "library": "capabilities/manifests",
+    "allow_non_production": true,
+    "allow_experimental": true
+  },
+  "demos": {
+    "pairs": 30000,
+    "segment": 1000,
+    "explore": 0.1,
+    "fresh_share": 0.4,
+    "noop_max": 30,
+    "seed": 9980,
+    "validation_mod": 8,
+    "validation_rem": 7,
+    "rollout_policy": "alternating",
+    "curriculum": {
+      "enabled": true,
+      "probability": 1.0,
+      "weight_later": 2,
+      "weight_danger": 2
+    },
+    "planner": {
+      "depth": 1,
+      "horizon": 64,
+      "aggregation": "fixed"
+    },
+    "teacher": {
+      "strategy": "priority",
+      "priority": [
+        "pred_002@v1",
+        "exp_001@v1",
+        "pred_001@v1"
+      ]
+    }
+  },
+  "bc": {
+    "epochs": 12,
+    "batch_size": 512,
+    "lr": 0.001,
+    "aux_prim_coef": 0.5,
+    "label_smooth": 0.08,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "gamma": 0.99,
+    "seed": 1,
+    "net_arch": [
+      256,
+      256
+    ]
+  },
+  "ppo": {
+    "total_timesteps": 50000,
+    "seed": 1,
+    "n_envs": 8,
+    "checkpoint_freq": 50000,
+    "eval_freq": 250000,
+    "normalize_reward": true,
+    "learning_rate": 5e-05,
+    "n_steps": 256,
+    "batch_size": 512,
+    "n_epochs": 4,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.1,
+    "ent_coef": 0.005,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "noop_max": 0,
+    "frame_skip": 4,
+    "max_episode_steps": 10000,
+    "net_arch": [
+      256,
+      256
+    ],
+    "eval_seed": 10000
+  }
+}

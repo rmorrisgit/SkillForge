@@ -32,14 +32,54 @@
 <main class="cap-main">
     <div class="page-head">
         <h1>Evaluation</h1>
-        <span class="hint">Two analyses, run as Lab jobs and never retraining anything.
-            <b>Capability evaluation</b> measures an individual capability's usefulness relative to a reference policy.
-            <b>Hybrid PPO selection analysis</b> examines how a trained Hybrid PPO policy selects its existing capabilities.
-            Capabilities themselves are inspected and managed in the <a href="/skills.html?tab=libraries">Skill Library</a>.</span>
-        <span class="right"><button class="small" id="refresh" type="button" title="Reload the libraries, capability versions and policies from disk">Refresh</button></span>
+        <span class="hint">Run evaluations as Lab jobs without retraining or modifying saved models.
+            <b>Model suite evaluation</b> evaluates any trained model or checkpoint on its suites with the model's default or an extended episode step limit.
+            <b>Capability evaluation</b> and <b>Hybrid PPO selection analysis</b> measure individual capabilities and selection quality.</span>
+        <span class="right"><button class="small" id="refresh" type="button" title="Reload models, libraries and results from disk">Refresh</button></span>
     </div>
 
     <div class="cap-pane">
+        <section class="panel cap-form" id="eval-model">
+            <h2>Model suite evaluation
+                <span class="help-tip"><button type="button" class="help-btn" aria-label="About model suite evaluation" aria-describedby="tip-meval" aria-expanded="false">?</button>
+                    <span class="help-pop" role="tooltip" id="tip-meval"><p>Runs <code>python -m skillforge.evaluate</code> on any trained model or checkpoint across all configured evaluation suites without modifying the model or its training configuration.</p>
+                        <p>By default it uses the model's configured <code>env.max_episode_steps</code>. Choose a higher preset (10,000 / 25,000 / 50,000) or a custom step limit to evaluate longer games; the effective limit is recorded in the evaluation metadata and <code>eval_hash</code> so extended evaluations stay separate from default ones.</p></span></span></h2>
+            <div class="hint">Evaluate trained Standard, Skill-aware, or Hybrid PPO models on their evaluation suites with default or extended episode limits.</div>
+            <div class="cap-cols">
+                <label>Trained model<select id="m-run"></select></label>
+                <label>Model checkpoint<select id="m-ck"></select></label>
+                <label>Episode step limit
+                    <input type="number" id="m-steps" min="1" max="200000" step="1000" placeholder="Model default">
+                </label>
+            </div>
+            <div class="cap-actions" style="flex-wrap:wrap;gap:6px;margin-top:6px">
+                <span class="hint">Presets:</span>
+                <button class="small" type="button" data-step-preset="default" id="m-preset-default">Model default</button>
+                <button class="small" type="button" data-step-preset="10000">10,000</button>
+                <button class="small" type="button" data-step-preset="25000">25,000</button>
+                <button class="small" type="button" data-step-preset="50000">50,000</button>
+                <span class="hint" id="m-limit-hint" style="margin-left:6px"></span>
+            </div>
+            <div style="margin-top:8px" id="m-suites-wrap">
+                <div class="hint" style="margin-bottom:4px">Evaluation suites <span id="m-suite-hint"></span></div>
+                <div class="checks" id="m-suites" role="group" aria-label="Evaluation suites"></div>
+            </div>
+            <div class="cap-actions" style="flex-wrap:wrap;gap:12px;margin-top:8px">
+                <label class="inline"><input type="checkbox" id="m-replay"> Record verified replay per suite</label>
+                <label class="inline" id="m-replay-sel-wrap" hidden>Selection
+                    <select id="m-replay-sel" style="width:auto">
+                        <option value="auto">auto (fastest clear / most pellets)</option>
+                        <option value="max_score">max_score</option>
+                        <option value="max_pellets">max_pellets</option>
+                        <option value="cleared">cleared</option>
+                    </select>
+                </label>
+            </div>
+            <div class="hint mono" id="m-cmd" style="margin-top:6px;word-break:break-all"></div>
+            <div class="cap-actions"><button id="m-queue" type="button" disabled>Queue model evaluation</button><span class="cap-why" id="m-why"></span></div>
+            <div id="m-msg"></div>
+        </section>
+
         <section class="panel cap-form" id="eval-settings">
             <h2>Evaluation settings
                 <span class="help-tip"><button type="button" class="help-btn" aria-label="About the evaluation settings" aria-describedby="tip-evset" aria-expanded="false">?</button>
@@ -103,6 +143,11 @@
                     <span class="help-pop" role="tooltip" id="tip-eq">Evaluations run as Lab jobs, one at a time, in the order queued; the same jobs appear on Runs and Overview. A finished job stays listed until it is removed; its results are kept either way.</span></span>
                 <span class="right"><button class="small" id="eq-clear" type="button" title="Forget finished evaluation jobs; their results and logs stay" hidden>Clear finished</button></span></h2>
             <div id="eq" class="table-wrap"></div>
+        </section>
+
+        <section class="panel" id="mev-panel">
+            <h2>Saved model evaluations <span class="hint" id="mev-count"></span></h2>
+            <div id="model-evals"></div>
         </section>
 
         <section class="panel" id="ev-panel">

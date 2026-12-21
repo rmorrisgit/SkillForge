@@ -453,7 +453,8 @@ def aggregate_for(run_dir, label, suite_name, *, expected_model_sha256=None):
     return None, f"no evaluation was recorded at {label} (evals run every eval.freq steps and at the end)"
 
 
-def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_name, environment="pacman", extensions=None, engine=None):
+def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_name, environment="pacman", extensions=None, engine=None,
+                     max_episode_steps=None):
     """The experiment record for a replay of run_dir's final model (checkpoint None) or a checkpoint (its timestep).
     checkpoint_timesteps: the loaded model's own num_timesteps. Returns the dict to store as replay["experiment"]."""
     describe = DESCRIBERS.get(environment)
@@ -467,7 +468,11 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
     trained = checkpoint_timesteps
     if checkpoint is None and summary and isinstance(summary.get("total_timesteps"), int):
         trained = summary["total_timesteps"]                   # the finished run's own count, not re-derived
+    configured_steps = int(cfg["env"]["max_episode_steps"])
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
+    extended = effective_steps != configured_steps
     th, eh = config_mod.training_hash(cfg), config_mod.eval_hash(cfg)
+    effective_eh = config_mod.eval_hash(cfg, max_episode_steps=effective_steps) if extended else eh
     stored_t, stored_e = meta.get("training_hash"), meta.get("eval_hash")
     unsup = unsupported_sections(cfg)
     comparable = not unsup                                    # the hash covers only the sections this version knows
@@ -478,9 +483,23 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
     model_abs = os.path.join(run_dir, *model_file.split("/"))
     model = file_ref(model_abs)
     norm_ref = norm_mod.artifact_ref(model_abs) if model else None
-    aggregate, reason = aggregate_for(run_dir, label, suite_name, expected_model_sha256=(model or {}).get("sha256"))
+    if extended:
+        aggregate = None
+        reason = f"extended evaluation ({effective_steps:,} max steps vs {configured_steps:,} configured); training evals.jsonl is not comparable"
+    else:
+        aggregate, reason = aggregate_for(run_dir, label, suite_name, expected_model_sha256=(model or {}).get("sha256"))
     suite = next((s for s in cfg["eval"]["suites"] if s["name"] == suite_name), {})
     lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(trained))
+    evaluation_block = {"suite": suite_name, "deterministic": suite.get("deterministic"), "aggregate": aggregate,
+                        "aggregate_unavailable": reason,
+                        "reference": {"records": "evals.jsonl", "history": "eval_history.csv", "label": str(label)}}
+    if extended:
+        evaluation_block.update({
+            "extended": True,
+            "max_episode_steps": effective_steps,
+            "configured_max_episode_steps": configured_steps,
+            "eval_hash": effective_eh,
+        })
     exp = {
         "schema": SCHEMA, "environment": environment,
         "config": cfg,
@@ -499,9 +518,7 @@ def build_experiment(run_dir, cfg, *, checkpoint, checkpoint_timesteps, suite_na
         "policy": describe(cfg),
         "reward": {"objective": cfg["reward"]["objective"], "weights": cfg["reward"]["weights"],
                    **({"configuration": meta["reward_configuration"]} if isinstance(meta.get("reward_configuration"), dict) else {})},
-        "evaluation": {"suite": suite_name, "deterministic": suite.get("deterministic"), "aggregate": aggregate,
-                       "aggregate_unavailable": reason,
-                       "reference": {"records": "evals.jsonl", "history": "eval_history.csv", "label": str(label)}},
+        "evaluation": evaluation_block,
         "provenance": {k: meta[k] for k in PROVENANCE_KEYS if k in meta},
         "artifacts": {"run": _rel(run_dir), "files": files,
                       "model": {"file": f"{_rel(run_dir)}/{model_file}", **model} if model else None,
@@ -580,7 +597,20 @@ def validate_experiment(replay):
             warnings.append(f"experiment: no stored {label} to compare with (meta.json missing or older)")
         elif stored != got and not (unsup and name == "training"):
             err(f"experiment: the embedded configuration hashes to {got}, but the run stored {label} {stored}")
-    for key, want, label in (("training_hash", th, "training"), ("eval_hash", eh, "evaluation")):
+    ev_meta = exp.get("evaluation") if isinstance(exp.get("evaluation"), dict) else {}
+    ext_eval = bool(ev_meta.get("extended"))
+    expected_steps = (cfg.get("env") or {}).get("max_episode_steps")
+    expected_replay_eh = eh
+    if ext_eval:
+        ext_steps = ev_meta.get("max_episode_steps")
+        if isinstance(ext_steps, bool) or not isinstance(ext_steps, int) or ext_steps < 1:
+            err("experiment.evaluation.max_episode_steps must be a positive integer for an extended evaluation replay")
+        else:
+            expected_steps = ext_steps
+            expected_replay_eh = config_mod.eval_hash(cfg, max_episode_steps=ext_steps)
+            if ev_meta.get("eval_hash") is not None and ev_meta.get("eval_hash") != expected_replay_eh:
+                err(f"experiment.evaluation.eval_hash {ev_meta.get('eval_hash')} differs from expected extended evaluation hash {expected_replay_eh}")
+    for key, want, label in (("training_hash", th, "training"), ("eval_hash", expected_replay_eh, "evaluation")):
         if want is None and th_missing_init and key == "training_hash":
             continue
         if src.get(key) is not None and src[key] != want and not (unsup and key == "training_hash"):
@@ -594,7 +624,7 @@ def validate_experiment(replay):
               ("source.action_mask", src.get("action_mask"), config_mod.mask_mode(cfg)),
               ("source.eval_seed", src.get("eval_seed"), (cfg.get("eval") or {}).get("seed")),
               ("engine.frame_skip", eng.get("frame_skip"), (cfg.get("env") or {}).get("frame_skip")),
-              ("engine.max_episode_steps", eng.get("max_episode_steps"), (cfg.get("env") or {}).get("max_episode_steps"))]
+              ("engine.max_episode_steps", eng.get("max_episode_steps"), expected_steps)]
     for name, a, b in checks:
         if a is not None and a != b:
             err(f"experiment: {name} is {a!r} but the embedded configuration says {b!r}")
@@ -633,7 +663,7 @@ def validate_experiment(replay):
     if agg is not None:
         if not isinstance(agg, dict) or not all(_scalar(v) for v in agg.values()):
             err("experiment.evaluation.aggregate must be a flat dict of scalars")
-        elif agg.get("eval_hash") not in (None, eh):
+        elif agg.get("eval_hash") not in (None, expected_replay_eh):
             err("experiment.evaluation.aggregate comes from a different evaluation protocol than the configuration")
     elif (exp.get("evaluation") or {}).get("aggregate_unavailable"):
         warnings.append("experiment: " + str(exp["evaluation"]["aggregate_unavailable"]))

@@ -7,7 +7,7 @@
 // Pure DOM (textContent only for all external/recorded strings); no dependencies.
 import { formatClock, replayVariant, replayLineage, replayEngineMode, TICKS_PER_SECOND } from "./activity.mjs";
 import { catalogueRecordings, recordingRef, replayWatchHref, sameCheckpoint } from "./public/replay_catalogue.mjs";
-import { formatObjectiveLabel, modelDisplayName, publicModels } from "./public/model_info.mjs";
+import { formatObjectiveLabel, modelDisplayName, canonicalReplayRun, publicModels } from "./public/model_info.mjs";
 
 const LB_STORE = "sf.viewer.leaderboard.v1";
 const PAGE_SIZES = [5, 10];
@@ -190,10 +190,14 @@ function gameRowsFor(e) {
     for (const r of e.replays || []) {
         const o = r.outcome || {};
         const ticks = (o.level_clear_ticks || []).filter((t) => num(t) !== null);
+        const maxSteps = num(r.max_episode_steps) ?? num(r.engine?.max_episode_steps);
+        const cfgSteps = num(r.configured_max_episode_steps) ?? num(e.max_episode_steps);
+        const ext = Boolean(r.extended_evaluation || (maxSteps !== null && cfgSteps !== null && maxSteps !== cfgSteps));
         out.push({
             rowId: `rep:${recordingRef(r, e)?.recording_id}`,
             kind: "game", e, suite: r.suite || null, checkpoint: r.checkpoint ?? null, episode: r.episode ?? null,
             recording: recordingRef(r, e), termination: o.termination_reason || (o.terminated ? "game_over" : o.truncated ? "truncated" : null),
+            maxEpisodeSteps: maxSteps, configuredMaxEpisodeSteps: cfgSteps, extendedEvaluation: ext,
             engineMode: entryEngineMode(e, r), lineage: normalizeLineage(e, r),
             evalHash: r.eval_hash || e?.hashes?.evaluation || null,
             score: num(o.score), pellets: num(o.pellets_total), levels: num(o.levels_cleared),
@@ -210,16 +214,20 @@ function entriesFromReplays(listEntries, replayDataMap) {
         const data = replayDataMap.get(item.recording_id);
         if (!data) continue;
         const s = data.source || {}, o = data.outcome || {};
-        const run = s.run || item.file.replace(/\.json$/, "");
+        const run = canonicalReplayRun(data) || item.file.replace(/\.json$/, "");
         const variant = replayVariant(data);
         const lin = replayLineage(data);
         const cm = replayEngineMode(data);
         const pellets = Array.isArray(o.pellets_per_level) ? o.pellets_per_level : [];
+        const maxSteps = num(s.max_episode_steps) ?? num(data.engine?.max_episode_steps);
+        const cfgSteps = num(s.configured_max_episode_steps) ?? num(data.experiment?.evaluation?.configured_max_episode_steps) ?? num(data.experiment?.config?.env?.max_episode_steps);
+        const extended = Boolean(s.extended_evaluation || data.experiment?.evaluation?.extended || (maxSteps !== null && cfgSteps !== null && maxSteps !== cfgSteps));
         const replayObj = {
             ...item, file: item.file, title: data.title || item.title || item.file, url: `/?replay=${encodeURIComponent(item.file)}`,
             training: s.training || null,
             checkpoint: s.checkpoint ?? null, timesteps: lin.current, suite: s.suite ?? null,
             episode: s.episode ?? null, eval_hash: s.eval_hash ?? null, engine: data.engine || null,
+            max_episode_steps: maxSteps, configured_max_episode_steps: cfgSteps, extended_evaluation: extended,
             experiment: data.experiment ? {
                 aggregate: data.experiment.evaluation?.aggregate || null,
                 trained_timesteps: data.experiment.training?.trained_timesteps ?? lin.current,
@@ -538,7 +546,9 @@ export function mountLeaderboard(host, opts = {}) {
             const scopeDetail = agg
                 ? `${state.suite === ALL_SUITES ? `${suiteLabel(r.suite)} · ` : ""}${r.source === "final" ? "final" : r.source}${r.episodes ? ` · ${r.episodes} game${r.episodes === 1 ? "" : "s"}` : ""}`
                 : [r.checkpoint === "final" ? "final" : r.checkpoint != null ? `checkpoint ${r.checkpoint}` : null, r.suite ? suiteLabel(r.suite) : null,
-                    r.episode !== null ? `ep ${r.episode}` : null, r.termination === "game_over" ? "Game over" : r.termination === "time_limit" ? "Time limit" : r.termination === "truncated" ? "Truncated" : null].filter(Boolean).join(" · ");
+                    r.episode !== null ? `ep ${r.episode}` : null,
+                    r.extendedEvaluation && r.maxEpisodeSteps != null ? `Extended · ${fmtInt(r.maxEpisodeSteps)} max steps` : null,
+                    r.termination === "game_over" ? "Game over" : r.termination === "time_limit" ? "Time limit" : r.termination === "truncated" ? "Truncated" : null].filter(Boolean).join(" · ");
             const polCell = el("td", { class: "lb-policy" },
                 el("div", { class: "lb-name-row" },
                     hasLab

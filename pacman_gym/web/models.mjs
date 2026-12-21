@@ -12,6 +12,7 @@ import { buildActionUsageSection } from "./public/action_usage_chart.mjs";
 import { buildLevelProgressSection } from "./public/level_progress_card.mjs";
 import { buildPelletLevelSection } from "./public/pellet_level_chart.mjs";
 import { buildEvaluationPerformanceSection, buildTrainingProgressSection } from "./public/training_split_charts.mjs";
+import { buildExtendedEvaluationsSection } from "./public/extended_evals_section.mjs";
 import { openRewardObjectivesModal } from "./public/reward_objectives.mjs";
 
 const REWARD_DESCRIPTIONS = {
@@ -89,6 +90,7 @@ const state = {
   evalInflight: new Map(),
   detailCache: new Map(),   // model id -> /api/library/<id> (full lineage and recorded configuration), or null when unavailable
   detailInflight: new Map(),
+  extSuiteByModel: new Map(),  // model id -> selected suite in Extended Evaluations
 };
 
 const navRoot = document.getElementById("public-nav");
@@ -622,6 +624,14 @@ function renderModelDetail(m, compareRun, detail) {
   );
 
   const lineage = trainingLineage(m, detail ?? null, state.models);
+  const extendedEvalSection = buildExtendedEvaluationsSection({
+    model: m,
+    detail: detail ?? null,
+    compareRun: compareRun ?? null,
+    replays,
+    selectedSuite: state.extSuiteByModel.get(m.id) || null,
+    onSuiteChange: (sname) => state.extSuiteByModel.set(m.id, sname),
+  });
 
   // Training charts tab: a short summary card beside the picker, then Training Progress and Evaluation Performance full width,
   // followed by Action Usage (full width) and Level Progression beside Pellets per Level
@@ -632,7 +642,8 @@ function renderModelDetail(m, compareRun, detail) {
         { class: "sf-selected-card", style: "margin-bottom:0;" },
         el("h2", { class: "sf-model-detail-title" }, displayName),
         el("div", { class: "sf-meta-list" }, metaItems),
-        evalSection
+        evalSection,
+        extendedEvalSection
       )
     );
     chartsHost?.replaceChildren(
@@ -657,6 +668,7 @@ function renderModelDetail(m, compareRun, detail) {
       el("div", { class: "sf-meta-list" }, metaItems),
       buildLineageSection(m, detail),
       evalSection,
+      extendedEvalSection,
       capSection,
       rewardSection,
       replaySection,

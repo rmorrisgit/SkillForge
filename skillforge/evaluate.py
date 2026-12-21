@@ -36,7 +36,7 @@ def reset_info(venv, index=0):
     return venv.reset_infos[index]
 
 
-def run_episodes(venv, act, episodes, seed, progress=None):
+def run_episodes(venv, act, episodes, seed, progress=None, suite_name=None):
     """Play `episodes` episodes on a 1-env VecEnv. act(obs) -> np.ndarray of shape (1,)."""
     venv.seed(seed)
     obs = venv.reset()
@@ -57,12 +57,17 @@ def run_episodes(venv, act, episodes, seed, progress=None):
             m = tracker.finish(infos[0], infos[0].get("TimeLimit.truncated", False))
             results.append(m)
             if progress is not None:
-                print(progress.update(1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']}"), flush=True)
+                end = "truncated" if m["truncated"] else "natural"
+                if hasattr(progress, "update_suite") and suite_name:
+                    print(progress.update_suite(suite_name, 1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']} end={end}"), flush=True)
+                else:
+                    prefix = f"suite={suite_name} " if suite_name else ""
+                    print(progress.update(1, detail=f"{prefix}score={m['score']} levels={m['levels_cleared']} steps={m['steps']} end={end}"), flush=True)
             tracker = EpisodeTracker(reset_info(venv))
     return results
 
 
-def run_episodes_with_recording(venv, model, cfg, episodes, seed, deterministic, progress=None):
+def run_episodes_with_recording(venv, model, cfg, episodes, seed, deterministic, progress=None, suite_name=None):
     """Play `episodes` episodes with single-pass policy+telemetry recording so a verified replay can be saved
     without re-evaluating the suite. Returns (metrics_list, recorded_episodes_list)."""
     from skillforge import replay as replay_mod
@@ -126,7 +131,12 @@ def run_episodes_with_recording(venv, model, cfg, episodes, seed, deterministic,
                 results.append(m)
                 recorded.append(ep)
                 if progress is not None:
-                    print(progress.update(1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']}"), flush=True)
+                    end = "truncated" if m["truncated"] else "natural"
+                    if hasattr(progress, "update_suite") and suite_name:
+                        print(progress.update_suite(suite_name, 1, detail=f"score={m['score']} levels={m['levels_cleared']} steps={m['steps']} end={end}"), flush=True)
+                    else:
+                        prefix = f"suite={suite_name} " if suite_name else ""
+                        print(progress.update(1, detail=f"{prefix}score={m['score']} levels={m['levels_cleared']} steps={m['steps']} end={end}"), flush=True)
                 break
     return results, recorded
 
@@ -143,9 +153,10 @@ def isolated_rng(seed):
         random.setstate(states[0]); np.random.set_state(states[1]); torch.set_rng_state(states[2])
 
 
-def make_eval_envs(cfg):
-    """One 1-env VecEnv per suite, with the suite's no-op starts."""
-    return {s["name"]: make_vec_env(cfg, 1, noop_max=s["noop_max"]) for s in cfg["eval"]["suites"]}
+def make_eval_envs(cfg, max_episode_steps=None, suites=None):
+    """One 1-env VecEnv per selected suite, with the suite's no-op starts and optional evaluation-only episode step limit."""
+    selected = config_mod.resolve_eval_suites(cfg, suites)
+    return {s["name"]: make_vec_env(cfg, 1, noop_max=s["noop_max"], max_episode_steps=max_episode_steps) for s in selected}
 
 
 def close_all(envs):
@@ -249,6 +260,19 @@ def list_standalone_evaluations(run_dir):
             if isinstance(sdata, dict) and isinstance(sdata.get("summary"), dict):
                 suites[sname] = sdata["summary"]
         mp = rec.get("model_provenance") if isinstance(rec.get("model_provenance"), dict) else None
+        ep_proto = rec.get("eval_protocol") if isinstance(rec.get("eval_protocol"), dict) else None
+        eff_steps = rec.get("max_episode_steps")
+        if eff_steps is None and ep_proto is not None:
+            eff_steps = ep_proto.get("max_episode_steps")
+        cfg_steps = rec.get("configured_max_episode_steps")
+        extended = bool(rec.get("extended_evaluation")) if "extended_evaluation" in rec else (
+            eff_steps is not None and cfg_steps is not None and int(eff_steps) != int(cfg_steps)
+        )
+        selected_suites = rec.get("selected_suites") if isinstance(rec.get("selected_suites"), list) else list(suites.keys())
+        configured_suites = rec.get("configured_suites") if isinstance(rec.get("configured_suites"), list) else None
+        partial = bool(rec.get("partial_evaluation")) if "partial_evaluation" in rec else (
+            configured_suites is not None and set(selected_suites) != set(configured_suites)
+        )
         out.append({
             "file": fname,
             "evaluation_id": rec.get("evaluation_id") or m.group(2) or fname[:-5],
@@ -258,7 +282,15 @@ def list_standalone_evaluations(run_dir):
             "policy": rec.get("policy"),
             "eval_hash": rec.get("eval_hash"),
             "training_hash": rec.get("training_hash"),
-            "eval_protocol": rec.get("eval_protocol"),
+            "eval_protocol": ep_proto,
+            "max_episode_steps": eff_steps,
+            "configured_max_episode_steps": cfg_steps,
+            "extended_evaluation": extended,
+            "selected_suites": selected_suites,
+            "configured_suites": configured_suites,
+            "partial_evaluation": partial,
+            "suite_eval_hashes": rec.get("suite_eval_hashes"),
+            "recorded_replays": rec.get("recorded_replays"),
             "model_provenance": mp,
             "suites": suites,
             "bytes": os.path.getsize(fpath),
@@ -267,11 +299,32 @@ def list_standalone_evaluations(run_dir):
     return out
 
 
-def record(cfg, policy, results, label=None, timesteps=None, lineage=None, model_provenance=None, evaluation_id=None):
+def record(cfg, policy, results, label=None, timesteps=None, lineage=None, model_provenance=None, evaluation_id=None,
+           max_episode_steps=None, suites=None):
+    configured_steps = int(cfg["env"]["max_episode_steps"])
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
+    extended = effective_steps != configured_steps
+    all_suites = list(cfg["eval"]["suites"])
+    configured_names = [s["name"] for s in all_suites]
+    if suites is not None:
+        selected = config_mod.resolve_eval_suites(cfg, suites)
+    else:
+        present = [s for s in all_suites if s["name"] in results]
+        selected = present if present else all_suites
+    selected_names = [s["name"] for s in selected]
+    partial = set(selected_names) != set(configured_names)
+    proto = {k: v for k, v in cfg["eval"].items() if k != "freq"}
+    proto["suites"] = selected
+    proto["max_episode_steps"] = effective_steps
+    proto["selected_suites"] = selected_names
+    suite_hashes = {s["name"]: config_mod.suite_eval_hash(cfg, s["name"], max_episode_steps=effective_steps) for s in selected}
     return {"evaluation_id": evaluation_id or new_evaluation_id(), "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "policy": policy, "label": label, "timesteps": timesteps, "action_mask": mask_mode(cfg) if policy == "ppo" else None,
-            "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
-            "eval_protocol": {k: v for k, v in cfg["eval"].items() if k != "freq"},
+            "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg, max_episode_steps=effective_steps),
+            "suite_eval_hashes": suite_hashes,
+            "max_episode_steps": effective_steps, "configured_max_episode_steps": configured_steps, "extended_evaluation": extended,
+            "selected_suites": selected_names, "configured_suites": configured_names, "partial_evaluation": partial,
+            "eval_protocol": proto,
             **({"model_provenance": model_provenance} if model_provenance is not None else {}),
             **({"lineage": lineage} if lineage is not None else {}),
             "suites": results}
@@ -297,9 +350,14 @@ def print_results(label, results):
     for name, r in results.items():
         s, t = r["summary"], r["summary"]["first_level_clear_ticks"]
         clear = f"{t['mean']:.0f}" if t else "-"
+        trunc = s.get("truncated_episodes")
+        if trunc is None:
+            trunc = int(round((s.get("truncated_rate") or 0.0) * s["episodes"]))
+        nat = s.get("natural_end_episodes", s["episodes"] - trunc)
         print(f"{label} {name}: episodes={s['episodes']} score={s['score']['mean']:.0f} "
               f"pellet_fraction={s['first_level_fraction']['mean']:.3f} completion={s['completion_rate']:.2f} "
               f"clear_ticks={clear} deaths={s['deaths']['mean']:.2f} steps={s['steps']['mean']:.0f} "
+              f"natural={nat}/{s['episodes']} truncated={trunc}/{s['episodes']} "
               f"stationary={s['stationary_pct']['mean']:.1f}% longest_stop={s['longest_stop']['max']} "
               f"stall_deaths={s['stall_deaths']['mean']:.2f}", flush=True)
 
@@ -398,28 +456,43 @@ def verify_run_manifest(run_dir, cfg=None):
     return loaded
 
 
-def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, replay_select="auto"):
-    """Evaluate a run's final model or checkpoint with the run's own evaluation protocol. Returns the record.
-    When `record_replay` is a directory path, records one verified replay per suite inline during evaluation
+def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, replay_select="auto", max_episode_steps=None, suites=None):
+    """Evaluate a run's final model or checkpoint with the run's own evaluation protocol, optional suite subset,
+    and optional evaluation-only episode step limit (never mutating the run's saved config.json). Returns the record.
+    When `record_replay` is a directory path, records one verified replay per selected suite inline during evaluation
     without re-evaluating the suite."""
-    from skillforge.progress import ProgressReporter
+    from skillforge.progress import SuiteProgressReporter
     cfg = run_config(run_dir)
+    selected = config_mod.resolve_eval_suites(cfg, suites)
+    selected_names = [s["name"] for s in selected]
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
+    configured_steps = int(cfg["env"]["max_episode_steps"])
+    extended = effective_steps != configured_steps
     verify_run_manifest(run_dir, cfg)
     model = load_model(run_dir, checkpoint)
-    envs = make_eval_envs(cfg)
+    envs = make_eval_envs(cfg, max_episode_steps=effective_steps, suites=selected_names)
     recorded_paths = {}
     try:
         ev = cfg["eval"]
-        total_eps = sum(int(s["episodes"]) for s in ev["suites"])
-        reporter = ProgressReporter(total_eps, label="evaluate", unit="episodes") if progress else None
+        total_eps = sum(int(s["episodes"]) for s in selected)
+        reporter = SuiteProgressReporter([(s["name"], int(s["episodes"])) for s in selected], label="evaluate", unit="episodes") if progress else None
+        if progress:
+            tag = f" (extended from {configured_steps})" if extended else ""
+            print(f"[evaluate] starting {os.path.basename(os.path.normpath(run_dir))} "
+                  f"({'final' if checkpoint is None else checkpoint}) | suites={','.join(selected_names)} | "
+                  f"max_episode_steps={effective_steps}{tag} | total_episodes={total_eps}", flush=True)
         results = {}
-        for s in ev["suites"]:
+        for s in selected:
             venv = envs[s["name"]]
+            if reporter is not None:
+                reporter.start_suite(s["name"])
             with isolated_rng(ev["seed"]):
                 if record_replay:
-                    eps, rec_eps = run_episodes_with_recording(venv, model, cfg, s["episodes"], ev["seed"], bool(s["deterministic"]), progress=reporter)
+                    eps, rec_eps = run_episodes_with_recording(venv, model, cfg, s["episodes"], ev["seed"], bool(s["deterministic"]),
+                                                               progress=reporter, suite_name=s["name"])
                 else:
-                    eps = run_episodes(venv, policy_act(model, cfg, venv, s["deterministic"]), s["episodes"], ev["seed"], progress=reporter)
+                    eps = run_episodes(venv, policy_act(model, cfg, venv, s["deterministic"]), s["episodes"], ev["seed"],
+                                       progress=reporter, suite_name=s["name"])
                     rec_eps = None
             results[s["name"]] = {"summary": summarize(eps), "episodes": eps}
             if record_replay and rec_eps:
@@ -427,11 +500,13 @@ def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, r
                 idx = replay_mod.select(eps, replay_select)
                 how_label = replay_mod.selection_label(replay_select, eps, idx)
                 rep = replay_mod.replay_from_episode(
-                    run_dir, cfg, rec_eps[idx], idx, int(model.num_timesteps), s["name"], how_label, checkpoint=checkpoint, title=""
+                    run_dir, cfg, rec_eps[idx], idx, int(model.num_timesteps), s["name"], how_label,
+                    checkpoint=checkpoint, title="", max_episode_steps=effective_steps,
                 )
                 rep["title"] = replay_mod.auto_title(rep)
                 src = rep["source"]
-                out_file = replay_mod.unique_path(os.path.join(record_replay, f"{src['run']}_{src['checkpoint']}_{s['name']}_{idx}.json"))
+                suffix = f"_max{effective_steps}" if extended else ""
+                out_file = replay_mod.unique_path(os.path.join(record_replay, f"{src['run']}_{src['checkpoint']}_{s['name']}_{idx}{suffix}.json"))
                 replay_mod.write_verified_replay(rep, out_file, index_if_web=True)
                 recorded_paths[s["name"]] = out_file
     finally:
@@ -440,19 +515,45 @@ def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, r
     lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(model.num_timesteps))
     mp = checkpoint_provenance(run_dir, checkpoint, in_memory=False)
     rec = record(cfg, "ppo", results, label="final" if checkpoint is None else str(checkpoint),
-                 timesteps=int(model.num_timesteps), lineage=lin, model_provenance=mp)
+                 timesteps=int(model.num_timesteps), lineage=lin, model_provenance=mp,
+                 max_episode_steps=effective_steps, suites=selected_names)
     if recorded_paths:
         rec["recorded_replays"] = recorded_paths
     return rec
 
 
-def evaluate_reference(policy, cfg):
-    envs = make_eval_envs(cfg)
+def evaluate_reference(policy, cfg, max_episode_steps=None, progress=False, suites=None):
+    from skillforge.progress import SuiteProgressReporter
+    selected = config_mod.resolve_eval_suites(cfg, suites)
+    selected_names = [s["name"] for s in selected]
+    effective_steps = config_mod.eval_max_episode_steps(cfg, max_episode_steps)
+    envs = make_eval_envs(cfg, max_episode_steps=effective_steps, suites=selected_names)
     try:
-        results = evaluate_suites(cfg, envs, lambda s, venv: reference_act(policy, venv, cfg["eval"]["seed"]))
+        ev = cfg["eval"]
+        reporter = SuiteProgressReporter([(s["name"], int(s["episodes"])) for s in selected], label=f"evaluate:{policy}", unit="episodes") if progress else None
+        results = {}
+        for s in selected:
+            venv = envs[s["name"]]
+            if reporter is not None:
+                reporter.start_suite(s["name"])
+            with isolated_rng(ev["seed"]):
+                eps = run_episodes(venv, reference_act(policy, venv, ev["seed"]), s["episodes"], ev["seed"],
+                                   progress=reporter, suite_name=s["name"])
+            results[s["name"]] = {"summary": summarize(eps), "episodes": eps}
     finally:
         close_all(envs)
-    return record(cfg, policy, results)
+    return record(cfg, policy, results, max_episode_steps=effective_steps, suites=selected_names)
+
+
+def eval_file_stem(rec):
+    """Non-colliding stem for standalone evaluation files (distinguishes extended and partial-suite runs)."""
+    parts = [f"eval_{rec['label']}"]
+    if rec.get("extended_evaluation") and rec.get("max_episode_steps"):
+        parts.append(f"max{rec['max_episode_steps']}")
+    if rec.get("partial_evaluation") and rec.get("selected_suites"):
+        tag = "-".join(re.sub(r"[^A-Za-z0-9_.-]+", "_", str(s)) for s in rec["selected_suites"])
+        parts.append(tag[:60])
+    return "_".join(parts)
 
 
 def main(argv=None):
@@ -462,6 +563,10 @@ def main(argv=None):
     p.add_argument("--reference", choices=["random", "pathfinding"], help="evaluate a reference policy instead of a run")
     p.add_argument("--config", help="config for --reference (default configs/default.toml)")
     p.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VALUE", help="config override for --reference")
+    p.add_argument("--suite", dest="suites", action="append", default=None, metavar="NAME[,NAME...]",
+                   help="evaluation suite(s) to run; repeatable or comma-separated (default: all configured suites)")
+    p.add_argument("--max-episode-steps", type=cli_util.positive_int, default=None,
+                   help="evaluation-only episode step limit (default: model's configured env.max_episode_steps)")
     p.add_argument("--no-save", action="store_true", help="print results without writing them")
     p.add_argument("--torch-threads", type=cli_util.positive_int, default=None, help="override PyTorch CPU thread count (e.g. 1 for faster eval)")
     p.add_argument("--progress", action="store_true", help="print per-episode progress with elapsed time and ETA")
@@ -475,13 +580,15 @@ def main(argv=None):
         torch.set_num_threads(int(a.torch_threads))
     if a.reference:
         cfg = config_mod.load_config(a.config, a.sets)
-        rec = evaluate_reference(a.reference, cfg)
+        rec = evaluate_reference(a.reference, cfg, max_episode_steps=a.max_episode_steps, progress=a.progress, suites=a.suites)
         ref_dir = os.path.join(ROOT, "runs", "references", rec["eval_hash"])
-        path = standalone_eval_path(ref_dir, a.reference, rec["evaluation_id"])
+        ref_stem = a.reference if not rec.get("partial_evaluation") else f"{a.reference}_{'-'.join(rec['selected_suites'])[:60]}"
+        path = standalone_eval_path(ref_dir, ref_stem, rec["evaluation_id"])
         label = a.reference
     else:
-        rec = evaluate_run(a.run, a.checkpoint, progress=a.progress, record_replay=a.record_replay, replay_select=a.replay_select)
-        path = standalone_eval_path(a.run, f"eval_{rec['label']}", rec["evaluation_id"])
+        rec = evaluate_run(a.run, a.checkpoint, progress=a.progress, record_replay=a.record_replay,
+                           replay_select=a.replay_select, max_episode_steps=a.max_episode_steps, suites=a.suites)
+        path = standalone_eval_path(a.run, eval_file_stem(rec), rec["evaluation_id"])
         label = rec["label"]
         for sname, rpath in (rec.get("recorded_replays") or {}).items():
             print(f"recorded replay ({sname}): {rpath}", flush=True)

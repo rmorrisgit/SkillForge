@@ -32,9 +32,16 @@ const EVENT_LABELS = {
     level_complete: "Level completed", episode_end: "Episode ended", no_pellet: "No pellet collected", skill_streak: "Skill streak ended",
 };
 
-export function formatTicks(ticks) {
-    const s = ticks / TICKS_PER_SECOND, m = Math.floor(s / 60);
-    return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+export function formatTicks(ticks, forceHours = false) {
+    const totalSec = Math.max(0, Number.isFinite(ticks) ? ticks / TICKS_PER_SECOND : 0);
+    const h = Math.floor(totalSec / 3600);
+    const rem = totalSec - h * 3600;
+    const m = Math.floor(rem / 60);
+    const sec = (rem - m * 60).toFixed(1).padStart(4, "0");
+    if (forceHours || h > 0) {
+        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${sec}`;
+    }
+    return `${m}:${sec}`;
 }
 
 // Engine timing for a replay: derived from the recording's own tick rate and frame_skip metadata (never hardcoded to a playback speed).
@@ -159,6 +166,7 @@ function countTile(tiles, v) { let c = 0; for (let i = 0; i < tiles.length; i++)
 export function analyzeReplay(game, replay) {
     const n = replay.actions.length, T = readTelemetry(replay), src = replay.source ?? {};
     const p = createPlayer(game, replay).reset();
+    const useHours = totalDurationSeconds(replay, null) >= 3600;
     // every recorded action is one primitive step; multi-step recordings ("variable") list each step a capability executed
     const hybrid = T.hybrid, stepsPerSelection = Number.isInteger(hybrid?.steps_per_selection) ? hybrid.steps_per_selection : 1;
     const A = { n, hybrid, size: T.size, notes: T.notes, decisions: [], events: [], noopStart: replay.noop_start,
@@ -208,7 +216,7 @@ export function analyzeReplay(game, replay) {
             masked = available.map((v, a) => (v ? -1 : a)).filter((a) => a >= 0);
         }
         const d = {
-            id: `d${i}`, kind: "decision", k, step: i + 1, tick: before.ticks, time: formatTicks(before.ticks),
+            id: `d${i}`, kind: "decision", k, step: i + 1, tick: before.ticks, time: formatTicks(before.ticks, useHours),
             selected, executed, type: skill ? "skill" : "primitive", skill,
             p: row ? row[selected] : null, probs: row, value: T.value ? T.value[i] : null,
             argmax, topChoice: row ? argmax === selected : null, available, masked,

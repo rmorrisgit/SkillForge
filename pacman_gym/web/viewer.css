@@ -152,10 +152,10 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 }
 .sfv #hud {
   margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 18px;
-  font: 12.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px;
+  font: 12.5px/1.3 var(--mono); font-variant-numeric: tabular-nums;
 }
-.sfv .hud-item { display: inline-flex; align-items: baseline; white-space: pre; }
+.sfv .hud-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; flex-shrink: 0; }
 .sfv .hud-k { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .sfv .hud-v { color: var(--ink); font-weight: bold; }
 .sfv .hud-score { color: var(--yellow); }
@@ -667,6 +667,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   color: var(--muted); margin-left: 5px; text-transform: uppercase; letter-spacing: 0.04em;
 }
 .sfv .rrow .r-tag.r-strict { border-color: rgba(255, 184, 77, 0.55); color: var(--amber); background: rgba(255, 184, 77, 0.08); }
+.sfv .rrow .r-tag.r-ext { border-color: rgba(79, 195, 208, 0.55); color: var(--cyan); background: rgba(79, 195, 208, 0.08); }
 .sfv #replay-pick { padding: 6px 10px; border-top: 1px solid var(--border); font-size: 11px; background: #070914; }
 .sfv #replay-pick[hidden] { display: none; }
 .sfv #rl-opened { color: var(--yellow); overflow-wrap: anywhere; }
@@ -1145,6 +1146,11 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   color: #000000;
   background: var(--cyan);
   border-color: #111114;
+}
+:root[data-theme="light"] .sfv .rrow .r-tag.r-ext {
+  color: #000000;
+  background: rgba(0, 240, 255, 0.25);
+  border-color: rgba(17, 17, 20, 0.35);
 }
 :root[data-theme="light"] .sfv .tl-mark.ghost_eaten,
 :root[data-theme="light"] .sfv .tl-dot.ghost {

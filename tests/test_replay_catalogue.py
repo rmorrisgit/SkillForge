@@ -16,7 +16,7 @@ class ReplayCatalogueTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         lib = Library(reference_dir=str(root / 'reference_runs'))
         owners = lib.reference()
-        self.assertEqual(len(owners), 7)
+        self.assertEqual(len(owners), 8)
         self.assertTrue(all(owner['replays'] for owner in owners))
         records = [(owner, r) for owner in owners for r in owner['replays']]
         self.assertGreaterEqual(len(records), len(owners))
