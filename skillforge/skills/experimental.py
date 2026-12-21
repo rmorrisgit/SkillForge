@@ -37,7 +37,7 @@ class ExperimentalLibrary(Library):
         if (provenance or {}).get("provider") != "ollama":
             raise RegistrationError("experimental skills are LLM discoveries: provenance.provider must be 'ollama' (hand-written controls go to the diagnostic library)")
         try:
-            compile_skill(source)
+            skill = compile_skill(source)
         except Exception as e:
             raise RegistrationError(f"source does not compile: {e}")
         digest = source_hash(source)
@@ -49,7 +49,7 @@ class ExperimentalLibrary(Library):
         sid = f"exp_{index['next_id']:03d}"
         index["next_id"] += 1
         record = {"schema": SCHEMA, "skill_id": sid, "version": 1, "name": name, "description": description, "status": "experimental", "tier": "experimental",
-                  "origin": EXPERIMENTAL_ORIGIN, "objective": objective, "sha256": digest, "api_version": API_VERSION, "language": LANGUAGE,
+                  "capability_kind": skill.kind, "origin": EXPERIMENTAL_ORIGIN, "objective": objective, "sha256": digest, "api_version": API_VERSION, "language": LANGUAGE,
                   "qualification": qualification, "provenance": provenance,
                   "acceptance": {"mode": qualification["spec"], "protocol_hash": qualification["spec_hash"],
                                  "evidence_level": qualification.get("evidence_level") or "development_pools", "profile": None}}

@@ -228,6 +228,7 @@
         if (p.parsed?.source) nodes.push(fold("Composed source (parsed, with the application's skeleton/normalization)", code(p.parsed.source, "python"), true));
         if (p.parsed) nodes.push(fold("Parsed fields", json(Object.fromEntries(Object.entries(p.parsed).filter(([k]) => k !== "source")))));
         nodes.push(fold("Provider settings (credentials redacted)", json(c.settings || {})));
+        if (c.schema) nodes.push(fold(`Structured output schema${c.schema_sha256 ? ` (sha256 ${String(c.schema_sha256).slice(0, 12)})` : ""}`, json(c.schema)));
         return h("div", {}, nodes);
     }
     function candDetail(c) {
@@ -392,8 +393,8 @@
         }
         if (r.calls.length) {
             const prog = r.calls_total;
-            add({ s: "llm", run: r.dir, src: base.src, lv: "muted", o: "app", text: `${r.calls.length} recorded LLM call(s) read from ${r.dir}/llm_calls.json (${prog} recorded so far`
-                + `${hd.sampling_budget ? `; budget ${hd.sampling_budget} programmer calls per objective` : ""}). Recorded after each objective: not streamed.` });
+            add({ s: "llm", run: r.dir, src: base.src, lv: "muted", o: "app", text: `${r.calls.length} recorded LLM call(s) (${prog} recorded so far`
+                + `${hd.sampling_budget ? `; budget ${hd.sampling_budget} programmer calls per objective` : ""}). ${r.calls_note || ""}` });
         }
         for (const c of r.calls) {
             const meta = c.meta || {};

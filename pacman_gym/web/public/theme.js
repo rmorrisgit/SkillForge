@@ -62,6 +62,10 @@
 
     function syncButton(btn, theme) {
         if (!btn) return;
+        if (!btn._sfThemeBound) {
+            btn._sfThemeBound = true;
+            btn.addEventListener("click", () => toggle());
+        }
         const isLight = theme === "light";
         const label = isLight ? "Switch to dark mode" : "Switch to light mode";
         const size = Number(btn.dataset.iconSize) || 16;
@@ -126,8 +130,6 @@
             btn.appendChild(lbl);
         }
         syncButton(btn, get());
-        btn._sfThemeBound = true;
-        btn.addEventListener("click", () => toggle());
         return btn;
     }
 

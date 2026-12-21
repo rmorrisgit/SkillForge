@@ -40,6 +40,7 @@ from skillforge.envs import raw_observation, vec_action_masks
 from skillforge.evaluate import close_all, isolated_rng, load_model, make_eval_envs, policy_act, reset_info, run_config, verify_run_manifest
 from skillforge.masking import stood_still
 from skillforge.metrics import EpisodeTracker
+from skillforge.reward_telemetry import recorded_terms_version
 
 ROOT = config_mod.ROOT
 FORMAT = "skillforge-replay/1"
@@ -267,21 +268,15 @@ def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, fram
       }
     """
     import gymnasium as gym
-    import math
     from pacman_gym import PacmanEnv
-    from skillforge import rewards as rewards_mod
+    from skillforge import rewards as rewards_mod, reward_telemetry
     from skillforge.envs import RewardObjective
 
     if not isinstance(reward_weights, dict) or not reward_weights:
         raise ValueError("reward_weights must be a non-empty mapping")
-    parsed_weights = {}
-    for k, v in reward_weights.items():
-        if k not in rewards_mod.ALL_TERMS:
-            continue
-        fv = float(v)
-        if not math.isfinite(fv):
-            raise ValueError(f"reward weight {k!r} is not finite")
-        parsed_weights[k] = fv
+    if not reward_telemetry.finite(gamma):
+        raise ValueError("reward gamma must be finite")
+    parsed_weights = reward_telemetry.active_weights(reward_weights)
     resolved = rewards_mod.resolved_weights(parsed_weights)
     active = [t for t in rewards_mod.ALL_TERMS if resolved.get(t, 0.0) != 0.0]
 
@@ -313,7 +308,7 @@ def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, fram
             terms = info.get("reward_terms") or {}
             total = 0.0
             for c in active:
-                contrib = _clean_float(resolved[c] * float(terms.get(c, 0.0)))
+                contrib = _clean_float(resolved[c] * float(terms[c]))
                 step_components[c].append(contrib)
                 total += contrib
             step_total.append(_clean_float(total))
@@ -324,6 +319,8 @@ def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, fram
         "objective": objective,
         "scale": "raw",
         "gamma": float(gamma),
+        "terms_version": rewards_mod.terms_version(resolved),
+        "provenance": "reconstructed",
         "weights": {c: resolved[c] for c in active},
         "components": active,
         "step_total": step_total,
@@ -331,27 +328,7 @@ def reconstruct_rewards(noop_start, actions, reward_weights, *, gamma=0.99, fram
     }
 
 
-def recorded_terms_version(replay_obj):
-    """The reward-terms version the recorded model trained with (meta.json reward_configuration.terms_version, embedded in the replay's
-    experiment record), or None when the recording does not carry it."""
-    def find(node, depth=0):
-        if depth > 6 or not isinstance(node, (dict, list)):
-            return None
-        if isinstance(node, dict):
-            if isinstance(node.get("terms_version"), str) and node["terms_version"]:
-                return node["terms_version"]
-            items = node.values()
-        else:
-            items = node
-        for v in items:
-            got = find(v, depth + 1)
-            if got:
-                return got
-        return None
-    return find(replay_obj.get("experiment")) or find((replay_obj.get("source") or {}).get("training"))
-
-
-def reward_version_check(replay_obj, weights):
+def reward_version_check(replay_obj, weights, owner=None):
     """Whether rewards reconstructed by this code are exactly the training reward of the recording: ("exact" | "unverified" | "mismatch", note).
     exact: the recorded terms version equals the version this code assigns to these weights, or only the unversioned core terms are active.
     unverified: shaped terms are active and the recording does not say which version trained. mismatch: the recorded version differs."""
@@ -359,27 +336,34 @@ def reward_version_check(replay_obj, weights):
     parsed = {k: float(v) for k, v in weights.items() if k in rewards_mod.ALL_TERMS and isinstance(v, (int, float)) and not isinstance(v, bool)}
     current = rewards_mod.terms_version(parsed)
     recorded = recorded_terms_version(replay_obj)
+    if owner and recorded and recorded != owner["terms_version"]:
+        return "mismatch", "The recording and verified owning-model reward implementation versions disagree."
+    if owner and not recorded:
+        recorded = owner["terms_version"]
     if recorded:
         if recorded == current:
+            if current == "core":
+                return "exact", "Reconstructed using the recording’s saved reward weights and the current core reward formulas."
+            if owner:
+                return "unverified", f"Reconstructed with {current}, matching the owning model's reward metadata. Historical runtime source has not been independently verified."
             return "exact", f"Reconstructed with the reward terms version the model trained with ({recorded})."
         return "mismatch", (f"This model trained with reward terms version {recorded}, but this SkillForge computes {current} for its "
                             "reward settings, so reconstructed values would not be the training reward.")
     if current == "core":
-        return "exact", "Reconstructed from the core reward terms, which are not versioned."
+        return "exact", "Reconstructed using the recording’s saved reward weights and the current core reward formulas."
     return "unverified", ("The recording does not say which reward terms version the model trained with; these values are reconstructed "
                           f"with the current implementation ({current}) and may differ from the training reward.")
 
 
-def reconstruct_rewards_from_replay(replay_obj):
+def reconstruct_rewards_from_replay(replay_obj, owner=None):
     """Return recorded or accurately reconstructed raw reward telemetry for a replay dict.
     Never fabricates missing configuration; returns `{available: False, reason: ...}` when insufficient."""
     if not isinstance(replay_obj, dict) or replay_obj.get("format") != FORMAT:
         return {"available": False, "reason": "Unsupported replay format."}
-    tel = replay_obj.get("telemetry") if isinstance(replay_obj.get("telemetry"), dict) else {}
-    rec = tel.get("rewards")
-    n = len(replay_obj.get("actions") or [])
-    if isinstance(rec, dict) and isinstance(rec.get("step_total"), list) and len(rec["step_total"]) == n:
-        return {"available": True, "source": "recorded", "rewards": rec, "exact": True, "note": "Recorded while the game was played."}
+    from skillforge import reward_telemetry
+    saved = reward_telemetry.saved_result(replay_obj)
+    if saved is not None:
+        return saved
 
     src = replay_obj.get("source") if isinstance(replay_obj.get("source"), dict) else {}
     trn = src.get("training") if isinstance(src.get("training"), dict) else {}
@@ -392,7 +376,7 @@ def reconstruct_rewards_from_replay(replay_obj):
         return {"available": False, "objective": objective,
                 "reason": "This recording does not include reward weights or per-step reward telemetry."}
 
-    check, note = reward_version_check(replay_obj, weights)
+    check, note = reward_version_check(replay_obj, weights, owner)
     if check == "mismatch":                       # never present values from a different reward implementation
         return {"available": False, "objective": objective, "reason": note}
 
@@ -409,6 +393,9 @@ def reconstruct_rewards_from_replay(replay_obj):
         )
     except Exception as e:
         return {"available": False, "objective": objective, "reason": f"Reward reconstruction failed: {e}"}
+    errors = reward_telemetry.problems(replay_obj, rewards)
+    if errors:
+        return {"available": False, "objective": objective, "reason": "Invalid reward reconstruction: " + "; ".join(errors)}
     return {"available": True, "source": "reconstructed", "rewards": rewards, "exact": check == "exact", "note": note}
 
 
@@ -476,6 +463,8 @@ def training_params(run_dir, checkpoint=None, timesteps=None):
     return {"from": os.path.relpath(os.path.join(run_dir, "config.json"), ROOT).replace(os.sep, "/"),
             "objective": cfg["reward"]["objective"], "reward_weights": w, "life_loss": w["life_loss"],
             "ent_coef": cfg["ppo"]["ent_coef"], "gamma": cfg["ppo"]["gamma"], "learning_rate": cfg["ppo"]["learning_rate"],
+            "normalize_reward": cfg["normalize"]["reward"],
+            **({"terms_version": meta["reward_configuration"]["terms_version"]} if (meta.get("reward_configuration") or {}).get("terms_version") else {}),
             "action_mask": config_mod.mask_mode(cfg), "seed": cfg["train"]["seed"],
             "checkpoint": checkpoint if checkpoint is not None else "final", "timesteps": timesteps,
             "inherited_ppo_steps": lin.get("inherited_ppo_steps"),
@@ -543,14 +532,6 @@ def replay_from_episode(run_dir, cfg, ep, index, model_timesteps, suite_name, ho
             raise ValueError(f"extra telemetry {name!r} must be new and have one value per action ({len(ep['actions'])})")
         telemetry[name] = list(series)
     cm = config_mod.collision_mode(cfg)
-    if "rewards" not in telemetry and isinstance((cfg.get("reward") or {}).get("weights"), dict):
-        telemetry["rewards"] = reconstruct_rewards(
-            ep["noop_start"], ep["actions"], cfg["reward"]["weights"],
-            gamma=cfg.get("ppo", {}).get("gamma", 0.99),
-            frame_skip=cfg["env"]["frame_skip"],
-            collision_mode=cm,
-            objective=cfg["reward"].get("objective"),
-        )
     engine = {"frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
               "engine_source_sha256": engine_source_sha256(cm), "native_library_sha256": meta.get("native_library_sha256"),
               **({"collision_mode": cm} if cm != "legacy" else {})}
@@ -569,6 +550,26 @@ def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, m
           native_library_sha256=None, expect=None, experiment=None, hybrid=None, collision_mode="legacy"):
     """A replay dict for an episode given by its no-op start and actions, with the outcome from a bare-engine
     re-simulation. expect: episode metrics the re-simulation must reproduce (RuntimeError otherwise)."""
+    from skillforge import reward_telemetry
+    reward_context = {"source": source, "experiment": experiment, "actions": actions}
+    weights, objective, gamma = reward_telemetry.configuration(reward_context)
+    if weights is not None and (telemetry or {}).get("rewards") is None:
+        telemetry = dict(telemetry or {})
+        telemetry["rewards"] = reconstruct_rewards(noop_start, actions, weights, gamma=0.99 if gamma is None else gamma,
+                                                   frame_skip=frame_skip, collision_mode=collision_mode, objective=objective)
+    if (telemetry or {}).get("rewards") is not None:
+        recorded_reward = telemetry["rewards"]
+        errors = reward_telemetry.problems(reward_context, recorded_reward)
+        if errors:
+            raise ValueError("; ".join(errors))
+        actual_reward = (expect or {}).get("reward")
+        if actual_reward is not None:
+            # Each persisted component contribution is rounded to six decimal places.
+            bound = len(actions) * 0.0000005 + 0.000001
+            components = recorded_reward["step_components"]
+            if set(components) != set(actual_reward["components"]) or any(
+                    abs(sum(values) - actual_reward["components"][term]) > bound for term, values in components.items()):
+                raise RuntimeError("reconstructed reward components differ from the played evaluation episode")
     metrics, digest = simulate(noop_start, actions, frame_skip, collision_mode=collision_mode)
     if expect is not None and any(metrics[k] != expect[k] for k in OUTCOME_KEYS):
         raise RuntimeError("bare-engine re-simulation differs from the evaluation episode")
@@ -584,7 +585,9 @@ def build(noop_start, actions, source, title="", telemetry=None, frame_skip=4, m
         "actions": [int(a) for a in actions],
         "telemetry": telemetry,
         **({"hybrid": hybrid} if hybrid is not None else {}),
-        "outcome": {**{k: metrics[k] for k in OUTCOME_KEYS}, "final_obs_digest": digest},
+        "outcome": {**{k: metrics[k] for k in OUTCOME_KEYS}, "final_obs_digest": digest,
+                    "termination_reason": "game_over" if metrics["terminated"] else
+                    "time_limit" if metrics["truncated"] and metrics["steps"] == max_episode_steps else "truncated"},
     }
     return replay
 
@@ -668,19 +671,8 @@ def telemetry_problems(replay, tel):
                 break
     rew = tel.get("rewards")
     if rew is not None:
-        if not isinstance(rew, dict):
-            problems.append("telemetry rewards must be a JSON object")
-        else:
-            st = rew.get("step_total")
-            if not isinstance(st, list) or len(st) != n:
-                problems.append(f"telemetry rewards.step_total must have {n} entries")
-            sc = rew.get("step_components")
-            if not isinstance(sc, dict):
-                problems.append("telemetry rewards.step_components must be an object")
-            else:
-                for cname, cseries in sc.items():
-                    if not isinstance(cseries, list) or len(cseries) != n:
-                        problems.append(f"telemetry rewards component {cname!r} must have {n} entries")
+        from skillforge import reward_telemetry
+        problems.extend(reward_telemetry.problems(replay, rew))
     return problems
 
 

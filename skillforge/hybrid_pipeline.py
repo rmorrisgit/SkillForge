@@ -32,6 +32,7 @@ import tomllib
 import numpy as np
 
 from skillforge import config as config_mod
+from skillforge import lifecycle as lifecycle_mod
 from skillforge import lineage as lineage_mod
 from skillforge.progress import ProgressReporter, format_duration
 from skillforge.skills.api import N_PRIMITIVE
@@ -529,29 +530,8 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
 
     # Validate reused demos directory if provided
     reused_demos_meta = None
-    if demos_dir:
-        d_abs = _resolve_path(demos_dir, root=root)
-        npz_p = os.path.join(d_abs, "demos.npz")
-        meta_p = os.path.join(d_abs, "meta.json")
-        if not os.path.isfile(npz_p) or not os.path.isfile(meta_p):
-            raise PipelineStageError("validate", f"--demos-dir {d_abs} must contain both demos.npz and meta.json")
-        try:
-            with open(meta_p, encoding="utf-8") as f:
-                reused_demos_meta = json.load(f)
-        except Exception as exc:
-            raise PipelineStageError("validate", f"Failed to read {meta_p}: {exc}") from exc
-        if reused_demos_meta.get("manifest_hash") and reused_demos_meta["manifest_hash"] != manifest["manifest_hash"]:
-            raise PipelineStageError(
-                "validate",
-                f"--demos-dir manifest_hash ({reused_demos_meta['manifest_hash'][:12]}) does not match target manifest ({manifest['manifest_hash'][:12]})",
-            )
-        if reused_demos_meta.get("collision_mode") and reused_demos_meta["collision_mode"] != cm:
-            raise PipelineStageError(
-                "validate",
-                f"--demos-dir collision_mode ({reused_demos_meta['collision_mode']!r}) does not match pipeline collision_mode ({cm!r})",
-            )
-
-    return {
+    reused_demos_validation = None
+    validated_core = {
         "collision_mode": cm,
         "native_library_path": lib_file,
         "native_library_sha256": native_sha,
@@ -566,8 +546,360 @@ def validate_dependencies(pcfg, out_dir, *, demos_dir=None, root=None):
         "priority_indices": priority_indices,
         "priority_labels": priority_labels,
         "space_metadata": space.training_metadata(),
-        "reused_demos_meta": reused_demos_meta,
     }
+    if demos_dir:
+        reused_demos_meta, reused_demos_validation = validate_demos_dataset(
+            demos_dir, pcfg, validated_core, root=root, stage="validate"
+        )
+
+    return {
+        **validated_core,
+        "reused_demos_meta": reused_demos_meta,
+        "reused_demos_validation": reused_demos_validation,
+    }
+
+
+def expected_observation_schema(pcfg):
+    """Expected {obs_key: {"shape": [...], "dtype": "..."}} for the pipeline's feature configuration."""
+    from skillforge.features import features_v2_space
+
+    space = features_v2_space()
+    schema = {k: {"shape": list(sp.shape), "dtype": str(sp.dtype)} for k, sp in space.spaces.items()}
+    if pcfg.get("pipeline", {}).get("timers"):
+        from skillforge.skills.hybrid_env import TIMER_FEATURES
+        schema["timers"] = {"shape": [int(TIMER_FEATURES)], "dtype": "float32"}
+    return schema
+
+
+def _expected_capability_entries(validated):
+    """Ordered capability identity list [{action_index, skill_id, version, sha256}] from the validated manifest."""
+    skills = list((validated.get("manifest") or {}).get("skills") or [])
+    out = []
+    for i, row in enumerate(skills):
+        out.append({
+            "action_index": int(row.get("action_index", N_PRIMITIVE + i)),
+            "skill_id": row.get("skill_id"),
+            "version": row.get("version"),
+            "sha256": row.get("sha256"),
+        })
+    return out
+
+
+def validate_demos_dataset(demos_dir, pcfg, validated, *, root=None, stage="validate"):
+    """Comprehensively validate a demonstration dataset (demos.npz + meta.json) for integrity and compatibility.
+
+    Distinguishes:
+      - verified incompatibility or corruption -> raises PipelineStageError(stage, ...)
+      - incomplete historical metadata -> allowed only when all actual arrays, observation schema, and
+        present metadata fields are compatible; returns status='compatible_incomplete_metadata' with missing_metadata.
+    """
+    import zipfile
+
+    d_abs = _resolve_path(demos_dir, root=root)
+    npz_p = os.path.join(d_abs, "demos.npz")
+    meta_p = os.path.join(d_abs, "meta.json")
+    if not os.path.isfile(npz_p) or not os.path.isfile(meta_p):
+        raise PipelineStageError(stage, f"--demos-dir {d_abs} must contain both demos.npz and meta.json")
+    try:
+        with open(meta_p, encoding="utf-8") as f:
+            meta = json.load(f)
+    except Exception as exc:
+        raise PipelineStageError(stage, f"Failed to read {meta_p}: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise PipelineStageError(stage, f"{meta_p} must contain a JSON object")
+
+    errors = []
+    missing_metadata = []
+
+    # 1. Actual dataset SHA-256 verification
+    try:
+        actual_sha = sha256_file(npz_p)
+    except OSError as exc:
+        raise PipelineStageError(stage, f"Failed to hash {npz_p}: {exc}") from exc
+    recorded_sha = meta.get("demos_sha256")
+    if recorded_sha:
+        if str(recorded_sha) != actual_sha:
+            errors.append(
+                f"demos.npz SHA-256 mismatch (corrupted or modified dataset): "
+                f"meta.json records {str(recorded_sha)[:12]}, file on disk is {actual_sha[:12]}"
+            )
+    else:
+        missing_metadata.append("demos_sha256")
+
+    # 2. Capability manifest, source hashes, and action ordering
+    n_actions = int(validated["action_space_size"])
+    n_caps = int(validated["n_capabilities"])
+    expected_caps = _expected_capability_entries(validated)
+    expected_action_map = (validated.get("space_metadata") or {}).get("action_map")
+
+    if meta.get("manifest_hash"):
+        if meta["manifest_hash"] != validated["manifest_hash"]:
+            errors.append(
+                f"--demos-dir manifest_hash ({str(meta['manifest_hash'])[:12]}) "
+                f"does not match target manifest ({validated['manifest_hash'][:12]})"
+            )
+    else:
+        missing_metadata.append("manifest_hash")
+
+    if meta.get("action_space_size") is not None:
+        if int(meta["action_space_size"]) != n_actions:
+            errors.append(f"dataset action_space_size ({meta['action_space_size']}) != target ({n_actions})")
+    else:
+        missing_metadata.append("action_space_size")
+
+    if meta.get("n_capabilities") is not None:
+        if int(meta["n_capabilities"]) != n_caps:
+            errors.append(f"dataset n_capabilities ({meta['n_capabilities']}) != target ({n_caps})")
+    else:
+        missing_metadata.append("n_capabilities")
+
+    if "capabilities" in meta and isinstance(meta["capabilities"], list):
+        rec_caps = [
+            {
+                "action_index": int(c.get("action_index", N_PRIMITIVE + i)),
+                "skill_id": c.get("skill_id"),
+                "version": c.get("version"),
+                "sha256": c.get("sha256"),
+            }
+            for i, c in enumerate(meta["capabilities"])
+            if isinstance(c, dict)
+        ]
+        if rec_caps != expected_caps:
+            errors.append("dataset capabilities (source hashes or action ordering) do not match target manifest")
+    else:
+        missing_metadata.append("capabilities")
+
+    if "action_map" in meta and meta["action_map"] is not None:
+        if expected_action_map is not None and meta["action_map"] != expected_action_map:
+            errors.append(f"dataset action_map ({meta['action_map']}) does not match target ({expected_action_map})")
+    else:
+        missing_metadata.append("action_map")
+
+    # 3. Environment, feature, reward, and teacher configuration
+    pipe = pcfg["pipeline"]
+    ppo_cfg = pcfg["ppo"]
+    demos_cfg = pcfg["demos"]
+    cm = validated["collision_mode"]
+    env_meta = meta.get("environment") if isinstance(meta.get("environment"), dict) else {}
+
+    rec_cm = meta.get("collision_mode") or env_meta.get("collision_mode")
+    if rec_cm:
+        if rec_cm != cm:
+            errors.append(f"--demos-dir collision_mode ({rec_cm!r}) does not match pipeline collision_mode ({cm!r})")
+    else:
+        missing_metadata.append("collision_mode")
+
+    rec_mask_mode = meta.get("mask_mode") or env_meta.get("mask_mode")
+    if rec_mask_mode:
+        if rec_mask_mode != pipe["mask_mode"]:
+            errors.append(f"dataset mask_mode ({rec_mask_mode!r}) does not match pipeline ({pipe['mask_mode']!r})")
+    else:
+        missing_metadata.append("mask_mode")
+
+    if "frame_skip" in env_meta:
+        if int(env_meta["frame_skip"]) != int(ppo_cfg["frame_skip"]):
+            errors.append(f"dataset frame_skip ({env_meta['frame_skip']}) != target ({ppo_cfg['frame_skip']})")
+    else:
+        missing_metadata.append("environment.frame_skip")
+
+    if "max_episode_steps" in env_meta:
+        if int(env_meta["max_episode_steps"]) != int(ppo_cfg["max_episode_steps"]):
+            errors.append(f"dataset max_episode_steps ({env_meta['max_episode_steps']}) != target ({ppo_cfg['max_episode_steps']})")
+    else:
+        missing_metadata.append("environment.max_episode_steps")
+
+    if env_meta.get("native_library_sha256"):
+        if env_meta["native_library_sha256"] != validated["native_library_sha256"]:
+            errors.append(
+                f"dataset native_library_sha256 ({str(env_meta['native_library_sha256'])[:12]}) "
+                f"!= target ({validated['native_library_sha256'][:12]})"
+            )
+    else:
+        missing_metadata.append("environment.native_library_sha256")
+
+    feat_meta = meta.get("features") if isinstance(meta.get("features"), dict) else {}
+    if "timers" in feat_meta:
+        if bool(feat_meta["timers"]) != bool(pipe.get("timers")):
+            errors.append(f"dataset features.timers ({bool(feat_meta['timers'])}) != target ({bool(pipe.get('timers'))})")
+    else:
+        missing_metadata.append("features.timers")
+
+    expected_env_cfg = build_env_config(pcfg, curriculum=False, for_ppo=False, root=root)
+    rew_meta = meta.get("reward") if isinstance(meta.get("reward"), dict) else {}
+    rec_obj = meta.get("objective") or rew_meta.get("objective")
+    if rec_obj:
+        if rec_obj != pipe["objective"]:
+            errors.append(f"dataset reward objective ({rec_obj!r}) != target ({pipe['objective']!r})")
+    else:
+        missing_metadata.append("objective")
+
+    if isinstance(rew_meta.get("weights"), dict):
+        if rew_meta["weights"] != expected_env_cfg["reward"]["weights"]:
+            errors.append("dataset reward weights do not match target resolved reward weights")
+    else:
+        missing_metadata.append("reward.weights")
+
+    teacher_meta = meta.get("teacher") if isinstance(meta.get("teacher"), dict) else {}
+    if teacher_meta:
+        if teacher_meta.get("strategy") and teacher_meta["strategy"] != demos_cfg["teacher"]["strategy"]:
+            errors.append(
+                f"dataset teacher.strategy ({teacher_meta['strategy']!r}) != target ({demos_cfg['teacher']['strategy']!r})"
+            )
+        if teacher_meta.get("priority_indices") is not None:
+            if list(teacher_meta["priority_indices"]) != list(validated["priority_indices"]):
+                errors.append(
+                    f"dataset teacher.priority_indices ({teacher_meta['priority_indices']}) "
+                    f"!= target ({validated['priority_indices']})"
+                )
+        if teacher_meta.get("priority_labels") is not None:
+            if list(teacher_meta["priority_labels"]) != list(validated["priority_labels"]):
+                errors.append(
+                    f"dataset teacher.priority_labels ({teacher_meta['priority_labels']}) "
+                    f"!= target ({validated['priority_labels']})"
+                )
+    else:
+        missing_metadata.append("teacher")
+
+    planner_meta = meta.get("planner") if isinstance(meta.get("planner"), dict) else None
+    if planner_meta is not None:
+        for pk in ("depth", "horizon", "aggregation"):
+            if pk in planner_meta and planner_meta[pk] != demos_cfg["planner"].get(pk):
+                errors.append(f"dataset planner.{pk} ({planner_meta[pk]!r}) != target ({demos_cfg['planner'].get(pk)!r})")
+    else:
+        missing_metadata.append("planner")
+
+    # 4. Observation schema, array shapes, dtypes, and value integrity in demos.npz
+    expected_obs = expected_observation_schema(pcfg)
+    if isinstance(meta.get("observation_schema"), dict):
+        if meta["observation_schema"] != expected_obs:
+            errors.append("dataset meta.json observation_schema does not match target feature configuration")
+    else:
+        missing_metadata.append("observation_schema")
+
+    n_pairs = None
+    try:
+        with np.load(npz_p, allow_pickle=False) as d:
+            files = set(d.files)
+            mask_key = "mask" if "mask" in files else ("mask8" if "mask8" in files else None)
+            if mask_key is None:
+                errors.append("demos.npz is missing required 'mask' array")
+            else:
+                mask_arr = np.asarray(d[mask_key])
+                if mask_arr.ndim != 2:
+                    errors.append(f"demos.npz '{mask_key}' must be 2D, got shape {mask_arr.shape}")
+                else:
+                    n_pairs = int(mask_arr.shape[0])
+                    if n_pairs < 2:
+                        errors.append(f"demos.npz must contain at least 2 pairs, got {n_pairs}")
+                    if mask_arr.shape[1] != n_actions:
+                        errors.append(f"demos.npz '{mask_key}' width ({mask_arr.shape[1]}) != target action space size ({n_actions})")
+                    if mask_arr.dtype != np.bool_ and not np.issubdtype(mask_arr.dtype, np.integer):
+                        errors.append(f"demos.npz '{mask_key}' must be bool or integer, got dtype {mask_arr.dtype}")
+                    else:
+                        mask_b = mask_arr.astype(bool)
+                        if n_pairs > 0 and mask_b.shape[1] >= N_PRIMITIVE and not mask_b[:, :N_PRIMITIVE].any(axis=1).all():
+                            errors.append("demos.npz contains states with no legal primitive action in mask")
+                        if meta.get("pairs") is not None and int(meta["pairs"]) != n_pairs:
+                            errors.append(f"demos.npz length ({n_pairs}) != meta.json pairs ({meta['pairs']})")
+
+            # Validate required non-observation arrays
+            req_1d = [
+                ("prim_planner", "int"),
+                ("label_priority", "int"),
+                ("reward", "float"),
+                ("trajectory", "int"),
+                ("validation", "bool"),
+            ]
+            loaded_1d = {}
+            for name, kind in req_1d:
+                if name not in files:
+                    errors.append(f"demos.npz is missing required '{name}' array")
+                    continue
+                arr = np.asarray(d[name])
+                if arr.ndim != 1:
+                    errors.append(f"demos.npz '{name}' must be 1D, got shape {arr.shape}")
+                    continue
+                if n_pairs is not None and len(arr) != n_pairs:
+                    errors.append(f"demos.npz '{name}' length ({len(arr)}) != mask length ({n_pairs})")
+                if kind == "int" and not np.issubdtype(arr.dtype, np.integer):
+                    errors.append(f"demos.npz '{name}' must have integer dtype, got {arr.dtype}")
+                elif kind == "float" and not (np.issubdtype(arr.dtype, np.floating) or np.issubdtype(arr.dtype, np.integer)):
+                    errors.append(f"demos.npz '{name}' must have numeric dtype, got {arr.dtype}")
+                elif kind == "bool" and arr.dtype != np.bool_:
+                    errors.append(f"demos.npz '{name}' must have bool dtype, got {arr.dtype}")
+                if kind == "float" and not np.isfinite(arr).all():
+                    errors.append(f"demos.npz '{name}' contains non-finite (NaN/Inf) values")
+                loaded_1d[name] = arr
+
+            if mask_key is not None and n_pairs is not None and mask_arr.ndim == 2 and mask_arr.shape[1] == n_actions:
+                mask_b = mask_arr.astype(bool)
+                if "prim_planner" in loaded_1d and len(loaded_1d["prim_planner"]) == n_pairs:
+                    pp = loaded_1d["prim_planner"]
+                    if np.issubdtype(pp.dtype, np.integer) and ((pp < 0).any() or (pp >= N_PRIMITIVE).any()):
+                        errors.append(f"demos.npz 'prim_planner' has out-of-range action indices (expected 0..{N_PRIMITIVE - 1})")
+                    elif np.issubdtype(pp.dtype, np.integer) and not mask_b[np.arange(n_pairs), pp].all():
+                        errors.append("demos.npz 'prim_planner' selects masked/illegal primitive actions")
+                if "label_priority" in loaded_1d and len(loaded_1d["label_priority"]) == n_pairs:
+                    lp = loaded_1d["label_priority"]
+                    if np.issubdtype(lp.dtype, np.integer) and ((lp < 0).any() or (lp >= n_actions).any()):
+                        errors.append(f"demos.npz 'label_priority' has out-of-range action indices (expected 0..{n_actions - 1})")
+                    elif np.issubdtype(lp.dtype, np.integer) and not mask_b[np.arange(n_pairs), lp].all():
+                        errors.append("demos.npz 'label_priority' selects masked/illegal actions")
+
+            if "cap_prims" in files:
+                cp = np.asarray(d["cap_prims"])
+                if cp.ndim != 2 or (n_pairs is not None and cp.shape != (n_pairs, n_caps)):
+                    errors.append(f"demos.npz 'cap_prims' has shape {cp.shape}, expected ({n_pairs}, {n_caps})")
+                elif not np.issubdtype(cp.dtype, np.integer):
+                    errors.append(f"demos.npz 'cap_prims' must have integer dtype, got {cp.dtype}")
+
+            # Validate observation arrays against expected schema
+            found_obs_keys = sorted(k[4:] for k in files if k.startswith("obs_"))
+            expected_obs_keys = sorted(expected_obs.keys())
+            if found_obs_keys != expected_obs_keys:
+                missing_obs = sorted(set(expected_obs_keys) - set(found_obs_keys))
+                extra_obs = sorted(set(found_obs_keys) - set(expected_obs_keys))
+                parts = []
+                if missing_obs:
+                    parts.append(f"missing={missing_obs}")
+                if extra_obs:
+                    parts.append(f"unexpected={extra_obs}")
+                errors.append(f"demos.npz observation keys mismatch target feature config ({', '.join(parts)})")
+            else:
+                for ok in expected_obs_keys:
+                    arr = np.asarray(d[f"obs_{ok}"])
+                    exp_shape = tuple(expected_obs[ok]["shape"])
+                    exp_dtype = np.dtype(expected_obs[ok]["dtype"])
+                    if n_pairs is not None and arr.shape != (n_pairs, *exp_shape):
+                        errors.append(f"demos.npz 'obs_{ok}' shape {arr.shape} != expected {(n_pairs, *exp_shape)}")
+                    if arr.dtype != exp_dtype:
+                        errors.append(f"demos.npz 'obs_{ok}' dtype {arr.dtype} != expected {exp_dtype}")
+                    elif not np.isfinite(arr).all():
+                        errors.append(f"demos.npz 'obs_{ok}' contains non-finite (NaN/Inf) values")
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        errors.append(f"demos.npz is corrupted or unreadable ({exc})")
+
+    if errors:
+        raise PipelineStageError(
+            stage,
+            f"Incompatible or corrupted demonstration dataset at {d_abs}: " + "; ".join(errors),
+        )
+
+    status = "compatible" if not missing_metadata else "compatible_incomplete_metadata"
+    fully_verified = (not missing_metadata) and bool(recorded_sha)
+    validation = {
+        "status": status,
+        "fully_verified": fully_verified,
+        "actual_demos_sha256": actual_sha,
+        "sha256_verified": bool(recorded_sha),
+        "pairs": n_pairs,
+        "missing_metadata": sorted(set(missing_metadata)),
+        **({"verification_warning": (
+            "Legacy demonstration dataset has incomplete metadata and is NOT fully verified; "
+            f"unverified fields: {', '.join(sorted(set(missing_metadata)))}"
+        )} if not fully_verified else {}),
+    }
+    return meta, validation
 
 
 def _write_stage_status(out_dir, stage, *, current=None, total=None, unit=None, detail="", started_at=None, stage_started_at=None, eta_seconds=None):
@@ -756,25 +1088,48 @@ def collect_hybrid_demos(pcfg, validated, demos_dir, *, root=None, verbose=True,
 
     mask_arr = np.stack(mask_l)
     cap_prims_arr = np.array(cap_prims_l, dtype=np.int8).reshape(len(mask_l), n_caps)
+    prim_planner_arr = np.array(prim_planner_l, dtype=np.int64)
+    label_priority_arr = np.array(label_priority_l, dtype=np.int64)
+    reward_arr = np.array(rew_l, dtype=np.float32)
+    traj_arr = np.array(traj_l, dtype=np.int32)
+    val_arr = np.array(val_l, dtype=bool)
+    start_arr = np.array(start_l)
+    obs_arrays = {k: np.stack(v) for k, v in buf.items()}
     np.savez_compressed(
         npz_path,
-        **{f"obs_{k}": np.stack(v) for k, v in buf.items()},
+        **{f"obs_{k}": arr for k, arr in obs_arrays.items()},
         mask=mask_arr,
-        prim_planner=np.array(prim_planner_l, dtype=np.int64),
-        label_priority=np.array(label_priority_l, dtype=np.int64),
+        prim_planner=prim_planner_arr,
+        label_priority=label_priority_arr,
         cap_prims=cap_prims_arr,
-        reward=np.array(rew_l, dtype=np.float32),
-        trajectory=np.array(traj_l, dtype=np.int32),
-        validation=np.array(val_l, dtype=bool),
-        start=np.array(start_l),
+        reward=reward_arr,
+        trajectory=traj_arr,
+        validation=val_arr,
+        start=start_arr,
     )
 
     demos_sha = sha256_file(npz_path)
     n = len(mask_l)
     wall = round(time.perf_counter() - t0, 1)
+    obs_schema = {k: {"shape": list(arr.shape[1:]), "dtype": str(arr.dtype)} for k, arr in obs_arrays.items()}
+    array_schema = {
+        name: {"shape": list(arr.shape), "dtype": str(arr.dtype)}
+        for name, arr in (
+            ("mask", mask_arr),
+            ("prim_planner", prim_planner_arr),
+            ("label_priority", label_priority_arr),
+            ("cap_prims", cap_prims_arr),
+            ("reward", reward_arr),
+            ("trajectory", traj_arr),
+            ("validation", val_arr),
+            ("start", start_arr),
+        )
+    }
     meta = {
         "schema": PIPELINE_SCHEMA,
+        "compatibility_schema": "skillforge-demos-compat/1",
         "collision_mode": cm,
+        "mask_mode": pcfg["pipeline"]["mask_mode"],
         "action_space_size": n_actions,
         "n_capabilities": n_caps,
         "pairs": n,
@@ -789,7 +1144,23 @@ def collect_hybrid_demos(pcfg, validated, demos_dir, *, root=None, verbose=True,
         "wall_seconds": wall,
         "manifest": validated["manifest_rel"],
         "manifest_hash": validated["manifest_hash"],
+        "capabilities": _expected_capability_entries(validated),
+        "action_map": (validated.get("space_metadata") or {}).get("action_map"),
+        "features": {"timers": bool(pcfg["pipeline"].get("timers")), "observation_id": "features_v2"},
+        "environment": {
+            "collision_mode": cm,
+            "mask_mode": pcfg["pipeline"]["mask_mode"],
+            "frame_skip": int(cfg_fresh["env"]["frame_skip"]),
+            "max_episode_steps": int(cfg_fresh["env"]["max_episode_steps"]),
+            "native_library_sha256": validated["native_library_sha256"],
+        },
         "objective": pcfg["pipeline"]["objective"],
+        "reward": {
+            "objective": cfg_fresh["reward"]["objective"],
+            "weights": dict(cfg_fresh["reward"]["weights"]),
+        },
+        "observation_schema": obs_schema,
+        "array_schema": array_schema,
         "planner": planner_spec,
         "teacher": {
             "strategy": demos_cfg["teacher"]["strategy"],
@@ -919,16 +1290,12 @@ def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None,
     t0 = time.perf_counter()
     npz_path = os.path.join(demos_dir, "demos.npz")
     try:
-        with np.load(npz_path) as d:
+        validated_meta, demos_validation = validate_demos_dataset(demos_dir, pcfg, validated, root=root, stage="bc")
+        if not demos_meta:
+            demos_meta = validated_meta
+        with np.load(npz_path, allow_pickle=False) as d:
             mask_key = "mask" if "mask" in d.files else "mask8"
-            if mask_key not in d.files:
-                raise PipelineStageError("bc", f"{npz_path} is missing 'mask' array")
             mask_np = np.asarray(d[mask_key], dtype=bool)
-            if mask_np.shape[1] != n_actions:
-                raise PipelineStageError(
-                    "bc",
-                    f"Demo mask width ({mask_np.shape[1]}) != manifest action space size ({n_actions})",
-                )
             keys = [k[4:] for k in d.files if k.startswith("obs_")]
             obs_np = {k: np.asarray(d[f"obs_{k}"]) for k in keys}
             y_cap_np = np.asarray(d["label_priority"], dtype=np.int64)
@@ -1035,7 +1402,7 @@ def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None,
             json.dump(cfg, f, indent=2)
 
         model_sha = sha256_file(model_path)
-        demos_sha = demos_meta.get("demos_sha256") or sha256_file(npz_path)
+        demos_sha = demos_validation["actual_demos_sha256"]
         caps_list = lineage_mod._capabilities_from_manifest(validated["manifest_path"], expected_hash=validated["manifest_hash"], root=root) or []
         teacher_strategy = pcfg["demos"]["teacher"]["strategy"]
         teacher_desc = (
@@ -1075,6 +1442,7 @@ def train_joint_bc(pcfg, validated, demos_dir, demos_meta, bc_dir, *, root=None,
                 "validation_pairs": int(val.sum()),
                 "demos_path": _portable_path(npz_path, root=root),
                 "demos_sha256": demos_sha,
+                "demos_validation": demos_validation,
                 "optimizer": "Adam",
                 "lr": lr,
                 "batch_size": batch,
@@ -1179,52 +1547,72 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
     os.makedirs(out_abs, exist_ok=True)
     with open(os.path.join(out_abs, "pipeline_config.json"), "w", encoding="utf-8") as f:
         json.dump(pcfg, f, indent=2)
+    lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="validation", stage_status="completed", detail="dependencies validated")
     _write_stage_status(out_abs, "validation", detail="dependencies validated", started_at=started_at)
 
-    # Stage 1: Demonstrations
-    st_demos = time.time()
-    if demos_dir:
-        d_dir = _resolve_path(demos_dir, root=root)
-        d_meta = validated["reused_demos_meta"]
-        d_sha = d_meta.get("demos_sha256") or sha256_file(os.path.join(d_dir, "demos.npz"))
-        if verbose:
-            print(f"[demos] reusing existing dataset at {d_dir} (pairs={d_meta.get('pairs')}, sha256={d_sha[:12]})", flush=True)
-        demos_reused = True
-        _write_stage_status(out_abs, "demos", current=int(d_meta.get("pairs") or 0), total=int(d_meta.get("pairs") or 0),
-                            unit="pairs", detail="reused dataset", started_at=started_at, stage_started_at=st_demos, eta_seconds=0.0)
-    else:
-        d_dir = os.path.join(out_abs, "demos")
-        _write_stage_status(out_abs, "demos", current=0, total=int(pcfg["demos"]["pairs"]), unit="pairs",
-                            detail="collecting demonstrations", started_at=started_at, stage_started_at=st_demos)
-        d_dir, d_meta = collect_hybrid_demos(
-            pcfg, validated, d_dir, root=root, verbose=verbose,
+    try:
+        # Stage 1: Demonstrations
+        st_demos = time.time()
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="demos", detail="reusing dataset" if demos_dir else "collecting demonstrations")
+        if demos_dir:
+            d_dir = _resolve_path(demos_dir, root=root)
+            d_meta = validated["reused_demos_meta"]
+            d_val = validated["reused_demos_validation"]
+            d_sha = d_val["actual_demos_sha256"]
+            if verbose:
+                status_tag = d_val["status"]
+                if not d_val.get("fully_verified", True):
+                    print(f"[demos] WARNING: reusing legacy dataset at {d_dir} (NOT fully verified; missing_metadata={d_val['missing_metadata']})", flush=True)
+                else:
+                    print(f"[demos] reusing verified dataset at {d_dir} (pairs={d_val['pairs']}, sha256={d_sha[:12]}, validation={status_tag})", flush=True)
+            demos_reused = True
+            _write_stage_status(out_abs, "demos", current=int(d_val["pairs"] or 0), total=int(d_val["pairs"] or 0),
+                                unit="pairs", detail="reused dataset", started_at=started_at, stage_started_at=st_demos, eta_seconds=0.0)
+        else:
+            d_dir = os.path.join(out_abs, "demos")
+            _write_stage_status(out_abs, "demos", current=0, total=int(pcfg["demos"]["pairs"]), unit="pairs",
+                                detail="collecting demonstrations", started_at=started_at, stage_started_at=st_demos)
+            d_dir, d_meta = collect_hybrid_demos(
+                pcfg, validated, d_dir, root=root, verbose=verbose,
+                on_progress=lambda cur, tot, det, eta: _write_stage_status(
+                    out_abs, "demos", current=cur, total=tot, unit="pairs", detail=det,
+                    started_at=started_at, stage_started_at=st_demos, eta_seconds=eta,
+                ),
+            )
+            d_sha = d_meta["demos_sha256"]
+            d_val = {"status": "compatible", "fully_verified": True, "actual_demos_sha256": d_sha, "sha256_verified": True, "pairs": int(d_meta["pairs"]), "missing_metadata": []}
+            demos_reused = False
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="demos", stage_status="completed")
+
+        # Stage 2: Joint Behaviour Cloning
+        st_bc = time.time()
+        bc_dir = os.path.join(out_abs, "bc")
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="bc", detail="training joint BC policy")
+        _write_stage_status(out_abs, "bc", current=0, total=int(pcfg["bc"]["epochs"]), unit="epochs",
+                            detail="training joint BC policy", started_at=started_at, stage_started_at=st_bc)
+        bc_res = train_joint_bc(
+            pcfg, validated, d_dir, d_meta, bc_dir, root=root, verbose=verbose,
             on_progress=lambda cur, tot, det, eta: _write_stage_status(
-                out_abs, "demos", current=cur, total=tot, unit="pairs", detail=det,
-                started_at=started_at, stage_started_at=st_demos, eta_seconds=eta,
+                out_abs, "bc", current=cur, total=tot, unit="epochs", detail=det,
+                started_at=started_at, stage_started_at=st_bc, eta_seconds=eta,
             ),
         )
-        d_sha = d_meta["demos_sha256"]
-        demos_reused = False
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="bc", stage_status="completed")
 
-    # Stage 2: Joint Behaviour Cloning
-    st_bc = time.time()
-    bc_dir = os.path.join(out_abs, "bc")
-    _write_stage_status(out_abs, "bc", current=0, total=int(pcfg["bc"]["epochs"]), unit="epochs",
-                        detail="training joint BC policy", started_at=started_at, stage_started_at=st_bc)
-    bc_res = train_joint_bc(
-        pcfg, validated, d_dir, d_meta, bc_dir, root=root, verbose=verbose,
-        on_progress=lambda cur, tot, det, eta: _write_stage_status(
-            out_abs, "bc", current=cur, total=tot, unit="epochs", detail=det,
-            started_at=started_at, stage_started_at=st_bc, eta_seconds=eta,
-        ),
-    )
-
-    # Stage 3: Hybrid PPO fine-tuning + evaluation + saving
-    st_ppo = time.time()
-    ppo_dir = os.path.join(out_abs, "ppo")
-    _write_stage_status(out_abs, "ppo", current=0, total=int(pcfg["ppo"]["total_timesteps"]), unit="steps",
-                        detail="starting Hybrid PPO", started_at=started_at, stage_started_at=st_ppo)
-    ppo_res = train_hybrid_ppo(pcfg, bc_res["model_path"], ppo_dir, root=root, verbose=verbose, live_hz=live_hz)
+        # Stage 3: Hybrid PPO fine-tuning + evaluation + saving
+        st_ppo = time.time()
+        ppo_dir = os.path.join(out_abs, "ppo")
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="ppo", detail="starting Hybrid PPO")
+        _write_stage_status(out_abs, "ppo", current=0, total=int(pcfg["ppo"]["total_timesteps"]), unit="steps",
+                            detail="starting Hybrid PPO", started_at=started_at, stage_started_at=st_ppo)
+        ppo_res = train_hybrid_ppo(pcfg, bc_res["model_path"], ppo_dir, root=root, verbose=verbose, live_hz=live_hz)
+        lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="running", stage="ppo", stage_status="completed")
+    except KeyboardInterrupt:
+        lifecycle_mod.mark_terminal_if_running(out_abs, "cancelled", error="interrupted by user (KeyboardInterrupt)")
+        raise
+    except BaseException as exc:
+        lifecycle_mod.mark_terminal_if_running(out_abs, "failed", error=str(exc))
+        raise
 
     total_wall = round(time.perf_counter() - t0, 1)
     ppo_summary = ppo_res["train_summary"]
@@ -1258,9 +1646,10 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
         },
         "stages": {
             "demos": {
-                "pairs": int(d_meta["pairs"]),
+                "pairs": int(d_meta.get("pairs", d_val["pairs"])),
                 "validation_pairs": int(d_meta.get("validation_pairs", 0)),
                 "reused": demos_reused,
+                "validation": d_val,
                 "wall_seconds": 0.0 if demos_reused else d_meta.get("wall_seconds", 0.0),
             },
             "bc": {
@@ -1283,6 +1672,7 @@ def run_pipeline(pcfg, out_dir, *, demos_dir=None, dry_run=False, root=None, ver
     }
     with open(os.path.join(out_abs, "pipeline_summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
+    lifecycle_mod.write_state(out_abs, kind="hybrid_pipeline", status="completed", stage="completed")
     try:
         os.remove(os.path.join(out_abs, "pipeline_status.json"))
     except OSError:

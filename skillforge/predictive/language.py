@@ -26,6 +26,7 @@ interpreter cost of a capability is a deterministic function of the state."""
 import ast
 import re
 
+from skillforge.capability_kind import is_predictive
 from skillforge.predictive import simulator as sim_mod
 from skillforge.skills.api import StateHost
 from skillforge.skills.helpers import BUILTINS
@@ -34,7 +35,6 @@ from skillforge.skills.runtime import CompiledSkill
 
 KIND_LINE = 'CAPABILITY_KIND = "predictive"'
 PREDICT_STEP_COST = 4
-_KIND_RE = re.compile(r'^CAPABILITY_KIND\s*=\s*["\']predictive["\']\s*(#.*)?$', re.M)
 
 DEFAULT_APPLIES = '''\
 def applies(state):
@@ -62,10 +62,6 @@ class ComposeError(ValueError):
     def __init__(self, problems):
         super().__init__("; ".join(problems))
         self.problems = list(problems)
-
-
-def is_predictive(source):
-    return isinstance(source, str) and bool(_KIND_RE.search(source.replace("\r\n", "\n")))
 
 
 @builtin

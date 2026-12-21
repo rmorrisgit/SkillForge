@@ -10,6 +10,7 @@
     --radius: 8px; --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
     --sf-status-prod: #1df098; --sf-status-cyan: #00f0ff; --sf-status-violet: #c4a5ff;
     --sf-status-amber: #ffb84d; --sf-status-blue: #5b9bff; --sf-status-red: #e05263; --sf-status-slate: #667091;
+    --sf-icon-bg: #131622;
     /* visual hierarchy, all derived from the colours above (the hex values are the same mixes, for browsers without color-mix):
        --band      major panel and section headers: the accent, muted (about 12% over the panel)
        --band-line the band's lower edge (the accent at about 28%)
@@ -26,6 +27,7 @@
     --side: #eaedf5;
     --sf-status-prod: #0c824f; --sf-status-cyan: #007489; --sf-status-violet: #6a3cc9;
     --sf-status-amber: #b05a00; --sf-status-blue: #2563eb; --sf-status-red: #c6283b; --sf-status-slate: #64708a;
+    --sf-icon-bg: #f6f8fc;
     --band: #eaf0fd; --band-line: #c2d2f7; --sub-band: #eef1f7; --tab-bg: var(--bg);
 }
 @supports (background: color-mix(in srgb, red 50%, blue)) {
@@ -1571,7 +1573,7 @@ main.cap-main { container: page / inline-size; }
 .sk-ico-sm {
     display: inline-flex; align-items: center; justify-content: center; flex: none;
     width: 24px; height: 24px; border-radius: 6px;
-    background: #131622; border: 1.5px solid var(--status-border, var(--line-strong));
+    background: var(--sf-icon-bg); border: 1.5px solid var(--status-border, var(--line-strong));
     color: var(--status-border, var(--ink));
     vertical-align: middle; margin-right: 6px;
 }
@@ -1581,7 +1583,7 @@ main.cap-main { container: page / inline-size; }
 .sk-ico-lg {
     display: inline-flex; align-items: center; justify-content: center; flex: none;
     width: 38px; height: 38px; border-radius: 8px;
-    background: #131622; border: 1.5px solid var(--status-border, var(--line-strong));
+    background: var(--sf-icon-bg); border: 1.5px solid var(--status-border, var(--line-strong));
     color: var(--status-border, var(--ink));
 }
 

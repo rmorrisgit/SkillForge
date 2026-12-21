@@ -21,13 +21,14 @@ A reference policy uses the run's own evaluation settings, so its heatmap is dir
 The result is written to runs/<run>/heatmaps/<policy>__<suite>__<N>ep.json (policy: final, ckpt<steps>,
 pathfinding or random) and shown on the Lab's Runs page. Playing is deterministic for a given run, policy,
 suite and episode count, so a file is simply rewritten when made again."""
-import argparse, json, os, sys, time
+import argparse, json, os, sys, time, uuid
 import numpy as np
 
+from skillforge import config as config_mod
 from skillforge.config import mask_mode
 from skillforge.envs import raw_observation
-from skillforge.evaluate import (close_all, isolated_rng, load_model, make_eval_envs, policy_act, reference_act,
-                                 reset_info, run_config)
+from skillforge.evaluate import (checkpoint_provenance, close_all, isolated_rng, load_model, make_eval_envs, policy_act,
+                                 reference_act, reset_info, run_config)
 from skillforge.masking import stood_still
 from skillforge import cli_util
 from skillforge.metrics import EpisodeTracker, summarize
@@ -56,6 +57,18 @@ def dangerous_ghost_near(raw, r, c):
 
 def maze_rows(tiles):
     return ["".join(str(int(v)) for v in row) for row in tiles]
+
+
+def new_heatmap_id():
+    """Unique, time-sortable identifier for one heatmap artifact."""
+    return f"{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}"
+
+
+def _safe_hash(fn, cfg):
+    try:
+        return fn(cfg)
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
 
 
 def policy_label(checkpoint=None, reference=None):
@@ -125,20 +138,45 @@ def record(run_dir, suite_name="sto_fixed", checkpoint=None, reference=None, epi
                     raw = new
     finally:
         close_all(envs)
+    hm_id = new_heatmap_id()
+    mp = ({"policy_source": "reference", "reference": reference} if reference
+          else checkpoint_provenance(run_dir, checkpoint=checkpoint, in_memory=False))
     return {
-        "version": VERSION, "run": os.path.basename(os.path.normpath(run_dir)), "policy": policy_label(checkpoint, reference),
+        "version": VERSION, "heatmap_id": hm_id,
+        "run": os.path.basename(os.path.normpath(run_dir)), "policy": policy_label(checkpoint, reference),
         "kind": "reference" if reference else "ppo", "checkpoint": checkpoint,
         "timesteps": int(model.num_timesteps) if model is not None else None,
+        "model_provenance": mp,
+        "training_hash": _safe_hash(config_mod.training_hash, cfg),
+        "eval_hash": _safe_hash(config_mod.eval_hash, cfg),
         "suite": suite_name, "deterministic": bool(suite["deterministic"]), "noop_max": suite["noop_max"],
         "seed": seed, "episodes": n_episodes, "mask": mask_mode(cfg), "close_tiles": CLOSE_TILES,
+        "generation_settings": {
+            "suite": suite_name, "episodes": n_episodes, "seed": seed,
+            "deterministic": bool(suite["deterministic"]), "noop_max": suite["noop_max"],
+            "mask": mask_mode(cfg), "close_tiles": CLOSE_TILES,
+            "frame_skip": cfg["env"]["frame_skip"], "max_episode_steps": cfg["env"]["max_episode_steps"],
+            "collision_mode": config_mod.collision_mode(cfg),
+        },
         "maze": maze, "layers": {k: v.astype(int).ravel().tolist() for k, v in layers.items()},
         "totals": {k: int(v.sum()) for k, v in layers.items()}, "summary": summarize(results),
         "seconds": round(time.perf_counter() - t0, 1), "created": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
 
-def output_path(run_dir, rec):
-    return os.path.join(run_dir, "heatmaps", f"{rec['policy']}__{rec['suite']}__{rec['episodes']}ep.json")
+def output_path(run_dir, rec, *, unique=True):
+    """Non-overwriting heatmap path. Uses `<policy>__<suite>__<N>ep.json` when unused (legacy compatible),
+    else `<policy>__<suite>__<N>ep__<heatmap_id>.json` so repeated generations never overwrite prior results."""
+    hdir = os.path.join(run_dir, "heatmaps")
+    stem = f"{rec['policy']}__{rec['suite']}__{rec['episodes']}ep"
+    base = os.path.join(hdir, f"{stem}.json")
+    if not unique or not os.path.exists(base):
+        return base
+    hid = rec.get("heatmap_id") or new_heatmap_id()
+    cand = os.path.join(hdir, f"{stem}__{hid}.json")
+    while os.path.exists(cand):
+        cand = os.path.join(hdir, f"{stem}__{new_heatmap_id()}.json")
+    return cand
 
 
 def main(argv=None):

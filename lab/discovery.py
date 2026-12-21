@@ -1238,9 +1238,13 @@ def run_summary(run, cfg):
 def candidate_rows(run_dir, runs_dir=None, limit=400):
     """Every candidate directory of a run with its outcome, the stage it reached, failed requirements and the Skills-catalogue id that opens
     its source, evaluation and refinement history (cand:<run under runs/>:<candidate>)."""
+    from lab import skills as skills_mod
     base = os.path.abspath(runs_dir or L.RUNS_DIR)
     run_rel = os.path.relpath(run_dir, base).replace(os.sep, "/")
+    run = L.cached(os.path.join(run_dir, "run.json"), L.read_json) or {}
+    run_kind = ((run.get("config") or {}).get("discovery") or {}).get("capability_kind") or "reactive"
     rows = []
+    catalogue = None
     cdir = os.path.join(run_dir, "candidates")
     try:
         names = sorted(os.listdir(cdir))
@@ -1252,6 +1256,17 @@ def candidate_rows(run_dir, runs_dir=None, limit=400):
             continue
         failed = c.get("failed_requirements") or []
         scr, st = c.get("screen") or {}, c.get("static_check") or {}
+        entry_id = f"cand:{run_rel}:{n}"
+        source_path = os.path.join(cdir, n, "skill.py")
+        has_source = os.path.isfile(source_path)
+        kind = skills_mod.capability_kind_at(source_path, c.get("capability_kind") or run_kind)
+        if c.get("outcome") == "accepted" or (not has_source and c.get("sha256")):
+            if catalogue is None:
+                catalogue = skills_mod.Catalogue(runs_dir=base)
+            entry = catalogue.discovery_entry(run_dir, n)
+            if entry:
+                entry_id, has_source = entry["id"], entry["has"]["source"]
+                kind = entry.get("capability_kind")
         rows.append({"candidate": n, "outcome": c.get("outcome"), "last_stage": c.get("last_stage"), "failed": failed,
                      # additive: why it failed, in separate categories, with the evidence the records keep
                      "failure_category": c.get("failure_category"), "repair_attempts": c.get("repair_attempts", c.get("format_retries_used")),
@@ -1265,16 +1280,19 @@ def candidate_rows(run_dir, runs_dir=None, limit=400):
                      "base": c.get("base_candidate"), "duplicate_of": c.get("duplicate_of") or c.get("behaviour_duplicate_of"),
                      "skill_id": c.get("skill_id"), "version": c.get("version"), "sha256": (c.get("sha256") or "")[:12],
                      "requirements": [c.get("dev_requirements_met"), c.get("dev_requirements_total")],
-                     "has_source": os.path.isfile(os.path.join(cdir, n, "skill.py")), "has_evaluation": os.path.isfile(os.path.join(cdir, n, "evaluation.json")),
-                     "entry_id": f"cand:{run_rel}:{n}"})
+                     "capability_kind": kind, "has_source": has_source, "has_evaluation": os.path.isfile(os.path.join(cdir, n, "evaluation.json")),
+                     "entry_id": entry_id})
     return rows
 
 
 def llm_call_summary(run_dir):
-    """Calls, seconds and tokens per agent role from llm_calls.json (generation cost; local models have no monetary cost)."""
-    calls = L.cached(os.path.join(run_dir, "llm_calls.json"), L.read_json)
-    calls = calls.get("calls") if isinstance(calls, dict) else calls
-    if not isinstance(calls, list):
+    """Calls, seconds and tokens per agent role from llm_calls.json or incremental llm_calls.jsonl (generation cost; local models have no monetary cost)."""
+    from skillforge.llm_calls import load_calls
+    calls = load_calls(run_dir)
+    if not calls:
+        raw = L.cached(os.path.join(run_dir, "llm_calls.json"), L.read_json)
+        calls = raw.get("calls") if isinstance(raw, dict) else raw
+    if not isinstance(calls, list) or not calls:
         return None
     out = {}
     for c in calls:

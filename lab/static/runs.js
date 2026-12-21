@@ -1129,15 +1129,15 @@ function renderCurve(s) {
 // ---- runs and the live snapshot ------------------------------------------------------------------------------------
 
 function runBadge(status) {
-    const cls = { finished: "finished", running: "running", incomplete: "stopped" }[status] || "stopped";
+    const cls = { finished: "finished", running: "running", failed: "failed", incomplete: "stopped", interrupted: "stopped", cancelled: "stopped" }[status] || "stopped";
     return el("span", { class: `badge ${cls}` }, status === "running" ? "training" : status || "—");
 }
 
 async function loadRuns() {
     let runs = [];
     try { runs = (await api("runs")).runs; } catch (e) { $("server-status").textContent = "server unreachable"; return runs; }
-    // only training runs: other folders in runs/ (skill libraries, imported packages) have no config.json
-    runs = runs.filter((r) => r.has_config !== false || r.status === "running");
+    // training runs and hybrid pipelines (including interrupted pre-PPO pipelines with persisted lifecycle state)
+    runs = runs.filter((r) => r.has_config !== false || r.status === "running" || !!r.lifecycle);
     // newest first: the run that is training, then by start time
     runs.sort((a, b) => (b.status === "running") - (a.status === "running") || String(b.started || "").localeCompare(String(a.started || "")));
     RUNS = runs;
@@ -1202,7 +1202,9 @@ function renderRunList() {
     const list = $("run-list");
     const shown = RUNS.filter((r) =>
         (runFilter === "all" || runVariant(r) === runFilter)
-        && (runStatusFilter === "all" || r.status === runStatusFilter));
+        && (runStatusFilter === "all"
+            || r.status === runStatusFilter
+            || (runStatusFilter === "incomplete" && ["incomplete", "interrupted", "failed", "cancelled"].includes(r.status))));
     const hidden = RUN && RUNS.some((r) => r.name === RUN) && !shown.some((r) => r.name === RUN);
     $("run-count").textContent = !RUNS.length ? "" : (shown.length === RUNS.length ? `${RUNS.length} run${RUNS.length === 1 ? "" : "s"}` : `${shown.length} of ${RUNS.length} runs`)
         + (hidden ? " · the selected run is hidden by the active filters" : "");
@@ -1212,7 +1214,7 @@ function renderRunList() {
     const scroll = list.scrollTop, focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : null;
     list.replaceChildren(...(shown.length ? shown.map((r) => el("button", { type: "button", class: "run-row" + (r.name === RUN ? " on" : ""), "data-run": r.name,
             title: r.source === "reference" ? `${r.name} (bundled reference run, read-only)` : r.name, "aria-current": r.name === RUN ? "true" : null, onclick: () => chooseRun(r.name) },
-        el("span", { class: "rn" }, r.name),
+        el("span", { class: "rn" }, r.display_name || r.name),
         el("span", { class: "rp" }, modelClassBadge(r.classification), r.source === "reference" ? el("span", { class: "tag", style: "margin-left:4px" }, "reference") : null),
         el("span", { class: "rs", title: "training timesteps" }, runSteps(r)),
         runBadge(r.status))) : [el("div", { class: "run-list-empty" }, RUNS.length ? "No runs match the current filters." : "No runs yet.")]));
@@ -1351,10 +1353,12 @@ const HEAT_STORE = "skillforge.liveheat.";        // the chosen heatmap type (ke
 
 const Heat = (function () {
     const layerSel = $("heat-layer");
+    const fileSel = $("heat-file");
     let state = "loading";                        // "loading" (nothing shown yet), "ready" or "none" (No heatmap available.)
     let wanted;                                   // "run/file" being shown or loaded; undefined = nothing requested yet
     let data = null;                              // the loaded heatmap (heatmaps/*.json)
     let token = 0;                                // a newer request supersedes a load still in flight
+    let curRun = null, curPoint = null;
 
     layerSel.replaceChildren(...HeatOverlay.LAYERS.map((L) => new Option(L.label, L.key)));
     layerSel.value = HeatOverlay.layerOf(localStorage.getItem(HEAT_STORE + "layer") || "deaths").key;
@@ -1363,13 +1367,13 @@ const Heat = (function () {
         $("heat-empty").hidden = state !== "none";
         $("heat-body").hidden = state !== "ready";
         layerSel.hidden = state !== "ready";
+        if (fileSel) fileSel.hidden = state !== "ready" || fileSel.options.length < 2;
         if (state === "ready") drawStaticHeat(data, HeatOverlay.image(data, layerSel.value));
         else clearCanvas();
     }
 
-    // the Heatmaps tab and the Training room show this run's model at this training point (null = none to show): show its heatmap
-    function sync(run, point) {
-        const file = run && point?.heatmap ? point.heatmap : null, key = file ? `${run}/${file}` : null;
+    function loadFile(run, point, file) {
+        const key = run && file ? `${run}/${file}` : null;
         if (key === wanted) return;                // already shown or loading
         wanted = key;
         const mine = ++token;
@@ -1385,10 +1389,32 @@ const Heat = (function () {
         }).catch(() => { if (mine === token) { data = null; state = "none"; render(); } });
     }
 
+    // the Heatmaps tab and the Training room show this run's model at this training point (null = none to show): show its heatmap
+    function sync(run, point) {
+        curRun = run; curPoint = point;
+        const list = (run && Array.isArray(point?.heatmaps) && point.heatmaps.length)
+            ? point.heatmaps
+            : (run && point?.heatmap ? [{ file: point.heatmap }] : []);
+        if (fileSel) {
+            const prev = fileSel.value;
+            const labelOf = (f) => {
+                const parts = [f.suite, f.episodes ? `${f.episodes} ep` : null, f.created || f.heatmap_id || f.file].filter(Boolean);
+                return parts.join(" · ");
+            };
+            fileSel.replaceChildren(...list.map((f) => new Option(labelOf(f), f.file)));
+            if (prev && list.some((f) => f.file === prev)) fileSel.value = prev;
+            else if (point?.heatmap && list.some((f) => f.file === point.heatmap)) fileSel.value = point.heatmap;
+            else if (list.length) fileSel.value = list[0].file;
+        }
+        const chosen = (fileSel && fileSel.value) || (run && point?.heatmap ? point.heatmap : null);
+        loadFile(run, point, chosen);
+    }
+
     // the selected run changed: drop what is shown until the new run's replay list says which heatmap it has
-    function clear() { wanted = undefined; token++; data = null; state = "loading"; render(); }
+    function clear() { curRun = null; curPoint = null; wanted = undefined; token++; data = null; state = "loading"; if (fileSel) fileSel.replaceChildren(); render(); }
 
     layerSel.addEventListener("change", () => { localStorage.setItem(HEAT_STORE + "layer", layerSel.value); if (state === "ready") render(); });
+    if (fileSel) fileSel.addEventListener("change", () => { if (curRun && curPoint && fileSel.value) loadFile(curRun, curPoint, fileSel.value); });
     return { sync, clear };
 })();
 

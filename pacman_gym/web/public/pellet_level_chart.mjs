@@ -3,7 +3,7 @@
 // Data: /api/compare's episodes.suites[suite][i].pellets_per_level (evals.jsonl). Nothing is estimated.
 
 import { el } from "./ui.mjs";
-import { fmtInt, loadChartJs, themeColors } from "./training_chart.mjs";
+import { fmtInt, loadChartJs, metricColor, rgba, themeColors } from "./training_chart.mjs";
 
 const PELLETS_PER_LEVEL = 244;      // 240 dots + 4 power pellets in every maze (pacman_gym/env.py)
 const SUITE_LABELS = {
@@ -25,6 +25,19 @@ export function pelletsByLevel(games) {
   return out;
 }
 
+export const isPelletLevelComplete = (r) => r.reached > 0 && r.cleared === r.reached;
+
+// Only show 100% when the level is genuinely complete; otherwise increase decimal precision so incomplete levels never round to 100%.
+export function formatPelletPct(r, minDecimals = 0) {
+  if (isPelletLevelComplete(r)) return `${minDecimals > 0 ? (100).toFixed(minDecimals) : 100}%`;
+  const pct = 100 * r.mean;
+  for (let d = minDecimals; d <= 3; d++) {
+    const s = pct.toFixed(d);
+    if (Number(s) < 100) return `${s}%`;
+  }
+  return `${(Math.floor(pct * 1000) / 1000).toFixed(3)}%`;
+}
+
 let current = null;
 document.addEventListener("sf:theme", () => {
   if (current && current.host.isConnected) current.draw({ animate: false });
@@ -44,17 +57,23 @@ async function drawBars(host, rows, n) {
     const canvas = el("canvas", { role: "img", "aria-label": "Average share of pellets eaten on each level" });
     host.replaceChildren(canvas);
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const barColor = metricColor("pellets", c.line);
+    const completeColor = c.pelletsComplete;
+    const completeFill = c.pelletsCompleteFill;
+    const completeLabel = c.pelletsCompleteLabel;
     // the average written above each bar
     const valueLabels = {
       id: "sfPelletValues",
       afterDatasetsDraw(ch) {
         const { ctx } = ch;
         ctx.save();
-        ctx.font = `600 12px ${c.font}`;
-        ctx.fillStyle = c.ink;
+        ctx.font = `600 11.5px ${c.mono}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ch.getDatasetMeta(0).data.forEach((bar, i) => ctx.fillText(`${Math.round(100 * rows[i].mean)}%`, bar.x, bar.y - 5));
+        ch.getDatasetMeta(0).data.forEach((bar, i) => {
+          ctx.fillStyle = isPelletLevelComplete(rows[i]) ? completeLabel : c.ink;
+          ctx.fillText(formatPelletPct(rows[i], 0), bar.x, bar.y - 5);
+        });
         ctx.restore();
       },
     };
@@ -64,7 +83,11 @@ async function drawBars(host, rows, n) {
       data: {
         labels: rows.map((r) => `Level ${r.level}`),
         datasets: [{
-          data: rows.map((r) => 100 * r.mean), backgroundColor: c.line, borderWidth: 0,         // c.line = --sf-chart-line, the cyan of the other charts
+          data: rows.map((r) => 100 * r.mean),
+          backgroundColor: rows.map((r) => rgba(isPelletLevelComplete(r) ? completeFill : barColor, c.barFillAlpha)),
+          hoverBackgroundColor: rows.map((r) => rgba(isPelletLevelComplete(r) ? completeFill : barColor, Math.min(1, c.barFillAlpha + 0.14))),
+          borderColor: rows.map((r) => rgba(isPelletLevelComplete(r) ? completeColor : barColor, c.barBorderAlpha)),
+          borderWidth: { top: 2, left: 1, right: 1, bottom: 0 },
           borderSkipped: "bottom", borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 64, categoryPercentage: 0.72,
         }],
       },
@@ -88,7 +111,7 @@ async function drawBars(host, rows, n) {
               label: (item) => {
                 const r = rows[item.dataIndex];
                 return [
-                  `${(100 * r.mean).toFixed(1)}% of pellets eaten on average (${fmtInt(Math.round(r.mean * PELLETS_PER_LEVEL))} of ${PELLETS_PER_LEVEL})`,
+                  `${formatPelletPct(r, 1)} of pellets eaten on average (${fmtInt(Math.round(r.mean * PELLETS_PER_LEVEL))} of ${PELLETS_PER_LEVEL})`,
                   `${r.reached} of ${n} game${n === 1 ? "" : "s"} reached this level, ${r.cleared} cleared it`,
                 ];
               },

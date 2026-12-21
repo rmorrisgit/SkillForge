@@ -65,7 +65,7 @@ class RewardObjective(gym.Wrapper):
     the game score and every evaluation metric are independent of the objective. info["reward_terms"] holds the
     step's terms (the five core terms, plus each active optional term)."""
 
-    def __init__(self, env, weights, gamma=0.99):
+    def __init__(self, env, weights, gamma=0.99, track_episode=False):
         super().__init__(env)
         self.weights = {t: float(weights[t]) for t in REWARD_TERMS}
         from skillforge import rewards
@@ -74,6 +74,8 @@ class RewardObjective(gym.Wrapper):
         # reward-terms-v3 gameplay shaping (rewards.Shaping): only when one of its terms is active, so every earlier config takes the original path
         self.shaping = rewards.Shaping(weights, gamma) if any(t in self.optional for t in rewards.SHAPING_TERMS) else None
         self.gamma = float(gamma)
+        self.episode_weights = {t: w for t, w in {**self.weights, **self.optional}.items() if w} if track_episode else None
+        self.episode_totals = None
         self.last = None
         self.extra = None                                  # optional-term state: (power-pellet tiles, ghost chain count, potential)
 
@@ -84,6 +86,8 @@ class RewardObjective(gym.Wrapper):
             self.extra = self._extra_state(obs, False)
         if self.shaping is not None:
             self.shaping.reset(obs)
+        if self.episode_weights is not None:
+            self.episode_totals = dict.fromkeys(self.episode_weights, 0.0)
         return obs, info
 
     # -- optional terms (skillforge/rewards.py)
@@ -112,10 +116,18 @@ class RewardObjective(gym.Wrapper):
     def snapshot_state(self):
         """What skillforge.snapshots captures: the original tuple when no optional term is active (unchanged), else both parts."""
         if self.shaping is not None:                         # reward-terms-v3: plus the shaping state
-            return self.last, self.extra, self.shaping.snapshot()
-        return self.last if not self.optional else (self.last, self.extra)
+            state = self.last, self.extra, self.shaping.snapshot()
+        else:
+            state = self.last if not self.optional else (self.last, self.extra)
+        return {"reward_state": state, "episode_totals": dict(self.episode_totals)} if self.episode_totals is not None else state
 
     def restore_state(self, state):
+        if isinstance(state, dict):
+            if self.episode_totals is not None:
+                self.episode_totals = dict(state["episode_totals"])
+            state = state["reward_state"]
+        elif self.episode_totals is not None:
+            raise ValueError("snapshot has no episode reward totals for this telemetry-enabled environment")
         if not self.optional:
             self.last = state
         elif self.shaping is not None:
@@ -142,10 +154,17 @@ class RewardObjective(gym.Wrapper):
             terms.update(extra)
             reward += sum(self.optional[t] * extra[t] for t in extra)
         info["reward_terms"] = terms
+        if self.episode_totals is not None:
+            for t, w in self.episode_weights.items():
+                self.episode_totals[t] += w * terms[t]
+            # Scalar columns keep the existing Monitor CSV portable. The final primitive step of an
+            # option also carries the complete episode totals, including time-limit truncation.
+            info.update({f"reward_{t}": total for t, total in self.episode_totals.items()})
+            info["reward_episode_raw"] = sum(self.episode_totals.values())
         return obs, reward, terminated, truncated, info
 
 
-def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False):
+def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False, track_episode=False):
     """One environment for a resolved config. noop_max overrides env.noop_max (evaluation suites). With an action
     mask (mask.mode != "none") the env is wrapped in sb3_contrib's ActionMasker, which only adds the action_masks()
     method that MaskablePPO reads; dynamics, observations and rewards are unchanged.
@@ -156,7 +175,8 @@ def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False):
         from skillforge.curriculum import CurriculumStart
         env = CurriculumStart(env, cfg["curriculum"])
     env = NoopStart(env, e["noop_max"] if noop_max is None else noop_max)
-    env = RewardObjective(env, cfg["reward"]["weights"], gamma=cfg["ppo"].get("gamma", 0.99))
+    env = RewardObjective(env, cfg["reward"]["weights"], gamma=cfg["ppo"].get("gamma", 0.99), track_episode=track_episode)
+    reward_keys = ("reward_episode_raw", *(f"reward_{t}" for t in env.episode_weights)) if track_episode else ()
     env = FeaturesV2(env)
     if cfg.get("features", {}).get("timers"):
         from skillforge.skills.hybrid_env import TimerFeatures
@@ -171,7 +191,7 @@ def make_env(cfg, noop_max=None, monitor_path=None, curriculum=False):
         from skillforge.skills.hybrid_env import HybridActions, build_space
         # max_option_steps > 1: multi-step hybrid PPO (capabilities run as options); the default 1 is the single-step semantics
         env = HybridActions(env, build_space(cfg), **obs_opts, max_option_steps=int(hy.get("max_option_steps", 1)), gamma=cfg["ppo"].get("gamma", 0.99))
-    keys = MONITOR_KEYS + (("curriculum_start", "start_level") if curriculum and cfg.get("curriculum") else ())
+    keys = MONITOR_KEYS + reward_keys + (("curriculum_start", "start_level") if curriculum and cfg.get("curriculum") else ())
     env = Monitor(env, filename=monitor_path, info_keywords=keys)
     mode = mask_mode(cfg)
     if mode != "none":
@@ -198,7 +218,7 @@ def make_vec_env(cfg, n_envs, noop_max=None, monitor_dir=None, curriculum=False)
     if monitor_dir:
         os.makedirs(monitor_dir, exist_ok=True)
     paths = [os.path.join(monitor_dir, f"env{i}") if monitor_dir else None for i in range(n_envs)]
-    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p, curriculum) for p in paths])
+    return DummyVecEnv([functools.partial(make_env, cfg, noop_max, p, curriculum, track_episode=True) for p in paths])
 
 
 def make_training_env(cfg, monitor_dir=None):

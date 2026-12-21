@@ -11,7 +11,7 @@ reproducible and evaluating during training does not change the training run. Me
 
 Results are saved as runs/<run>/eval_<label>.json or runs/references/<eval_hash>/<policy>.json and never
 overwritten. Each record carries the training_hash and eval_hash (skillforge.config)."""
-import argparse, contextlib, glob, json, os, random, re, sys, zipfile
+import argparse, contextlib, glob, json, os, random, re, sys, time, uuid, zipfile
 import numpy as np
 from stable_baselines3.common.vec_env import VecEnvWrapper
 
@@ -186,10 +186,93 @@ def reference_act(policy, venv, seed):
     raise ValueError(policy)
 
 
-def record(cfg, policy, results, label=None, timesteps=None, lineage=None):
-    return {"policy": policy, "label": label, "timesteps": timesteps, "action_mask": mask_mode(cfg) if policy == "ppo" else None,
+def checkpoint_provenance(run_dir, checkpoint=None, *, in_memory=False, root=None):
+    """Exact artifact identity of an evaluated policy: distinguishes a saved checkpoint on disk
+    from an unsaved in-memory policy, and associates checkpoint-specific normalization statistics."""
+    from skillforge import lineage as lineage_mod
+    from skillforge import normalization as norm_mod
+
+    path = model_path(run_dir, checkpoint)
+    saved = (not in_memory) and os.path.isfile(path)
+    return {
+        "policy_source": "saved_checkpoint" if saved else "in_memory_policy",
+        "checkpoint": "final" if checkpoint is None else int(checkpoint),
+        "model_file": lineage_mod._rel(path, root=root) if saved else None,
+        "model_sha256": lineage_mod._sha256(path) if saved else None,
+        "model_bytes": os.path.getsize(path) if saved else None,
+        "normalization": norm_mod.artifact_ref(path, root=root) if saved else None,
+    }
+
+
+EVAL_FILE_RE = re.compile(r"^eval_([A-Za-z0-9._-]+?)(?:__([A-Za-z0-9_-]+))?\.json$")
+
+
+def new_evaluation_id():
+    """Unique, time-sortable identifier for one evaluation record."""
+    return f"{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}"
+
+
+def standalone_eval_path(directory, stem, evaluation_id=None):
+    """Non-overwriting path for a standalone evaluation JSON file.
+    Uses `<stem>.json` when unused (preserving legacy naming), else `<stem>__<evaluation_id>.json`."""
+    base = os.path.join(directory, f"{stem}.json")
+    if not os.path.exists(base):
+        return base
+    eid = evaluation_id or new_evaluation_id()
+    cand = os.path.join(directory, f"{stem}__{eid}.json")
+    while os.path.exists(cand):
+        cand = os.path.join(directory, f"{stem}__{new_evaluation_id()}.json")
+    return cand
+
+
+def list_standalone_evaluations(run_dir):
+    """List all standalone eval_*.json files in `run_dir`, newest first, with provenance and suite summaries."""
+    if not run_dir or not os.path.isdir(run_dir):
+        return []
+    out = []
+    for fname in sorted(os.listdir(run_dir)):
+        m = EVAL_FILE_RE.match(fname)
+        if not m:
+            continue
+        fpath = os.path.join(run_dir, fname)
+        if not os.path.isfile(fpath):
+            continue
+        try:
+            with open(fpath, encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("suites"), dict):
+            continue
+        suites = {}
+        for sname, sdata in rec["suites"].items():
+            if isinstance(sdata, dict) and isinstance(sdata.get("summary"), dict):
+                suites[sname] = sdata["summary"]
+        mp = rec.get("model_provenance") if isinstance(rec.get("model_provenance"), dict) else None
+        out.append({
+            "file": fname,
+            "evaluation_id": rec.get("evaluation_id") or m.group(2) or fname[:-5],
+            "label": rec.get("label") or m.group(1),
+            "timesteps": rec.get("timesteps"),
+            "created": rec.get("created"),
+            "policy": rec.get("policy"),
+            "eval_hash": rec.get("eval_hash"),
+            "training_hash": rec.get("training_hash"),
+            "eval_protocol": rec.get("eval_protocol"),
+            "model_provenance": mp,
+            "suites": suites,
+            "bytes": os.path.getsize(fpath),
+        })
+    out.sort(key=lambda r: (r.get("created") or "", r["file"]), reverse=True)
+    return out
+
+
+def record(cfg, policy, results, label=None, timesteps=None, lineage=None, model_provenance=None, evaluation_id=None):
+    return {"evaluation_id": evaluation_id or new_evaluation_id(), "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "policy": policy, "label": label, "timesteps": timesteps, "action_mask": mask_mode(cfg) if policy == "ppo" else None,
             "training_hash": config_mod.training_hash(cfg), "eval_hash": config_mod.eval_hash(cfg),
             "eval_protocol": {k: v for k, v in cfg["eval"].items() if k != "freq"},
+            **({"model_provenance": model_provenance} if model_provenance is not None else {}),
             **({"lineage": lineage} if lineage is not None else {}),
             "suites": results}
 
@@ -261,13 +344,21 @@ def algorithm(cfg):
     return MaskablePPO
 
 
-def load_model(run_dir, checkpoint=None):
+def load_model(run_dir, checkpoint=None, training_env=None):
     path = model_path(run_dir, checkpoint)
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found; checkpoints: {list_checkpoints(run_dir)}")
     cfg_path = os.path.join(run_dir, "config.json")
     cfg = run_config(run_dir) if os.path.exists(cfg_path) else {}
+    if training_env is not None:
+        from skillforge import normalization
+        import warnings
+        status = normalization.restore(training_env, path, cfg)
+        if status["status"] == "unavailable":
+            warnings.warn(status["reason"], RuntimeWarning, stacklevel=2)
     try:
+        if training_env is not None:
+            return algorithm(cfg).load(path, env=training_env, device="cpu")
         return algorithm(cfg).load(path, device="cpu")
     except (ValueError, EOFError, zipfile.BadZipFile) as e:          # Stable-Baselines3 reports a damaged zip as ValueError
         raise ModelLoadError(f"could not load the model {path}: the file is damaged or was not saved by SkillForge ({e})") from e
@@ -347,8 +438,9 @@ def evaluate_run(run_dir, checkpoint=None, progress=False, record_replay=None, r
         close_all(envs)
     from skillforge import lineage as lineage_mod
     lin = lineage_mod.for_run(run_dir, checkpoint=checkpoint, current_steps=int(model.num_timesteps))
+    mp = checkpoint_provenance(run_dir, checkpoint, in_memory=False)
     rec = record(cfg, "ppo", results, label="final" if checkpoint is None else str(checkpoint),
-                 timesteps=int(model.num_timesteps), lineage=lin)
+                 timesteps=int(model.num_timesteps), lineage=lin, model_provenance=mp)
     if recorded_paths:
         rec["recorded_replays"] = recorded_paths
     return rec
@@ -384,11 +476,12 @@ def main(argv=None):
     if a.reference:
         cfg = config_mod.load_config(a.config, a.sets)
         rec = evaluate_reference(a.reference, cfg)
-        path = os.path.join(ROOT, "runs", "references", rec["eval_hash"], f"{a.reference}.json")
+        ref_dir = os.path.join(ROOT, "runs", "references", rec["eval_hash"])
+        path = standalone_eval_path(ref_dir, a.reference, rec["evaluation_id"])
         label = a.reference
     else:
         rec = evaluate_run(a.run, a.checkpoint, progress=a.progress, record_replay=a.record_replay, replay_select=a.replay_select)
-        path = os.path.join(a.run, f"eval_{rec['label']}.json")
+        path = standalone_eval_path(a.run, f"eval_{rec['label']}", rec["evaluation_id"])
         label = rec["label"]
         for sname, rpath in (rec.get("recorded_replays") or {}).items():
             print(f"recorded replay ({sname}): {rpath}", flush=True)

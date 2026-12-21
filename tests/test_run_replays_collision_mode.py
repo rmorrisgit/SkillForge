@@ -23,11 +23,13 @@ ACTIONS = [4] * 40 + [1] * 40 + [3] * 40 + [2] * 40        # a short fixed game:
 
 
 def run_cfg(collision_mode=None):
-    env = {"frame_skip": 4, "max_episode_steps": 10000}
-    if collision_mode is not None:
-        env["collision_mode"] = collision_mode
-    return {"env": env, "reward": {"objective": "score"}, "train": {"seed": 1}, "mask": {"mode": "none"},
-            "eval": {"seed": 0, "suites": [{"name": "det_fixed", "deterministic": True}]}}
+    from skillforge import config
+    cfg = config.load_config(None, [])
+    if collision_mode is None:
+        cfg["env"].pop("collision_mode", None)
+    else:
+        cfg["env"]["collision_mode"] = collision_mode
+    return cfg
 
 
 class Model:
@@ -48,6 +50,11 @@ class RecordGamesCollisionModeTests(unittest.TestCase):
         return {"noop_start": 0, "actions": list(ACTIONS), "metrics": metrics, "telemetry": {}}
 
     def record(self, cfg, metrics):
+        from skillforge import config
+        with open(os.path.join(self.run, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        with open(os.path.join(self.run, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump({"training_hash": config.training_hash(cfg), "eval_hash": config.eval_hash(cfg), "native_library_sha256": None}, f)
         with mock.patch.object(replay_mod, "play", return_value=([self.episode(metrics)], Model(), cfg)):
             return run_replays.record_games(self.run, "det_fixed", games=1)
 
@@ -58,6 +65,9 @@ class RecordGamesCollisionModeTests(unittest.TestCase):
             with mock.patch.object(replay_mod, "build", return_value={"format": replay_mod.FORMAT}) as build:
                 self.record(cfg, metrics)
             self.assertEqual(build.call_args.kwargs.get("collision_mode"), expected, cfg["env"])
+            experiment = build.call_args.kwargs["experiment"]
+            self.assertEqual(experiment["training"]["checkpoint_timesteps"], 1000)
+            self.assertEqual(experiment["evaluation"]["suite"], "det_fixed")
 
     def check_engine(self, mode):
         try:

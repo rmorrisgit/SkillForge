@@ -75,6 +75,17 @@ export function formatClock(seconds, forceHours = false) {
     return forceHours || h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+export function replayEnding(replay) {
+    const o = replay?.outcome || {};
+    if (o.terminated === true) return "Game over";
+    if (o.truncated === true) {
+        const limit = replay?.engine?.max_episode_steps;
+        return o.termination_reason === "time_limit" || (Number.isInteger(limit) && o.steps === limit)
+            ? "Truncated at the step limit" : "Truncated (reason not recorded)";
+    }
+    return "Replay ended";
+}
+
 // The optional telemetry of a replay, checked for consistency. Series that do not fit the recorded actions are dropped
 // (with a note) instead of being shown.
 export function readTelemetry(replay) {
@@ -227,7 +238,7 @@ export function analyzeReplay(game, replay) {
     // the end of the episode, from the recorded outcome
     const o = replay.outcome ?? {};
     if (n > 0) {
-        const text = o.terminated ? `Game over: score ${o.score ?? p.obs.score}` : o.truncated ? `Truncated at the step limit: score ${o.score ?? p.obs.score}` : `Replay ended: score ${p.obs.score}`;
+        const text = `${replayEnding(replay)}: score ${o.score ?? p.obs.score}`;
         const ev = addEvent(n, "episode_end", text, o.terminated !== undefined ? "recorded" : "reconstructed", { tick: p.obs.ticks });
         A.decisions[n - 1].tags.push("episode_end");
         ev.final = true;
@@ -387,12 +398,18 @@ export const POLICY_VARIANTS = {
     standard: "Standard", skill_aware: "Skill-aware", hybrid_single_step: "Single-step Hybrid", hybrid_multi_step: "Multi-step Hybrid",
 };
 
-export function replayVariant(replay) {
+export function replayVariant(replay, classification = null) {
     const cfg = replay?.experiment?.config ?? null, hy = cfg?.hybrid ?? {}, tel = replay?.telemetry ?? {}, th = tel.hybrid ?? null;
     const algo = replay?.experiment?.policy?.algorithm ?? null;
     const family = !algo ? "PPO" : /PPO/i.test(algo) ? "PPO" : algo;
-    const selects = !!th && Array.isArray(tel.decisions);                  // hybrid telemetry exists only for episodes the hybrid environment played
-    const steps = Number.isInteger(hy.max_option_steps) ? hy.max_option_steps : th?.steps_per_selection === "variable" ? 2 : 1;
+    const selects = (!!th && Array.isArray(tel.decisions)) || Array.isArray(replay?.hybrid?.selected);
+    const steps = Number.isInteger(hy.max_option_steps) ? hy.max_option_steps : Number.isInteger(th?.steps_per_selection) ? th.steps_per_selection : th?.steps_per_selection === "variable" ? 2 : 1;
+    if (!cfg && classification?.variant && (!selects || classification.policy === "hybrid")) {
+        return { variant: classification.variant, label: classification.label, inferred: false,
+                 executesCapabilities: classification.policy === "hybrid", observesCapabilities: classification.observations?.capabilities,
+                 observationLevel: classification.observations?.level ?? "none", maxOptionSteps: classification.max_option_steps ?? null,
+                 manifest: classification.capability_set?.manifest ?? null };
+    }
     let variant, inferred = false;
     if (hy.manifest && hy.availability_only && !selects) variant = "skill_aware";
     else if (selects || hy.manifest) variant = steps > 1 ? "hybrid_multi_step" : "hybrid_single_step";
@@ -412,11 +429,10 @@ export function replayLineage(replay) {
     const et = replay?.experiment?.training ?? {};
     const lin = replay?.experiment?.lineage ?? replay?.experiment?.extensions?.lineage ?? null;
     const isNum = (x) => typeof x === "number" && Number.isFinite(x);
-    const current = isNum(lin?.current_ppo_steps) ? lin.current_ppo_steps
-        : isNum(st.timesteps) ? st.timesteps
+    const current = isNum(et.checkpoint_timesteps) ? et.checkpoint_timesteps
         : isNum(s.timesteps) ? s.timesteps
-        : isNum(et.checkpoint_timesteps) ? et.checkpoint_timesteps
-        : isNum(et.trained_timesteps) ? et.trained_timesteps : null;
+        : isNum(st.timesteps) ? st.timesteps
+        : isNum(lin?.current_ppo_steps) ? lin.current_ppo_steps : null;
     const status = lin?.status ?? st.lineage_status ?? et.lineage_status ?? null;
     const inherited = isNum(lin?.inherited_ppo_steps) ? lin.inherited_ppo_steps
         : isNum(st.inherited_ppo_steps) ? st.inherited_ppo_steps
@@ -424,9 +440,9 @@ export function replayLineage(replay) {
     const cumulative = isNum(lin?.cumulative_ppo_steps) ? lin.cumulative_ppo_steps
         : isNum(st.cumulative_ppo_steps) ? st.cumulative_ppo_steps
         : isNum(et.cumulative_ppo_steps) ? et.cumulative_ppo_steps : null;
-    const verified = status === "complete" && isNum(cumulative) && isNum(inherited);
+    const verified = status === "complete" && isNum(current) && isNum(cumulative) && isNum(inherited) && cumulative === current + inherited;
     const hasInherited = verified && inherited > 0;
-    const incomplete = status != null && status !== "complete";
+    const incomplete = status != null && !verified;
     const reasons = Array.isArray(lin?.unknown_reasons) ? lin.unknown_reasons : [];
     const bcStages = lin?.behaviour_cloning?.stages || 0;
     const bcSamples = isNum(lin?.behaviour_cloning?.total_samples) ? lin.behaviour_cloning.total_samples : null;

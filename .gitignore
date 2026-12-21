@@ -21,6 +21,8 @@ bench/results_latest.txt
 bench/validate_results_latest.txt
 # training runs: models, checkpoints, logs and evaluation results (skillforge.train / skillforge.evaluate)
 /runs/
+# local source provenance snapshots (excluded from git and public exports by default)
+_source_snapshots/
 # replays recorded on this machine (skillforge.replay record, indexed in index.local.json). The bundled examples listed in
 # index.json stay tracked; to bundle a new one run `python -m lab.library freeze` and then `git add -f` the replay file.
 pacman_gym/web/replays/*.json

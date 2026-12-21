@@ -139,20 +139,50 @@ export function fadeFill(color, alpha) {
   };
 }
 
+const METRIC_TOKENS = {
+  ep_rew_mean: "--sf-metric-reward",
+  ep_len_mean: "--sf-metric-length",
+  score: "--sf-metric-score",
+  score_max: "--sf-metric-score-max",
+  completion_rate: "--sf-metric-completion",
+  levels_cleared: "--sf-metric-levels",
+  first_level_fraction: "--sf-metric-pellets",
+  pellets: "--sf-metric-pellets",
+  deaths: "--sf-metric-deaths",
+};
+
+export function metricToken(key) {
+  return METRIC_TOKENS[key] || "--sf-chart-line";
+}
+
+export function metricColor(key, fallback) {
+  const css = getComputedStyle(document.documentElement);
+  return css.getPropertyValue(metricToken(key)).trim() || fallback || css.getPropertyValue("--sf-chart-line").trim() || "#00e5ff";
+}
+
 export function themeColors() {
   const css = getComputedStyle(document.documentElement);
   const v = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
   return {
-    line: v("--sf-chart-line", "#35f6e6"),
-    fillAlpha: parseFloat(v("--sf-chart-fill-alpha", "0.22")) || 0.22,
-    grid: v("--sf-chart-grid", "rgba(147,157,186,0.14)"),
-    axis: v("--sf-border", "#1e2648"),
+    line: v("--sf-chart-line", "#22d3ee"),
+    fillAlpha: parseFloat(v("--sf-chart-fill-alpha", "0.11")) || 0.11,
+    bandAlpha: parseFloat(v("--sf-chart-band-alpha", "0.09")) || 0.09,
+    bandEdgeAlpha: parseFloat(v("--sf-chart-band-edge-alpha", "0.24")) || 0.24,
+    barFillAlpha: parseFloat(v("--sf-chart-bar-fill-alpha", "0.24")) || 0.24,
+    barBorderAlpha: parseFloat(v("--sf-chart-bar-border-alpha", "0.78")) || 0.78,
+    grid: v("--sf-chart-grid", "rgba(110,132,198,0.12)"),
+    axis: v("--sf-chart-axis", v("--sf-border", "#1e2648")),
     tick: v("--sf-muted", "#939dba"),
     ink: v("--sf-ink", "#e8ecf5"),
     panel: v("--sf-surface", "#0f1326"),
     panelBorder: v("--sf-border-hi", "#34437c"),
-    inherited: v("--sf-chart-inherited", "rgba(147,157,186,0.08)"),
+    inherited: v("--sf-chart-inherited", "rgba(110,132,198,0.065)"),
+    inheritedEdge: v("--sf-chart-inherited-edge", "rgba(147,157,186,0.38)"),
+    pelletsComplete: v("--sf-metric-pellets-complete", v("--sf-metric-score", "#f0d83a")),
+    pelletsCompleteFill: v("--sf-metric-pellets-complete-fill", v("--sf-metric-pellets-complete", "#f0d83a")),
+    pelletsCompleteLabel: v("--sf-metric-pellets-complete-label", v("--sf-metric-pellets-complete", "#f0d83a")),
     font: v("--sf-sans", "system-ui, sans-serif"),
+    mono: v("--sf-mono", "ui-monospace, monospace"),
   };
 }
 
@@ -207,21 +237,22 @@ async function drawChart(host, cfg) {
     const canvas = el("canvas", { role: "img", "aria-label": cfg.ariaLabel });
     host.replaceChildren(canvas);
     const { def, points, rolling, sparse } = cfg;
+    const line = metricColor(def.key, c.line);
     const tickFont = { family: c.font, size: 11 };
     const final = (p) => p?.label === "final";
     const datasets = [{
-      label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(c.line, 0.45) : c.line,
+      label: def.label, data: points, parsing: false, borderColor: rolling ? rgba(line, 0.45) : line,
       borderWidth: rolling ? 1.25 : 1.75, tension: 0, spanGaps: false, fill: "start", clip: 8,
-      backgroundColor: fadeFill(c.line, rolling ? c.fillAlpha * 0.6 : c.fillAlpha),
+      backgroundColor: fadeFill(line, rolling ? c.fillAlpha * 0.6 : c.fillAlpha),
       pointRadius: points.map((p) => (final(p) ? 4.5 : sparse ? 3 : 0)),
       pointHoverRadius: points.map((p) => (final(p) ? 5.5 : 4)),
-      pointBackgroundColor: points.map((p) => (final(p) ? c.panel : c.line)), pointBorderColor: c.line,
+      pointBackgroundColor: points.map((p) => (final(p) ? c.panel : line)), pointBorderColor: line,
       pointBorderWidth: points.map((p) => (final(p) ? 2 : 0)), order: 2,
     }];
     if (rolling) {
       datasets.push({
-        label: `Rolling average (${rolling.window} points)`, data: rolling.points, parsing: false, borderColor: c.line, borderWidth: 2,
-        tension: 0, spanGaps: false, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: c.line, order: 1, _rolling: true,
+        label: `Rolling average (${rolling.window} points)`, data: rolling.points, parsing: false, borderColor: line, borderWidth: 2,
+        tension: 0, spanGaps: false, fill: false, clip: 8, pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: line, order: 1, _rolling: true,
       });
     }
     const xs = points.map((p) => p.x);
@@ -276,7 +307,7 @@ async function drawChart(host, cfg) {
                 const tag = final(r) ? " (final model)" : "";
                 return ` ${def.label}: ${def.format(r.y)}${tag}`;
               },
-              labelColor: (item) => ({ borderColor: c.line, backgroundColor: item.dataset._rolling ? c.line : rgba(c.line, 0.45) }),
+              labelColor: (item) => ({ borderColor: line, backgroundColor: item.dataset._rolling ? line : rgba(line, 0.45) }),
             },
           },
         },
@@ -346,6 +377,7 @@ export function buildTrainingPerformanceSection(detail, lineage) {
   const render = () => {
     const metric = pickMetric(data, picked);
     const suite = pickSuite(metric);
+    out.style.setProperty("--sf-series-color", `var(${metricToken(metric.def.key)})`);
     metricSel.value = metric.id;
     suiteWrap.hidden = !metric.suites;
     if (metric.suites) {

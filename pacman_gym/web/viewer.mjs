@@ -8,10 +8,11 @@
 import { loadPacman, ROWS, COLS, ACTIONS } from "./pacman_wasm.js";
 import { createPlayer, verifyReplay, FORMAT } from "./replay.mjs";
 import { analyzeReplay, feedEntries, visibleCount, summaryAt, actionLabel, moveSummary, ARROWS, replayVariant,
-         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode } from "./activity.mjs";
+         replayTiming, elapsedSecondsAt, totalDurationSeconds, formatClock, replayLineage, replayEngineMode, replayEnding } from "./activity.mjs";
 import { mountLeaderboard } from "./leaderboard.mjs";
 import { statusColor, createAbilityIcon } from "./public/ability_icons.mjs";
-import { publicModels, modelForReplay } from "./public/model_info.mjs";
+import { formatObjectiveLabel, publicModels, modelForReplay, effectiveReplayCapabilities, effectiveReplayLineage } from "./public/model_info.mjs";
+import { catalogueRecordings, recordingRef, recordingUrl, findRecording } from "./public/replay_catalogue.mjs";
 import { createRewardStore, rewardStateAt, rewardEventSummary, formatComponentName, formatRewardValue, valueTone } from "./rewards_card.mjs";
 
 // SkillForge start-page logo: compact pixel style, three rows of 37 single-cell block characters (the Lab terminal's `credits` screen uses
@@ -116,14 +117,20 @@ const VIEWER_MARKUP = `
 <div id="right-col">
   <section id="heat-row" hidden aria-label="Heatmap overlay">
     <div id="heat-head">
-      <b>Heatmap</b>
-      <label class="heat-toggle" title="Show or hide the selected heatmap (H)"><input id="heat-on" type="checkbox"> <span>overlay</span></label>
+      <span class="heat-title"><b>Heatmap</b><span class="sfv-tip"><button type="button" class="sfv-tip-btn" aria-label="About heatmap overlay" aria-describedby="heat-head-tip" aria-expanded="false">?</button><span class="sfv-tip-pop" role="tooltip" id="heat-head-tip">Visualizes gameplay behaviour across one or more games from the selected evaluation.</span></span></span>
+      <label class="heat-toggle" title="Show or hide the selected heatmap (H)"><input id="heat-on" type="checkbox" disabled> <span>overlay</span></label>
     </div>
     <div id="heat-body">
       <div class="heat-controls">
-        <select id="heat-layer" aria-label="Heatmap metric"></select>
-        <!-- the heatmaps of the replay's own run only; it starts on the replay's own model (HeatOverlay.pick) and is hidden when the run has none -->
-        <select id="heat-file" aria-label="Heatmap of this run" hidden></select>
+        <div class="heat-field">
+          <label class="heat-label" for="heat-layer">Heatmap type</label>
+          <select id="heat-layer" aria-label="Heatmap type"></select>
+        </div>
+        <!-- the heatmaps of the replay's own run only; starts on the replay's own model (HeatOverlay.pick) and is hidden when the run has none -->
+        <div class="heat-field" id="heat-file-wrap" hidden>
+          <label class="heat-label" for="heat-file">Evaluation source</label>
+          <select id="heat-file" aria-label="Evaluation source"></select>
+        </div>
       </div>
       <div id="heat-name" class="dim" aria-live="polite"></div>
       <div class="heat-foot"><span id="heat-legend" class="dim"></span> <span id="heat-note" class="dim"></span></div>
@@ -137,13 +144,13 @@ const VIEWER_MARKUP = `
       <div id="act-modes" role="tablist">
         <button id="act-mode-moves" data-mode="moves" role="tab" title="Chosen moves with repeats grouped; click any row to seek">Moves</button>
         <button id="act-mode-moments" data-mode="moments" role="tab" title="Key gameplay events and skill streaks; pellet-by-pellet collection is omitted">Key moments</button>
-        <button id="act-mode-skills" data-mode="skills" role="tab" title="Capability selections and reconstructed or recorded execution runs">Skills</button>
+        <button id="act-mode-skills" data-mode="skills" role="tab" title="Recorded capability selections, grouped single-step selections and recorded multi-step executions">Skills</button>
         <button id="act-mode-rewards" data-mode="rewards" role="tab" title="Grouped reward events and cumulative episode reward; click any row to seek">Rewards</button>
       </div>
       <div id="act-note"><span id="act-note-text"></span><span class="sfv-tip" hidden><button type="button" class="sfv-tip-btn" aria-label="About this list" aria-describedby="act-note-tip" aria-expanded="false">?</button><span class="sfv-tip-pop" role="tooltip" id="act-note-tip"></span></span></div>
+      <div id="act-rew-sub" class="act-rew-sub" hidden><span id="act-rew-obj" class="act-rew-obj">—</span><span class="act-rew-provenance"><span id="act-rew-scale" class="act-rew-scale">—</span></span></div>
       <div id="act-rew-head" hidden>
         <div class="act-rew-row"><span class="act-rew-k">Episode reward</span><span id="act-rew-total" class="rew-num zero">0.00</span></div>
-        <div class="act-rew-sub"><span id="act-rew-obj" class="act-rew-obj">—</span><span id="act-rew-scale" class="act-rew-scale">Raw env reward</span></div>
       </div>
       <div id="act-feed" tabindex="-1"><button id="act-earlier" hidden>show earlier entries</button><div id="act-rows"></div><div id="act-empty" class="afoot"></div><button id="act-latest" hidden>jump to latest</button></div>
     </div>
@@ -159,13 +166,30 @@ if (!document.getElementById("brand-splash")) root.insertAdjacentHTML("afterbegi
 root.insertAdjacentHTML("beforeend", VIEWER_MARKUP);
 document.getElementById("landing-banner").textContent = SKILLFORGE_BANNER;
 
-const wasm = await (await fetch(new URL("pacman_core.wasm", import.meta.url))).arrayBuffer();     // beside this file, on whichever page loads it
 let game = null;                              // pathfinding baseline (created lazily only if ?mode=baseline is requested)
-const rgame = await loadPacman(wasm);         // legacy-engine replay playback
-const vgame = await loadPacman(wasm);         // legacy-engine whole-replay verification
+let legacyWasm = null, rgame = null, vgame = null;
 let strictWasm = null, rgameStrict = null, vgameStrict = null;
+async function loadLegacyWasm() {
+    if (!legacyWasm) {
+        const res = await fetch(new URL("pacman_core.wasm", import.meta.url));     // beside this file, on whichever page loads it
+        if (!res.ok) {
+            throw new Error(`WASM engine (pacman_core.wasm) is unavailable (HTTP ${res.status}). Run python bootstrap.py to build it.`);
+        }
+        legacyWasm = await res.arrayBuffer();
+    }
+    return legacyWasm;
+}
 async function enginesFor(data) {
-    if (replayEngineMode(data) !== "strict") return [rgame, vgame];
+    if (replayEngineMode(data) !== "strict") {
+        if (!rgame || !vgame) {
+            const buf = await loadLegacyWasm();
+            const play = await loadPacman(buf);         // legacy-engine replay playback
+            const ver = await loadPacman(buf);          // legacy-engine whole-replay verification
+            rgame = play;
+            vgame = ver;
+        }
+        return [rgame, vgame];
+    }
     if (!strictWasm) {
         const res = await fetch(new URL("pacman_core_strict.wasm", import.meta.url));
         if (!res.ok) {
@@ -342,6 +366,25 @@ function drawBaseline() {
 
 // ---- replays -------------------------------------------------------------------------------------------------
 let replay = null, player = null, playing = false, ends = 0, probsBoxMinH = 0;
+let loadedRecording = null, pendingRecording = null, replayStarted = false, lastPlaybackKey = null;
+
+function playbackState() {
+    if (pendingRecording) return { recordingId: pendingRecording.recording_id, status: "loading" };
+    if (!player || !loadedRecording) return {};
+    return { recordingId: loadedRecording.recording_id, status: player.k === player.n ? "completed" : playing ? "playing" : replayStarted ? "paused" : "loaded" };
+}
+
+function syncPlayback() {
+    const state = playbackState();
+    const key = `${state.recordingId || ""}|${state.status || ""}`;
+    if (key === lastPlaybackKey) return;
+    lastPlaybackKey = key;
+    document.body.dataset.recordingId = state.recordingId || "";
+    document.body.dataset.loadedRecordingId = loadedRecording?.recording_id || "";
+    document.body.dataset.playbackState = state.status || "";
+    markSelected(false);
+    leaderboard?.syncActive();
+}
 
 function pelletsLeft(o) { let n = 0; for (const t of o.tiles) n += t === 2 || t === 3; return n; }
 
@@ -361,9 +404,30 @@ const pct = (p) => `${(p * 100).toFixed(p > 0 && p < 0.1 ? 1 : 0)}%`;
 const arrow = (a) => (a < ARROWS.length ? ARROWS[a] : "◆");
 const MOVE_ARROW = { up: "▲", down: "▼", left: "◀", right: "▶" };
 
+function eventTitleAndDetail(e) {
+    const label = e.label ?? "", text = e.text ?? "";
+    if (!label) return [text, ""];
+    if (!text) return [label, ""];
+    if (text.toLowerCase().startsWith(label.toLowerCase())) {
+        return [label, text.slice(label.length).trim()];
+    }
+    if (e.type === "level_complete" || e.type === "fruit" || e.type === "ghost_eaten") {
+        const paren = text.indexOf(" (");
+        return paren > 0 ? [text.slice(0, paren), text.slice(paren + 1)] : [text, ""];
+    }
+    return [label, text];
+}
+
 function eventRow(e) {
     const row = el("div", `arow event ${e.type}`);
-    row.append(el("span", "t", `${e.tick !== undefined ? tickText(e.tick) : ""} · step ${e.k}  `), el("b", "", e.label ?? ""), ` ${e.text}`, el("span", "src", e.source));
+    const [heading, detail] = eventTitleAndDetail(e);
+    const prefix = `${e.tick !== undefined ? `${tickText(e.tick)} · ` : ""}step ${e.k}  `;
+    row.append(el("span", "t", prefix), el("b", "", heading));
+    if (detail) row.append(` ${detail}`);
+    // Shared provenance ("reconstructed" from verified replay simulation) lives in the Key Moments tooltip;
+    // preserve individual provenance badges only where an entry's source genuinely differs (e.g. "recorded").
+    if (e.source && e.source !== "reconstructed") row.append(el("span", "src", e.source));
+    row.title = `step ${e.k}: ${e.source === "recorded" ? "recorded replay outcome" : "reconstructed from verified replay simulation"}. Click to go there.`;
     return row;
 }
 function tickText(t) { const s = t / 60, m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; }
@@ -380,10 +444,10 @@ function skillRow(s, A) {
         const acts = s.actions.map((x) => `${x.action}${x.count > 1 ? "×" + x.count : ""}`).join(" ");
         const option = A.decisions.some((d) => d.optionStep !== null);       // multi-step recording: one row per execution, with its recorded end
         row.append(el("span", "t", `steps ${s.startStep}–${s.endStep}  `), el("span", "sel", s.skill.label),
-            el("span", "chip", option ? `ran ${s.length} step${s.length === 1 ? "" : "s"}` : `run of ${s.length}`),
+            el("span", "chip", option ? `ran ${s.length} step${s.length === 1 ? "" : "s"}` : s.length === 1 ? "1 selection" : `${s.length} consecutive selections`),
             el("div", "exec", (option ? `execution ended (${s.reason}): ${acts}` : `consecutive selections ended: ${acts}`) +
                 (s.next ? `; next decision: ${s.next.label}` : option ? "" : `; ${s.reason}`)));
-        row.lastChild.append(el("span", "src", option ? "recorded" : "reconstructed from the recorded selections"));
+        row.lastChild.append(el("span", "src", option ? "recorded" : "Grouped from recorded selections"));
     }
     return row;
 }
@@ -482,8 +546,9 @@ function refreshRow(row, A, k) {
 }
 
 function seekTo(k) {                             // used by activity entries: jump there and pause, like scrubbing the timeline
-    if (!player) return;
+    if (!player || pendingRecording) return;
     player.seek(k); playing = false; acc = 0;
+    replayStarted = true;
     drawReplay();
     if (player.k === player.n) reachedEnd();
 }
@@ -528,7 +593,7 @@ function renderInfo() {
     // one-line summary shown while the details are closed
     $("act-info-line").textContent = [A.deterministic === null ? "eval mode not recorded" : A.deterministic ? "deterministic" : "sampled",
         A.hasProbs ? "probabilities recorded" : "no probabilities", A.hasMask ? "mask recorded" : "mask not recorded",
-        replay ? replayVariant(replay).label : (A.isHybrid ? "hybrid" : null)].filter(Boolean).join(" · ") + (A.notes.length ? " · telemetry problems" : "");
+        replay ? replayVariant(replay, loadedRecording?.classification).label : (A.isHybrid ? "hybrid" : null)].filter(Boolean).join(" · ") + (A.notes.length ? " · telemetry problems" : "");
 }
 
 function renderSummary(k) {
@@ -579,16 +644,18 @@ function setModeButtons() {
         noteText.textContent = isMultiStep ? "Multi-step capability executions (hover for details)" : "Single-step capability selections (hover for details)";
         noteTip.textContent = isMultiStep
             ? "Each capability execution starts on a policy decision (option_step = 0) and continues until its termination condition or max_option_steps."
-            : "A skill runs for one environment step; the policy decides again at every step. Runs of repeated selections are reconstructed from the recorded choices.";
+            : "A single-step capability executes one environment step per selection. The policy makes a new decision at every step. Consecutive selections of the same capability are grouped for display.";
     } else if (feedMode === "moves") {
         noteText.textContent = "Grouped moves · click any row to seek";
         noteTip.textContent = "Repeated choices are grouped (×n); the probability is the first choice's. Routine noops while Pac-Man keeps moving are counted inside the move. Hover any row for details.";
     } else if (feedMode === "moments") {
         noteText.textContent = "Key gameplay events · click to seek";
-        noteTip.textContent = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Pellet-by-pellet counts are in the summary above.";
+        noteTip.textContent = "Power pellets, ghosts eaten, fruit, lives lost, level clears, and long pellet-less stretches. Gameplay events are reconstructed by deterministically re-running the recorded actions in the verified WASM engine (and skill streaks from consecutive recorded selections); entries taken directly from the replay's recorded outcome are labelled \"recorded\". Pellet-by-pellet counts are in the summary above.";
     } else if (feedMode === "rewards") {
         noteText.textContent = "Grouped reward events · click any row to seek";
-        noteTip.textContent = "Non-zero raw environment reward events with consecutive repeats grouped. Zero-value steps are omitted. Hover any row for component weights.";
+        updateRewardsNoteTip();
+        $("act-note").querySelector(".sfv-tip").hidden = false;
+        return;
     } else {
         noteText.textContent = "";
         noteTip.textContent = "";
@@ -596,25 +663,44 @@ function setModeButtons() {
     $("act-note").querySelector(".sfv-tip").hidden = !noteTip.textContent;
 }
 
+function updateRewardsNoteTip() {
+    if (feedMode !== "rewards") return;
+    const noteTip = $("act-note-tip");
+    const rs = rewardStore?.getState();
+    const reconstructed = rs?.status === "ready" && rs.timeline?.source === "reconstructed";
+    const paragraphs = [
+        "Shows raw environment rewards, distinct from gameplay score and normalized training rewards. Consecutive identical events are grouped, and zero-reward steps are hidden. Hover any row to view component weights.",
+        ...(reconstructed ? ["Reconstructed rewards are calculated using the recording's saved reward weights and current core reward formulas."] : []),
+    ];
+    noteTip.replaceChildren(...paragraphs.map((text) => {
+        const p = document.createElement("p");
+        p.textContent = text;
+        return p;
+    }));
+}
+
 function renderRewardHeader(k) {
+    const sub = $("act-rew-sub");
     const head = $("act-rew-head");
     const show = feedMode === "rewards";
+    sub.hidden = !show;
     head.hidden = !show;
     if (!show) return;
+    updateRewardsNoteTip();
     const rs = rewardStore?.getState();
     const totalEl = $("act-rew-total");
     const objEl = $("act-rew-obj");
     const scaleEl = $("act-rew-scale");
     if (!rs || rs.status === "idle") {
         objEl.textContent = "—";
-        scaleEl.textContent = "Raw env reward";
+        scaleEl.textContent = "—";
         totalEl.textContent = "—";
         totalEl.className = "rew-num zero";
         return;
     }
     objEl.textContent = rs.objective || "custom";
     if (rs.status === "loading") {
-        scaleEl.textContent = "Reconstructing…";
+        scaleEl.textContent = "Loading…";
         totalEl.textContent = "…";
         totalEl.className = "rew-num zero";
         return;
@@ -629,11 +715,8 @@ function renderRewardHeader(k) {
     const tone = valueTone(st.total);
     totalEl.textContent = formatRewardValue(st.total);
     totalEl.className = `rew-num ${tone}`;
-    // "reconstructed" only when the reward-version check passed (rewards_card.mjs / skillforge.replay.reward_version_check); otherwise
-    // the values are shown but labelled as not verified against the training reward implementation
-    const srcLabel = rs.timeline.source === "recorded" ? "recorded" : rs.exact === false ? "reconstructed (not verified)" : "reconstructed";
-    scaleEl.textContent = `Raw env · ${srcLabel}`;
-    scaleEl.title = "Cumulative raw environment reward (distinct from game score and training VecNormalize reward)." + (rs.note ? ` ${rs.note}` : "");
+    const reconstructed = rs.timeline.source === "reconstructed";
+    scaleEl.textContent = reconstructed ? "Reconstructed" : "Recorded";
 }
 
 function renderFeed(k) {
@@ -827,6 +910,7 @@ function hideSeekTip() {
 }
 
 function drawReplay() {
+    syncPlayback();
     if (!player) {
         drawIdleCanvas();
         setReplayControlsEnabled(false);
@@ -950,7 +1034,9 @@ function drawReplay() {
 }
 
 async function reachedEnd() {
-    const r = await player.check();
+    const ended = player, token = loadToken;
+    const r = await ended.check();
+    if (token !== loadToken || player !== ended || ended.k !== ended.n) return;
     ends++;
     document.body.dataset.replayEnd = r.ok ? "match" : "mismatch";
     document.body.dataset.replayEnds = String(ends);
@@ -974,23 +1060,49 @@ function replayProblem(data) {
 
 // load a replay given as text (an opened file) or as parsed JSON; problems are shown instead of thrown.
 // fromList: the replay is the listed file `name` (highlighted in the list); otherwise an opened file or a replay_url, and no row is selected
-async function openReplay(source, name, fromList = false, sourceRef = null) {
+function beginReplayRequest(ref) {
+    const token = ++loadToken;
+    pendingRecording = ref;
+    playing = false; acc = 0;
+    setReplayControlsEnabled(false);
+    syncPlayback();
+    return token;
+}
+
+function failReplayRequest(token, message) {
+    if (token !== loadToken) return;
+    pendingRecording = null;
+    setReplayControlsEnabled(Boolean(player));
+    if (listFile) $("replay-select").value = listFile;
+    syncPlayback();
+    showOpenError(message);
+}
+
+async function openReplay(source, ref, token) {
     try {
         const data = typeof source === "string" ? JSON.parse(source) : source;
         const problem = replayProblem(data);
         if (problem) throw new Error(problem);
-        const ref = sourceRef ?? (fromList ? { file: name } : {});
-        await loadReplay(data, name, ref);
+        if (token !== loadToken || !await loadReplay(data, ref, token) || token !== loadToken) return;
         document.body.dataset.replayError = "";
-        if (fromList && !listInfo.has(name)) { listInfo.set(name, fileInfo(data)); replayDataMap.set(name, data); renderList(); }
-        listFile = fromList ? name : null;
+        const fromList = listEntries.some(e => e.recording_id === ref.recording_id);
+        if (fromList) {
+            listInfo.set(ref.recording_id, fileInfo(data, ref)); replayDataMap.set(ref.recording_id, data);
+            listFile = ref.recording_id;
+            $("replay-select").value = listFile;
+            const info = listInfo.get(listFile);
+            if (listFilter !== "all" && (listFilter === "hybrid") !== info.isHybrid) listFilter = "all";
+            renderList();
+        } else listFile = null;
+        pendingRecording = null;
+        setReplayControlsEnabled(true);
         markSelected(true);
-        leaderboard?.syncActive();
+        syncPlayback();
         $("replay-pick").hidden = fromList;
         $("rl-opened").hidden = fromList;
-        $("rl-opened").textContent = fromList ? "" : `showing ${name} (not in this list)`;
+        $("rl-opened").textContent = fromList ? "" : `showing ${ref.file} (not in this list)`;
     } catch (e) {
-        showOpenError(`${name}: cannot open replay: ${e.message}`);
+        failReplayRequest(token, `${ref.file}: cannot open replay: ${e.message}`);
     }
 }
 
@@ -1002,9 +1114,9 @@ function setReplayControlsEnabled(enabled) {
 }
 
 function showOpenError(msg) {
-    $("replay-meta").textContent = msg;
+    if (!player) $("replay-meta").textContent = msg;
     $("replay-verify").className = "bad";
-    $("replay-verify").textContent = player ? "(the previously loaded replay is still shown)" : msg;
+    $("replay-verify").textContent = player ? `${msg} (the previously loaded replay is still shown)` : msg;
     if (!player) setReplayControlsEnabled(false);
     document.body.dataset.replayError = msg;
     document.body.dataset.replayErrors = String(Number(document.body.dataset.replayErrors || 0) + 1);
@@ -1023,10 +1135,15 @@ function shortLabel(entry) {
 }
 
 // ---- the replay list (left column) -------------------------------------------------------------------------------
-// One row per index entry. Rows start from the index title; each replay file's own source block (run, checkpoint, suite, episode, seed)
-// and policy variant then replace that, and recordings of the same run are grouped. The hidden #replay-select stays the selection model:
-// a row click sets it and dispatches "change", exactly like the URL (?replay=) and the automated checks do.
-let listEntries = [], listFile = null, listGrouped = false, listFilter = "all";
+// One row per index entry. The catalogue shows a simple "Loading…" placeholder until entries and their metadata
+// are ready, then renders the grouped cards with proper model names and metadata. The hidden #replay-select stays
+// the selection model: a row click sets it and dispatches "change", exactly like the URL (?replay=) and checks do.
+let listEntries = [], listFile = null, listGrouped = false, listFilter = "all", listReady = false, listLoadToken = 0;
+
+function hideInitialPageLoader() {
+    const loader = $("replays-loader");
+    if (loader) loader.hidden = true;
+}
 const listInfo = new Map();                          // file -> fileInfo(replay), filled in the background after the first replay loads
 const replayDataMap = new Map();                     // file -> parsed replay JSON (for standalone leaderboard fallback)
 const LIST_ENRICH_MAX = 400;                         // replay files read for their metadata (about 50 KB each); later rows keep their index title
@@ -1035,12 +1152,12 @@ const fmtSteps = (n) => (n >= 1e6 && n % 1e5 === 0 ? `${n / 1e6}M` : n >= 1e3 ? 
 const fmtInt = (n) => Number(n).toLocaleString("en-US");
 const ckName = (ck) => (ck === "final" ? "final model" : ck != null && ck !== "" ? `checkpoint ${typeof ck === "number" ? fmtSteps(ck) : ck}` : "model ?");
 
-function fileInfo(data) {
+function fileInfo(data, entry = null) {
     const s = data.source ?? {};
     let policy = null, isHybrid = false;
-    try { const v = replayVariant(data); policy = v.label + (v.inferred ? " (inferred)" : ""); isHybrid = v.executesCapabilities; } catch { /* no policy line */ }
+    try { const v = replayVariant(data, entry?.classification); policy = v.label + (v.inferred ? " (inferred)" : ""); isHybrid = v.executesCapabilities; } catch { /* no policy line */ }
     const lineage = replayLineage(data);
-    return { run: s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: lineage.current, lineage, isHybrid,
+    return { run: entry?.owner_display_name ?? entry?.owner_name ?? s.run ?? null, checkpoint: s.checkpoint ?? null, timesteps: lineage.current, lineage, isHybrid,
              engineMode: replayEngineMode(data),
              suite: s.suite ?? null, episode: s.episode ?? null,
              seed: s.seed ?? s.training?.seed ?? null, policy,
@@ -1050,7 +1167,7 @@ function fileInfo(data) {
 
 // what a row shows: from the replay file once read, else what the index title says
 function describe(e) {
-    const i = listInfo.get(e.file);
+    const i = listInfo.get(e.recording_id);
     if (i && !i.missing) {
         return { run: i.run ?? "run ?", lineage: i.lineage, steps: i.timesteps, policy: i.policy, isHybrid: i.isHybrid,
                  score: i.score, levelsCleared: i.levelsCleared, missing: false };
@@ -1058,7 +1175,7 @@ function describe(e) {
     const p = (e.title || "").split(" | ");
     const steps = (p[2] || "").match(/^([\d,]+) steps(?: \((.+)\))?/);
     const known = p.length >= 3 && /^seed \d+$/.test(p[1]) && steps;
-    return { run: known ? p[0] : e.title || e.file, lineage: null,
+    return { run: e.owner_display_name || (known ? p[0] : e.title || e.file), lineage: null,
              steps: known ? Number(steps[1].replace(/,/g, "")) : null, isHybrid: false,
              policy: null, score: null, levelsCleared: null, missing: Boolean(i?.missing) };
 }
@@ -1066,29 +1183,25 @@ function describe(e) {
 function listRow(e, inGroup) {
     const d = describe(e), lin = d.lineage;
     const b = el("button", "rrow" + (inGroup ? " in-group" : "") + (d.isHybrid ? " is-hybrid" : ""));
-    b.type = "button"; b.dataset.file = e.file; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
+    b.type = "button"; b.dataset.file = e.file; b.dataset.recordingId = e.recording_id; b.setAttribute("role", "option"); b.setAttribute("aria-selected", "false");
     b.title = e.title || d.run;
     if (!inGroup) b.append(el("span", "r-run", d.run));
     if (d.policy) b.append(el("span", "r-pol", d.policy));
-    if (lin?.verified) {
-        b.append(el("span", "r-cum", `Cumulative PPO: ${fmtInt(lin.cumulative)} steps`));
-    } else if (lin?.incomplete) {
-        b.append(el("span", "r-cum r-warn", "Cumulative PPO: unknown"));
-    } else if (d.steps != null) {
-        b.append(el("span", "r-cur", `${fmtInt(d.steps)} PPO steps`));
-    }
-    const outcomeParts = [];
-    if (d.score != null) outcomeParts.push(`Score ${fmtInt(d.score)}`);
-    if (d.levelsCleared != null) outcomeParts.push(`${fmtInt(d.levelsCleared)} ${d.levelsCleared === 1 ? "level" : "levels"} cleared`);
-    if (outcomeParts.length) b.append(el("span", "r-id", outcomeParts.join(" · ")));
+    const metaParts = [];
+    if (d.score != null) metaParts.push(`Score ${fmtInt(d.score)}`);
+    if (d.levelsCleared != null) metaParts.push(`${fmtInt(d.levelsCleared)} ${d.levelsCleared === 1 ? "level" : "levels"} cleared`);
+    const ppoSteps = lin?.verified && lin.cumulative != null ? lin.cumulative : (!lin?.incomplete && d.steps != null ? d.steps : null);
+    if (ppoSteps != null) metaParts.push(`${fmtInt(ppoSteps)} PPO steps`);
+    if (metaParts.length) b.append(el("span", "r-id", metaParts.join(" · ")));
     else if (d.missing) b.append(el("span", "r-id", "replay file not found"));
+    const status = el("span", "r-id r-playback"); status.hidden = true; b.append(status);
     return b;
 }
 
 function updateListFilters() {
     let hasHybrid = false, hasStandard = false;
     for (const e of listEntries) {
-        const info = listInfo.get(e.file);
+        const info = listInfo.get(e.recording_id);
         if (!info || info.missing) continue;
         if (info.isHybrid) hasHybrid = true; else hasStandard = true;
     }
@@ -1102,22 +1215,34 @@ function updateListFilters() {
     }
 }
 
+function showListLoading() {
+    const box = $("replay-list");
+    if (!box) return;
+    const msg = el("div", "afoot", "Loading…");
+    msg.setAttribute("role", "status");
+    msg.setAttribute("aria-live", "polite");
+    box.replaceChildren(msg);
+    $("rl-count").textContent = "";
+    $("rl-filters").hidden = true;
+}
+
 function renderList() {
     const box = $("replay-list");
-    if (!listEntries.length) return;
+    if (!listReady || !listEntries.length) return;
     updateListFilters();
     const visible = listFilter === "all" ? listEntries : listEntries.filter((e) => {
-        const info = listInfo.get(e.file);
+        const info = listInfo.get(e.recording_id);
         if (!info || info.missing) return true;
         return listFilter === "hybrid" ? info.isHybrid : !info.isHybrid;
     });
     $("rl-count").textContent = listFilter === "all" ? String(listEntries.length) : `${visible.length}/${listEntries.length}`;
-    const top = box.scrollTop, focused = document.activeElement?.closest?.(".rrow")?.dataset.file;
+    const top = box.scrollTop, focused = document.activeElement?.closest?.(".rrow")?.dataset.recordingId;
     const nodes = [];
     if (listGrouped) {
         const groups = new Map();
-        for (const e of visible) { const r = describe(e).run; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); }
-        for (const [run, list] of groups) {
+        for (const e of visible) { const r = e.owner_id || describe(e).run; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); }
+        for (const list of groups.values()) {
+            const run = describe(list[0]).run;
             if (list.length === 1) { nodes.push(listRow(list[0], false)); continue; }
             const g = el("div", "rgroup"); g.setAttribute("role", "group"); g.setAttribute("aria-label", run);
             g.append(el("div", "rgroup-head", run), ...list.map((e) => listRow(e, true)));
@@ -1127,7 +1252,7 @@ function renderList() {
     } else nodes.push(...visible.map((e) => listRow(e, false)));
     box.replaceChildren(...nodes);
     box.scrollTop = top;
-    if (focused) box.querySelector(`.rrow[data-file="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (focused) box.querySelector(`.rrow[data-recording-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     markSelected(false);
 }
 
@@ -1135,7 +1260,15 @@ function renderList() {
 function markSelected(reveal) {
     const box = $("replay-list");
     let on = null;
-    for (const r of box.querySelectorAll(".rrow")) { const s = r.dataset.file === listFile; r.setAttribute("aria-selected", String(s)); r.tabIndex = s ? 0 : -1; if (s) on = r; }
+    const state = playbackState();
+    for (const r of box.querySelectorAll(".rrow")) {
+        const s = r.dataset.recordingId === listFile && !pendingRecording;
+        r.setAttribute("aria-selected", String(s)); r.tabIndex = s ? 0 : -1; if (s) on = r;
+        const phase = r.dataset.recordingId === state.recordingId ? state.status : "";
+        r.dataset.playbackState = phase || "";
+        const status = r.querySelector(".r-playback");
+        status.hidden = !phase; status.textContent = phase ? phase[0].toUpperCase() + phase.slice(1) : "";
+    }
     if (!on) { const first = box.querySelector(".rrow"); if (first) first.tabIndex = 0; }
     if (on && reveal) {
         const t = on.offsetTop, b = t + on.offsetHeight;
@@ -1144,8 +1277,8 @@ function markSelected(reveal) {
 }
 
 // read each listed replay's own metadata (a few at a time), then show the list grouped by run
-async function enrichList() {
-    const todo = listEntries.filter((e) => !listInfo.has(e.file)).slice(0, LIST_ENRICH_MAX);
+async function enrichList(token = listLoadToken) {
+    const todo = listEntries.filter((e) => !listInfo.has(e.recording_id)).slice(0, LIST_ENRICH_MAX);
     let next = 0;
     const worker = async () => {
         while (next < todo.length) {
@@ -1154,15 +1287,19 @@ async function enrichList() {
                 const r = await fetch(e.fetch_url || (REPLAY_DIR + e.file));
                 if (r.ok) {
                     const data = await r.json();
-                    listInfo.set(e.file, fileInfo(data));
-                    replayDataMap.set(e.file, data);
-                } else listInfo.set(e.file, { missing: true });
+                    listInfo.set(e.recording_id, fileInfo(data, e));
+                    replayDataMap.set(e.recording_id, data);
+                } else listInfo.set(e.recording_id, { missing: true });
             } catch { /* unreadable: the row keeps its index title */ }
         }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    if (token !== listLoadToken) return;
     listGrouped = true;
+    listReady = true;
     renderList();
+    document.body.dataset.replayList = "ok";
+    document.body.dataset.replaysLoaded = String(listEntries.length);
     if (listFile) markSelected(true);
     leaderboard?.setReplayFallback(listEntries, replayDataMap);
 }
@@ -1171,8 +1308,8 @@ $("replay-list").addEventListener("click", (ev) => {
     const r = ev.target.closest(".rrow");
     if (!r) return;
     const sel = $("replay-select");
-    if (sel.value === r.dataset.file && listFile === r.dataset.file) return;
-    sel.value = r.dataset.file;
+    if (sel.value === r.dataset.recordingId && listFile === r.dataset.recordingId && !pendingRecording) return;
+    sel.value = r.dataset.recordingId;
     sel.dispatchEvent(new Event("change"));
 });
 $("replay-list").addEventListener("keydown", (ev) => {
@@ -1222,27 +1359,32 @@ function updateAboutDuration() {
     if (cell && replay) cell.textContent = formatClock(totalDurationSeconds(replay, analysis), totalDurationSeconds(replay, analysis) >= 3600);
 }
 
-function showMeta(data, name, ref = {}) {
-    const s = data.source ?? {}, o = data.outcome ?? {}, lin = replayLineage(data);
-    const variant = replayVariant(data);
-    const caps = replayCapabilities(data);
-    const checkpoint = s.checkpoint === "final" ? "final model" : s.checkpoint != null ? `checkpoint ${typeof s.checkpoint === "number" ? fmtSteps(s.checkpoint) : s.checkpoint}` : null;
-    const box = $("replay-meta");
-
-    const head = el("div", "ab-head");
-    const title = el("div", "ab-title", s.run ?? data.title ?? data.note ?? name);
-    title.title = data.title || data.note || name;
-    head.append(title);
-    if (checkpoint) head.append(el("div", "ab-sub", checkpoint));
-
+function buildAboutFacts(data, ref, model = null, skills = []) {
+    const s = data.source ?? {};
+    const lin = effectiveReplayLineage(replayLineage(data), model);
+    const variant = replayVariant(data, ref.classification ?? model?.classification);
+    const caps = effectiveReplayCapabilities(replayCapabilities(data), model, skills);
+    const inLab = root.classList.contains("in-lab");
     const facts = el("div", "ab-facts");
     facts.append(aboutFact("Policy", variant.label + (variant.inferred ? " (inferred)" : ""),
         variant.inferred ? "This file has no training configuration, so the policy type is inferred" : null));
-    facts.append(aboutFact("Engine", replayEngineMode(data) === "strict" ? "Strict" : "Legacy"));
+    if (inLab) {
+        facts.append(aboutFact("Engine", replayEngineMode(data) === "strict" ? "Strict" : "Legacy"));
+    }
+    const rawObjective = s.objective || s.training?.objective || model?.objective;
+    if (rawObjective) {
+        const objLabel = formatObjectiveLabel(rawObjective);
+        facts.append(aboutFact("Reward objective", objLabel, rawObjective !== objLabel ? rawObjective : null));
+    }
     if (caps.length) {
         const icons = el("span", "ab-icons");
         for (const c of caps) {
-            const frame = el("span", "ab-ico");
+            const href = c.id ? (inLab ? `/skills.html?id=${encodeURIComponent(c.id)}` : `/discoveries.html?id=${encodeURIComponent(c.id)}`) : null;
+            const frame = href ? el("a", "ab-ico") : el("span", "ab-ico");
+            if (href) {
+                frame.href = href;
+                frame.setAttribute("aria-label", c.name);
+            }
             frame.style.setProperty("--status-border", statusColor(c.status));
             frame.title = c.skill_id && c.version != null ? `${c.name} (${c.skill_id}@v${c.version})` : c.name;
             frame.append(createAbilityIcon(c, { size: 16 }));
@@ -1250,10 +1392,26 @@ function showMeta(data, name, ref = {}) {
         }
         facts.append(aboutFact("Capabilities", icons));
     }
-    if (lin.verified) facts.append(aboutFact("Cumulative PPO", `${fmtInt(lin.cumulative)} steps`, lin.hasInherited ? `${fmtInt(lin.inherited)} inherited + ${fmtInt(lin.current)} this run` : null));
+    if (lin.verified) facts.append(aboutFact(lin.hasInherited ? "Cumulative PPO" : "PPO steps", `${fmtInt(lin.cumulative)} steps`, lin.hasInherited ? `${fmtInt(lin.inherited)} inherited + ${fmtInt(lin.current)} this run` : null));
     else if (lin.current != null) facts.append(aboutFact(lin.incomplete ? "PPO (this run)" : "PPO steps", `${fmtInt(lin.current)} steps`,
         lin.incomplete ? `Cumulative PPO steps are not verified (lineage ${lin.status}${lin.reasons[0] ? ": " + lin.reasons[0] : ""})` : null));
     if (lin.bcStages > 0) facts.append(aboutFact("BC samples", lin.bcSamples != null ? fmtInt(lin.bcSamples) : "unknown", "Supervised behaviour-cloning samples, separate from PPO steps"));
+    return facts;
+}
+
+function showMeta(data, name, ref = {}) {
+    const s = data.source ?? {}, o = data.outcome ?? {};
+    const checkpoint = s.checkpoint === "final" ? "final model" : s.checkpoint != null ? `checkpoint ${typeof s.checkpoint === "number" ? fmtSteps(s.checkpoint) : s.checkpoint}` : null;
+    const box = $("replay-meta");
+
+    const head = el("div", "ab-head");
+    const displayName = ref.owner_display_name ?? ref.owner_name ?? s.run ?? data.title ?? data.note ?? name;
+    const title = el("div", "ab-title", displayName);
+    title.title = ref.owner_name || data.title || data.note || name;
+    head.append(title);
+    if (checkpoint) head.append(el("div", "ab-sub", checkpoint));
+
+    const facts = buildAboutFacts(data, ref, null, []);
 
     const pellets = (o.pellets_per_level ?? []).reduce((a, b) => a + b, 0);
     const recorded = el("div", "ab-recorded");
@@ -1266,72 +1424,91 @@ function showMeta(data, name, ref = {}) {
     if (Array.isArray(o.pellets_per_level)) small.append(aboutFact("Pellets collected", fmtInt(pellets)));
     const dur = el("span", ""); dur.id = "ab-duration";
     small.append(aboutFact("Duration", dur));
+    small.append(aboutFact("Ending", replayEnding(data)));
     // the evaluation suite in plain words (det_noop30 = deterministic, variable start) instead of its internal name
-    if (s.deterministic != null) small.append(aboutFact("Action selection", s.deterministic ? "Deterministic" : "Stochastic"));
+    const evalFacts = el("div", "ab-facts ab-eval-facts");
+    if (s.deterministic != null) evalFacts.append(aboutFact("Action selection", s.deterministic ? "Deterministic" : "Stochastic"));
     const variable = /noop/.test(s.suite ?? "") ? true : /fixed/.test(s.suite ?? "") ? false : Number.isInteger(data.noop_start) ? data.noop_start > 0 : null;
-    if (variable != null) small.append(aboutFact("Starting conditions", variable ? "Variable" : "Fixed"));
-    if (Number.isInteger(data.noop_start)) small.append(aboutFact("Start delay", `${data.noop_start} ${data.noop_start === 1 ? "step" : "steps"}`, null,
+    if (variable != null) evalFacts.append(aboutFact("Starting conditions", variable ? "Variable" : "Fixed"));
+    if (Number.isInteger(data.noop_start)) evalFacts.append(aboutFact("Start delay", `${data.noop_start} ${data.noop_start === 1 ? "step" : "steps"}`, null,
         helpTip("start-delay-tip", "About the start delay", "Steps where Pac-Man does nothing before the policy takes over. With variable starting conditions it is chosen at random (up to 30 steps), so each game begins from a different position of the ghosts; with fixed starting conditions it is 0.")));
-    if (s.episode != null) small.append(aboutFact("Episode", String(s.episode)));
+    if (s.episode != null) evalFacts.append(aboutFact("Episode", String(s.episode)));
+    if (s.suite) evalFacts.append(aboutFact("Evaluation suite", s.suite));
     recorded.append(rhead, stats, small);
+    if (evalFacts.childElementCount) recorded.append(evalFacts);
 
     const link = el("a", "ab-model-link", "View in Models →");
     link.id = "about-model-link"; link.hidden = true;
-    box.replaceChildren(head, facts, recorded, link);
+    const notes = (ref.metadata_notes || []).map(note => el("div", "afoot", note));
+    box.replaceChildren(head, facts, recorded, ...notes, link);
     updateAboutDuration();
     document.body.dataset.aboutModel = "";
-    resolveAboutModel(data, name, ref, link);
+    resolveAboutModel(data, name, ref, link, facts);
 }
 
 // the model this replay belongs to, from the public catalogue (/api/library): local, reference or imported id. Hidden when there is none (no Lab behind this page, or an unlisted model).
 let aboutCatalogue = null;
+let aboutSkillsCache = null;
 function aboutModels() {
     aboutCatalogue ??= fetch("/api/library", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((d) => publicModels(d?.entries)).catch(() => []);
     return aboutCatalogue;
 }
-async function resolveAboutModel(data, name, ref, link) {
+function aboutSkills() {
+    aboutSkillsCache ??= fetch("/api/skills", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((d) => (Array.isArray(d?.entries) ? d.entries : [])).catch(() => []);
+    return aboutSkillsCache;
+}
+async function resolveAboutModel(data, name, ref, link, factsEl) {
     const token = loadToken;
-    const entry = listEntries.find((e) => e.file === (ref.file ?? name));
-    const models = await aboutModels();
+    const [models, skills] = await Promise.all([aboutModels(), aboutSkills()]);
     if (token !== loadToken) return;                       // another replay loaded meanwhile
-    const id = modelForReplay(models, { file: ref.file ?? name, run: data.source?.run ?? null, modelId: entry?.modelId ?? null, url: ref.url ?? entry?.fetch_url ?? null });
+    const id = modelForReplay(models, { file: ref.file ?? name, run: data.source?.run ?? null, modelId: ref.owner_id ?? null, url: ref.fetch_url ?? null });
+    const model = id ? models.find((m) => m.id === id) ?? null : null;
+    if (factsEl?.isConnected && (model || skills.length)) {
+        factsEl.replaceWith(buildAboutFacts(data, ref, model, skills));
+    }
     if (!id) return;
     link.href = `/models.html?id=${encodeURIComponent(id)}`;
     link.hidden = false;
     document.body.dataset.aboutModel = id;
 }
 
-async function loadReplay(data, name, sourceRef = {}) {
+async function loadReplay(data, sourceRef, token) {
     const [playEng, verEng] = await enginesFor(data);
-    const p = createPlayer(playEng, data).reset();     // may throw; the current replay stays loaded then
-    replay = data; player = p; playing = false; acc = 0;
-    setReplayControlsEnabled(true);
+    if (token !== loadToken) return false;
+    const v = await verifyReplay(verEng, data);
+    if (token !== loadToken) return false;
+    const p = createPlayer(playEng, data).reset();
+    replay = data; player = p; playing = false; acc = 0; replayStarted = false;
+    loadedRecording = sourceRef;
     probsBoxMinH = 0; $("probs-box").style.minHeight = "";
     const timing = replayTiming(data);
     $("speed-note").textContent = `(1x = real time, ${fmtStepRate(timing.stepsPerSecond)} steps/s)`;
-    heat?.setRun(data.source?.run ?? null, data.source?.checkpoint ?? null);
-    const token = ++loadToken;                       // a newer load makes this one's late results obsolete
+    heat?.setRun(sourceRef.owner_name ?? data.source?.run ?? null, data.source?.checkpoint ?? null, sourceRef.owner_display_name ?? null);
     analysis = null; analysisError = ""; resetFeed();
     $("timeline").max = player.n;
     hideSeekTip();
-    showMeta(data, name, sourceRef);
+    showMeta(data, sourceRef.file, sourceRef);
     $("replay-result").textContent = "";
     document.body.dataset.replayEnd = "";
-    const v = await verifyReplay(verEng, data);
     $("replay-verify").className = v.ok ? "ok" : "bad";
     $("replay-verify").textContent = v.ok ? "Recording verified in WASM" : `Recording does not verify in WASM: ${v.problems.join("; ")}`;
     $("replay-verify").title = v.ok ? `Outcome and final state digest ${v.outcome.final_obs_digest}` : "";
     document.body.dataset.replayVerified = v.ok ? "ok" : "fail";
-    document.body.dataset.replayFile = name;
+    document.body.dataset.replayFile = sourceRef.file;
     if (token === loadToken) {
         try { analysis = analyzeReplay(verEng, data); }       // after the verification above, on the same independent engine instance
         catch (e) { analysis = null; analysisError = `activity log unavailable: ${e.message}`; }
         document.body.dataset.activity = analysis ? (analysis.isHybrid ? "hybrid" : "ok") : "error";
         renderTimelineMarkers();
         updateAboutDuration();
-        rewardStore?.load(data, { engine: verEng, file: sourceRef.file ?? null, url: sourceRef.url ?? null });
+        const staticFile = sourceRef.fetch_url?.startsWith("/replays/");
+        const rewardUrl = sourceRef.fetch_url;
+        const rewardOpts = { engine: verEng, file: staticFile ? sourceRef.file : null, url: staticFile ? null : rewardUrl };
+        if (rewardStore) rewardStore.load(data, rewardOpts);
+        else pendingRewardLoad = [data, rewardOpts];
     }
     drawReplay();
+    return true;
 }
 
 // index.json: the bundled examples; index.local.json (optional, git-ignored): replays recorded on this machine
@@ -1343,91 +1520,62 @@ async function localEntries() {
     } catch { return []; }
 }
 
-async function referenceEntries() {
-    try {
-        const r = await fetch("/api/library", { cache: "no-cache" });
-        if (!r.ok) return [];
-        const lib = await r.json();
-        const out = [];
-        for (const e of lib.entries || []) {
-            if (e.source !== "reference") continue;
-            for (const rp of e.replays || []) {
-                const m = /replay_url=([^&]+)/.exec(rp.url || "");
-                out.push({ file: rp.file, title: rp.title || `${e.name}: ${rp.file}`, reference: true, modelId: e.id,
-                           fetch_url: m ? decodeURIComponent(m[1]) : (REPLAY_DIR + rp.file) });
-            }
-        }
-        return out;
-    } catch { return []; }
+async function catalogueEntries() {
+    const models = await aboutModels();
+    return catalogueRecordings(models);
 }
 
-// want: the file to select (default ?replay=); select: false keeps the replay that is playing (a list refresh). The list can be loaded again.
+// Model-owned recordings come from the same catalogue used by Models and the leaderboard.
+// Legacy static indexes are a fallback for standalone recordings, identified by their global URL.
 async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true } = {}) {
+    const myListToken = ++listLoadToken;
     const sel = $("replay-select");
-    const playingFile = sel.value;
-    sel.replaceChildren();
-    let entries;
+    if (!listReady) showListLoading();
+    const entries = new Map();
+    aboutCatalogue = null;
+    for (const ref of await catalogueEntries()) {
+        entries.set(ref.recording_id, ref);
+        if (ref.classification) {
+            const source = {run: ref.source_run, checkpoint: ref.checkpoint, timesteps: ref.timesteps,
+                            training: ref.training, suite: ref.suite, episode: ref.episode};
+            listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine}, ref));
+        }
+    }
     try {
         const r = await fetch(REPLAY_DIR + "index.json", { cache: "no-cache" });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        entries = (await r.json()).replays;
-        if (!Array.isArray(entries)) throw new Error("no replay list");
-        const seen = new Set(entries.map((e) => e.file));
-        for (const e of [...(await referenceEntries()), ...(await localEntries())]) {
-            if (!seen.has(e.file)) { seen.add(e.file); entries.push(e); }
+        const indexed = r.ok ? (await r.json()).replays : [];
+        for (const e of [...(Array.isArray(indexed) ? indexed : []), ...await localEntries()]) {
+            const ref = recordingRef(e);
+            if (ref && !entries.has(ref.recording_id)) entries.set(ref.recording_id, ref);
         }
-    } catch {
-        sel.hidden = true;
-        $("replay-list").replaceChildren(el("div", "afoot", "Replay list not available (replays/index.json could not be loaded)."));
-        $("replay-meta").textContent = "Replay list not available (replays/index.json could not be loaded).";
-        document.body.dataset.replayList = "missing";
-        document.body.dataset.replaysLoaded = "0";
-        return;
+    } catch { /* the model catalogue may still be available */ }
+    if (myListToken !== listLoadToken) return;
+    listEntries = [...entries.values()];
+    sel.replaceChildren();
+    for (const e of listEntries) {
+        const opt = document.createElement("option");
+        opt.value = e.recording_id; opt.textContent = shortLabel(e); opt.title = e.title || e.file;
+        sel.append(opt);
     }
-    if (entries.length === 0) {
-        sel.hidden = true;
-        // the public deployment has no Lab to record from: say only that there is nothing to watch yet
-        $("replay-list").replaceChildren(el("div", "afoot", PUBLIC_SITE ? "No replays have been published yet." : "No replays yet. Record one from a trained model."));
+    if (!listEntries.length) {
+        listReady = true;
+        $("replay-list").replaceChildren(el("div", "afoot", PUBLIC_SITE ? "No replays have been published yet." : "No recorded replays."));
         $("rl-count").textContent = "0";
-        $("replay-meta").textContent = PUBLIC_SITE ? "No replays have been published yet. Check back soon."
-            : "No replays yet. Record one from a trained model (Lab Replay page, Record replay, or " +
-              "python -m skillforge.replay record runs/<run>), or import a model package that carries replays.";
         document.body.dataset.replayList = "empty";
         document.body.dataset.replaysLoaded = "0";
         return;
     }
-    for (const e of entries) {
-        const opt = document.createElement("option");
-        opt.value = e.file; opt.textContent = shortLabel(e) + (e.reference ? " · reference" : e.local ? " · recorded here" : ""); opt.title = e.title || e.file;
-        if (e.local) opt.dataset.local = "1";
-        if (e.reference) opt.dataset.reference = "1";
-        sel.append(opt);
-    }
-    if (want && entries.some((e) => e.file === want)) sel.value = want;
-    else if (!select && playingFile && entries.some((e) => e.file === playingFile)) sel.value = playingFile;
-    listEntries = entries;
-    $("rl-count").textContent = String(entries.length);
-    renderList();
-    document.body.dataset.replayList = "ok";
-    document.body.dataset.replaysLoaded = String(entries.length);
+    const requested = want ? findRecording(listEntries, want) : null;
+    if (requested) sel.value = requested.recording_id;
+    else if (listFile && listEntries.some(e => e.recording_id === listFile)) sel.value = listFile;
+    enrichList(myListToken);
     if (select) {
-        if (want && !entries.some((e) => e.file === want)) {
-            if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(want)) {
-                try {
-                    const r = await fetch(REPLAY_DIR + want, { cache: "no-cache" });
-                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                    await openReplay(await r.text(), want, false, { file: want });
-                } catch (e) {
-                    showOpenError(`${want}: cannot load requested replay: ${e.message}`);
-                }
-            } else {
-                showOpenError(`${want}: requested replay not found`);
-            }
-        } else {
-            await selectReplay();
-        }
+        if (requested || !want) await selectReplay();
+        else if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(want) && !listEntries.some(e => e.file === want)) {
+            const ref = recordingRef({file: want});
+            if (ref) await requestReplay(ref);
+        } else showOpenError(`${want}: recording identity is ambiguous or not found; open its Models link instead.`);
     }
-    enrichList();                                    // in the background: the selected replay is already playing
 }
 
 // A host page that records replays (the Lab's Replay page) asks for the list again after a recording, optionally opening one file:
@@ -1439,50 +1587,45 @@ root.addEventListener("sfv:reload", (ev) => {
     loadList(open ? { want: open, select: true } : { want: null, select: !player });
 });
 
-async function selectReplay() {
-    const f = $("replay-select").value;
-    const entry = listEntries.find((e) => e.file === f);
-    const url = entry?.fetch_url || (REPLAY_DIR + f);
-    $("replay-meta").textContent = `Loading ${f}…`;
-    let text;
+async function requestReplay(ref) {
+    const token = beginReplayRequest(ref);
+    if (!player) $("replay-meta").textContent = `Loading ${ref.file}?`;
     try {
-        const r = await fetch(url);
+        const r = await fetch(ref.fetch_url, { cache: "no-cache" });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        text = await r.text();
+        if (token !== loadToken) return;
+        await openReplay(await r.text(), ref, token);
     } catch (e) {
-        showOpenError(`${f}: cannot load: ${e.message}`);
-        return;
+        failReplayRequest(token, `${ref.file}: cannot load: ${e.message}`);
     }
-    await openReplay(text, f, true, entry?.fetch_url ? { url: entry.fetch_url } : { file: f });
 }
 
-// ?replay_url=/api/library/replay/<experiment>/<file>.json or /api/games/<run>/<file>.json opens a replay served by
-// the Lab server (same origin). It is checked like any other replay file before it plays; invalid or missing URLs show
-// an error instead of silently falling back to another recording.
+async function selectReplay() {
+    const ref = findRecording(listEntries, $("replay-select").value);
+    if (ref) await requestReplay(ref);
+}
+
 async function openUrlParam() {
-    const u = new URLSearchParams(location.search).get("replay_url");
-    if (!u) return;
-    if (!/^\/api\/(?:library\/replay\/(?:(?:imported|reference):)?|games\/)[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) {
-        showOpenError(`${u}: unsupported replay URL`);
+    const url = new URLSearchParams(location.search).get("replay_url");
+    if (!url) return;
+    const id = recordingUrl(url);
+    if (!id) {
+        showOpenError(`${url}: unsupported replay URL`);
         return;
     }
-    try {
-        const r = await fetch(u, { cache: "no-cache" });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        await openReplay(await r.text(), u.split("/").pop(), false, { url: u });
-    } catch (e) {
-        showOpenError(`${u}: cannot load: ${e.message}`);
-    }
+    const entry = findRecording(listEntries, id);
+    await requestReplay(entry || {recording_id: id, fetch_url: id, file: id.split("/").pop()});
 }
 
 function togglePlay() {
-    if (!player) return;
+    if (!player || pendingRecording) return;
     if (!playing && player.k === player.n) player.seek(0);
-    playing = !playing; acc = 0; drawReplay();
+    playing = !playing; replayStarted = true; acc = 0; drawReplay();
 }
 function stepBy(delta) {
-    if (!player) return;
+    if (!player || pendingRecording) return;
     playing = false; acc = 0;
+    replayStarted = true;
     player.seek(player.k + delta);
     drawReplay();
     if (player.k === player.n) reachedEnd();
@@ -1502,11 +1645,13 @@ canvas.addEventListener("click", () => { if (mode === "replay") togglePlay(); })
 $("play").addEventListener("click", togglePlay);
 $("step-back").addEventListener("click", () => stepBy(-1));
 $("step-fwd").addEventListener("click", () => stepBy(1));
-$("restart").addEventListener("click", () => { if (player) { player.seek(0); playing = true; acc = 0; actStick = true; drawReplay(); } });
+$("restart").addEventListener("click", () => { if (player && !pendingRecording) { player.seek(0); playing = true; replayStarted = true; acc = 0; actStick = true; drawReplay(); } });
 $("speed").addEventListener("change", () => { acc = 0; drawReplay(); });
 $("timeline").addEventListener("input", () => {
-    if (!player) return;
-    player.seek(Number($("timeline").value)); drawReplay();
+    if (!player || pendingRecording) return;
+    player.seek(Number($("timeline").value)); replayStarted = true;
+    if (player.k === player.n) playing = false;
+    drawReplay();
     if (timelineScrubbing || timelineHovering || document.activeElement === $("timeline")) showSeekTip(player.k);
     if (player.k === player.n) { playing = false; reachedEnd(); }
 });
@@ -1526,57 +1671,52 @@ window.addEventListener("pointercancel", () => { if (!timelineScrubbing) return;
 // Offered when the viewer is served by the Lab (the home page or the Replay page): heatmaps come from /api/heatmaps, and the
 // full-width leaderboard reuses /api/library + /api/compare. Opened on its own (pacman_gym/web), the viewer works cleanly
 // with a standalone replay-derived leaderboard and zero Lab requests.
-let heat = null, leaderboard = null;
-try {
-    await import(new URL("/heatoverlay.js", location.href).href);
-    const r = await fetch("/api/heatmaps");
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    // The main page always opens with the overlay off (a choice saved by an earlier visit is not restored); the Lab's Replay page keeps its saved choice.
-    // (nor a layer: the heatmap picker starts on "Select heatmap…")
-    if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); localStorage.removeItem("skillforge.overlay.layer"); } catch { /* ignore */ } }
-    heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
-                                  note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
-    $("heat-row").hidden = false;
-    heat.refresh();
-} catch { heat = null; }
+let heat = null, leaderboard = null, rewardStore = null, pendingRewardLoad = null;
+function watchRecording(ref) {
+    const entry = findRecording(listEntries, ref.recording_id) || ref;
+    if (loadedRecording?.recording_id === entry.recording_id && !pendingRecording) togglePlay();
+    else requestReplay(entry);
+    (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
+}
+async function initBackendFeatures() {
+    try {
+        await import(new URL("/heatoverlay.js", location.href).href);
+        const r = await fetch("/api/heatmaps");
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        // The main page always opens with the overlay off (a choice saved by an earlier visit is not restored); the Lab's Replay page keeps its saved choice.
+        // (nor a layer: the heatmap picker starts on "Select heatmap…")
+        if (!root.classList.contains("in-lab")) { try { localStorage.removeItem("skillforge.overlay.on"); localStorage.removeItem("skillforge.overlay.layer"); } catch { /* ignore */ } }
+        heat = HeatOverlay.controls({ on: $("heat-on"), file: $("heat-file"), fileWrap: $("heat-file-wrap"), layer: $("heat-layer"), legend: $("heat-legend"), name: $("heat-name"),
+                                      note: $("heat-note"), onChange: () => { if (mode === "replay") drawReplay(); } });
+        $("heat-row").hidden = false;
+        heat.refresh();
+        if (loadedRecording && replay) {
+            heat.setRun(loadedRecording.owner_name ?? replay.source?.run ?? null, replay.source?.checkpoint ?? null, loadedRecording.owner_display_name ?? null);
+        }
+    } catch { heat = null; }
 
-const hasLab = Boolean(heat !== null || root.classList.contains("in-lab"));
-const rewardStore = createRewardStore({
-    // the public deployment has no training stack to reconstruct shaped rewards with: rewards are computed in the browser (core terms) instead
-    hasLab: hasLab && !PUBLIC_SITE,
-    onChange: () => {
-        if (feed.mode === "rewards") resetFeed();
-        renderedK = -1;
-        renderActivity();
-    },
-});
-function watchReplayFile(file) {
-    const sel = $("replay-select");
-    if ([...sel.options].some((o) => o.value === file)) {
-        sel.value = file;
-        sel.dispatchEvent(new Event("change"));
-    } else {
-        const entry = listEntries.find((e) => e.file === file);
-        const url = entry?.fetch_url || (REPLAY_DIR + file);
-        fetch(url).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
-            .then((text) => openReplay(text, file, false, entry?.fetch_url ? { url: entry.fetch_url } : { file }))
-            .catch((e) => showOpenError(`${file}: cannot load: ${e.message}`));
+    const hasLab = Boolean(heat !== null || root.classList.contains("in-lab") || (await aboutModels()).length);
+    rewardStore = createRewardStore({
+        // Public hosting can read published reconstruction artifacts, but cannot reconstruct shaped rewards on demand.
+        hasLab: hasLab && !PUBLIC_SITE,
+        hasPublishedRewards: PUBLIC_SITE,
+        onChange: () => {
+            if (feed.mode === "rewards") resetFeed();
+            renderedK = -1;
+            renderActivity();
+        },
+    });
+    if (pendingRewardLoad) {
+        const [d, opts] = pendingRewardLoad;
+        pendingRewardLoad = null;
+        rewardStore.load(d, opts);
     }
-    (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
+    leaderboard = mountLeaderboard($("leaderboard-section"), {
+        hasLab, onWatchRecording: watchRecording, getPlayback: playbackState,
+    });
+    if (listReady && listEntries.length) leaderboard.setReplayFallback(listEntries, replayDataMap);
+    if (loadedRecording) leaderboard.syncActive();
 }
-function watchReplayUrl(u) {
-    if (!/^\/api\/library\/replay\/(?:(?:imported|reference):)?[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(u)) return;
-    fetch(u).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
-        .then((text) => openReplay(text, u.split("/").pop(), false, { url: u }))
-        .catch((e) => showOpenError(`${u}: cannot load: ${e.message}`));
-    (gameViewport.root || $("hud")).scrollIntoView({ behavior: "smooth", block: "start" });
-}
-leaderboard = mountLeaderboard($("leaderboard-section"), {
-    hasLab, inLab: root.classList.contains("in-lab"), publicSite: PUBLIC_SITE,
-    onWatchFile: watchReplayFile,
-    onWatchUrl: watchReplayUrl,
-    getActiveFile: () => listFile,
-});
 
 // ---- modes and main loop -----------------------------------------------------------------------------------------
 let listLoaded = false, loopRunning = false;
@@ -1589,15 +1729,17 @@ function startLoop() {
 
 async function ensureBaseline() {
     if (!game) {
-        game = await loadPacman(wasm);
+        game = await loadPacman(await loadLegacyWasm());
         obs = game.reset();
         done = false;
     }
 }
 
 function setMode(m) {
+    if (m !== "replay") { playing = false; syncPlayback(); }
     mode = m;
     const onLanding = m === "landing";
+    hideInitialPageLoader();
     $("landing-screen").hidden = !onLanding;
     $("viewer-shell").hidden = onLanding;
     document.body.classList.toggle("on-landing", onLanding);
@@ -1619,25 +1761,29 @@ function setMode(m) {
             const q = new URLSearchParams(location.search);
             const hasReplayUrl = Boolean(q.get("replay_url"));
             const hasReplayParam = Boolean(q.get("replay"));
-            const autoSelect = !root.classList.contains("in-lab") ? hasReplayParam : !hasReplayUrl;
+            const autoSelect = !hasReplayUrl && (root.classList.contains("in-lab") || hasReplayParam);
             if (!autoSelect && !hasReplayUrl && !player) drawReplay();
-            loadList({ select: autoSelect }).then(openUrlParam);
+            const token = loadToken;
+            loadList({ select: autoSelect }).then(() => { if (loadToken === token) openUrlParam(); });
         } else if (!player) {
             drawReplay();
         }
         startLoop();
     } else if (m === "baseline") {
-        ensureBaseline().then(() => { if (mode === "baseline") { drawBaseline(); startLoop(); } });
+        ensureBaseline()
+            .then(() => { if (mode === "baseline") { drawBaseline(); startLoop(); } })
+            .catch((e) => { if (mode === "baseline") $("baseline-panel").textContent = e.message; });
     }
 }
 
 function enterFromLanding() {
     if (mode !== "landing") return;
+    document.documentElement.dataset.sfStart = "replay";
     markSplashSeen();
     setMode("replay");
 }
 $("landing-screen").addEventListener("click", (ev) => {
-    if (ev.target && ev.target.closest && ev.target.closest("#to-workspace")) return;
+    if (ev.target && ev.target.closest && ev.target.closest("#to-workspace, .sf-topnav")) return;
     enterFromLanding();
 });
 // a help icon built in script, the same markup as the ones in the page template. One element per id, reused (its text updated) so a
@@ -1673,12 +1819,12 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("keydown", (ev) => {
     if (mode === "landing") {
         if (ev.key !== "Enter" || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-        if (document.activeElement && document.activeElement.id === "to-workspace") return;
+        if (document.activeElement && document.activeElement.closest?.("#to-workspace, .sf-topnav")) return;
         ev.preventDefault();
         enterFromLanding();
         return;
     }
-    if (mode !== "replay" || !player || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (mode !== "replay" || !player || pendingRecording || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
     if (document.activeElement?.closest?.("#replay-list, #act-rows")) return;
@@ -1694,7 +1840,12 @@ document.addEventListener("keydown", (ev) => {
     }
 });
 
+// Re-check html[data-sf-start] in case the user dismissed the splash screen while viewer.mjs was loading.
+if (mode === "landing" && document.documentElement.dataset.sfStart === "replay") {
+    mode = "replay";
+}
 setMode(mode);
+initBackendFeatures();
 
 function frame(now) {
     if (mode === "landing") { loopRunning = false; return; }

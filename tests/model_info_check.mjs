@@ -2,7 +2,7 @@
 //   node tests/model_info_check.mjs [dump.json]
 // With a dump.json ({entries, details} from the Lab library of a fresh checkout) it also checks the real reference models.
 import { readFileSync } from "node:fs";
-import { publicModels, modelForReplay, trainingLineage, trainingParams } from "../pacman_gym/web/public/model_info.mjs";
+import { publicModels, modelForReplay, trainingLineage, trainingParams, effectiveReplayCapabilities, effectiveReplayLineage } from "../pacman_gym/web/public/model_info.mjs";
 
 let failed = 0;
 const check = (name, ok, info = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : "  " + info}`); if (!ok) failed++; };
@@ -27,7 +27,7 @@ const orphanDetail = { lineage: { status: "partial", current_ppo_steps: 20000, i
                                   stages: [{ kind: "unknown", artifact: "runs/gone/model.zip", ppo_steps: null, verified: false }, ppoStage("runs/orphan", 20000)] } };
 const models = publicModels([scratch, bcInit, cont, pipe, orphan, mk("bundled:scratch", "x", "bundled", { original_run: "scratch" }), mk("reference:scratch", "scratch", "reference")]);
 
-check("a bundled or reference copy of a local run is not listed twice", !models.some((m) => m.id === "bundled:scratch" || m.id === "reference:scratch") && models.length === 5);
+check("same-name local, bundled and reference experiments are retained unless the recording identities establish an alias", models.some((m) => m.id === "bundled:scratch") && models.some((m) => m.id === "reference:scratch") && models.length === 7);
 
 let L = trainingLineage(scratch, scratchDetail, models);
 check("scratch model: from scratch, cumulative = current, nothing inherited, no BC", L.init?.kind === "scratch" && L.cumulative === 1000000 && L.current === 1000000 && L.inherited === 0 && L.bcSamples === null && L.parent === null && L.mask === "stationary", JSON.stringify(L));
@@ -54,13 +54,39 @@ check("a model with no lineage at all renders without throwing", L.init === null
 // ---- replay -> model --------------------------------------------------------------------------------------------------------------------------
 const withReplays = [mk("local:a", "run_a", "local", { replays: [{ file: "a1.json" }] }), mk("reference:a", "run_a", "reference", { replays: [{ file: "a1.json" }, { file: "ref.json" }] }),
                      mk("imported:pkg", "pkg run", "imported", { replays: [{ file: "p1.json" }], provenance: { original_name: "run_p" } })];
-check("a replay maps to the local model first", modelForReplay(withReplays, { file: "a1.json" }) === "local:a");
+check("an ambiguous replay basename has no inferred owner", modelForReplay(withReplays, { file: "a1.json" }) === null);
 check("the id the replay list carries wins", modelForReplay(withReplays, { file: "a1.json", modelId: "reference:a" }) === "reference:a");
 check("a replay_url names its reference model exactly", modelForReplay(withReplays, { file: "ref.json", url: "/api/library/replay/reference:a/ref.json" }) === "reference:a");
 check("a replay_url names its imported model exactly", modelForReplay(withReplays, { file: "p1.json", url: "/api/library/replay/imported:pkg/p1.json" }) === "imported:pkg");
 check("a legacy imported url (no prefix) maps to the imported model", modelForReplay(withReplays, { file: "zz.json", url: "/api/library/replay/pkg/zz.json" }) === "imported:pkg");
 check("falls back to the run name", modelForReplay(withReplays, { file: "unlisted.json", run: "run_p" }) === "imported:pkg");
 check("no model: null (the button stays hidden)", modelForReplay(withReplays, { file: "nope.json", run: "nothing" }) === null);
+
+// ---- About panel effective capabilities & lineage (authoritative model metadata fallback) -----------------------------------------------------
+const skillCat = [
+  { id: "lib:exp:exp_001:v1", kind: "library", skill_id: "exp_001", version: 1, sha256: "aaa", name: "ra_safe_pellet_0_s1", status: "experimental" },
+  { id: "lib:ref:pred_002:v1", kind: "library", skill_id: "pred_002", version: 1, sha256: "bbb", name: "abstain_escape_h40", status: "human_reference" },
+];
+const hybridModel = mk("reference:hyb", "hyb", "reference", {
+  hybrid: { skills: [{ skill_id: "exp_001", version: 1, sha256: "aaa" }, { skill_id: "pred_002", version: 1, sha256: "bbb" }] },
+  lineage: { status: "complete", current_ppo_steps: 100352, inherited_ppo_steps: 51200, cumulative_ppo_steps: 151552, bc_stages: 1, bc_samples: 15000 },
+});
+const hybCaps = effectiveReplayCapabilities([], hybridModel, skillCat);
+check("hybrid replay without embedded lineage resolves capabilities + links from model metadata",
+  hybCaps.length === 2 && hybCaps[0].name === "ra_safe_pellet_0_s1" && hybCaps[0].id === "lib:exp:exp_001:v1" && hybCaps[0].status === "experimental"
+  && hybCaps[1].name === "abstain_escape_h40" && hybCaps[1].status === "human_reference", JSON.stringify(hybCaps));
+const stdCaps = effectiveReplayCapabilities([], scratch, skillCat);
+check("standard PPO model yields no capabilities", stdCaps.length === 0);
+
+const emptyReplayLin = { current: 100352, inherited: null, cumulative: null, status: null, verified: false, hasInherited: false, incomplete: false, reasons: [], bcStages: 0, bcSamples: null };
+const effHyb = effectiveReplayLineage(emptyReplayLin, hybridModel);
+check("continued hybrid replay resolves inherited PPO steps and separate BC samples from model metadata",
+  effHyb.verified && effHyb.hasInherited && effHyb.current === 100352 && effHyb.inherited === 51200 && effHyb.cumulative === 151552 && effHyb.bcStages === 1 && effHyb.bcSamples === 15000, JSON.stringify(effHyb));
+const effCkpt = effectiveReplayLineage({ ...emptyReplayLin, current: 25000 }, hybridModel);
+check("non-final checkpoint preserves recording timesteps while adding inherited PPO steps",
+  effCkpt.verified && effCkpt.current === 25000 && effCkpt.inherited === 51200 && effCkpt.cumulative === 76200 && effCkpt.bcSamples === 15000, JSON.stringify(effCkpt));
+const effStd = effectiveReplayLineage({ ...emptyReplayLin, current: 1000000 }, scratch);
+check("standard PPO model yields no BC samples", effStd.verified && effStd.cumulative === 1000000 && effStd.bcStages === 0 && effStd.bcSamples === null, JSON.stringify(effStd));
 
 // ---- the real reference models of a fresh checkout ---------------------------------------------------------------------------------------------
 const dump = process.argv[2];

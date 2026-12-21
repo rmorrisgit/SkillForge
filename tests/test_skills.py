@@ -446,9 +446,11 @@ class History(Base):
             self.cat.call_prompt(self.cid("0_s1"), 0)
 
     def test_registered_skill_links_back_to_its_generating_candidate(self):
-        h = self.cat.history(self.by_name("chase_edible")["id"])
+        entry_id = self.by_name("chase_edible")["id"]
+        h = self.cat.history(entry_id)
         self.assertTrue(h["available"])
         self.assertEqual(h["candidate_id"], "0_v2")
+        self.assertEqual(next(r for r in h["lineage"] if r["id"] == "0_v2")["entry_id"], entry_id)
         self.assertFalse(self.cat.history(self.by_name("diag_flee")["id"])["available"])
 
     def test_source_difference_between_revisions(self):
@@ -457,6 +459,65 @@ class History(Base):
         self.assertFalse(d["identical"])
         self.assertEqual((d["added"], d["removed"]), (1, 1))
         self.assertTrue(self.cat.diff(a, a)["identical"])
+
+
+class ExperimentalEvidence(Base):
+    def setUp(self):
+        super().setUp()
+        lib = os.path.join(self.runs, "experimental")
+        version = os.path.join(lib, "skills", "exp", "v1")
+        self.candidate = os.path.join(self.runs, "exp_search", "independent_opt", "s1", "discovery", "RUN-B", "candidates", "0_s4")
+        wj(os.path.join(lib, "experimental_library.json"), {"skills": [{"skill_id": "exp"}]})
+        wj(os.path.join(version, "record.json"), {"name": "experimental_skill", "skill_id": "exp", "version": 1,
+            "status": "experimental", "origin": "llm_experimental", "sha256": sha(SRC_PARAM),
+            "provenance": {"run_id": "RUN-B"}, "acceptance": {"mode": "reward-aligned-v1", "protocol_hash": "registration"}})
+        wt(os.path.join(version, "skill.py"), SRC_PARAM)
+        os.remove(os.path.join(self.candidate, "skill.py"))
+
+    def test_original_rejection_and_trace_are_linked_without_a_second_source(self):
+        e = self.by_name("experimental_skill")
+        i = e["id"]
+        self.assertEqual(e["status"], "experimental")
+        self.assertFalse(e["production_eligible"])
+        self.assertEqual(e["outcome"], "experimental")
+        self.assertTrue(e["has"]["history"] and e["has"]["evaluation"] and e["has"]["parameters"])
+        ev = self.cat.evaluation(i)
+        self.assertFalse(ev["accepted"])
+        self.assertEqual(ev["protocol"]["hash"], "5706baad6327e54e")
+        self.assertEqual(self.cat.detail(i)["fields"]["acceptance"]["protocol_hash"], "registration")
+        history = self.cat.history(i)
+        self.assertEqual(history["candidate_id"], "0_s4")
+        self.assertEqual(history["candidate"]["outcome"], "rejected")
+        self.assertEqual(self.cat.call_prompt(i, history["calls"][0]["index"])["messages"][0]["content"], "p")
+        self.assertTrue(self.cat.parameters(i)["available"])
+        self.assertEqual(self.cat.source(self.cid("0_s4"))[0], SRC_PARAM)
+        from lab import discovery
+        row = next(r for r in discovery.candidate_rows(e["_run_dir"], self.runs) if r["candidate"] == "0_s4")
+        self.assertTrue(row["has_source"])
+        self.assertEqual(row["entry_id"], self.cid("0_s4"))
+        buf = io.BytesIO()
+        self.cat.export_run(e["run"], buf)
+        with zipfile.ZipFile(buf) as z:
+            self.assertEqual(z.read("candidates/0_s4/skill.py").decode(), SRC_PARAM)
+
+    def test_mismatched_report_is_not_used_as_registration_evidence(self):
+        wj(os.path.join(self.candidate, "evaluation.json"), new_report("0_s4", SRC_PARAM3))
+        e = self.by_name("experimental_skill")
+        self.assertFalse(e["has"]["evaluation"])
+        self.assertFalse(self.cat.evaluation(e["id"])["available"])
+        self.assertTrue(self.cat.history(e["id"])["available"])
+
+    def test_source_type_takes_precedence_over_historical_metadata_and_run_intent(self):
+        lib = os.path.join(self.runs, "experimental", "skills", "exp", "v1")
+        predictive = 'CAPABILITY_KIND = "predictive"\n' + SRC_PARAM
+        with open(os.path.join(lib, "record.json"), encoding="utf-8") as f:
+            record = json.load(f)
+        record.update(sha256=sha(predictive), capability_kind="reactive")
+        wj(os.path.join(lib, "record.json"), record)
+        wt(os.path.join(lib, "skill.py"), predictive)
+        e = self.by_name("experimental_skill")
+        self.assertEqual((e["capability_kind"], e["status"]), ("predictive", "experimental"))
+        self.assertFalse(e["production_eligible"])
 
 
 class Parameters(Base):

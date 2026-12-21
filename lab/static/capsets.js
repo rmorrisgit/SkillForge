@@ -37,7 +37,7 @@ const CapSets = (() => {
             if (q.library && s.library !== q.library) return false;
             if (q.skill && !s.versions.some((v) => v.split("@")[0] === q.skill)) return false;
             if (words.length) {
-                const hay = [s.name, s.description, s.manifest_hash, s.id, s.library, ...s.versions, ...s.skills.map((x) => x.name), ...s.skills.map((x) => x.sha256), ...s.used.models.map((m) => m.name)].join(" ").toLowerCase();
+                const hay = [s.name, s.description, s.manifest_hash, s.id, s.library, ...s.versions, ...s.skills.map((x) => x.name), ...s.skills.map((x) => x.sha256), ...s.used.models.map((m) => m.display_name || m.name), ...s.used.models.map((m) => m.name)].join(" ").toLowerCase();
                 if (!words.every((w) => hay.includes(w))) return false;
             }
             return true;
@@ -262,7 +262,7 @@ const CapSets = (() => {
         const nodes = [];
         nodes.push(d.in_use ? el("div", { class: "msg warn" }, "Something uses this set, so it is protected: it cannot be archived or deleted, and nothing here changes it.") : el("div", { class: "msg info" }, "No model, queued job or saved configuration names this set. It can be archived or deleted."));
         nodes.push(sectionBox(`Models trained with it (${u.models.length})`, u.models.length ? el("table", { class: "data compact" }, el("tbody", {}, u.models.map((m) =>
-            el("tr", {}, el("td", {}, el("a", { href: `/library.html?id=${encodeURIComponent(m.id)}` }, m.name)), el("td", { class: "hint" }, m.source), el("td", { class: "hint" }, m.status || ""))))) : el("div", { class: "hint" }, "none")));
+            el("tr", {}, el("td", {}, el("a", { href: `/library.html?id=${encodeURIComponent(m.id)}`, title: m.name }, m.display_name || m.name)), el("td", { class: "hint" }, m.source), el("td", { class: "hint" }, m.status || ""))))) : el("div", { class: "hint" }, "none")));
         nodes.push(sectionBox(`Queued or running jobs (${u.jobs.length})`, u.jobs.length ? el("table", { class: "data compact" }, el("tbody", {}, u.jobs.map((j) => el("tr", {}, el("td", {}, j.name), el("td", { class: "hint" }, j.kind), el("td", {}, j.status))))) : el("div", { class: "hint" }, "none")));
         nodes.push(sectionBox(`Saved or bundled training configurations (${u.configs.length})`, u.configs.length ? el("div", {}, u.configs.map((c) => el("div", { class: "mono" }, c))) : el("div", { class: "hint" }, "none")));
         return el("div", {}, nodes);

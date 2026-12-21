@@ -40,6 +40,7 @@ import threading
 import time
 import uuid
 
+from skillforge.capability_kind import source_kind
 from skillforge.skills.api import ACTION_NAMES, API_VERSION, N_PRIMITIVE
 from skillforge.skills.runtime import compile_skill, source_hash, normalize_source
 
@@ -360,10 +361,10 @@ class Library:
             raise KeyError(f"unknown skill {skill_id!r}")
         out = []
         for v in range(1, entry["latest_version"] + 1):
-            rec, _ = self.get(skill_id, v)
+            rec, src = self.get(skill_id, v)
             lin = rec.get("lineage") or {}
             out.append({"skill_id": skill_id, "version": v, "ref": (rec.get("identity") or {}).get("ref") or self.ref(skill_id, v), "name": rec.get("name"),
-                        "sha256": rec.get("sha256"), "origin": rec.get("origin"), "status": rec.get("status"), "acceptance": rec.get("acceptance"),
+                        "sha256": rec.get("sha256"), "origin": rec.get("origin"), "status": rec.get("status"), "capability_kind": source_kind(src), "acceptance": rec.get("acceptance"),
                         "derivation": lin.get("derivation") or ("new" if v == 1 else "unrecorded"), "parent": lin.get("parent"),
                         "usable": self.usable(skill_id, v)[0]})
         return out
@@ -473,7 +474,7 @@ class Library:
             sid = entry["skill_id"]
             record = {
                 "schema": SCHEMA, "skill_id": sid, "version": version, "name": name, "description": description,
-                "status": "accepted", "origin": origin, "objective": objective, "applicability": applicability,
+                "status": "accepted", "origin": origin, "objective": objective, "applicability": applicability, "capability_kind": source_kind(source),
                 "sha256": digest, "api_version": API_VERSION, "language": LANGUAGE, "evaluation": evaluation,
                 "provenance": portable_provenance(provenance),
                 # how it was accepted: the methodology, its protocol hash and the deterministic profile (see docs/METHODOLOGY.md)

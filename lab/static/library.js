@@ -13,7 +13,7 @@ let chartMetrics = ["completion_rate", "first_level_fraction"];
 const params = new URLSearchParams(location.search);
 
 const SOURCE_LABEL = { bundled: "Bundled example", reference: "Reference", local: "Local", imported: "Imported" };
-const STATUS_LABEL = { finished: "finished", running: "running", incomplete: "incomplete", replay_only: "replay only" };
+const STATUS_LABEL = { finished: "finished", running: "running", failed: "failed", cancelled: "cancelled", interrupted: "interrupted", incomplete: "incomplete", replay_only: "replay only" };
 // What a Model Library entry is, from the artifacts it really has (never from its name): a complete model, a run still training, an incomplete run,
 // a replay-only example (a recording and settings, no weights) or a configuration-only package (settings, no trained model or recording).
 const KINDS = {
@@ -40,8 +40,9 @@ function na(text = "not available") { return el("span", { class: "na" }, text); 
 function kv(rows) {
     return el("div", { class: "kv" }, rows.flatMap(([k, v]) => [el("div", {}, k), el("div", {}, v === null || v === undefined || v === "" ? na() : v)]));
 }
+function displayName(e) { return e?.display_name || e?.name || e?.id || ""; }
 function compareKey(e) { return e.source === "local" ? e.name : e.id; }
-function statusBadgeClass(s) { return s === "finished" ? "done" : s === "running" ? "running" : s === "replay_only" ? "" : "stopped"; }
+function statusBadgeClass(s) { return s === "finished" ? "done" : s === "running" ? "running" : s === "failed" ? "failed" : s === "replay_only" ? "" : "stopped"; }
 function levelBadge(level) { return level === "ok" ? "done" : level === "bad" ? "failed" : "stopped"; }
 
 // ---- list and filters ------------------------------------------------------------------------------------------
@@ -66,7 +67,7 @@ function filtered() {
         if (f.status && modelKind(e) !== f.status) return false;
         if (f.artifact && !have(e.artifacts, f.artifact)) return false;
         if (q) {
-            const hay = [e.name, e.id, e.objective, e.action_mask, e.hashes.training, e.hashes.evaluation, e.hashes.stored_training,
+            const hay = [e.display_name, e.name, e.id, e.objective, e.action_mask, e.hashes.training, e.hashes.evaluation, e.hashes.stored_training,
                          e.provenance.git_commit, ...e.replays.map((r) => r.title)].join(" ").toLowerCase();
             if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
         }
@@ -180,11 +181,12 @@ function renderList() {
         return;
     }
     box.replaceChildren(...rows.map((e) => {
-        const cb = el("input", { type: "checkbox", checked: picked.includes(e.id), "aria-label": `select ${e.name} for comparison` });
+        const label = displayName(e);
+        const cb = el("input", { type: "checkbox", checked: picked.includes(e.id), "aria-label": `select ${label} for comparison` });
         cb.addEventListener("click", (ev) => ev.stopPropagation());
         cb.addEventListener("change", () => { picked = cb.checked ? [...picked, e.id] : picked.filter((x) => x !== e.id); renderCompareButton(); });
         const node = el("div", { class: `lib-item${e.id === selectedId ? " sel" : ""}`, tabindex: 0, role: "button", "data-id": e.id },
-            el("div", { class: "t" }, cb, el("b", {}, e.name),
+            el("div", { class: "t" }, cb, el("b", { title: e.name }, label),
                 el("span", { class: "tag" }, SOURCE_LABEL[e.source] || e.source),
                 el("span", { class: `badge ${KINDS[modelKind(e)].badge}`, title: KINDS[modelKind(e)].help }, KINDS[modelKind(e)].label),
                 modelClassBadge(e.classification),
@@ -272,7 +274,7 @@ function renderDetail(e) {
     if (selectedReplay) OPEN.add("artifacts");
     const recorded = runOf(e) ? null : recordedEvaluation(e);
     box.replaceChildren(...[      // replaceChildren turns null into the text "null", so absent sections are filtered out
-        el("h2", { class: "lib-title band-head" }, e.name,
+        el("h2", { class: "lib-title band-head", title: e.name }, displayName(e),
             el("span", { class: "tag" }, SOURCE_LABEL[e.source] || e.source),
             el("span", { class: `badge ${kind.badge}`, title: kind.help }, kind.label),
             modelClassBadge(e.classification)),
@@ -368,7 +370,7 @@ function toolbar(e) {
     } else evaluate = tbOff("Evaluate", `Evaluate a trained model: ${ev.why}`);
 
     const hasModel = e.artifacts.model || e.artifacts.checkpoints.length > 0;
-    const hasEvals = (e.artifacts.files || []).some((f) => f.name === "evals.jsonl");
+    const hasEvals = (e.artifacts.files || []).some((f) => f.name === "evals.jsonl") || (e.artifacts.standalone_evaluations || 0) > 0;
     const hasCaps = !!(e.hybrid?.enabled || e.shared_capabilities);
     const incl = el("input", { type: "checkbox", class: "switch", role: "switch", id: "incl-models", disabled: !hasModel });
     const inclEvals = el("input", { type: "checkbox", class: "switch", role: "switch", id: "incl-evals", disabled: !hasEvals });
@@ -702,7 +704,7 @@ function drawCharts(e) {
         const m = METRICS[key], c = el("div");
         box.append(c);
         requestAnimationFrame(() => drawChart(c, { title: `${m.label} · ${evalSuite}`, sub: m.help, min: m.min, max: m.max, format: m.format, xMax: e.training_budget,
-            series: [{ name: e.name, color: RUN_COLORS[0], points: historyPoints(e.history, `${evalSuite}_${key}`) }] }));
+            series: [{ name: displayName(e), color: RUN_COLORS[0], points: historyPoints(e.history, `${evalSuite}_${key}`) }] }));
     }
 }
 
@@ -755,11 +757,54 @@ function replayExperiment(r, e) {
         x.extensions.length ? el("div", {}, `extensions: ${x.extensions.join(", ")}`) : null);
 }
 
+function standaloneEvaluationsBlock(e) {
+    const list = e.standalone_evaluations || [];
+    if (!list.length) return null;
+    const labelOf = (ev) => {
+        const ck = ev.label === "final" ? "final" : `ckpt ${ev.label}`;
+        const sha = ev.model_provenance?.model_sha256 ? ` · sha ${String(ev.model_provenance.model_sha256).slice(0, 8)}` : "";
+        const when = ev.created || ev.evaluation_id || ev.file;
+        return `${ck} · ${when}${sha} (${ev.evaluation_id})`;
+    };
+    const sel = el("select", { "aria-label": "Standalone evaluation record", style: "width:auto;max-width:100%" },
+        list.map((ev, i) => el("option", { value: String(i) }, labelOf(ev))));
+    const detail = el("div", { style: "margin-top:8px" });
+    const show = () => {
+        const ev = list[Number(sel.value)] || list[0];
+        const mp = ev.model_provenance || {};
+        const suiteRows = Object.entries(ev.suites || {}).map(([sname, sm]) => el("tr", {},
+            el("td", {}, suiteLabel(sname)),
+            el("td", { class: "num" }, sm.episodes ?? "—"),
+            el("td", { class: "num" }, sm.score?.mean != null ? `${fmt.int(sm.score.mean)} ± ${fmt.int(sm.score.std ?? 0)}` : "—"),
+            el("td", { class: "num" }, sm.completion_rate != null ? fmt.pct(sm.completion_rate, 0) : "—"),
+            el("td", { class: "num" }, sm.first_level_fraction?.mean != null ? fmt.pct(sm.first_level_fraction.mean, 1) : "—"),
+            el("td", { class: "num" }, sm.deaths?.mean != null ? fmt.num(sm.deaths.mean, 2) : "—")));
+        detail.replaceChildren(
+            kv([
+                ["Evaluation ID", el("span", { class: "mono" }, ev.evaluation_id)],
+                ["File", el("span", { class: "mono" }, ev.file)],
+                ["Checkpoint / steps", `${ev.label}${ev.timesteps != null ? ` (${fmt.int(ev.timesteps)} steps)` : ""}`],
+                ["Recorded", ev.created],
+                ["Evaluation seed", ev.eval_protocol?.seed],
+                ["Evaluation hash", ev.eval_hash ? el("span", { class: "mono" }, ev.eval_hash) : null],
+                ["Model SHA-256", mp.model_sha256 ? el("span", { class: "mono" }, mp.model_sha256) : null],
+            ]),
+            suiteRows.length ? el("div", { class: "table-wrap", style: "margin-top:8px" }, el("table", { class: "data compact" },
+                el("thead", {}, el("tr", {}, ["suite", "episodes", "score", "completion", "first-level pellets", "deaths"].map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
+                el("tbody", {}, suiteRows))) : null);
+    };
+    sel.addEventListener("change", show);
+    show();
+    return sub(`Standalone evaluations (${list.length})`,
+        el("label", { class: "inline" }, "Evaluation record ", sel), detail);
+}
+
 function artifactsBody(e) {
     const files = e.artifacts.files || [];
     const refs = e.replays.filter((r) => r.experiment?.references?.run).map((r) => [r.file, r.experiment.references]);
     const exportText = { default: "included in exports", optional: "optional in exports", "optional (weights)": "optional in exports (model weights)", "not exported": "not exported" };
     return [
+        standaloneEvaluationsBlock(e),
         sub("Files", el("div", { class: "m" }, artifactTags(e.artifacts)),
             files.length ? el("div", { class: "table-wrap" }, el("table", { class: "data compact" }, el("thead", {}, el("tr", {}, ["file", "kind", "size", "export"].map((h, i) => el("th", { class: i === 2 ? "num" : "" }, h)))),
                 el("tbody", {}, files.map((f) => el("tr", {}, el("td", { class: "mono" }, f.name), el("td", {}, f.kind), el("td", { class: "num" }, `${fmt.num(f.bytes / 1024, 0)} KiB`), el("td", {}, exportText[f.export] || f.export))))))
@@ -774,7 +819,10 @@ function provenanceBody(e) {
     const p = e.provenance, cs = e.config_status;
     const v = p.versions;
     const rows = [
-        ["Original model name", p.original_name], ["Training hash", e.hashes.stored_training || e.hashes.training], ["Evaluation hash", e.hashes.stored_evaluation || e.hashes.evaluation],
+        ["Display name", e.display_name], ["Auto display name", e.custom_name ? e.auto_display_name : null],
+        ["Experiment ID", e.name], ["Original model name", p.original_name !== e.name ? p.original_name : null],
+        ["Lifecycle status", e.lifecycle ? `${e.lifecycle.status}${e.lifecycle.stage ? ` (stage: ${e.lifecycle.stage})` : ""}${e.lifecycle.error ? ` — ${e.lifecycle.error}` : ""}` : null],
+        ["Training hash", e.hashes.stored_training || e.hashes.training], ["Evaluation hash", e.hashes.stored_evaluation || e.hashes.evaluation],
         ["Repository commit", p.git_commit ? `${p.git_commit}${p.git_dirty ? " (working tree was modified)" : ""}` : null],
         ["Package versions", v ? Object.entries(v).map(([k, x]) => `${k} ${x}`).join(" · ") : null],
         ["Original configuration source", `${cs.kind}: ${cs.detail}`], ["Training started", p.started],
@@ -785,7 +833,29 @@ function provenanceBody(e) {
         ["Imported", p.import ? `${p.import.imported_at} · package sha256 ${p.import.package_sha256?.slice(0, 16)}… · ${p.import.includes_model_weights ? "includes" : "no"} model weights` : null],
         ["Location", e.folder],
     ];
-    const parts = [kv(rows)];
+    const nameInput = el("input", { type: "text", maxlength: 100, value: e.custom_name || "", placeholder: e.auto_display_name || "optional custom display name", spellcheck: "false", style: "min-width:220px;flex:1 1 220px;" });
+    const saveBtn = el("button", { type: "button", class: "btn" }, "Save name");
+    const clearBtn = e.custom_name ? el("button", { type: "button", class: "btn" }, "Reset auto") : null;
+    const nameMsg = el("span", { class: "hint" });
+    const saveName = async (val) => {
+        saveBtn.disabled = true;
+        if (clearBtn) clearBtn.disabled = true;
+        try {
+            await api("library/name", { id: e.id, name: val });
+            await load();
+            await loadDetail();
+        } catch (err) {
+            nameMsg.textContent = err.message;
+        } finally {
+            saveBtn.disabled = false;
+            if (clearBtn) clearBtn.disabled = false;
+        }
+    };
+    saveBtn.addEventListener("click", () => saveName(nameInput.value.trim()));
+    if (clearBtn) clearBtn.addEventListener("click", () => saveName(""));
+    const nameEditor = el("div", { class: "row", style: "gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;" },
+        el("span", { class: "hint" }, "Custom display name:"), nameInput, saveBtn, clearBtn, nameMsg);
+    const parts = [kv(rows), nameEditor];
     const pipe = e.pipeline;
     if (pipe && typeof pipe === "object") {
         const presentList = Object.values(pipe.present_artifacts || {});
@@ -873,9 +943,9 @@ async function loadCapsets() {
     } catch { CAPSETS = {}; CAPSET_BY_FILE = {}; }
 }
 
-// the runs the Runs page lists (same filter as runs.js: a configuration, or training now), for View run
+// the runs the Runs page lists (same filter as runs.js: a configuration, training now, or persisted lifecycle), for View run
 async function loadRunNames() {
-    try { RUN_NAMES = new Set((await api("runs")).runs.filter((r) => r.has_config !== false || r.status === "running").map((r) => r.name)); }
+    try { RUN_NAMES = new Set((await api("runs")).runs.filter((r) => r.has_config !== false || r.status === "running" || !!r.lifecycle).map((r) => r.name)); }
     catch { RUN_NAMES = new Set(); }
 }
 

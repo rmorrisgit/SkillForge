@@ -52,6 +52,7 @@ from skillforge.discovery.llm import LLMUnavailable, origin_for, public_settings
 from skillforge.discovery.schemas import (NO_SOURCE, OUTPUT_SCHEMAS, SOURCE_ONLY_SCHEMA, SchemaError, extract_json, parse_critique,
                                           parse_objective, parse_proposal, strategic_objective_schema, vocabulary_for)
 from skillforge import adapters
+from skillforge.capability_kind import source_kind
 from skillforge.skills.library import RegistrationError
 from skillforge.skills.runtime import code_fingerprint, source_hash
 
@@ -298,12 +299,9 @@ class DiscoveryWorkflow:
         return OUTPUT_SCHEMAS[role]
 
     def _annotate(self, call_count_before, **fields):
-        """Attach how a reply parsed to the call record it came from (the call recorder keeps the exact prompt and raw reply)."""
-        calls = self.agents.recorder.calls
-        if len(calls) > call_count_before:
-            calls[call_count_before].setdefault("parse", {}).update(fields)
-            return calls[call_count_before]
-        return None
+        """Attach how a reply parsed to the call record it came from (the call recorder keeps the exact prompt and raw reply
+        and persists the annotation incrementally to llm_calls.jsonl)."""
+        return self.agents.recorder.annotate(call_count_before, **fields)
 
     def _repair(self, role, reply, problems):
         """What to say after an unreadable reply: (format_problem text, base text to merge the next reply into or None, merge function,
@@ -391,6 +389,7 @@ class DiscoveryWorkflow:
         self.catalogue_queue = self._catalogue_queue() if catalogue else None
         self.catalogue_id = None
         os.makedirs(self.run_dir, exist_ok=True)
+        self.agents.recorder.attach(os.path.join(self.run_dir, "llm_calls.jsonl"))
         self.objective_source = "fixed" if fixed_objective else "catalogue" if catalogue else "curriculum"
         settings = {r: agent_settings(self.cfg, r) for r in ROLES}
         _dump(os.path.join(self.run_dir, "run.json"), {
@@ -708,7 +707,7 @@ class DiscoveryWorkflow:
                     _dump(os.path.join(cdir, "proposal.json"), {"name": proposal.name, "description": proposal.description,
                                                                  "applicability": proposal.applicability, "notes": proposal.notes})
                     fp = code_fingerprint(proposal.source)
-                    cand.update(sha256=source_hash(proposal.source), fingerprint=fp, **self.normalization_of(proposal.source), **self.static_of(proposal.source))
+                    cand.update(sha256=source_hash(proposal.source), capability_kind=source_kind(proposal.source), fingerprint=fp, **self.normalization_of(proposal.source), **self.static_of(proposal.source))
                     if fp in by_fp:                     # identical code under identical conditions: never evaluated twice
                         prev = by_fp[fp]
                         cand.update(outcome="duplicate", duplicate_of=prev["cid"])

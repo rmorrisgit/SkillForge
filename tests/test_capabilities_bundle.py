@@ -29,7 +29,7 @@ class FreshCheckout(unittest.TestCase):
     """tmp/capabilities (a copy) and no tmp/runs."""
 
     def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_cap_test_"))
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_cap_test_", dir=ROOT))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         shutil.copytree(CAP, os.path.join(self.tmp, "capabilities"))
         self.runs = os.path.join(self.tmp, "runs")                  # does not exist: nothing was ever trained here
@@ -51,7 +51,8 @@ class TestBundledResolution(FreshCheckout):
         self.assertIsNone(SL.resolve_path("runs/never_existed_library"))
         self.assertIsNone(SL.resolve_path("runs/ra_experimental_library/skills/no_such_skill"))
         # a path from another machine is re-rooted at its runs segment first, then resolved the same way
-        self.assertTrue(SL.resolve_path("C:\\Users\\someone\\SkillForge\\runs\\scratch\\safe_looping_h60_library").endswith("safe_looping_h60_library"))
+        foreign_path = "\\".join(("C:", "Users", "someone", "SkillForge", "runs", "scratch", "safe_looping_h60_library"))
+        self.assertTrue(SL.resolve_path(foreign_path).endswith("safe_looping_h60_library"))
 
     def test_a_local_copy_always_wins(self):
         local = os.path.join(self.tmp, "runs", "scratch", "safe_looping_h60_library")
@@ -101,6 +102,22 @@ class TestBundledResolution(FreshCheckout):
 class TestCatalogue(FreshCheckout):
     def catalogue(self):
         return S.Catalogue(runs_dir=self.runs)
+
+    def test_registered_types_follow_source_without_changing_registration(self):
+        expected = {"chase_edible": ("reactive", "experimental"), "qwen_danger_avoid": ("reactive", "experimental"),
+                    "qwen_nav_endgame": ("predictive", "experimental"), "ra_safe_pellet_0_s1": ("predictive", "experimental"),
+                    "safe_looping_h60": ("predictive", "human_reference"), "abstain_escape_h40": ("predictive", "human_reference")}
+        cat = self.catalogue()
+        entries = {e["name"]: e for e in cat.listing()["entries"] if e["registered"]}
+        self.assertEqual(set(entries), set(expected))
+        for name, (kind, status) in expected.items():
+            e = entries[name]
+            detail = cat.detail(e["id"])
+            self.assertEqual((e["capability_kind"], e["status"]), (kind, status))
+            self.assertEqual(detail["capability_kind"], kind)
+            self.assertTrue(detail["source"]["hash_verified"])
+            self.assertFalse(e["production_eligible"])
+        self.assertEqual(cat.listing()["facets"]["capability_kind"], {"reactive": 2, "predictive": 4})
 
     def test_a_fresh_checkout_lists_the_bundled_libraries_and_sets(self):
         cat = self.catalogue()

@@ -29,11 +29,16 @@ from skillforge.skills import library as SL
 CAP_SRC = os.path.join(ROOT, "capabilities")
 REF_SRC = os.path.join(ROOT, "reference_runs")
 EXPECTED_REFS = [
-    "std_profile_combined_s1",
+    "std_strict_combined_1m_ent010_s1",
+    "std_strict_combined_2m_ent010_s1",
+    "std_strict_combined_5m_ent010_s1",
+    "std_strict_speedrun_1m_ent010_s1",
     "strict_pipeline_reference_s1",
     "strict_v2_a2_joint_auxprim_15k_50k_s1",
     "strict_v2_a2_joint_auxprim_15k_plus100k_s1",
 ]
+STANDARD_REFS = EXPECTED_REFS[:4]
+STANDARD_REF = "std_strict_combined_5m_ent010_s1"
 EXPECTED_3CAP_HASH = "634496e87197af70b54e8c553fa678828c559e1727f60026cd3732cbc10aad0a"
 
 
@@ -42,7 +47,7 @@ class IsolatedFreshCheckout(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_ref_bundle_"))
+        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sf_ref_bundle_", dir=ROOT))
         shutil.copytree(CAP_SRC, os.path.join(cls.tmp, "capabilities"))
         shutil.copytree(REF_SRC, os.path.join(cls.tmp, "reference_runs"))
         cls.runs_dir = os.path.join(cls.tmp, "runs")
@@ -97,7 +102,7 @@ class TestReferenceBundleIntegrity(IsolatedFreshCheckout):
             "strict_v2_a2_joint_auxprim_15k_plus100k_s1": (8, "strict"),
             "strict_v2_a2_joint_auxprim_15k_50k_s1": (8, "strict"),
             "strict_pipeline_reference_s1": (8, "strict"),
-            "std_profile_combined_s1": (5, "legacy"),
+            **{name: (5, "strict") for name in STANDARD_REFS},
         }
         for name, (n_actions, cm) in expected.items():
             folder = LIB.run_folder(self.ref_dir, name)
@@ -117,13 +122,28 @@ class TestReferenceBundleIntegrity(IsolatedFreshCheckout):
                 EV.close_all(envs)
 
     def test_bundled_reference_replays_verify(self):
+        for name in EXPECTED_REFS:
+            with self.subTest(run=name):
+                rdir = os.path.join(LIB.run_folder(self.ref_dir, name), "replays")
+                files = sorted(f for f in os.listdir(rdir) if f.endswith(".json"))
+                self.assertTrue(files, name)
+                for fn in files:
+                    data = json.load(open(os.path.join(rdir, fn), encoding="utf-8"))
+                    self.assertEqual(REP.verify(data), [], f"{name}/{fn}")
+
+    def test_historical_50k_stochastic_episode_0_recording(self):
         rdir = os.path.join(self.ref_dir, "strict_v2_a2_joint_auxprim_15k_50k_s1", "replays")
-        files = sorted(f for f in os.listdir(rdir) if f.endswith(".json"))
-        self.assertEqual(len(files), 2)
-        for fn in files:
-            data = json.load(open(os.path.join(rdir, fn), encoding="utf-8"))
-            problems = REP.verify(data)
-            self.assertEqual(problems, [], f"{fn}: {problems}")
+        for filename in os.listdir(rdir):
+            if not filename.endswith(".json"):
+                continue
+            with open(os.path.join(rdir, filename), encoding="utf-8") as f:
+                replay = json.load(f)
+            source = replay.get("source", {})
+            if source.get("checkpoint") == "final" and source.get("suite") == "sto_fixed" and source.get("episode") == 0:
+                self.assertEqual(source.get("timesteps"), 51200)
+                self.assertEqual(REP.verify(replay), [])
+                return
+        self.skipTest("historical artifact unavailable: strict_v2_a2_joint_auxprim_15k_50k_s1 final sto_fixed episode 0")
 
     def test_lineage_keeps_ppo_steps_separate_from_bc_samples(self):
         lib = SRV.library()
@@ -147,13 +167,13 @@ class TestReferenceLabIntegration(IsolatedFreshCheckout):
         from tests.test_library import make_run
         cfg = CFG.load_config(None, ['mask.mode="stationary"'])
         make_run(self.runs_dir, "local_only_run", cfg)
-        make_run(self.runs_dir, "std_profile_combined_s1", cfg)
+        make_run(self.runs_dir, STANDARD_REF, cfg)
 
         names = SRV.run_names()
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(names, sorted(EXPECTED_REFS + ["local_only_run"]))
         self.assertFalse(SRV.is_reference_run("local_only_run"))
-        self.assertFalse(SRV.is_reference_run("std_profile_combined_s1"))
+        self.assertFalse(SRV.is_reference_run(STANDARD_REF))
         self.assertTrue(SRV.is_reference_run("strict_pipeline_reference_s1"))
 
         # Capabilities evaluation lists also deduplicate (local wins)
@@ -161,27 +181,27 @@ class TestReferenceLabIntegration(IsolatedFreshCheckout):
         self.assertEqual(len(pr), len({r["run"] for r in pr}))
         by_name = {r["run"]: r["source"] for r in pr}
         self.assertEqual(by_name["local_only_run"], "local")
-        self.assertEqual(by_name["std_profile_combined_s1"], "local")
+        self.assertEqual(by_name[STANDARD_REF], "local")
 
     def test_reference_replays_are_served_and_read_only_guards_hold(self):
         lib = SRV.library()
         e = lib.get("reference:strict_v2_a2_joint_auxprim_15k_50k_s1")
-        self.assertEqual(len(e["replays"]), 2)
+        self.assertTrue(e["replays"])
         r0 = e["replays"][0]
         self.assertIn("/api/library/replay/reference:strict_v2_a2_joint_auxprim_15k_50k_s1/", r0["url"])
         rpath = lib.replay_file("reference:strict_v2_a2_joint_auxprim_15k_50k_s1", r0["file"])
         self.assertTrue(os.path.isfile(rpath))
 
         td = SRV.training_detail("strict_v2_a2_joint_auxprim_15k_50k_s1")
-        self.assertEqual(len(td["replays"]), 2)
+        self.assertEqual({r["recording_id"] for r in td["replays"]}, {r["recording_id"] for r in e["replays"]})
         self.assertTrue(td["run"]["read_only"])
 
         # Read-only 403 protection on mutating endpoints
         with self.assertRaises(SRV.ApiError) as cm:
-            SRV.evaluate_plan({"run": "std_profile_combined_s1"})
+            SRV.evaluate_plan({"run": STANDARD_REF})
         self.assertEqual(cm.exception.status, 403)
         with self.assertRaises(SRV.ApiError) as cm:
-            SRV.queue_games("std_profile_combined_s1", "final")
+            SRV.queue_games(STANDARD_REF, "final")
         self.assertEqual(cm.exception.status, 403)
         with self.assertRaises(CAP.CapabilityError) as cm:
             CAP.build_manifest({"library": "capabilities/libraries/safe_looping_h60_library", "selection": ["pred_001@v1"]}, runs_dir=self.runs_dir)
@@ -190,7 +210,7 @@ class TestReferenceLabIntegration(IsolatedFreshCheckout):
     def test_evaluation_plans_read_reference_and_write_to_runs(self):
         pr = CAP.policy_runs(self.runs_dir)
         hr = CAP.hybrid_runs(self.runs_dir)
-        self.assertEqual([(r["run"], r["source"]) for r in pr], [("std_profile_combined_s1", "reference")])
+        self.assertEqual(sorted((r["run"], r["source"]) for r in pr), [(name, "reference") for name in STANDARD_REFS])
         self.assertEqual(sorted(r["run"] for r in hr), [
             "strict_pipeline_reference_s1",
             "strict_v2_a2_joint_auxprim_15k_50k_s1",

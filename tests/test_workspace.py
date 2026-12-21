@@ -175,7 +175,7 @@ class ExperimentsForm(unittest.TestCase):
         self.orig = (S.RUNS_DIR, S.SAVED_DIR)
         S.RUNS_DIR, S.SAVED_DIR = self.runs, self.saved
         self.addCleanup(lambda: setattr(S, "RUNS_DIR", self.orig[0]) or setattr(S, "SAVED_DIR", self.orig[1]))
-        self.man = S.manifest_choices()[0]["id"]
+        self.man = next(m["id"] for m in S.manifest_choices() if self.hash in m["id"])
 
     def spec(self, **kw):
         return dict({"objective": "speedrun", "timesteps": "100000", "seed": "2", "name": "ws_test_run", "weights": {}, "advanced": {}}, **kw)

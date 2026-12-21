@@ -15,7 +15,7 @@ from pacman_gym import PacmanEnv
 from pacman_gym.build import LIB as SHARED_LIB
 from skillforge import config as C
 from skillforge import snapshots as snaps
-from tests.helpers import NATIVE, _zig_paths, require_snapshot_library, use_native_library
+from tests.helpers import NATIVE, _zig_paths, require_snapshot_library, use_native_library, zig_test_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The native snapshot format is pacman_core.c's (pm_save / pm_restore, PacmanEnv.save_state / restore_state); these tests use only its API.
@@ -541,7 +541,8 @@ class WasmCompatibilityTests(unittest.TestCase):
             exports = ("pm_obs_size", "pm_obs_ptr", "pm_reset_w", "pm_step_w", "pm_bfs_action")
             cmd = [sys.executable, "-m", "ziglang", "cc", "--target=wasm32-wasi", "-mexec-model=reactor", "-O2", "-I" + os.path.join(ROOT, "pacman.c", "sokol"),
                    os.path.join(ROOT, "pacman_gym", "pacman_wasm.c"), "-o", out] + [f"-Wl,--export={n}" for n in exports]
-            r = subprocess.run(cmd, capture_output=True, text=True, cwd=os.path.join(ROOT, "pacman_gym"), env=dict(os.environ, PYTHONPATH=_zig_paths()[0]))
+            r = subprocess.run(cmd, capture_output=True, text=True, cwd=os.path.join(ROOT, "pacman_gym"),
+                               env=zig_test_env(d, _zig_paths()[0]), timeout=180)
             self.assertEqual(r.returncode, 0, r.stderr[-800:])
             data = open(out, "rb").read()
             self.assertEqual(set(wasm_exports(data)) - {"memory", "_initialize"}, set(exports))      # the web build's export list is exactly the original one

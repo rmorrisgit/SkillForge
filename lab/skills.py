@@ -27,6 +27,7 @@ The module is also the HTTP API of the Skills collection (`route`), so tests can
 import ast, difflib, hashlib, io, json, os, re, shutil, tempfile, time, zipfile
 
 from lab import library as L
+from skillforge.capability_kind import source_kind
 
 RUNS_DIR = L.RUNS_DIR
 FORMAT_SKILL_PACKAGE = "skillforge-skill-package/1"
@@ -69,8 +70,9 @@ STAGE_LABELS = {"structural": "Structural validation", "dev": "Development behav
                 "dev_pcf": "Development PPO-relative counterfactual", "heldout": "Held-out behaviour", "heldout_gameplay": "Held-out gameplay",
                 "heldout_cf": "Held-out counterfactual (confirmatory)", "heldout_pcf": "Confirmatory PPO-relative counterfactual"}
 MODE_STAGES = {"global": ["structural", "dev", "dev_gameplay", "heldout", "heldout_gameplay"],
-               "specialist": ["structural", "dev", "dev_cf", "heldout", "heldout_cf"],
+               "specialist": ["structural", "dev", "dev_cf", "dev_gameplay", "heldout", "heldout_gameplay", "heldout_cf"],
                "ppo_relative": ["structural", "dev", "dev_pcf", "heldout", "heldout_pcf"],
+               "predictive_option_nav": ["structural", "dev", "dev_pcf", "heldout_pcf"],
                "predictive_dev": ["structural", "dev", "dev_gameplay"]}
 # Generic requirement vocabulary (names the framework's evaluators write). Game-specific ones come from the environment's metadata.
 REQUIREMENT_LABELS = {
@@ -119,6 +121,14 @@ def normalize_source(source):
 
 def source_hash(source):
     return hashlib.sha256(normalize_source(source).encode("utf-8")).hexdigest()
+
+
+def capability_kind_at(path, fallback=None):
+    """The runtime's source marker takes precedence over older metadata or run intent."""
+    source, truncated = read_text(path)
+    if source is not None and not truncated:
+        return source_kind(source)
+    return fallback if fallback in ("reactive", "predictive") else None
 
 
 def posix_rel(path, base):
@@ -354,8 +364,12 @@ class Catalogue:
         for elib in scan.get("experimental_libraries", []):
             for e in self._library_entries(elib, by_run_id, manifests, index_file="experimental_library.json"):
                 out.append(e)
-                lib_sha[(e.get("run_id"), e["sha256"])] = e["id"]
-                lib_sha[(None, e["sha256"])] = e["id"]
+                if e.get("_candidate_dir"):
+                    lib_sha[(e.get("run_id"), e["sha256"])] = e["id"]
+                    lib_sha[(None, e["sha256"])] = e["id"]
+        # A discovery can retain its candidate record while sharing the verified registered source.
+        self._candidate_sources = {e["_candidate_dir"]: os.path.join(e["_dir"], "skill.py")
+                                   for e in out if e.get("_candidate_dir")}
         for d, info in runs.items():
             out.extend(self._candidate_entries(d, info, lib_sha))
         out.extend(self._imported_entries())
@@ -370,6 +384,20 @@ class Catalogue:
         if e is None:
             raise SkillError(f"no skill or candidate {entry_id!r}", 404)
         return e
+
+    def discovery_entry(self, run_dir, candidate_id):
+        """The catalogue entry representing a discovery candidate, including folded registrations."""
+        run_dir = os.path.abspath(run_dir)
+        entries = self.entries()
+        entry = self._index.get(f"cand:{self.rel(run_dir)}:{candidate_id}")
+        if entry:
+            return entry
+        for e in entries:
+            if e["kind"] == "library" and e.get("_run_dir") == run_dir:
+                twin = self._twin(e)
+                if twin and twin[0] == candidate_id:
+                    return e
+        return None
 
     def _manifest_index(self):
         """sha256 -> [manifest hash] for every manifest found next to a library (to say which manifests hold a skill)."""
@@ -417,9 +445,9 @@ class Catalogue:
         ev = rec.get("evaluation") or {}
         acc = rec.get("acceptance") or {}
         eligible = rec.get("status") == "accepted" and origin == "llm" and prov.get("provider") == "ollama"
-        predictive = rec.get("tier") == "predictive" or rec.get("capability_kind") == "predictive"
+        predictive_tier = rec.get("tier") == "predictive" or origin in ("human_reference", "llm_predictive", "mock_predictive")
         experimental = rec.get("tier") == "experimental" or origin == "llm_experimental" or rec.get("status") == "experimental"
-        if predictive:
+        if predictive_tier:
             status = "human_reference" if origin == "human_reference" else "predictive_dev"
             sclass = {"human_reference": "human_reference", "mock_predictive": "mock_predictive"}.get(origin) or prov.get("skill_class") or "pure_llm"
         elif experimental:
@@ -445,20 +473,74 @@ class Catalogue:
         obj = rec.get("objective") or {}
         eid = f"lib:{self.rel(lib)}:{sid}:v{version}"
         source_path = os.path.join(lib, "skills", sid, f"v{version}", "skill.py")
+        kind = capability_kind_at(source_path, rec.get("capability_kind") or ("predictive" if predictive_tier else run.get("capability_kind") or "reactive"))
+        run_dir = self._abs(run["rel"]) if run.get("rel") else None
+        candidate_dir, candidate = self._experimental_candidate(run_dir, rec, source_path) if experimental and not run.get("imported") else (None, None)
+        historical = None
+        if candidate_dir:
+            historical, _ = rj(os.path.join(candidate_dir, "evaluation.json"))
+            if (not isinstance(historical, dict) or historical.get("source_sha256") != rec.get("sha256")
+                    or historical.get("candidate_id") not in (None, candidate["candidate_id"])):
+                historical = None
+            reasons.append(f"original discovery candidate {candidate['candidate_id']}: {candidate.get('outcome') or 'outcome not recorded'}")
+        discovery_report = historical if not ev else None
+        ev = ev or discovery_report or {}
+        protocol = self._protocol_light({} if discovery_report else acc, ev)
+        if discovery_report:
+            protocol["label"] += " (original discovery)"
+        discovery_objective = (ev.get("objective") or {}) if candidate else {}
+        has_parameters = bool(candidate_dir and os.path.exists(os.path.join(candidate_dir, "parameters.json")))
+        optimization = self._opt_light((candidate or {}).get("skill_class") or sclass, candidate)
+        if candidate and optimization["status"] == "none":
+            if has_parameters:
+                optimization = {"status": "searched", "label": "parameter search recorded"}
+            elif run.get("optimize_parameters") is False:
+                optimization = {"status": "skipped", "label": "optimization disabled"}
+            else:
+                optimization = {"status": "none", "label": "optimization not recorded"}
         return {"id": eid, "kind": "library", "name": rec.get("name") or item.get("name") or sid, "description": rec.get("description"),
                 "environment": run.get("environment") or "pacman", "environment_source": "recorded" if run.get("environment") else "assumed",
-                "objective": {"name": obj.get("name"), "situation": obj.get("situation") or rec.get("applicability"), "metric": obj.get("metric")},
+                "objective": {"name": obj.get("name"), "situation": obj.get("situation") or rec.get("applicability") or discovery_objective.get("situation"), "metric": obj.get("metric") or discovery_objective.get("metric")},
                 "status": status, "reasons": reasons, "origin": origin, "skill_class": sclass, "production_eligible": status == "registered_production",
-                "capability_kind": "predictive" if predictive else "reactive",
+                "capability_kind": kind,
                 "registered": status in ("registered_production", "registered_other", "diagnostic", "predictive_dev", "experimental", "human_reference"), "skill_id": sid, "version": version, "sha256": rec.get("sha256"),
                 "run_id": run_id_ref, "run": run.get("rel"), "model": run.get("model") or prov.get("model") or ((prov.get("agents") or {}).get("programmer") or {}).get("model"),
                 "discovered_at": rec.get("registered_at") or rec.get("created") or prov.get("started") or run.get("started"),
                 "backend": prov.get("backend") or run.get("backend"), "search": run.get("search") or ("refine" if run else None), "knowledge": run.get("knowledge"),
-                "protocol": self._protocol_light(acc, ev), "optimization": self._opt_light(sclass, None), "api_version": rec.get("api_version"), "skill_class_source": "recorded" if prov.get("skill_class") else "derived from origin",
+                "protocol": protocol, "optimization": optimization, "api_version": rec.get("api_version"), "skill_class_source": "recorded" if prov.get("skill_class") else "derived from origin",
                 "last_stage": ev.get("last_stage"), "requirements": self._req_counts(ev.get("requirements")), "failed_requirements": ev.get("failed_requirements") or [],
-                "outcome": rec.get("status"), "has": {"source": os.path.exists(source_path), "evaluation": bool(ev), "parameters": False, "history": bool(run)},
-                "manifests": manifests.get(rec.get("sha256"), []), "library": self.rel(lib), "bundled": self.is_bundled(lib), "revision": None, "problems": [] if os.path.exists(source_path) else ["skill.py is missing"],
-                "_dir": os.path.join(lib, "skills", sid, f"v{version}"), "_run_dir": self._abs(run["rel"]) if run.get("rel") else None}
+                "outcome": rec.get("status"), "has": {"source": os.path.exists(source_path), "evaluation": bool(ev), "parameters": has_parameters, "history": bool(candidate_dir) if experimental else bool(run)},
+                "manifests": manifests.get(rec.get("sha256"), []), "library": self.rel(lib), "bundled": self.is_bundled(lib), "revision": {"objective": candidate.get("objective_index"), "proposal": candidate.get("proposal"), "revision": candidate.get("revision"), "base": candidate.get("base_candidate")} if candidate else None, "problems": [] if os.path.exists(source_path) else ["skill.py is missing"],
+                "_dir": os.path.dirname(source_path), "_run_dir": run_dir, "_candidate_dir": candidate_dir, "_discovery_evaluation": discovery_report}
+
+    @staticmethod
+    def _experimental_candidate(run_dir, rec, source_path):
+        """Resolve an experimental registration to its generating candidate by run and verified source hash."""
+        if not run_dir or not rec.get("sha256"):
+            return None, None
+        source, truncated = read_text(source_path)
+        if source is None or truncated or source_hash(source) != rec["sha256"]:
+            return None, None
+        prov = rec.get("provenance") or {}
+        explicit = prov.get("candidate") or (prov.get("recovered_registration") or {}).get("candidate")
+        candidates = os.path.join(run_dir, "candidates")
+        matches = []
+        for name in sorted(os.listdir(candidates)) if os.path.isdir(candidates) else []:
+            if explicit and name != explicit:
+                continue
+            path = os.path.join(candidates, name)
+            candidate, _ = rj(os.path.join(path, "candidate.json"))
+            if not isinstance(candidate, dict) or candidate.get("sha256") != rec["sha256"]:
+                continue
+            if candidate.get("candidate_id") != name or (not explicit and candidate.get("outcome") in ("duplicate", "behaviour_duplicate")):
+                continue
+            stored_path = os.path.join(path, "skill.py")
+            if os.path.exists(stored_path):
+                stored, truncated = read_text(stored_path)
+                if stored is None or truncated or source_hash(stored) != rec["sha256"]:
+                    continue
+            matches.append((path, candidate))
+        return matches[0] if len(matches) == 1 else (None, None)
 
     @staticmethod
     def _req_counts(reqs):
@@ -536,7 +618,10 @@ class Catalogue:
                     reasons.append(f"of {c.get('duplicate_of') or c.get('behaviour_duplicate_of') or '?'}")
             if info["imported"]:
                 reasons.append("from an imported discovery run package: the exporter's records, not verified here")
-            has_src = os.path.exists(os.path.join(d, "skill.py"))
+            source_path = os.path.join(d, "skill.py")
+            if not os.path.exists(source_path):
+                source_path = self._candidate_sources.get(d, source_path)
+            has_src = os.path.exists(source_path)
             if not has_src and status not in ("invalid", "duplicate"):
                 problems.append("skill.py is missing (artifact incomplete or still being written)")
             sclass, sclass_src = c.get("skill_class"), "recorded"
@@ -556,7 +641,7 @@ class Catalogue:
                 "environment": info["environment"] or "pacman", "environment_source": "recorded" if info["environment"] else "assumed",
                 "objective": {"name": obj.get("name"), "situation": obj.get("situation") or prop.get("applicability"), "metric": obj.get("metric")},
                 "status": status, "reasons": reasons, "origin": info["origin"], "skill_class": sclass, "skill_class_source": sclass_src, "production_eligible": False, "registered": False,
-                "capability_kind": info["capability_kind"],
+                "capability_kind": capability_kind_at(source_path, c.get("capability_kind") or info["capability_kind"]),
                 "skill_id": c.get("skill_id"), "version": c.get("version"), "sha256": sha, "run_id": info["run_id"], "run": info["rel"], "model": info["model"],
                 "discovered_at": c.get("created") or info.get("started"),
                 "backend": info["backend"], "search": c.get("search") or info["search"] or "refine", "knowledge": info["knowledge"],
@@ -567,7 +652,7 @@ class Catalogue:
                 "has": {"source": has_src, "evaluation": os.path.exists(os.path.join(d, "evaluation.json")), "parameters": os.path.exists(os.path.join(d, "parameters.json")), "history": True},
                 "manifests": [], "library": None, "revision": {"objective": c.get("objective_index"), "proposal": c.get("proposal"), "revision": c.get("revision"), "base": c.get("base_candidate"),
                                                                  "duplicate_of": c.get("duplicate_of") or c.get("behaviour_duplicate_of")},
-                "problems": problems, "_dir": d, "_run_dir": run_dir})
+                "problems": problems, "_dir": d, "_run_dir": run_dir, "_source_path": source_path})
         return rows
 
     def _imported_entries(self):
@@ -587,7 +672,7 @@ class Catalogue:
                          "objective": {"name": (sk.get("objective") or {}).get("name"), "situation": (sk.get("objective") or {}).get("situation"), "metric": (sk.get("objective") or {}).get("metric")},
                          "status": "imported_unverified", "reasons": ["imported package: not accepted, registered or trusted here"] + ([f"the package claims status {sk.get('status')!r}"] if sk.get("status") else []),
                          "origin": sk.get("origin"), "skill_class": "imported", "production_eligible": False, "registered": False, "skill_id": None, "version": sk.get("version"),
-                         "capability_kind": sk.get("capability_kind") if sk.get("capability_kind") in ("reactive", "predictive") else None,
+                         "capability_kind": capability_kind_at(os.path.join(d, "skill.py"), sk.get("capability_kind")),
                          "sha256": ver.get("source_sha256_recomputed"), "run_id": None, "run": None, "model": (sk.get("provenance") or {}).get("model"), "backend": None, "search": None,
                          "discovered_at": meta.get("imported_at"),
                          "knowledge": None, "protocol": {"mode": None, "hash": None, "version": None, "evaluator_version": None, "label": "claimed only"}, "optimization": {"status": "none", "label": "not recorded"},
@@ -623,7 +708,7 @@ class Catalogue:
     # -- details
     def source(self, entry_id):
         e = self.find(entry_id)
-        text, trunc = read_text(os.path.join(e["_dir"], "skill.py"))
+        text, trunc = read_text(e.get("_source_path") or os.path.join(e["_dir"], "skill.py"))
         return text, trunc
 
     def detail(self, entry_id):
@@ -646,7 +731,14 @@ class Catalogue:
 
     def _objective_detail(self, e):
         if e["kind"] == "library":
-            return self._record(e).get("objective")
+            obj = self._record(e).get("objective") or {}
+            tw = self._twin(e) if e.get("_candidate_dir") else None
+            if tw:
+                c, _ = rj(os.path.join(tw[1], "candidate.json"))
+                original, _ = rj(os.path.join(tw[2], "objectives", str((c or {}).get("objective_index", 0)), "objective.json"))
+                if isinstance(original, dict):
+                    return {**original, **obj}
+            return obj
         if e["kind"] == "candidate":
             o, _ = rj(os.path.join(e["_run_dir"], "objectives", str((self._record(e) or {}).get("objective_index", 0)), "objective.json"))
             return o
@@ -671,13 +763,23 @@ class Catalogue:
                           ("evaluation protocol", bool(e["protocol"].get("mode"))), ("source hash", bool(e.get("sha256")))):
             (have if ok else missing).append(label)
         extra = {}
+        fp = rec.get("behaviour_fingerprint") or ((rec.get("evaluation") or {}).get("behaviour_fingerprint") if isinstance(rec.get("evaluation"), dict) else None)
+        code_fp = rec.get("fingerprint")
         if e["kind"] == "library":
             extra = {"language": rec.get("language"), "provenance": scalars(rec.get("provenance")), "acceptance": rec.get("acceptance"), "revision_history": (rec.get("provenance") or {}).get("revision_history")}
+            if e.get("_candidate_dir"):
+                c, _ = rj(os.path.join(e["_candidate_dir"], "candidate.json"))
+                c = c or {}
+                extra["provenance"].update({"original_candidate": c.get("candidate_id"), "original_outcome": c.get("outcome")})
+                extra["original_discovery_protocol"] = (e.get("_discovery_evaluation") or {}).get("protocol")
+                if c.get("optimization"):
+                    have.append("parameter optimization status")
+                fp = fp or c.get("behaviour_fingerprint") or (e.get("_discovery_evaluation") or {}).get("behaviour_fingerprint")
+                code_fp = code_fp or c.get("fingerprint")
         elif e["kind"] == "candidate":
             extra = {"candidate": {k: rec.get(k) for k in ("candidate_id", "outcome", "proposal", "revision", "version", "fingerprint", "behaviour_fingerprint", "generation_s", "screen_s", "evaluation_s",
                                                            "format_retries_used", "duplicate_attempt", "shortlist_rank", "best_so_far", "best_of_objective", "critic_verdict") if k in rec}}
-        fp = rec.get("behaviour_fingerprint") or ((rec.get("evaluation") or {}).get("behaviour_fingerprint") if isinstance(rec.get("evaluation"), dict) else None)
-        return {"have": have, "missing": missing, "behaviour_fingerprint": fp, "code_fingerprint": rec.get("fingerprint"), **extra}
+        return {"have": have, "missing": missing, "behaviour_fingerprint": fp, "code_fingerprint": code_fp, **extra}
 
     def _related(self, e):
         """Other entries that share a run, a base candidate or a source hash with this one (links, not data)."""
@@ -723,7 +825,8 @@ def requirement_label(base, env):
 
 def stage_of(name):
     if ":" in name:
-        return name.split(":", 1)[0], name.split(":", 1)[1]
+        stage, base = name.split(":", 1)
+        return {"dev_game": "dev_gameplay", "heldout_game": "heldout_gameplay"}.get(stage, stage), base
     return ("structural" if name.startswith("structural") else None), name
 
 
@@ -839,6 +942,10 @@ def _twin_candidate(self, e):
         return os.path.basename(e["_dir"]), e["_dir"], e["_run_dir"]
     if e["kind"] != "library" or not e.get("_run_dir"):
         return None
+    if e.get("_candidate_dir"):
+        return os.path.basename(e["_candidate_dir"]), e["_candidate_dir"], e["_run_dir"]
+    if e["status"] == "experimental":
+        return None
     cdir = os.path.join(e["_run_dir"], "candidates")
     try:
         names = sorted(os.listdir(cdir))
@@ -861,6 +968,9 @@ def evaluation(self, entry_id):
         rec = self._record(e)
         ev, acc = rec.get("evaluation"), rec.get("acceptance")
         where = "record.json (evaluation report stored at registration)"
+        if not ev and e.get("_discovery_evaluation"):
+            ev, acc = e["_discovery_evaluation"], None
+            where = f"original discovery candidate {os.path.basename(e['_candidate_dir'])}/evaluation.json; subsequent registration is experimental"
     elif e["kind"] == "candidate":
         ev, st = rj(os.path.join(e["_dir"], "evaluation.json"))
         where = "evaluation.json"
@@ -889,9 +999,10 @@ def _lineage(self, run_dir, objective_index):
         if not isinstance(c, dict) or c.get("objective_index") != objective_index:
             continue
         kind = "optimized variant" if c.get("base_candidate") else "revision" if re.fullmatch(r"\d+_v\d+", n) else "independent proposal" if re.fullmatch(r"\d+_s\d+", n) else "candidate"
+        entry = self.discovery_entry(run_dir, n)
         rows.append({"id": n, "relation": kind, "outcome": c.get("outcome"), "sha256": (c.get("sha256") or "")[:12], "proposal": c.get("proposal"), "revision": c.get("revision"),
                      "base": c.get("base_candidate"), "duplicate_of": c.get("duplicate_of") or c.get("behaviour_duplicate_of"), "best_so_far": c.get("best_so_far"),
-                     "last_stage": c.get("last_stage"), "shortlist_rank": c.get("shortlist_rank"), "entry_id": f"cand:{self.rel(run_dir)}:{n}"})
+                     "last_stage": c.get("last_stage"), "shortlist_rank": c.get("shortlist_rank"), "entry_id": entry["id"] if entry else f"cand:{self.rel(run_dir)}:{n}"})
     return rows
 
 
@@ -920,7 +1031,11 @@ def history(self, entry_id):
         if re.fullmatch(r"(programmer|critic)_response\d+\.txt", f):
             t, trunc = read_text(os.path.join(cdir, f), 16000)
             responses.append({"file": f, "role": f.split("_")[0], "text": t, "truncated": trunc})
+    from skillforge.llm_calls import load_calls
     calls, st = rj(os.path.join(rdir, "llm_calls.json"))
+    recovered = load_calls(rdir)
+    if recovered and (not isinstance(calls, list) or len(recovered) > len(calls)):
+        calls, st = recovered, "ok"
     mine, total = [], 0
     if isinstance(calls, list):
         total = len(calls)
@@ -930,7 +1045,8 @@ def history(self, entry_id):
                 mine.append({"index": i, "role": c.get("role"), "model": c.get("model"), "seed": c.get("seed"), "settings": c.get("settings"), "duration_s": c.get("duration_s"),
                              "completion_tokens": c.get("completion_tokens"), "prompt_tokens": c.get("prompt_tokens"), "finish_reason": c.get("finish_reason"), "ok": c.get("ok"),
                              "parse_ok": parse.get("ok"), "problems": parse.get("problems"), "meta": c.get("meta"), "prompt_chars": c.get("prompt_chars"),
-                             "response": (c.get("response") or "")[:6000], "response_truncated": len(c.get("response") or "") > 6000, "structured": c.get("structured")})
+                             "response": (c.get("response") or "")[:6000], "response_truncated": len(c.get("response") or "") > 6000,
+                             "structured": c.get("structured"), "schema": c.get("schema"), "schema_sha256": c.get("schema_sha256")})
     events = []
     ev_path = os.path.join(rdir, "events.jsonl")
     partial_lines = 0
@@ -963,11 +1079,15 @@ def call_prompt(self, entry_id, index):
     tw = _twin_candidate(self, e)
     if not tw:
         raise SkillError("no discovery run for this entry", 404)
-    calls, _ = rj(os.path.join(tw[2], "llm_calls.json"))
+    from skillforge.llm_calls import load_calls
+    calls = load_calls(tw[2])
+    if not calls:
+        calls, _ = rj(os.path.join(tw[2], "llm_calls.json"))
     if not isinstance(calls, list) or not (0 <= index < len(calls)) or (calls[index].get("meta") or {}).get("candidate") != tw[0]:
         raise SkillError("no such call for this candidate", 404)
     msgs = calls[index].get("messages") or []
-    return {"index": index, "messages": [{"role": m.get("role"), "content": (m.get("content") or "")[:60000], "chars": len(m.get("content") or "")} for m in msgs if isinstance(m, dict)]}
+    return {"index": index, "schema": calls[index].get("schema"), "schema_sha256": calls[index].get("schema_sha256"),
+            "messages": [{"role": m.get("role"), "content": (m.get("content") or "")[:60000], "chars": len(m.get("content") or "")} for m in msgs if isinstance(m, dict)]}
 
 
 def parameters(self, entry_id):
@@ -991,7 +1111,15 @@ def parameters(self, entry_id):
                                                                               "candidates_with_changed_parameters", "parameter_values_changed", "optimization_skipped", "valid_unused_parameters",
                                                                               "optimizer_evaluations", "optimizer_equivalent_skipped") if run_search and k in run_search}}
     if not isinstance(p, dict):
-        out["reason"] = "parameters.json is still being written or unreadable" if st == "unreadable" else "no parameter search was recorded for this candidate"
+        optimization = cand.get("optimization") or {}
+        if st == "unreadable":
+            out["reason"] = "parameters.json is still being written or unreadable"
+        elif optimization.get("reason"):
+            out["reason"] = f"Parameter optimization {optimization.get('status') or 'status not recorded'}: {humanize(optimization['reason'])}. No parameter search trace was recorded."
+        elif tw and self.run_info(tw[2]).get("optimize_parameters") is False:
+            out["reason"] = "Parameter optimization was disabled in the discovery run configuration."
+        else:
+            out["reason"] = "no parameter search was recorded for this candidate"
         return out
     trace, sweep = [], {}
     for t in p.get("trace") or []:
@@ -1178,7 +1306,7 @@ def manifest(self, man_id):
             check = "verified against the library record" + (" and its source" if recomputed else "")
         entry = next((e for e in entries if e["kind"] == "library" and e["sha256"] == s.get("sha256") and e.get("library") == row_lib_rel), None)
         skills.append({**{k: s.get(k) for k in ("skill_id", "version", "sha256", "name", "origin", "action_index", "acceptance_mode", "profile")}, "check": check,
-                       "entry_id": entry["id"] if entry else None, "entry_status": entry["status"] if entry else None,
+                       "entry_id": entry["id"] if entry else None, "entry_status": entry["status"] if entry else None, "capability_kind": entry.get("capability_kind") if entry else None,
                        "production_eligible": bool(entry and entry["production_eligible"])})
     non_prod = [s["name"] or s["skill_id"] for s in skills if not s["production_eligible"]]
     prims = data.get("primitive_actions") or []
@@ -1315,7 +1443,7 @@ MAX_MEMBERS = 24
 
 def export_skill(self, entry_id, fileobj):
     e = self.find(entry_id)
-    src_path = os.path.join(e["_dir"], "skill.py")
+    src_path = e.get("_source_path") or os.path.join(e["_dir"], "skill.py")
     if not os.path.exists(src_path):
         raise SkillError("this entry has no source to export", 400)
     files = {}
@@ -1328,7 +1456,7 @@ def export_skill(self, entry_id, fileobj):
     add("skill.py", open(src_path, "rb").read())
     meta = {"format": FORMAT_SKILL_PACKAGE, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "exported_from": e["id"], "name": e["name"], "description": e["description"], "environment": e["environment"],
             "environment_source": e["environment_source"], "objective": e["objective"], "origin": e["origin"], "skill_class": e["skill_class"], "version": e["version"], "sha256": e["sha256"], "api_version": e["api_version"],
-            "status": e["status"], "status_note": "the exporter's classification at export time; an importer must not treat it as acceptance", "protocol": e["protocol"], "optimization": e["optimization"],
+            "status": e["status"], "capability_kind": e.get("capability_kind"), "status_note": "the exporter's classification at export time; an importer must not treat it as acceptance", "protocol": e["protocol"], "optimization": e["optimization"],
             "provenance": {"run_id": e["run_id"], "model": e["model"], "backend": e["backend"], "search": e["search"], "knowledge": e["knowledge"], "revision": e["revision"]},
             "registered_as": {"library": e.get("library"), "skill_id": e.get("skill_id")} if e["kind"] == "library" else None}
     add("skill.json", json.dumps(meta, indent=1))
@@ -1341,6 +1469,9 @@ def export_skill(self, entry_id, fileobj):
         rec = self._record(e)
         if isinstance(rec.get("evaluation"), dict):
             add("evaluation.json", json.dumps(rec["evaluation"]))
+        elif e.get("_discovery_evaluation") and twin:
+            with open(os.path.join(twin[1], "evaluation.json"), "rb") as f:
+                add("evaluation.json", f.read())
     if twin and "parameters.json" not in files and os.path.exists(os.path.join(twin[1], "parameters.json")):
         add("parameters.json", open(os.path.join(twin[1], "parameters.json"), "rb").read())
     for m in (e.get("manifests") or [])[:4]:
@@ -1450,7 +1581,7 @@ def import_skill(self, data):
 # repository-relative paths. Importing stores the records under runs/_library/discovery/<name>/, where the catalogue lists them as an
 # imported run: the candidates stay inert (never executed, accepted or registered), and the skill package remains the way to share one skill.
 FORMAT_RUN_PACKAGE = "skillforge-discovery-run/1"
-RUN_MEMBER = re.compile(r"^(run\.json|result\.json|events\.jsonl|knowledge\.json|context\.json|llm_calls\.json|import_origin\.json|"
+RUN_MEMBER = re.compile(r"^(run\.json|result\.json|events\.jsonl|knowledge\.json|context\.json|llm_calls\.json|llm_calls\.jsonl|import_origin\.json|"
                         r"objectives/[A-Za-z0-9_.-]{1,40}/objective\.json|"
                         r"candidates/[A-Za-z0-9_.-]{1,60}/(candidate\.json|proposal\.json|evaluation\.json|parameters\.json|skill\.py|programmer_response\d{0,3}\.txt))$")
 MAX_RUN_PACKAGE = 64 * 1024 * 1024
@@ -1468,16 +1599,38 @@ def export_run(self, run_rel, fileobj, include_llm_calls=False):
         dirs[:] = [x for x in dirs if not x.startswith(".")]
         for n in names:
             member = os.path.relpath(os.path.join(base, n), run_dir).replace(os.sep, "/")
-            if not RUN_MEMBER.match(member) or (member == "llm_calls.json" and not include_llm_calls):
+            if not RUN_MEMBER.match(member) or (member in ("llm_calls.json", "llm_calls.jsonl") and not include_llm_calls):
                 continue
             with open(os.path.join(base, n), "rb") as f:
                 data = f.read(MAX_MEMBER + 1)
             if len(data) > MAX_MEMBER:
                 continue                                    # an oversized record is left out rather than truncated
+            if member == "run.json":
+                try:
+                    rj_obj = json.loads(data.decode("utf-8"))
+                    if isinstance(rj_obj, dict) and isinstance(rj_obj.get("source_provenance"), dict):
+                        sp = rj_obj["source_provenance"]
+                        sp.pop("snapshot_dir", None)
+                        sp.pop("modified_files", None)
+                        sp.pop("untracked_files", None)
+                        sp["snapshot_exported"] = False
+                        data = (json.dumps(rj_obj, indent=1, sort_keys=True) + "\n").encode("utf-8")
+                except (UnicodeDecodeError, ValueError):
+                    pass
             files[member] = L.portable_bytes(member, data) if member.endswith((".json", ".jsonl")) else data
+    self.entries()
+    for candidate_dir, source_path in self._candidate_sources.items():
+        if os.path.dirname(candidate_dir) == os.path.join(run_dir, "candidates"):
+            member = f"candidates/{os.path.basename(candidate_dir)}/skill.py"
+            if member not in files:
+                with open(source_path, "rb") as f:
+                    data = f.read(MAX_MEMBER + 1)
+                if len(data) <= MAX_MEMBER:
+                    files[member] = data
     run, _ = rj(os.path.join(run_dir, "run.json"))
     origin = {"format": FORMAT_RUN_PACKAGE, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "exported_from": self.rel(run_dir),
-              "run_id": (run or {}).get("run_id") or os.path.basename(run_dir), "includes_llm_calls": "llm_calls.json" in files}
+              "run_id": (run or {}).get("run_id") or os.path.basename(run_dir),
+              "includes_llm_calls": "llm_calls.json" in files or "llm_calls.jsonl" in files}
     files["import_origin.json"] = json.dumps(origin, indent=1).encode()
     manifest = {"format": FORMAT_RUN_PACKAGE, "files": {n: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)} for n, b in files.items()}}
     with zipfile.ZipFile(fileobj, "w", zipfile.ZIP_DEFLATED) as z:
@@ -1581,7 +1734,7 @@ def code(self, entry_id, view="saved"):
     source hash covers), original / repaired (the first and the last raw programmer reply saved with a candidate, when more than one exists)."""
     e = self.find(entry_id)
     d = e.get("_dir") or ""
-    saved, trunc = read_text(os.path.join(d, "skill.py"))
+    saved, trunc = self.source(entry_id)
     replies = []
     if e["kind"] == "candidate" and os.path.isdir(d):
         replies = sorted((int(m.group(1)), n) for n in os.listdir(d) for m in [RESPONSE_RE.match(n)] if m)
@@ -1607,7 +1760,7 @@ def code(self, entry_id, view="saved"):
         text = normalize_source(saved) if saved is not None else None
     elif replies and (view == "original" or len(replies) > 1):
         text, trunc = read_text(os.path.join(d, replies[0 if view == "original" else -1][1]))
-    return {"id": e["id"], "name": e["name"], "view": view, "label": label, "text": text, "truncated": bool(trunc), "variant": variant, "variant_note": note,
+    return {"id": e["id"], "name": e["name"], "capability_kind": e.get("capability_kind"), "view": view, "label": label, "text": text, "truncated": bool(trunc), "variant": variant, "variant_note": note,
             "views": [{"key": k, "label": l, "available": avail[k]} for k, l in CODE_VIEWS], "sha256": e.get("sha256"),
             "hash_covers": "the normalized source (LF line ends, no trailing blanks, one final newline)",
             "saved_is_normalized": saved is not None and saved == normalize_source(saved), "filename": f"{re.sub(r'[^A-Za-z0-9._-]+', '_', e['name'] or 'skill')}_{(e.get('sha256') or 'nohash')[:8]}.py",
