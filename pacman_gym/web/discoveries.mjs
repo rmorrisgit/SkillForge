@@ -56,6 +56,7 @@ const state = {
 };
 
 const navRoot = document.getElementById("public-nav");
+const IS_PUBLIC = document.documentElement.dataset.sfPublic === "1";
 const mainRoot = document.getElementById("discoveries-root");
 let selectionToken = 0;
 let setSelectionToken = 0;
@@ -699,12 +700,21 @@ function renderSelectedCard(d, evidenceLevel = null) {
     )
   );
 
+  const actions = IS_PUBLIC
+    ? null
+    : el(
+        "div",
+        { class: "sf-detail-actions" },
+        el("a", { class: "sf-btn sf-btn-accent", href: `/skills.html?id=${encodeURIComponent(d.id)}` }, "Open in Skill Library →")
+      );
+
   host.replaceChildren(
     el(
       "section",
       { class: "sf-selected-card", style: "margin-bottom:0;" },
       hero,
-      el("div", { class: "sf-meta-list" }, metaItems)
+      el("div", { class: "sf-meta-list" }, metaItems),
+      actions
     )
   );
 }
@@ -984,6 +994,14 @@ function renderCapsetDetail(s) {
       : el("div", { class: "sf-note" }, "No trained models in this workspace are recorded as using this capability set.")
   );
 
+  const actions = IS_PUBLIC
+    ? null
+    : el(
+        "div",
+        { class: "sf-detail-actions" },
+        el("a", { class: "sf-btn sf-btn-accent", href: `/skills.html?set=${encodeURIComponent(s.id)}` }, "Open in Skill Library →")
+      );
+
   host.replaceChildren(
     el(
       "section",
@@ -1001,19 +1019,31 @@ function renderCapsetDetail(s) {
         el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Included Capabilities"),
         el("div", { class: "sf-set-caps-grid" }, capButtons)
       ),
-      modelSection
+      modelSection,
+      actions
     )
   );
 }
 
 // ---- Boot ---------------------------------------------------------------------------------------------------------------
 
+function setBootProgress(pct) {
+  const bar = mainRoot?.querySelector(".sf-progress-bar");
+  if (!bar) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  bar.classList.remove("is-indeterminate");
+  bar.setAttribute("aria-valuenow", String(clamped));
+  bar.style.setProperty("--sf-progress", `${clamped}%`);
+}
+
 async function init() {
+  let done = 0;
+  const track = (p) => p.finally(() => { done += 1; setBootProgress((done / 3) * 100); });
   try {
     const [catalogue, capsets] = await Promise.all([
-      fetchJson("/api/skills"),
-      fetchJson("/api/capsets").catch(() => ({ sets: [] })),
-      loadReplayCatalogue(),
+      track(fetchJson("/api/skills")),
+      track(fetchJson("/api/capsets").catch(() => ({ sets: [] }))),
+      track(loadReplayCatalogue()),
     ]);
     state.catalogue = catalogue;
     state.capsets = capsets;

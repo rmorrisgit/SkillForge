@@ -743,10 +743,11 @@ class Pages(unittest.TestCase):
         console_js = self.read("console.js")
         # SkillForge logos: the bold block-letter logo on the terminal's credits screen, the compact pixel logo on the landing page
         self.assertIn("███████║██║  ██╗██║███████╗███████╗██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗", console_js)
-        self.assertIn("▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀", viewer_js)
+        self.assertIn('id="landing-banner"', viewer_js)
+        self.assertIn('viewBox="0 0 1002 125"', viewer_js)
         self.assertIn('id="landing-screen"', viewer_js)
         self.assertIn('id="enter-prompt"', viewer_js)
-        self.assertIn("CLICK ANYWHERE OR PRESS ENTER", viewer_js)
+        self.assertIn(">ENTER<", viewer_js)
         self.assertIn("sessionStorage", viewer_js)
         self.assertNotIn('id="replay-file"', viewer_js)               # file upload control removed from the replay sidebar
         self.assertNotIn('id="mode-baseline"', viewer_js)             # pathfinding baseline removed from primary visitor nav

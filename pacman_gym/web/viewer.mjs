@@ -15,20 +15,21 @@ import { formatObjectiveLabel, modelDisplayName, canonicalReplayRun, publicModel
 import { catalogueRecordings, recordingRef, recordingUrl, findRecording } from "./public/replay_catalogue.mjs";
 import { createRewardStore, rewardStateAt, rewardEventSummary, formatComponentName, formatRewardValue, valueTone } from "./rewards_card.mjs";
 
-// SkillForge start-page logo: compact pixel style, three rows of 37 single-cell block characters (the Lab terminal's `credits` screen uses
-// the bold block-letter logo, lab/static/console.js)
-const SKILLFORGE_BANNER = [
-    "█▀▀ █▄▀ █ █   █   █▀▀ █▀█ █▀█ █▀▀ █▀▀",
-    "▀▀█ █▀▄ █ █   █   █▀  █ █ █▀▄ █ █ █▀▀",
-    "▀▀▀ ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀ ▀▀▀",
-].join("\n");
+// SkillForge start-page logo: unified 10-path pixel SVG wordmark (exact 5-row block geometry, zero subpixel seams)
+const SKILLFORGE_BANNER_SVG = `<svg id="landing-banner" class="landing-banner" viewBox="0 0 1002 125" role="img" aria-label="SkillForge" shape-rendering="crispEdges" fill="currentColor"><path d="M0 0H90V25H30V50H90V125H0V100H60V75H0Z"/><path d="M108 0H138V25H168V75H138V125H108ZM168 0H198V25H168ZM168 75H198V125H168Z"/><path d="M216 0H246V125H216Z"/><path d="M264 0H294V100H354V125H264Z"/><path d="M372 0H402V100H462V125H372Z"/><path d="M480 0H570V25H510V50H540V75H510V125H480Z"/><path d="M588 0H678V125H588ZM618 25V100H648V25Z" fill-rule="evenodd"/><path d="M696 0H786V50H756V25H726V50H756V75H726V125H696ZM756 75H786V125H756Z"/><path d="M804 0H894V25H834V100H864V50H894V125H804Z"/><path d="M912 0H1002V25H942V50H1002V75H942V100H1002V125H912Z"/></svg>`;
 
 // The standalone page ships the logo link and the splash as static HTML (so they paint immediately); the Lab's Replay page does not, and
 // gets them here. The replay interface starts hidden and is shown by setMode() once the start screen is known to be the replays.
 const LANDING_MARKUP = `
-<section id="landing-screen" hidden aria-label="SkillForge" role="button" tabindex="0">
-  <pre id="landing-banner" class="landing-banner" role="img" aria-label="SkillForge"></pre>
-  <div id="enter-prompt" class="enter-prompt">CLICK ANYWHERE OR PRESS ENTER</div>
+<section id="landing-screen" hidden aria-label="SkillForge">
+  ${SKILLFORGE_BANNER_SVG}
+  <div class="landing-copy">
+    <p id="landing-desc" class="landing-desc">A RESEARCH PLATFORM FOR LLM-DRIVEN CAPABILITY<br>DISCOVERY AND HYBRID REINFORCEMENT LEARNING.</p>
+  </div>
+  <div class="landing-cta">
+    <button type="button" id="enter-prompt" class="enter-prompt"><span class="enter-prompt-stripes" aria-hidden="true"></span><span class="enter-prompt-label">ENTER</span><span class="enter-prompt-stripes" aria-hidden="true"></span><span class="enter-prompt-progress sf-progress-bar is-indeterminate" role="progressbar" aria-label="Loading SkillForge" aria-valuemin="0" aria-valuemax="100" hidden><span class="sf-progress-fill" aria-hidden="true"></span></span></button>
+    <div id="landing-error" class="landing-error" role="alert" hidden></div>
+  </div>
 </section>`;
 const BRAND_MARKUP = `<a id="brand-splash" class="sfv-logo" href="/">SkillForge</a>`;
 const VIEWER_MARKUP = `
@@ -164,7 +165,6 @@ const root = document.getElementById("viewer-root");
 if (!document.getElementById("landing-screen")) root.insertAdjacentHTML("afterbegin", LANDING_MARKUP);
 if (!document.getElementById("brand-splash")) root.insertAdjacentHTML("afterbegin", BRAND_MARKUP);
 root.insertAdjacentHTML("beforeend", VIEWER_MARKUP);
-document.getElementById("landing-banner").textContent = SKILLFORGE_BANNER;
 
 let game = null;                              // pathfinding baseline (created lazily only if ?mode=baseline is requested)
 let legacyWasm = null, rgame = null, vgame = null;
@@ -1595,7 +1595,7 @@ async function catalogueEntries() {
 
 // Model-owned recordings come from the same catalogue used by Models and the leaderboard.
 // Legacy static indexes are a fallback for standalone recordings, identified by their global URL.
-async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true, forceReload = false } = {}) {
+async function loadList({ want = new URLSearchParams(location.search).get("replay"), select = true, forceReload = false, onProgress = null } = {}) {
     const myListToken = ++listLoadToken;
     const sel = $("replay-select");
     if (!listReady) showListLoading();
@@ -1610,6 +1610,7 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
                         extended_evaluation: ref.extended_evaluation};
         listInfo.set(ref.recording_id, fileInfo({source, outcome: ref.outcome, engine: ref.engine, experiment: ref.experiment}, ref));
     }
+    onProgress?.(50);
     try {
         const r = await fetch(REPLAY_DIR + "index.json", { cache: "no-cache" });
         const indexed = r.ok ? (await r.json()).replays : [];
@@ -1618,6 +1619,7 @@ async function loadList({ want = new URLSearchParams(location.search).get("repla
             if (ref && !entries.has(ref.recording_id)) entries.set(ref.recording_id, ref);
         }
     } catch { /* the model catalogue may still be available */ }
+    onProgress?.(100);
     if (myListToken !== listLoadToken) return;
     listEntries = [...entries.values()];
     sel.replaceChildren();
@@ -1877,14 +1879,201 @@ function setMode(m) {
     }
 }
 
-function enterFromLanding() {
-    if (mode !== "landing") return;
-    document.documentElement.dataset.sfStart = "replay";
-    markSplashSeen();
-    setMode("replay");
+let landingEntering = false;
+
+function setEnterButtonLoading(loading, { pct = null } = {}) {
+    const btn = $("enter-prompt");
+    if (!btn) return;
+    const bar = btn.querySelector(".enter-prompt-progress");
+    btn.disabled = loading;
+    btn.classList.toggle("is-loading", loading);
+    if (loading) btn.setAttribute("aria-busy", "true");
+    else btn.removeAttribute("aria-busy");
+    if (!bar) return;
+    bar.hidden = !loading;
+    if (!loading) {
+        bar.classList.add("is-indeterminate");
+        bar.removeAttribute("aria-valuenow");
+        bar.style.removeProperty("--sf-progress");
+        return;
+    }
+    if (typeof pct === "number" && Number.isFinite(pct)) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        bar.classList.remove("is-indeterminate");
+        bar.setAttribute("aria-valuenow", String(clamped));
+        bar.style.setProperty("--sf-progress", `${clamped}%`);
+    } else {
+        bar.classList.add("is-indeterminate");
+        bar.removeAttribute("aria-valuenow");
+        bar.style.removeProperty("--sf-progress");
+    }
 }
-$("landing-screen").addEventListener("click", (ev) => {
-    if (ev.target && ev.target.closest && ev.target.closest("#to-workspace, .sf-topnav")) return;
+
+// Dashboard stylesheets (viewer.css, public/public.css) load asynchronously while the splash screen is visible.
+// Track explicit loaded / error states so failed stylesheets are never treated as loaded and never hang loading.
+const DASHBOARD_STYLE_IDS = ["sf-css-viewer", "sf-css-public"];
+const DASHBOARD_STYLE_TIMEOUT_MS = 15000;
+
+function dashboardStyleLinks() {
+    return DASHBOARD_STYLE_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+}
+function isStyleLoaded(link) {
+    return link.dataset.sfCssState === "loaded" || (link.media === "all" && link.dataset.sfCssState !== "error");
+}
+function dashboardStylesReady() {
+    const links = dashboardStyleLinks();
+    return links.every(isStyleLoaded);
+}
+function recreateStyleLink(oldLink) {
+    const fresh = document.createElement("link");
+    fresh.id = oldLink.id;
+    fresh.rel = "stylesheet";
+    fresh.href = oldLink.getAttribute("href");
+    fresh.media = "print";
+    oldLink.replaceWith(fresh);
+    return fresh;
+}
+let dashboardStylesPromise = null;
+function ensureDashboardStyles({ retry = false } = {}) {
+    if (!retry && dashboardStylesReady()) return Promise.resolve({ ok: true, failed: [] });
+    if (!retry && dashboardStylesPromise) return dashboardStylesPromise;
+    if (retry) dashboardStylesPromise = null;
+
+    const links = dashboardStyleLinks().map((link) => (
+        retry && !isStyleLoaded(link) ? recreateStyleLink(link) : link
+    ));
+    const pending = Promise.all(links.map((link) => {
+        const href = link.getAttribute("href") || link.id;
+        if (isStyleLoaded(link)) return Promise.resolve({ ok: true, href });
+        if (link.dataset.sfCssState === "error") return Promise.resolve({ ok: false, href });
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (ok) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (ok) {
+                    link.media = "all";
+                    link.dataset.sfCssState = "loaded";
+                } else {
+                    link.dataset.sfCssState = "error";
+                }
+                resolve({ ok, href });
+            };
+            const timer = setTimeout(() => finish(false), DASHBOARD_STYLE_TIMEOUT_MS);
+            link.addEventListener("load", () => finish(true), { once: true });
+            link.addEventListener("error", () => finish(false), { once: true });
+            if (isStyleLoaded(link)) finish(true);
+            else if (link.dataset.sfCssState === "error") finish(false);
+        });
+    })).then((results) => {
+        const failed = results.filter((r) => !r.ok).map((r) => r.href);
+        const ok = failed.length === 0;
+        if (!ok && dashboardStylesPromise === pending) dashboardStylesPromise = null;
+        return { ok, failed };
+    });
+    dashboardStylesPromise = pending;
+    return pending;
+}
+
+function setLandingStyleError(failed = null) {
+    const box = $("landing-error");
+    if (!box) return;
+    if (!failed || !failed.length) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+    }
+    const retryBtn = el("button", "landing-retry-btn", "Retry");
+    retryBtn.type = "button";
+    retryBtn.addEventListener("click", () => { enterFromLanding({ retryStyles: true }); });
+    box.replaceChildren(
+        el("span", null, "Could not load dashboard styles."),
+        retryBtn,
+    );
+    box.hidden = false;
+}
+
+function showDirectStyleError(targetMode) {
+    const loader = $("replays-loader");
+    if (!loader) return;
+    loader.hidden = false;
+    const retryBtn = el("button", "landing-retry-btn", "Retry");
+    retryBtn.type = "button";
+    retryBtn.addEventListener("click", () => {
+        loader.replaceChildren(
+            el("div", "sf-progress-bar is-indeterminate"),
+            el("span", "sf-loader-label", "Retrying…"),
+        );
+        const bar = loader.querySelector(".sf-progress-bar");
+        if (bar) {
+            bar.setAttribute("role", "progressbar");
+            bar.setAttribute("aria-label", "Loading replays");
+            bar.setAttribute("aria-valuemin", "0");
+            bar.setAttribute("aria-valuemax", "100");
+            const fill = el("span", "sf-progress-fill");
+            fill.setAttribute("aria-hidden", "true");
+            bar.appendChild(fill);
+        }
+        ensureDashboardStyles({ retry: true }).then((res) => {
+            if (res.ok) setMode(targetMode);
+            else showDirectStyleError(targetMode);
+        });
+    });
+    const box = el("div", "landing-error");
+    box.setAttribute("role", "alert");
+    box.append(el("span", null, "Could not load dashboard styles."), retryBtn);
+    loader.replaceChildren(box);
+}
+
+async function enterFromLanding({ keepIndeterminate = false, retryStyles = false } = {}) {
+    if (mode !== "landing" || landingEntering) return;
+    markSplashSeen();
+    delete document.documentElement.dataset.sfEnterPending;
+    const hadError = Boolean($("landing-error") && !$("landing-error").hidden);
+    setLandingStyleError(null);
+    if (listLoaded && !retryStyles && !hadError && dashboardStylesReady()) {
+        document.documentElement.dataset.sfStart = "replay";
+        setEnterButtonLoading(false);
+        setMode("replay");
+        return;
+    }
+    landingEntering = true;
+    const needList = !listLoaded;
+    const useDeterminate = !keepIndeterminate && needList;
+    setEnterButtonLoading(true, { pct: useDeterminate ? 12 : null });
+    const token = loadToken;
+    const styleTask = ensureDashboardStyles({ retry: retryStyles || hadError });
+    const listTask = needList ? (() => {
+        listLoaded = true;
+        const q = new URLSearchParams(location.search);
+        const hasReplayUrl = Boolean(q.get("replay_url"));
+        const hasReplayParam = Boolean(q.get("replay"));
+        const autoSelect = !hasReplayUrl && (root.classList.contains("in-lab") || hasReplayParam);
+        return loadList({
+            select: autoSelect,
+            onProgress: useDeterminate ? (pct) => {
+                if (landingEntering) setEnterButtonLoading(true, { pct });
+            } : null,
+        });
+    })() : Promise.resolve();
+    let styleResult = { ok: true, failed: [] };
+    try {
+        [styleResult] = await Promise.all([styleTask, listTask]);
+    } finally {
+        landingEntering = false;
+        setEnterButtonLoading(false);
+    }
+    if (mode !== "landing") return;
+    if (!styleResult.ok) {
+        setLandingStyleError(styleResult.failed);
+        return;
+    }
+    document.documentElement.dataset.sfStart = "replay";
+    setMode("replay");
+    if (needList && loadToken === token) openUrlParam();
+}
+$("enter-prompt").addEventListener("click", () => {
     enterFromLanding();
 });
 // a help icon built in script, the same markup as the ones in the page template. One element per id, reused (its text updated) so a
@@ -1920,7 +2109,7 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("keydown", (ev) => {
     if (mode === "landing") {
         if (ev.key !== "Enter" || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-        if (document.activeElement && document.activeElement.closest?.("#to-workspace, .sf-topnav")) return;
+        if (document.activeElement && document.activeElement.closest?.("#to-workspace, .sf-topnav, .sf-github-link")) return;
         ev.preventDefault();
         enterFromLanding();
         return;
@@ -1941,11 +2130,24 @@ document.addEventListener("keydown", (ev) => {
     }
 });
 
-// Re-check html[data-sf-start] in case the user dismissed the splash screen while viewer.mjs was loading.
+// Re-check html[data-sf-start] and pre-JS splash activation in case the user activated ENTER while viewer.mjs was loading.
+document.documentElement.dataset.sfViewerReady = "1";
+const enterPending = mode === "landing" && document.documentElement.dataset.sfEnterPending === "1";
 if (mode === "landing" && document.documentElement.dataset.sfStart === "replay") {
     mode = "replay";
 }
-setMode(mode);
+if (mode === "landing") {
+    setMode("landing");
+    if (enterPending) enterFromLanding({ keepIndeterminate: true });
+} else if (dashboardStylesReady()) {
+    setMode(mode);
+} else {
+    // Direct entry into Replays/Baseline: keep the striped loader visible until dashboard CSS is ready so there is no FOUC.
+    ensureDashboardStyles().then((res) => {
+        if (res.ok) setMode(mode);
+        else showDirectStyleError(mode);
+    });
+}
 
 function frame(now) {
     if (mode === "landing") { loopRunning = false; return; }

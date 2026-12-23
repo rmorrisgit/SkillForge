@@ -89,6 +89,7 @@ try {
     const unexpected = () => badResponses.filter((r) => r !== "404 /favicon.ico");
     const labLinks = `[...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')).filter(h => ${LAB_PAGE}.test(h))`;
     const labLinkVisible = `(() => { const a = document.getElementById('to-workspace'); return !!a && !a.hidden && a.offsetParent !== null; })()`;
+    const githubLinkOk = `(() => { const a = document.querySelector('a.sf-github-link'); return !!a && a.getAttribute('href') === 'https://github.com/rmorrisgit/SkillForge' && a.getAttribute('target') === '_blank' && (a.getAttribute('rel') || '').includes('noopener') && a.textContent.trim() === 'GitHub' && !!a.querySelector('svg'); })()`;
 
     await send("Page.enable");
     await send("Runtime.enable");
@@ -165,7 +166,7 @@ try {
         const about = await evalJs(`document.getElementById('replay-meta').innerText`);
         const modelHref = await evalJs(`document.querySelector('#replay-meta a[href^="/models.html?id="]')?.getAttribute('href') || ""`);
         const expectedHref = `/models.html?id=${encodeURIComponent(r.owner)}`;
-        const ending = r.outcome.termination_reason === 'time_limit' ? 'Truncated at the step limit' : r.outcome.termination_reason === 'game_over' ? 'Game over' : null;
+        const ending = r.outcome.termination_reason === 'time_limit' ? 'Step limit reached' : r.outcome.termination_reason === 'game_over' ? 'Game over' : null;
         check(`Replays: independently verified ${r.owner}/${r.file}`,
             !!loaded && selected.length === 1 && selected[0] === r.recording_id &&
             about.includes(r.display_name) && modelHref === expectedHref && (!ending || about.includes(ending)),
@@ -263,6 +264,31 @@ try {
         const noMatching = await evalJs(`[...document.querySelectorAll('#sfv-lb-table tbody tr')].every(r=>!r.querySelector('.lb-watch-btn') && r.innerText.includes('No matching replay'))`);
         if (!recordings.some(r => r.suite === 'det_fixed')) check("Replays: aggregate suite without a recording has no Watch fallback", noMatching);
     }
+    check("Replays: minimal GitHub repository link is present", !!(await evalJs(githubLinkOk)));
+    await send("Emulation.setDeviceMetricsOverride", { width: 960, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(150);
+    const twoCol = await evalJs(`(() => {
+        const replays = document.getElementById('replays').getBoundingClientRect();
+        const about = document.getElementById('about-panel').getBoundingClientRect();
+        const right = document.getElementById('right-col').getBoundingClientRect();
+        const stage = document.getElementById('stage').getBoundingClientRect();
+        const main = document.getElementById('main').getBoundingClientRect();
+        const lb = document.getElementById('leaderboard-section').getBoundingClientRect();
+        const leftPct = Math.round((about.width / (about.width + stage.width)) * 100);
+        const rightPct = Math.round((stage.width / (about.width + stage.width)) * 100);
+        return {
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            leftPct, rightPct,
+            topAligned: Math.abs(replays.top - stage.top) <= 2,
+            rightUnderAbout: right.top >= about.bottom && Math.abs(right.left - about.left) <= 2,
+            lbFullWidth: Math.abs(lb.width - main.width) <= 2 && lb.top >= main.bottom,
+        };
+    })()`);
+    await send("Emulation.clearDeviceMetricsOverride");
+    check("Replays: two-column responsive layout (960px) preserves proportions and alignment",
+        !!twoCol && twoCol.overflow === 0 && twoCol.leftPct >= 35 && twoCol.leftPct <= 40 &&
+        twoCol.rightPct >= 60 && twoCol.rightPct <= 65 && twoCol.topAligned && twoCol.rightUnderAbout && twoCol.lbFullWidth,
+        JSON.stringify(twoCol));
     check("Replays: no visible Lab link", !(await evalJs(labLinkVisible)));
     check("Replays: no script errors", errors.length === 0, errors.join(" | "));
     check("Replays: no refused or failed requests", unexpected().length === 0, unexpected().join(", "));
@@ -279,6 +305,7 @@ try {
     await evalJs(`document.querySelector('.sf-model-tabs [data-tab="charts"]')?.click()`);
     const charts = await waitFor(`document.querySelectorAll('canvas').length`, 20000);
     check("Models: Training charts tab draws charts (Chart.js served)", charts > 0, String(charts));
+    check("Models: minimal GitHub repository link is present", !!(await evalJs(githubLinkOk)));
     check("Models: no link into the Lab", (await evalJs(labLinks)).length === 0);
     check("Models: no visible Lab link", !(await evalJs(labLinkVisible)));
     check("Models: no script errors", errors.length === 0, errors.join(" | "));
@@ -305,10 +332,69 @@ try {
     await evalJs(`document.querySelector('.sf-icon-slot')?.click()`);
     const detail = await waitFor(`/Download \\.py/.test(document.body.innerText)`, 15000);
     check("Discoveries: a capability's detail and source load", !!detail);
+    check("Discoveries: minimal GitHub repository link is present", !!(await evalJs(githubLinkOk)));
     check("Discoveries: no link into the Lab", (await evalJs(labLinks)).length === 0);
     check("Discoveries: no visible Lab link", !(await evalJs(labLinkVisible)));
     check("Discoveries: no script errors", errors.length === 0, errors.join(" | "));
     check("Discoveries: no refused or failed requests", unexpected().length === 0, unexpected().join(", "));
+
+    // --- Splash entrance loading transition & stylesheet failure recovery ---------------------------------------------------------
+    await evalJs(`sessionStorage.clear()`);
+    await visit("/");
+    const splashReady = await waitFor(`document.body.dataset.viewerMode === 'landing' && !document.getElementById('landing-screen').hidden`);
+    check("Splash: renders with minimal GitHub link", !!splashReady && !!(await evalJs(githubLinkOk)));
+    const enterCheck = await evalJs(`(async () => {
+        const btn = document.getElementById('enter-prompt');
+        const bar = btn.querySelector('.enter-prompt-progress');
+        const before = btn.getBoundingClientRect();
+        let libCalls = 0, releaseLib;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+            const url = typeof input === 'string' ? input : input?.url || '';
+            if (url.includes('/api/library')) {
+                libCalls += 1;
+                return new Promise((res) => { releaseLib = () => res(origFetch(input, init)); });
+            }
+            return origFetch(input, init);
+        };
+        btn.click(); btn.click();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await new Promise((r) => setTimeout(r, 50));
+        const during = btn.getBoundingClientRect();
+        const mid = {
+            disabled: btn.disabled, loading: btn.classList.contains('is-loading'),
+            busy: btn.getAttribute('aria-busy'), barShown: !bar.hidden, libCalls,
+            dx: Math.round((during.x - before.x) * 10) / 10, dy: Math.round((during.y - before.y) * 10) / 10,
+            dw: Math.round((during.width - before.width) * 10) / 10, dh: Math.round((during.height - before.height) * 10) / 10,
+        };
+        if (releaseLib) releaseLib();
+        window.fetch = origFetch;
+        for (let i = 0; i < 40; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            if (document.getElementById('landing-screen').hidden) break;
+        }
+        return { mid, transitioned: document.getElementById('landing-screen').hidden && !document.getElementById('viewer-shell').hidden && !btn.disabled };
+    })()`);
+    check("Splash: ENTER transitions in place to loading bar, blocks repeat activation, and enters Replays",
+        !!enterCheck && enterCheck.mid.disabled && enterCheck.mid.loading && enterCheck.mid.busy === "true" &&
+        enterCheck.mid.barShown && enterCheck.mid.libCalls === 1 &&
+        enterCheck.mid.dx === 0 && enterCheck.mid.dy === 0 && enterCheck.mid.dw === 0 && enterCheck.mid.dh === 0 &&
+        enterCheck.transitioned, JSON.stringify(enterCheck));
+
+    // Simulate stylesheet failure before ENTER (pre-init error) and verify recoverable Retry state
+    await send("Network.setBlockedURLs", { urls: ["*/viewer.css"] });
+    await evalJs(`sessionStorage.clear()`);
+    await visit("/");
+    await waitFor(`document.body.dataset.viewerMode === 'landing' && document.getElementById('sf-css-viewer')?.dataset.sfCssState === 'error'`, 10000);
+    await evalJs(`document.getElementById('enter-prompt')?.click()`);
+    const errShown = await waitFor(`(() => { const e = document.getElementById('landing-error'); return e && !e.hidden && !!e.querySelector('.landing-retry-btn'); })()`, 10000);
+    const failedState = await evalJs(`({ state: document.getElementById('sf-css-viewer')?.dataset.sfCssState, stillOnLanding: !document.getElementById('landing-screen').hidden, btnEnabled: !document.getElementById('enter-prompt').disabled })`);
+    check("Splash: failed dashboard stylesheet surfaces recoverable error without marking loaded",
+        !!errShown && failedState?.state === "error" && failedState.stillOnLanding && failedState.btnEnabled, JSON.stringify(failedState));
+    await send("Network.setBlockedURLs", { urls: [] });
+    await evalJs(`document.querySelector('#landing-error .landing-retry-btn')?.click()`);
+    const recovered = await waitFor(`document.getElementById('landing-screen').hidden && !document.getElementById('viewer-shell').hidden && document.getElementById('sf-css-viewer')?.dataset.sfCssState === 'loaded'`, 15000);
+    check("Splash: Retry recovers cleanly after stylesheet failure", !!recovered);
 
     // --- a Lab page is not there --------------------------------------------------------------------------------------------------
     await visit("/experiments.html");
