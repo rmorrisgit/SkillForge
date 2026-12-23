@@ -88,7 +88,7 @@ export function replayEnding(replay) {
     if (o.truncated === true) {
         const limit = replay?.engine?.max_episode_steps;
         return o.termination_reason === "time_limit" || (Number.isInteger(limit) && o.steps === limit)
-            ? "Truncated at the step limit" : "Truncated (reason not recorded)";
+            ? "Step limit reached" : "Truncated (reason not recorded)";
     }
     return "Replay ended";
 }

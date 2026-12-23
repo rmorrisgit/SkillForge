@@ -4,8 +4,8 @@
 
 /* ---- palette and base surface -------------------------------------------------------------------------------------------- */
 .sfv {
-  --bg: #03040a;
-  --page-bg: #000000;
+  --bg: #0b0d13;
+  --page-bg: #0b0d13;
   --surface: #090b16;
   --surface-2: #0f1326;
   --surface-deep: #070914;
@@ -94,28 +94,117 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 /* ---- arcade-style splash screen (standalone site root only) -------------------------------------------------------------- */
 .sfv #landing-screen {
   min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 28px; padding: 48px 16px 32px;
-  background: radial-gradient(circle at 50% 48%, rgba(255, 255, 0, 0.045) 0%, rgba(0, 0, 0, 0) 56%), #000;
-  cursor: pointer; touch-action: manipulation;
+  align-items: center; justify-content: center; gap: 22px; padding: 64px 20px 56px;
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201600%20900'%20shape-rendering='crispEdges'><path%20fill='%23121620'%20d='M0%200h320v150h-320zM80%20150h240v75h-240zM320%200h160v75h-160zM0%20150h80v150h-80zM560%2075h160v75h-160zM640%200h160v75h-160zM1040%200h320v150h-320zM1200%20150h240v75h-240zM1360%2075h240v150h-240zM1440%20225h160v150h-160zM0%20450h240v150h-240zM160%20375h160v75h-160zM0%20600h160v150h-160zM320%20600h160v75h-160zM1360%20450h240v150h-240zM1280%20525h80v150h-80zM80%20750h400v150h-400zM0%20825h80v75h-80zM320%20675h160v75h-160zM640%20750h240v150h-240zM720%20675h80v75h-80zM1120%20750h480v150h-480zM1200%20675h240v75h-240zM1440%20600h160v75h-160zM960%20825h160v75h-160z'/><path%20fill='%23191e2b'%20d='M0%200h160v75h-160zM160%2075h160v150h-160zM400%200h160v75h-160zM0%20225h160v75h-160zM640%2075h160v75h-160zM1120%200h160v75h-160zM1280%2075h160v150h-160zM1520%200h80v150h-80zM960%2075h80v75h-80zM1440%20300h160v75h-160zM0%20450h80v150h-80zM80%20525h160v75h-160zM240%20525h80v75h-80zM1440%20450h160v75h-160zM1280%20600h160v75h-160zM1200%20450h80v75h-80zM160%20750h160v150h-160zM0%20750h80v75h-80zM400%20750h160v75h-160zM720%20750h160v75h-160zM880%20825h80v75h-80zM1280%20750h240v150h-240zM1120%20675h80v75h-80zM1520%20675h80v75h-80zM1040%20825h80v75h-80z'/></svg>");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  cursor: default; touch-action: manipulation;
 }
 .sfv #landing-screen:focus-visible { outline: none; }
 .sfv .landing-banner {
-  /* the pixel logo is 37 columns: line-height 1 joins its half-block rows without gaps; no letter-spacing keeps every column on the grid */
-  margin: 0; color: var(--yellow); font-family: var(--mono); font-size: clamp(8px, 3.4vw, 27px); font-weight: normal;
-  /* overflow visible: block glyphs stand slightly taller than a line-height-1 box, and a scroll container would show a scrollbar for that */
-  line-height: 1; letter-spacing: 0; white-space: pre; text-align: left; max-width: 100%; overflow: visible; user-select: none;
-  text-shadow: 0 0 18px rgba(255, 255, 0, 0.28);
+  /* unified 10-path pixel SVG wordmark (viewBox 1002x125): crisp edges with zero subpixel glyph seams at any zoom or DPR */
+  display: block; margin: 0; color: var(--yellow);
+  height: clamp(20px, 8.5vw, 68px); width: auto; max-width: 100%;
+  overflow: visible; user-select: none;
 }
-.sfv .enter-prompt {
-  color: var(--yellow); font: bold clamp(11px, 2.6vw, 15px) var(--mono); letter-spacing: 0.14em;
-  text-transform: uppercase; user-select: none; animation: sfv-blink 1.2s step-end infinite;
+.sfv .landing-copy {
+  display: flex; flex-direction: column; align-items: center; margin-top: -8px; max-width: 100%;
+  font-family: "Bahnschrift Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif;
+  font-stretch: condensed; font-weight: 700; font-style: italic; text-transform: uppercase; text-align: center;
 }
-@keyframes sfv-blink {
-  0%, 55% { opacity: 1; }
-  55.01%, 100% { opacity: 0; }
+.sfv .landing-desc {
+  margin: 0; max-width: min(74ch, 92vw); color: var(--ink);
+  font-size: clamp(13px, 2vw, 16px); line-height: 1.2; letter-spacing: 0.05em;
+}
+.sfv .landing-cta {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 10px; max-width: 100%;
+}
+.sfv .landing-error {
+  display: inline-flex; align-items: center; gap: 10px;
+  font: 500 12px/1.3 var(--mono); color: var(--muted);
+}
+.sfv .landing-error[hidden] { display: none; }
+.sfv.sfv .landing-retry-btn {
+  padding: 4px 10px; border-radius: 0; border: 1px solid var(--sf-stripe-border, #ffffff);
+  background: transparent; color: var(--ink); font: bold 11px/1.2 var(--mono);
+  letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+}
+.sfv.sfv .landing-retry-btn:hover,
+.sfv.sfv .landing-retry-btn:focus-visible {
+  background: var(--yellow); color: #111114; border-color: var(--yellow);
+}
+.sfv.sfv #landing-screen .enter-prompt {
+  position: relative;
+  display: inline-flex; align-items: stretch; justify-content: center;
+  max-width: 100%; padding: 0; border-radius: 0; overflow: hidden;
+  background: #ffffff; color: #111114; border: 1px solid #ffffff;
+  font: bold clamp(12px, 2.4vw, 14px)/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+  box-shadow: none;
+  cursor: pointer; user-select: none;
+  transition: border-color 140ms ease;
+}
+.sfv.sfv #landing-screen .enter-prompt-stripes {
+  flex: 0 0 clamp(32px, 8vw, 68px);
+  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
+  background-size: 32px 32px;
+  border-right: 1px solid #111114;
+  animation: sfv-stripes-slide 2.4s linear infinite;
+}
+.sfv.sfv #landing-screen .enter-prompt-stripes:last-child {
+  border-right: 0; border-left: 1px solid #111114;
+}
+@keyframes sfv-stripes-slide {
+  from { background-position: 0 0; }
+  to { background-position: -32px 0; }
+}
+.sfv.sfv #landing-screen .enter-prompt-label {
+  padding: clamp(12px, 2vw, 14px) clamp(24px, 5vw, 40px);
+  background: #ffffff; color: #111114; white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.sfv.sfv #landing-screen .enter-prompt:hover,
+.sfv.sfv #landing-screen .enter-prompt:focus-visible {
+  border-color: #ffff00;
+  box-shadow: none;
+  outline: none;
+}
+.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
+.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
+  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
+}
+.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
+.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
+  background: #ffff00; color: #111114;
+}
+.sfv.sfv #landing-screen .enter-prompt-progress {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
+.sfv.sfv #landing-screen .enter-prompt-progress[hidden] {
+  display: none;
+}
+.sfv.sfv #landing-screen .enter-prompt.is-loading,
+.sfv.sfv #landing-screen .enter-prompt.is-loading:hover,
+.sfv.sfv #landing-screen .enter-prompt.is-loading:focus-visible {
+  border-color: var(--sf-stripe-border, #ffffff);
+  background: var(--sf-stripe-track, #111114);
+  cursor: progress;
+  opacity: 1;
+}
+.sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-stripes,
+.sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-label {
+  visibility: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
-  .sfv .enter-prompt { animation: none; }
+  .sfv.sfv #landing-screen .enter-prompt,
+  .sfv.sfv #landing-screen .enter-prompt-label { transition: none; }
+  .sfv.sfv #landing-screen .enter-prompt-stripes { animation: none; }
 }
 
 /* ---- standalone top-left SkillForge logo (only when rendered outside the shared .sf-topnav; hidden inside Lab) --------- */
@@ -209,12 +298,12 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   }
 }
 
-/* On 1480px–1719px laptop screens (e.g. 1536x864), there is enough horizontal space to keep Replays in its own
-   far-left column instead of stacking it with About, without reserving an unused right margin. */
-@media (max-width: 1719px) and (min-width: 1480px) {
+/* On 1580px–1719px laptop screens, keep Replays fixed on the far left and let the three main
+   columns fill the remaining width proportionally with consistent 16px gaps (no empty gap between Replays and About). */
+@media (max-width: 1719px) and (min-width: 1580px) {
   .sfv:not(.in-lab) #viewer-shell {
     max-width: none;
-    padding-left: 248px;
+    padding-left: 250px;
     padding-right: 16px;
   }
   .sfv:not(.in-lab) #replays {
@@ -234,48 +323,115 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
     max-height: none;
   }
   .sfv:not(.in-lab) #main {
-    grid-template-columns: clamp(235px, 17vw, 290px) minmax(540px, 590px) clamp(260px, 19vw, 320px);
+    grid-template-columns: minmax(250px, 1fr) minmax(560px, 1.8fr) minmax(265px, 1.05fr);
     column-gap: 16px;
-    justify-content: center;
-  }
-  .sfv:not(.in-lab) .game-viewport,
-  .sfv:not(.in-lab) #replay-panel {
-    max-width: 590px;
   }
 }
 
-/* On 1152px–1479px screens where Replays and About stack vertically in #left-col, prevent the center viewer column
-   from expanding wider than the large-screen stage and keep the game, playback deck, and Next Action panel aligned. */
-@media (max-width: 1479px) and (min-width: 1152px) {
+/* On 1200px–1579px screens where Replays and About stack vertically in #left-col, scale all three columns
+   smoothly across the available horizontal space and cap the Replays list height so About stays higher on the page. */
+@media (max-width: 1579px) and (min-width: 1200px) {
   .sfv:not(.in-lab) #main {
-    grid-template-columns: clamp(260px, 21vw, 330px) minmax(560px, 600px) clamp(270px, 22vw, 350px);
+    grid-template-columns: minmax(250px, 1fr) minmax(540px, 1.85fr) minmax(260px, 1.05fr);
     column-gap: 16px;
-    justify-content: center;
   }
-  .sfv:not(.in-lab) .game-viewport,
-  .sfv:not(.in-lab) #replay-panel {
-    max-width: 600px;
+  .sfv:not(.in-lab) #replays:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .sfv:not(.in-lab) #replays #rl-head,
+  .sfv:not(.in-lab) #replays #rl-filters,
+  .sfv:not(.in-lab) #replays #replay-pick {
+    flex: 0 0 auto;
+  }
+  .sfv:not(.in-lab) #replays #replay-list {
+    max-height: 320px;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 }
 
-@media (max-width: 1279px) and (min-width: 1152px) {
-  .sfv #main { grid-template-columns: 240px minmax(560px, 1fr) 250px; column-gap: 14px; }
+/* On 800px–1199px tablet and narrow desktop screens, use a two-column layout:
+   Left (38%): Replays, About, Heatmap, Activity. Right (62%): Game viewer, playback controls, and telemetry. */
+@media (max-width: 1199px) and (min-width: 800px) {
   .sfv:not(.in-lab) #main {
-    grid-template-columns: 240px minmax(540px, 580px) 250px;
-    justify-content: center;
+    grid-template-columns: minmax(260px, 38fr) minmax(0, 62fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 16px;
+    row-gap: 10px;
+    align-items: start;
   }
-  .sfv:not(.in-lab) .game-viewport,
-  .sfv:not(.in-lab) #replay-panel {
-    max-width: 580px;
+  .sfv:not(.in-lab) #left-col {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sfv:not(.in-lab) #right-col {
+    grid-column: 1;
+    grid-row: 2;
+    margin-top: 0;
+  }
+  .sfv:not(.in-lab) #stage {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .sfv:not(.in-lab) #replays:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .sfv:not(.in-lab) #replays #rl-head,
+  .sfv:not(.in-lab) #replays #rl-filters,
+  .sfv:not(.in-lab) #replays #replay-pick {
+    flex: 0 0 auto;
+  }
+  .sfv:not(.in-lab) #replays #replay-list {
+    max-height: 280px;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 }
-@media (max-width: 1151px) {
+
+@media (max-width: 799px) {
   .sfv #main { grid-template-columns: minmax(0, 1fr); }
   .sfv #stage { grid-column: 1; grid-row: 1; }
   .sfv #left-col { grid-column: 1; grid-row: 2; }
   .sfv #right-col { grid-column: 1; grid-row: 3; }
   .sfv #left-col, .sfv #right-col { justify-self: center; width: 100%; max-width: 760px; margin: 14px auto 0; }
   .sfv #replay-list { max-height: min(44vh, 360px); }
+
+  .sfv:not(.in-lab) #left-col { display: contents; }
+  .sfv:not(.in-lab) #replays:not([hidden]) {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: center;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto 14px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .sfv:not(.in-lab) #replays #rl-head,
+  .sfv:not(.in-lab) #replays #rl-filters,
+  .sfv:not(.in-lab) #replays #replay-pick {
+    flex: 0 0 auto;
+  }
+  .sfv:not(.in-lab) #replays #replay-list {
+    max-height: 250px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    min-width: 0;
+  }
+  .sfv:not(.in-lab) #stage { grid-column: 1; grid-row: 2; }
+  .sfv:not(.in-lab) #about-panel {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: center;
+    width: 100%;
+    max-width: 760px;
+    margin: 14px auto 0;
+    min-width: 0;
+  }
+  .sfv:not(.in-lab) #right-col { grid-column: 1; grid-row: 4; }
 }
 
 /* ---- arcade cabinet board frame inside game viewport --------------------------------------------------------------------- */
@@ -884,7 +1040,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 .sfv .lb-page-info { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 150px; text-align: center; }
 
 /* ---- height-based responsive layout for laptop viewports at 100% zoom (leaves tall large-monitor layouts untouched) ------ */
-@media (max-height: 1020px) and (min-width: 1152px) {
+@media (max-height: 1020px) and (min-width: 1200px) {
   .sfv:not(.in-lab) #viewer-shell { padding-top: 6px; padding-bottom: 20px; }
   .sfv:not(.in-lab) .game-viewport-header { padding: 4px 12px; min-height: 28px; }
   .sfv:not(.in-lab) #hud { font-size: 12px; gap: 2px 14px; }
@@ -910,7 +1066,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   .sfv:not(.in-lab) #act-feed { max-height: max(180px, calc(100dvh - 350px)); }
 }
 
-@media (max-height: 900px) and (min-width: 1152px) {
+@media (max-height: 900px) and (min-width: 1200px) {
   .sfv:not(.in-lab) .board-wrap {
     width: min(518px, max(230px, calc((100dvh - 445px) * 224 / 248)), 100%);
   }
@@ -926,7 +1082,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   .sfv:not(.in-lab) #act-feed { max-height: max(150px, calc(100dvh - 330px)); }
 }
 
-@media (max-height: 820px) and (min-width: 1152px) {
+@media (max-height: 820px) and (min-width: 1200px) {
   .sfv:not(.in-lab) .game-viewport-header { padding: 3px 10px; min-height: 24px; }
   .sfv:not(.in-lab) #hud { font-size: 11.5px; gap: 2px 12px; }
   .sfv:not(.in-lab) .game-viewport-stage { padding: 6px 10px 6px; }
@@ -1074,7 +1230,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 :root[data-theme="light"] .sfv.sfv :is(button, select):hover:not(:disabled) {
   border-color: #111114;
 }
-:root[data-theme="light"] .sfv a:not(.sf-brand):not(.sf-nav-link):not(.sf-workspace-btn):not(.ab-model-link):not(.lb-link-btn) {
+:root[data-theme="light"] .sfv a:not(.sf-brand):not(.sf-nav-link):not(.sf-workspace-btn):not(.ab-model-link):not(.lb-link-btn):not(.sf-github-link) {
   color: #000000;
   text-decoration: underline;
   text-decoration-color: var(--yellow);
@@ -1258,9 +1414,46 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 :root[data-theme="light"] .sfv:not(.in-lab) #replays {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
 }
-/* Keep the arcade splash screen and game board dark in light mode */
+/* Light theme adaptation for the splash screen (shared light tokens + yellow/black arcade accents; game board stays dark) */
 :root[data-theme="light"] .sfv #landing-screen {
-  --yellow: #ff0;
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201600%20900'%20shape-rendering='crispEdges'><path%20fill='%23ebebe4'%20d='M0%200h320v150h-320zM80%20150h240v75h-240zM320%200h160v75h-160zM0%20150h80v150h-80zM560%2075h160v75h-160zM640%200h160v75h-160zM1040%200h320v150h-320zM1200%20150h240v75h-240zM1360%2075h240v150h-240zM1440%20225h160v150h-160zM0%20450h240v150h-240zM160%20375h160v75h-160zM0%20600h160v150h-160zM320%20600h160v75h-160zM1360%20450h240v150h-240zM1280%20525h80v150h-80zM80%20750h400v150h-400zM0%20825h80v75h-80zM320%20675h160v75h-160zM640%20750h240v150h-240zM720%20675h80v75h-80zM1120%20750h480v150h-480zM1200%20675h240v75h-240zM1440%20600h160v75h-160zM960%20825h160v75h-160z'/><path%20fill='%23e0e0d7'%20d='M0%200h160v75h-160zM160%2075h160v150h-160zM400%200h160v75h-160zM0%20225h160v75h-160zM640%2075h160v75h-160zM1120%200h160v75h-160zM1280%2075h160v150h-160zM1520%200h80v150h-80zM960%2075h80v75h-80zM1440%20300h160v75h-160zM0%20450h80v150h-80zM80%20525h160v75h-160zM240%20525h80v75h-80zM1440%20450h160v75h-160zM1280%20600h160v75h-160zM1200%20450h80v75h-80zM160%20750h160v150h-160zM0%20750h80v75h-80zM400%20750h160v75h-160zM720%20750h160v75h-160zM880%20825h80v75h-80zM1280%20750h240v150h-240zM1120%20675h80v75h-80zM1520%20675h80v75h-80zM1040%20825h80v75h-80z'/></svg>");
+}
+:root[data-theme="light"] .sfv #landing-screen .landing-banner {
+  color: var(--ink);
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt {
+  background: #ffff00;
+  color: #111114;
+  border-color: #111114;
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-stripes {
+  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-label {
+  background: #ffff00;
+  color: #111114;
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover,
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible {
+  background: #111114;
+  color: #ffffff;
+  border-color: #111114;
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
+  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
+  background: #111114;
+  color: #ffffff;
+}
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading,
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:hover,
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:focus-visible {
+  border-color: var(--sf-stripe-border, #111114);
+  background: var(--sf-stripe-track, #ffffff);
 }
 :root[data-theme="light"] .sfv .board-wrap {
   box-shadow: 0 0 24px rgba(38, 72, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 0, 0.08);

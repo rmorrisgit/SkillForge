@@ -459,11 +459,10 @@ export function mountLeaderboard(host, opts = {}) {
         if (!lb.loaded) {
             const loadingNode = lb.error
                 ? lb.error
-                : el("div", { class: "sf-pac-loader", role: "status", "aria-live": "polite" },
-                    el("div", { class: "sf-pac-track", "aria-hidden": "true" },
-                        el("span", { class: "sf-pac-chomper" }),
-                        el("span", { class: "sf-pac-pellets" }, el("i"), el("i"), el("i"), el("i"), el("i"))),
-                    el("span", { class: "sf-pac-label" }, "Loading leaderboard…"));
+                : el("div", { class: "sf-loader", role: "status", "aria-live": "polite" },
+                    el("div", { class: "sf-progress-bar is-indeterminate", role: "progressbar", "aria-label": "Loading leaderboard", "aria-valuemin": "0", "aria-valuemax": "100" },
+                        el("span", { class: "sf-progress-fill", "aria-hidden": "true" })),
+                    el("span", { class: "sf-loader-label" }, "Loading leaderboard…"));
             tbl.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "lb-empty" }, loadingNode))));
             return;
         }

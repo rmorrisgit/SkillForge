@@ -378,10 +378,11 @@ try {
     await open(`${labBase}/`, "document.body.dataset.viewerMode === 'landing'");
     check("The home page / opens on the arcade splash screen in a fresh session (baseline does not auto-run)",
         (await js("!document.getElementById('landing-screen').hidden && document.getElementById('viewer-shell').hidden && document.getElementById('baseline-panel').hidden")) === true);
-    check("Splash screen displays the exact compact pixel SkillForge logo and blinking CLICK ANYWHERE OR PRESS ENTER text",
-        (await text("landing-banner")) === EXPECTED_BANNER &&
-        (await text("enter-prompt")).trim() === "CLICK ANYWHERE OR PRESS ENTER" &&
-        (await js("getComputedStyle(document.getElementById('enter-prompt')).animationName")) === "sfv-blink");
+    check("Splash screen displays the exact compact pixel SkillForge SVG logo, description, and ENTER button",
+        (await js("(() => { const s = document.getElementById('landing-banner'); return s?.tagName.toLowerCase() === 'svg' && s.getAttribute('aria-label') === 'SkillForge' && s.querySelectorAll('path').length === 10; })()")) === true &&
+        (await text("landing-desc")).includes("A RESEARCH PLATFORM FOR LLM-DRIVEN CAPABILITY") &&
+        (await js("document.getElementById('landing-credits') === null")) === true &&
+        (await text("enter-prompt")).trim() === "ENTER");
     check("Splash screen keeps Workspace accessible in the top-right corner when served by Lab",
         await waitFor("!document.getElementById('to-workspace').hidden", 5000) &&
         (await js("(() => { const r = document.getElementById('to-workspace').getBoundingClientRect(); return r.top < 40 && r.right > window.innerWidth - 40; })()")) === true);
@@ -402,10 +403,14 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await sleep(150);
-    // Click anywhere on the splash screen (e.g. open background area) enters the replay viewer
+    // Clicking the splash background does nothing; clicking ENTER enters the replay viewer
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 100, y: 100, button: "left", clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 100, y: 100, button: "left", clickCount: 1 });
-    check("Splash screen: clicking anywhere on the splash opens the replay viewer",
+    await sleep(200);
+    check("Splash screen: clicking background does not dismiss the splash",
+        (await js("document.body.dataset.viewerMode === 'landing' && !document.getElementById('landing-screen').hidden")) === true);
+    await js("document.getElementById('enter-prompt').click()");
+    check("Splash screen: clicking ENTER opens the replay viewer",
         await waitFor("document.body.dataset.viewerMode === 'replay' && (document.body.dataset.replayList === 'ok' || document.body.dataset.replayVerified === 'ok')", 20000) &&
         (await js("document.getElementById('landing-screen').hidden && !document.getElementById('replay-panel').hidden")) === true);
     // Session persistence: navigating to / in the same session skips the splash screen, while refreshing / shows it again

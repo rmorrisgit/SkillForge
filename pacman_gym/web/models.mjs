@@ -94,6 +94,7 @@ const state = {
 };
 
 const navRoot = document.getElementById("public-nav");
+const IS_PUBLIC = document.documentElement.dataset.sfPublic === "1";
 const mainRoot = document.getElementById("models-root");
 let selectionToken = 0;
 
@@ -660,6 +661,14 @@ function renderModelDetail(m, compareRun, detail) {
     return;
   }
 
+  const actions = IS_PUBLIC
+    ? null
+    : el(
+        "div",
+        { class: "sf-detail-actions" },
+        el("a", { class: "sf-btn sf-btn-accent", href: `/library.html?id=${encodeURIComponent(m.id)}` }, "Open in Model Library →")
+      );
+
   host.replaceChildren(
     el(
       "section",
@@ -672,6 +681,7 @@ function renderModelDetail(m, compareRun, detail) {
       capSection,
       rewardSection,
       replaySection,
+      actions
     )
   );
   // the charts live on the Training charts tab only
@@ -783,11 +793,22 @@ function buildRewardDesignSection(m) {
 
 // ---- Boot ---------------------------------------------------------------------------------------------------------------
 
+function setBootProgress(pct) {
+  const bar = mainRoot?.querySelector(".sf-progress-bar");
+  if (!bar) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  bar.classList.remove("is-indeterminate");
+  bar.setAttribute("aria-valuenow", String(clamped));
+  bar.style.setProperty("--sf-progress", `${clamped}%`);
+}
+
 async function init() {
+  let done = 0;
+  const track = (p) => p.finally(() => { done += 1; setBootProgress((done / 2) * 100); });
   try {
     const [lib, skillsRes] = await Promise.all([
-      fetchJson("/api/library"),
-      fetchJson("/api/skills").catch(() => ({ entries: [] })),
+      track(fetchJson("/api/library")),
+      track(fetchJson("/api/skills").catch(() => ({ entries: [] }))),
     ]);
     state.models = publicModels(lib.entries);
     state.skills = skillsRes.entries || [];

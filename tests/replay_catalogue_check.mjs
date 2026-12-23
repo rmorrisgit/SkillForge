@@ -45,7 +45,7 @@ assert(replayVariant({}).inferred);
 assert.equal(replayVariant({hybrid:{selected:[5]}}).variant, "hybrid_single_step");
 assert(!replayVariant({}, { variant: "standard", policy: "standard", label: "Standard PPO" }).inferred);
 assert.equal(replayEnding({ outcome: { terminated: true } }), "Game over");
-assert.equal(replayEnding({ outcome: { truncated: true, steps: 10000 }, engine: { max_episode_steps: 10000 } }), "Truncated at the step limit");
+assert.equal(replayEnding({ outcome: { truncated: true, steps: 10000 }, engine: { max_episode_steps: 10000 } }), "Step limit reached");
 assert.equal(modelDisplayName({ id: "reference:a", name: "a", display_name: "Standard Combined 1Mil Ent0.01" }), "Standard Combined 1Mil Ent0.01");
 assert.equal(modelDisplayName({ id: "reference:a", name: "a" }), "a");
 assert.equal(formatObjectiveLabel("profile_combined"), "Combined");

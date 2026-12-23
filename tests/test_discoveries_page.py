@@ -91,12 +91,15 @@ class UnifiedPublicFrontendTests(unittest.TestCase):
         self.assertNotIn('const wasm = await (await fetch(new URL("pacman_core.wasm"', viewer_js)
         self.assertIn("async function loadLegacyWasm()", viewer_js)
 
-        # Discoveries stays lightweight: no links into the Lab, supports Capability Sets tab, no unused detail fetches
+        # Discoveries & Models gate dev-only Lab library links behind IS_PUBLIC (never rendered in --public mode)
         with open(os.path.join(web_dir, "discoveries.mjs"), encoding="utf-8") as f:
             disc_js = f.read()
-        self.assertNotIn("/skills.html", disc_js)
+        self.assertIn('const IS_PUBLIC = document.documentElement.dataset.sfPublic === "1";', disc_js)
+        self.assertIn("IS_PUBLIC\n    ? null", disc_js)
         with open(os.path.join(web_dir, "models.mjs"), encoding="utf-8") as f:
-            self.assertNotIn("/library.html", f.read())
+            models_js = f.read()
+        self.assertIn('const IS_PUBLIC = document.documentElement.dataset.sfPublic === "1";', models_js)
+        self.assertIn("IS_PUBLIC\n    ? null", models_js)
         self.assertIn("/api/capsets", disc_js)
         self.assertNotIn("/api/skills/parameters", disc_js)
         self.assertNotIn("/api/skills/history", disc_js)
