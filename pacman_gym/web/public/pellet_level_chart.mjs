@@ -1,25 +1,20 @@
 // Pellets per Level card of the public Models page: for each level, the average share of its 244 pellets the model ate,
-// over the final evaluation's test games that reached that level (a game's last level is usually unfinished: it died or ran out of time).
-// Data: /api/compare's episodes.suites[suite][i].pellets_per_level (evals.jsonl). Nothing is estimated.
+// over the selected evaluation's test games that reached that level (a game's last level is usually unfinished).
 
 import { el } from "./ui.mjs";
 import { fmtInt, loadChartJs, metricColor, rgba, themeColors } from "./training_chart.mjs";
+import { episodeEvaluations, evaluationControls, evaluationSuiteLabel, evaluationLabel, levelRangeControl } from "./evaluation_episode_selection.mjs";
 
 const PELLETS_PER_LEVEL = 244;      // 240 dots + 4 power pellets in every maze (pacman_gym/env.py)
-const SUITE_LABELS = {
-  det_fixed: "Deterministic, fixed start",
-  sto_fixed: "Stochastic, fixed start",
-  det_noop30: "Deterministic, random start delay",
-};
-const suiteLabel = (id) => SUITE_LABELS[id] || id;
-const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const validPellets = (v) => Number.isFinite(v) && v >= 0 && v <= PELLETS_PER_LEVEL;
 
 // games: [[pellets eaten on level 1, level 2, ...], ...] -> [{level, mean (0..1), reached, cleared}]
 export function pelletsByLevel(games) {
   const out = [];
   const top = Math.max(0, ...games.map((g) => g.length));
   for (let k = 0; k < top; k++) {
-    const vals = games.filter((g) => g.length > k).map((g) => Math.min(1, g[k] / PELLETS_PER_LEVEL));
+    const vals = games.map((g) => g[k]).filter(validPellets).map((v) => v / PELLETS_PER_LEVEL);
+    if (!vals.length) continue;
     out.push({ level: k + 1, mean: vals.reduce((a, b) => a + b, 0) / vals.length, reached: vals.length, cleared: vals.filter((v) => v >= 1).length });
   }
   return out;
@@ -125,58 +120,53 @@ async function drawBars(host, rows, n) {
   draw({ animate: true });
 }
 
-const prefs = { suite: null };
+const modelPrefs = new Map();
 
 // ctx: {compareRun (undefined while loading)}
 export function buildPelletLevelSection(ctx) {
-  const { compareRun } = ctx;
+  const { compareRun, detail, lineage } = ctx;
   const heading = el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Pellets per Level");
   const section = el("div", { class: "sf-set-section sf-tp-section", id: "sf-model-pellets-level" });
 
-  if (compareRun === undefined) {
+  if (compareRun === undefined || detail === undefined) {
     section.replaceChildren(heading, el("div", { class: "sf-note", style: "margin-top: 8px;" }, "Loading pellet results…"));
     return section;
   }
-  const ev = compareRun?.episodes;
-  const bySuite = {};
-  for (const [name, games] of Object.entries(ev?.suites || {})) {
-    const lists = (Array.isArray(games) ? games : [])
-      .map((g) => (Array.isArray(g?.pellets_per_level) ? g.pellets_per_level.filter(isNum) : null))
-      .filter((g) => g && g.length);
-    if (lists.length) bySuite[name] = lists;
-  }
-  const suites = Object.keys(bySuite);
-  if (!suites.length) {
+  const records = episodeEvaluations(detail, compareRun, (g) => Array.isArray(g?.pellets_per_level) && g.pellets_per_level.some(validPellets));
+  if (!records.length) {
     section.replaceChildren(heading, el("div", { class: "sf-tp-empty" }, "This model's evaluation didn't record pellets per level, so there is nothing to show."));
     return section;
   }
+  const key = detail?.id ?? compareRun?.name;
+  const prefs = modelPrefs.get(key) || { suite: null, limit: null, record: null, page: 0 };
+  modelPrefs.set(key, prefs);
+  const offset = Number.isFinite(lineage?.inherited) ? lineage.inherited : 0;
 
-  const suiteSel = el("select", { class: "sf-select sf-tp-select", "aria-label": "Evaluation suite" },
-    suites.map((s) => el("option", { value: s }, suiteLabel(s))));
   const plot = el("div", { class: "sf-tp-plot sf-pl-plot" });
   const help = el("div", { class: "sf-rew-sub sf-tp-help" });
   const notes = el("div", { class: "sf-tp-notes" });
 
-  const render = () => {
-    const suite = prefs.suite && suites.includes(prefs.suite) ? prefs.suite : suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
-    suiteSel.value = suite;
-    const games = bySuite[suite];
+  const controls = evaluationControls(records, detail?.max_episode_steps ?? compareRun?.max_episode_steps, prefs, render, offset);
+  const range = levelRangeControl(prefs, render);
+
+  function render() {
+    const { record, suite } = controls.update();
+    const games = record.suites[suite].map((g) => g.pellets_per_level);
     const n = games.length;
     const rows = pelletsByLevel(games);
-    help.replaceChildren(`Average share of each level's ${PELLETS_PER_LEVEL} pellets eaten, over the test games that reached that level (${n} game${n === 1 ? "" : "s"} played, ${suiteLabel(suite)}).`);
+    const visible = range.update(rows);
+    help.replaceChildren(`Average share of each level's ${PELLETS_PER_LEVEL} pellets eaten, over the test games with recorded pellet counts for that level (${n} game${n === 1 ? "" : "s"}, ${evaluationSuiteLabel(suite)}).`);
     const lines = [
-      `${ev.label === "final" ? "Final model" : "Latest evaluation"}. A level counts only for games that reached it, so later levels average fewer games; hover a bar for the count.`,
+      `${evaluationLabel(record, offset)}. A level counts only for games with recorded pellet counts for that level; hover a bar for the count.`,
       "A game's last level is usually unfinished (it lost its last life or ran out of time), which is why later levels drop below 100%.",
     ];
+    if (visible.length < rows.length) lines.push(`Showing levels ${visible[0].level}–${visible.at(-1).level} of ${rows.at(-1).level}.`);
     notes.replaceChildren(...lines.map((t) => el("p", {}, t)));
-    drawBars(plot, rows, n).catch((e) => console.error("Pellets per level chart:", e));
-  };
-
-  suiteSel.addEventListener("change", () => { prefs.suite = suiteSel.value; render(); });
+    drawBars(plot, visible, n).catch((e) => console.error("Pellets per level chart:", e));
+  }
 
   section.replaceChildren(
-    el("div", { class: "sf-tp-head" }, heading, el("div", { class: "sf-tp-controls" },
-      el("label", { class: "sf-tp-field" }, el("span", {}, "Suite"), suiteSel))),
+    el("div", { class: "sf-tp-head" }, heading, el("div", { class: "sf-tp-controls" }, ...controls.fields, range.field)),
     help, plot, notes
   );
   render();

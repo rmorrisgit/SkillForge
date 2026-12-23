@@ -1,6 +1,7 @@
 """Architectural tests for public loading, replay metadata sidecars, build-time public catalogue,
 gzip streaming, per-run cache invalidation, active Lab updates, and concurrency."""
 import concurrent.futures
+import collections
 import gzip
 import http.client
 import json
@@ -216,6 +217,54 @@ class PublicCatalogueAndStreamingTests(unittest.TestCase):
             return resp.status, dict(resp.getheaders()), raw
         finally:
             conn.close()
+
+    def test_public_model_chart_evidence_matches_saved_artifacts(self):
+        lib = library_mod.Library(sources=("reference", "bundled"))
+        entries = {e["id"]: e for e in lib.all()}
+        # the models under test are whatever the public server publishes, not a fixed number
+        status, _, body = self._get("/api/library")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(entries), {e["id"] for e in json.loads(body)["entries"]})
+        references = [eid for eid, e in entries.items() if e.get("source") == "reference"]
+        self.assertTrue(references, "no reference models to compare against saved artifacts")
+        compared = 0
+        for eid, entry in entries.items():
+            with self.subTest(model=eid):
+                status, _, body = self._get(f"/api/library/{eid}")
+                self.assertEqual(status, 200)
+                detail = json.loads(body)
+                live = lib.get(eid, entries=entries)
+                for key in ("episode_history", "training_action_usage", "replay_action_usage"):
+                    self.assertEqual(detail[key], live[key])
+                if entry.get("source") != "reference":
+                    continue            # the saved-artifact comparison below reads the reference run folder
+                compared += 1
+                folder = library_mod.run_folder(library_mod.REFERENCE_DIR, entry["name"])
+                periodic = library_mod.read_evaluation_records(os.path.join(folder, "evals.jsonl"))
+                standalone = {e["file"]: library_mod.read_json(os.path.join(folder, e["file"]))
+                              for e in entry["standalone_evaluations"]}
+                self.assertEqual(len(detail["episode_history"]), len(periodic) + len(standalone))
+                for index, record in enumerate(detail["episode_history"]):
+                    source = periodic[index] if record["source"] == "periodic" else standalone[record["file"]]
+                    self.assertEqual(record["suites"], {name: body["episodes"] for name, body in source["suites"].items()})
+                training = detail["training_action_usage"]
+                training_path = os.path.join(folder, "hybrid_telemetry.json")
+                if os.path.isfile(training_path):
+                    self.assertEqual(training["actions"], library_mod.read_json(training_path)["actions"])
+                else:
+                    self.assertIsNone(training)
+                self.assertEqual(len(detail["replay_action_usage"]), len(entry["replays"]))
+                for replay in detail["replay_action_usage"]:
+                    recorded = library_mod.read_json(os.path.join(folder, "replays", replay["file"]))
+                    actual = collections.Counter(recorded["actions"])
+                    self.assertEqual(list(replay["executed"].values()), [actual[i] for i in range(5)])
+                    decisions = (recorded.get("telemetry") or {}).get("decisions")
+                    if decisions is not None:
+                        actual = collections.Counter(decisions)
+                        self.assertEqual(list(replay["decisions"].values()), [actual[i] for i in range(8)])
+                    else:
+                        self.assertIsNone(replay["decisions"])
+        self.assertEqual(compared, len(references))
 
     def test_gzip_streaming_etag_and_concurrency(self):
         # 1. /api/library with gzip

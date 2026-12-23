@@ -1018,6 +1018,86 @@ def standalone_evaluations(d):
     return out
 
 
+def read_evaluation_records(path):
+    """Completed records from evals.jsonl, retaining the original episode evidence."""
+    records = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                try:
+                    records.append(json.loads(line))
+                except ValueError:
+                    continue  # an interrupted evaluation may leave an incomplete last line
+    return records
+
+
+def evaluation_episode_history(folder, configured_steps, standalone):
+    """One identifiable evaluation per saved record, never pooling checkpoints or protocols."""
+    history = []
+
+    def add(rec, identity, source, file, metadata):
+        if not isinstance(rec, dict) or not isinstance(rec.get("suites"), dict):
+            return
+        suites = {name: body["episodes"] for name, body in rec["suites"].items()
+                  if isinstance(body, dict) and isinstance(body.get("episodes"), list) and body["episodes"]}
+        if not suites:
+            return
+        protocol = rec["eval_protocol"] if isinstance(rec.get("eval_protocol"), dict) else {}
+        history.append({"id": identity, "source": source, "file": file,
+                        "label": metadata.get("label"), "timesteps": metadata.get("timesteps"),
+                        "evaluation_id": metadata.get("evaluation_id"), "created": metadata.get("created"),
+                        "eval_hash": metadata.get("eval_hash"), "suite_eval_hashes": metadata.get("suite_eval_hashes"),
+                        "max_episode_steps": metadata.get("max_episode_steps") or protocol.get("max_episode_steps") or configured_steps,
+                        "configured_max_episode_steps": metadata.get("configured_max_episode_steps") or configured_steps,
+                        "extended_evaluation": metadata.get("extended_evaluation"), "suites": suites})
+
+    for i, rec in enumerate(cached(os.path.join(folder, "evals.jsonl"), read_evaluation_records) or []):
+        add(rec, f"periodic:{i}", "periodic", "evals.jsonl", rec)
+    for ev in standalone:
+        file = ev["file"]
+        add(cached(os.path.join(folder, file), read_json), f"standalone:{file}", "standalone", file, ev)
+    return history
+
+
+def read_recording_action_usage(path):
+    """Exact counts from one recording; distinguish executed moves from actual policy decisions."""
+    d = read_json(path)
+    if not isinstance(d, dict) or d.get("format") != FORMAT_REPLAY:
+        return None
+    actions = d.get("actions")
+    primitive_names = ["noop", "up", "down", "left", "right"]
+    def counts(values, names):
+        if not isinstance(values, list) or not values or not all(type(a) is int and 0 <= a < len(names) for a in values):
+            return None
+        c = collections.Counter(values)
+        return {name: c[i] for i, name in enumerate(names)}
+
+    executed = counts(actions, primitive_names)
+    if executed is None:
+        return None
+    telemetry = d["telemetry"] if isinstance(d.get("telemetry"), dict) else {}
+    hybrid = telemetry.get("hybrid") or d.get("hybrid") or {}
+    if not isinstance(hybrid, dict):
+        hybrid = {}
+    decisions = telemetry.get("decisions", hybrid.get("selected"))
+    action_map = hybrid.get("action_map")
+    selected = None
+    if (isinstance(action_map, list) and len(action_map) > len(primitive_names) and
+            all(isinstance(n, str) and n for n in action_map) and len(set(action_map)) == len(action_map) and
+            action_map[:5] == primitive_names and isinstance(decisions, list) and len(decisions) == len(actions)):
+        option_steps = telemetry.get("option_step")
+        if option_steps is not None:
+            # The recording repeats the decision for every step of an option. Count only its start.
+            if (isinstance(option_steps, list) and len(option_steps) == len(actions) and option_steps[0] == 0 and
+                    all(type(step) is int and step >= 0 and (step == 0 or
+                        (i > 0 and step == option_steps[i - 1] + 1 and decisions[i] == decisions[i - 1]))
+                        for i, step in enumerate(option_steps))):
+                selected = counts([a for a, step in zip(decisions, option_steps) if step == 0], action_map)
+        elif hybrid.get("steps_per_selection") == 1 or ("selected" in hybrid and "decisions" not in telemetry):
+            selected = counts(decisions, action_map)
+    return {"executed": executed, "decisions": selected}
+
+
 def effective_lifecycle(d, *, is_active=False, has_summary=False):
     """Resolve lifecycle state for a run directory `d` (checking pipeline root if `d` is `<pipeline>/ppo`)."""
     if not d:
@@ -1632,10 +1712,11 @@ class Library:
             raise LibraryError(f"no experiment {entry_id!r}", 404)
         return entry
 
-    def get(self, entry_id, entries=None):
+    def get(self, entry_id, entries=None, *, include_chart_data=True):
         e = self.find(entry_id, entries=entries)
         out = self.public(e, detail=True)
         d = e["_detail"]
+        folder = None
         if e["source"] in ("local", "imported", "reference"):
             folder = (run_folder(self.runs_dir, e["name"]) if e["source"] == "local" else run_folder(self.reference_dir, e["name"]) if e["source"] == "reference"
                       else os.path.join(self.import_dir, e["import_folder_id"]))
@@ -1646,6 +1727,34 @@ class Library:
             out["progress_series"] = None
         out["environment_info"] = ENVIRONMENTS.get(e["environment"])
         out["evaluation_records"] = d.get("evaluation_records")
+        if not include_chart_data:
+            return out
+        out["episode_history"] = evaluation_episode_history(
+            folder, e.get("max_episode_steps"), e.get("standalone_evaluations") or []) if folder else []
+        training = cached(os.path.join(folder, "hybrid_telemetry.json"), read_json) if folder else None
+        training_source = "hybrid_telemetry.json"
+        if not isinstance(training, dict):
+            training = (d.get("summary") or {}).get("hybrid_training")
+            training_source = "train_summary.json"
+        out["training_action_usage"] = {**training, "source": training_source} if isinstance(training, dict) else None
+        usage = []
+        for replay in e.get("replays") or []:
+            file, url = replay.get("file"), replay.get("fetch_url")
+            if not isinstance(file, str) or not FILE_RE.fullmatch(file):
+                continue
+            if folder and url == scoped_replay_url(entry_id, file):
+                path = os.path.join(folder, "replays", file)
+            elif url == f"/replays/{file}":
+                path = os.path.join(self.replay_dir, file)
+            else:
+                continue
+            counts = cached(path, read_recording_action_usage)
+            if counts is not None:
+                usage.append({"recording_id": replay.get("recording_id") or url, "file": file,
+                              "checkpoint": replay.get("checkpoint"), "timesteps": replay.get("timesteps"),
+                              "suite": replay.get("suite"), "episode": replay.get("episode"),
+                              "max_episode_steps": replay.get("max_episode_steps"), "eval_hash": replay.get("eval_hash"), **counts})
+        out["replay_action_usage"] = usage
         return out
 
     def config_download(self, entry_id):

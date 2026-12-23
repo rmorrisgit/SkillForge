@@ -73,7 +73,7 @@ def compute_fingerprint(reference_dir, replay_dir, examples_dir):
             files = {
                 fn: _stat_pair(os.path.join(d, fn))
                 for fn in (
-                    "config.json", "meta.json", "train_summary.json", "eval_history.csv",
+                    "config.json", "meta.json", "train_summary.json", "eval_history.csv", "progress.csv",
                     "evals.jsonl", "hybrid_eval.jsonl", "hybrid_telemetry.json", "model.zip",
                 )
             }

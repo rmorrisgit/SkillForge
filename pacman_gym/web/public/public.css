@@ -70,17 +70,22 @@
   --sf-max-w: 1760px;
   --sf-nav-h: 56px;
 
-  /* Shared diagonal stripe tokens (matching the splash ENTER button) */
-  --sf-stripe-a: #ffffff;
-  --sf-stripe-b: #111114;
+  /* Shared retro LCD segmented loader tokens */
+  --sf-stripe-a: #ffff00;
+  --sf-stripe-inactive: #1e2648;
   --sf-stripe-border: #ffffff;
   --sf-stripe-track: #111114;
-  --sf-stripe-size: 32px;
-  --sf-stripe-duration: 2.4s;
+  --sf-stripe-size: 20px;
+  --sf-stripe-duration: 1.8s;
   --sf-stripe-pattern: repeating-linear-gradient(
-    -45deg,
-    var(--sf-stripe-a) 0 11.3137px,
-    var(--sf-stripe-b) 11.3137px 22.6274px
+    90deg,
+    var(--sf-stripe-a) 0 17px,
+    transparent 17px 20px
+  );
+  --sf-stripe-inactive-pattern: repeating-linear-gradient(
+    90deg,
+    var(--sf-stripe-inactive) 0 17px,
+    transparent 17px 20px
   );
 }
 
@@ -108,9 +113,9 @@
   --sf-scroll-thumb: #b4b4aa;
   --sf-btn-accent-ink: #000000;
   --sf-stripe-a: #ffff00;
-  --sf-stripe-b: #111114;
+  --sf-stripe-inactive: #2b2b33;
   --sf-stripe-border: #111114;
-  --sf-stripe-track: #ffffff;
+  --sf-stripe-track: #111114;
 
   /* Original bright SkillForge arcade yellow (#FFFF00) and cyan (#00F0FF), paired with black text and subtle dark borders */
   --sf-yellow: #ffff00;
@@ -389,7 +394,7 @@ html::-webkit-scrollbar-thumb,
   line-height: 1.45;
   letter-spacing: 0.2px;
   text-decoration: none;
-  text-shadow: 0 0 12px rgba(255, 255, 0, 0.24);
+  text-shadow: none;
   white-space: nowrap;
 }
 
@@ -2627,10 +2632,15 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
 .sf-progress-bar {
   position: relative;
   width: min(260px, 78vw);
+  /* whole segments only: the inner width (outer minus the 1px borders) is a multiple of the segment size */
+  width: calc(round(down, min(262px, 78vw) - 2px, var(--sf-stripe-size)) + 2px);
   height: 14px;
   border: 1px solid var(--sf-stripe-border);
   border-radius: 0;
-  background: var(--sf-stripe-track);
+  background-color: var(--sf-stripe-track);
+  background-image: var(--sf-stripe-inactive-pattern);
+  background-size: var(--sf-stripe-size) var(--sf-stripe-size);
+  background-position: 0 0;
   overflow: hidden;
 }
 
@@ -2638,15 +2648,36 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--sf-progress, 0%);
+  /* snap to whole segments where round() is supported; otherwise the plain width above applies */
+  width: round(down, var(--sf-progress, 0%), var(--sf-stripe-size));
   background-image: var(--sf-stripe-pattern);
   background-size: var(--sf-stripe-size) var(--sf-stripe-size);
-  animation: sfv-stripes-slide var(--sf-stripe-duration) linear infinite;
-  transition: width 160ms ease-out;
+  background-position: 0 0;
+  animation: none;
+  transition: none;
 }
 
+.sf-progress-bar[aria-valuenow="100"] .sf-progress-fill {
+  width: 100%;
+}
+
+/* Indeterminate bars end on a full segment at both ends: inner width = N segments + (N - 1) gaps = 20N - 3px (outer adds the 2px border).
+   Without round() support the base width above applies. */
+.sf-progress-bar.is-indeterminate {
+  width: calc(round(down, min(262px, 78vw) - 2px + 3px, var(--sf-stripe-size)) - 1px);
+}
+/* Indeterminate: every segment stays lit. A soft brightness wave (never below ~85% of the segment yellow) travels across them.
+   Top layer: the 3px gaps in track colour, fixed to the segment grid. Bottom layer: the moving brightness gradient. */
 .sf-progress-bar.is-indeterminate .sf-progress-fill {
   width: 100%;
   transition: none;
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 17px, var(--sf-stripe-track) 17px 20px),
+    linear-gradient(90deg, #d9d900, var(--sf-stripe-a) 50%, #d9d900);
+  background-size: var(--sf-stripe-size) 100%, calc(var(--sf-stripe-size) * 6) 100%;
+  background-repeat: repeat-x, repeat-x;
+  background-position: 0 0, 0 0;
+  animation: sfv-segment-glow var(--sf-stripe-duration) linear infinite;
 }
 
 .sf-loader-label {
@@ -2656,9 +2687,9 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   color: var(--sf-muted);
 }
 
-@keyframes sfv-stripes-slide {
-  from { background-position: 0 0; }
-  to { background-position: -32px 0; }
+@keyframes sfv-segment-glow {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 0 0, calc(var(--sf-stripe-size) * 6) 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2669,6 +2700,9 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   .sf-progress-bar.is-indeterminate .sf-progress-fill {
     width: 100%;
     animation: none;
+    background-image:
+      repeating-linear-gradient(90deg, transparent 0 17px, var(--sf-stripe-track) 17px 20px),
+      linear-gradient(var(--sf-stripe-a), var(--sf-stripe-a));
   }
 }
 
@@ -2939,6 +2973,8 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
 .sf-tp-field[hidden] {
   display: none;
 }
+.sf-tp-data-field { min-width: 0; max-width: 100%; }
+.sf-tp-data-field .sf-select.sf-tp-select { min-width: 0; }
 .sf-select.sf-tp-select {
   width: auto;
   min-width: 150px;

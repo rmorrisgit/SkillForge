@@ -25,16 +25,21 @@
   --sf-radius-sm: 6px;
   --sf-nav-h: 56px;
 
-  --sf-stripe-a: #ffffff;
-  --sf-stripe-b: #111114;
+  --sf-stripe-a: #ffff00;
+  --sf-stripe-inactive: #1e2648;
   --sf-stripe-border: #ffffff;
   --sf-stripe-track: #111114;
-  --sf-stripe-size: 32px;
-  --sf-stripe-duration: 2.4s;
+  --sf-stripe-size: 20px;
+  --sf-stripe-duration: 1.8s;
   --sf-stripe-pattern: repeating-linear-gradient(
-    -45deg,
-    var(--sf-stripe-a) 0 11.3137px,
-    var(--sf-stripe-b) 11.3137px 22.6274px
+    90deg,
+    var(--sf-stripe-a) 0 17px,
+    transparent 17px 20px
+  );
+  --sf-stripe-inactive-pattern: repeating-linear-gradient(
+    90deg,
+    var(--sf-stripe-inactive) 0 17px,
+    transparent 17px 20px
   );
 }
 
@@ -58,9 +63,9 @@
   --sf-yellow-line: #111114;
   --sf-cyan: #00f0ff;
   --sf-stripe-a: #ffff00;
-  --sf-stripe-b: #111114;
+  --sf-stripe-inactive: #2b2b33;
   --sf-stripe-border: #111114;
-  --sf-stripe-track: #ffffff;
+  --sf-stripe-track: #111114;
 }
 
 .sfv {
@@ -184,7 +189,7 @@ html[data-sf-start="baseline"] .sfv #replays-loader {
   line-height: 1.45;
   letter-spacing: 0.2px;
   text-decoration: none;
-  text-shadow: 0 0 12px rgba(255, 255, 0, 0.24);
+  text-shadow: none;
   white-space: nowrap;
 }
 
@@ -476,66 +481,47 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
 .sfv.sfv #landing-screen .enter-prompt {
   position: relative;
   display: inline-flex;
-  align-items: stretch;
+  align-items: center;
   justify-content: center;
+  width: min(270px, 78vw);
   max-width: 100%;
   padding: 0;
   border-radius: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: #ffff00;
   color: #111114;
-  border: 1px solid #ffffff;
+  border: 1px solid #ffff00;
   font: bold clamp(12px, 2.4vw, 14px)/1 var(--mono);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   box-shadow: none;
   cursor: pointer;
   user-select: none;
-  transition: border-color 140ms ease;
-}
-
-.sfv.sfv #landing-screen .enter-prompt-stripes {
-  flex: 0 0 clamp(32px, 8vw, 68px);
-  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
-  background-size: 32px 32px;
-  border-right: 1px solid #111114;
-  animation: sfv-stripes-slide 2.4s linear infinite;
-}
-
-.sfv.sfv #landing-screen .enter-prompt-stripes:last-child {
-  border-right: 0;
-  border-left: 1px solid #111114;
-}
-
-@keyframes sfv-stripes-slide {
-  from { background-position: 0 0; }
-  to { background-position: -32px 0; }
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .sfv.sfv #landing-screen .enter-prompt-label {
+  display: block;
+  width: 100%;
   padding: clamp(12px, 2vw, 14px) clamp(24px, 5vw, 40px);
+  color: inherit;
+  white-space: nowrap;
+}
+
+.sfv.sfv #landing-screen .enter-prompt:hover {
   background: #ffffff;
   color: #111114;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.sfv.sfv #landing-screen .enter-prompt:hover,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible {
-  border-color: #ffff00;
+  border-color: #ffffff;
   box-shadow: none;
-  outline: none;
 }
 
-.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-
-.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
-  background: #ffff00;
+.sfv.sfv #landing-screen .enter-prompt:focus-visible {
+  background: #ffffff;
   color: #111114;
+  border-color: #ffffff;
+  box-shadow: none;
+  outline: 2px solid #ffff00;
+  outline-offset: 2px;
 }
 
 .sfv.sfv #landing-screen .enter-prompt-progress {
@@ -557,12 +543,59 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   border-color: var(--sf-stripe-border, #ffffff);
   background: var(--sf-stripe-track, #111114);
   cursor: progress;
+  transition: none;
   opacity: 1;
+  outline: none;
 }
 
-.sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-stripes,
 .sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-label {
   visibility: hidden;
+}
+
+/* ENTER bar: exactly 13 segments spread evenly across the button's whole interior, so the first and last segments sit flush against
+   its border at any width and the button keeps its size. Pitch = (interior + one 3px gap) / 13; the last segment ends at the edge.
+   The bar is the size container, so the fill measures the same pitch whatever its own width. */
+.sfv.sfv #landing-screen .enter-prompt-progress {
+  container-type: inline-size;
+  background-image: repeating-linear-gradient(90deg,
+    var(--sf-stripe-inactive) 0 calc((100% + 3px) / 13 - 3px),
+    transparent calc((100% + 3px) / 13 - 3px) calc((100% + 3px) / 13));
+  background-size: 100% 100%;
+}
+
+.sfv.sfv #landing-screen .enter-prompt-progress .sf-progress-fill {
+  --sf-enter-pitch: calc((100cqw + 3px) / 13);
+  width: round(down, var(--sf-progress, 0%), var(--sf-enter-pitch));
+  background-image: repeating-linear-gradient(90deg,
+    var(--sf-stripe-a) 0 calc(var(--sf-enter-pitch) - 3px),
+    transparent calc(var(--sf-enter-pitch) - 3px) var(--sf-enter-pitch));
+  background-size: 100cqw 100%;
+}
+
+.sfv.sfv #landing-screen .enter-prompt-progress[aria-valuenow="100"] .sf-progress-fill,
+.sfv.sfv #landing-screen .enter-prompt-progress.is-indeterminate .sf-progress-fill {
+  width: 100%;
+}
+
+.sfv.sfv #landing-screen .enter-prompt-progress.is-indeterminate .sf-progress-fill {
+  background-image:
+    repeating-linear-gradient(90deg,
+      transparent 0 calc(var(--sf-enter-pitch) - 3px),
+      var(--sf-stripe-track) calc(var(--sf-enter-pitch) - 3px) var(--sf-enter-pitch)),
+    linear-gradient(90deg, #d9d900, var(--sf-stripe-a) 50%, #d9d900);
+  background-size: 100cqw 100%, calc(var(--sf-stripe-size) * 6) 100%;
+  background-repeat: no-repeat, repeat-x;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sfv.sfv #landing-screen .enter-prompt-progress.is-indeterminate .sf-progress-fill {
+    animation: none;
+    background-image:
+      repeating-linear-gradient(90deg,
+        transparent 0 calc(var(--sf-enter-pitch) - 3px),
+        var(--sf-stripe-track) calc(var(--sf-enter-pitch) - 3px) var(--sf-enter-pitch)),
+      linear-gradient(var(--sf-stripe-a), var(--sf-stripe-a));
+  }
 }
 
 :root[data-theme="light"] .sfv #landing-screen {
@@ -580,38 +613,26 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   border-color: #111114;
 }
 
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-label {
-  background: #ffff00;
-  color: #111114;
-}
-
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible {
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover {
   background: #111114;
   color: #ffffff;
   border-color: #111114;
 }
 
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible {
   background: #111114;
   color: #ffffff;
+  border-color: #111114;
+  outline-color: #111114;
 }
 
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading,
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:hover,
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:focus-visible {
   border-color: var(--sf-stripe-border, #111114);
-  background: var(--sf-stripe-track, #ffffff);
+  background: var(--sf-stripe-track, #111114);
+  outline: none;
+  transition: none;
 }
 
 /* ---- Shared horizontal striped loader ---- */
@@ -627,10 +648,15 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
 .sf-progress-bar {
   position: relative;
   width: min(260px, 78vw);
+  /* whole segments only: the inner width (outer minus the 1px borders) is a multiple of the segment size */
+  width: calc(round(down, min(262px, 78vw) - 2px, var(--sf-stripe-size)) + 2px);
   height: 14px;
   border: 1px solid var(--sf-stripe-border);
   border-radius: 0;
-  background: var(--sf-stripe-track);
+  background-color: var(--sf-stripe-track);
+  background-image: var(--sf-stripe-inactive-pattern);
+  background-size: var(--sf-stripe-size) var(--sf-stripe-size);
+  background-position: 0 0;
   overflow: hidden;
 }
 
@@ -638,15 +664,36 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--sf-progress, 0%);
+  /* snap to whole segments where round() is supported; otherwise the plain width above applies */
+  width: round(down, var(--sf-progress, 0%), var(--sf-stripe-size));
   background-image: var(--sf-stripe-pattern);
   background-size: var(--sf-stripe-size) var(--sf-stripe-size);
-  animation: sfv-stripes-slide var(--sf-stripe-duration) linear infinite;
-  transition: width 160ms ease-out;
+  background-position: 0 0;
+  animation: none;
+  transition: none;
 }
 
+.sf-progress-bar[aria-valuenow="100"] .sf-progress-fill {
+  width: 100%;
+}
+
+/* Indeterminate bars end on a full segment at both ends: inner width = N segments + (N - 1) gaps = 20N - 3px (outer adds the 2px border).
+   Without round() support the base width above applies. */
+.sf-progress-bar.is-indeterminate {
+  width: calc(round(down, min(262px, 78vw) - 2px + 3px, var(--sf-stripe-size)) - 1px);
+}
+/* Indeterminate: every segment stays lit. A soft brightness wave (never below ~85% of the segment yellow) travels across them.
+   Top layer: the 3px gaps in track colour, fixed to the segment grid. Bottom layer: the moving brightness gradient. */
 .sf-progress-bar.is-indeterminate .sf-progress-fill {
   width: 100%;
   transition: none;
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 17px, var(--sf-stripe-track) 17px 20px),
+    linear-gradient(90deg, #d9d900, var(--sf-stripe-a) 50%, #d9d900);
+  background-size: var(--sf-stripe-size) 100%, calc(var(--sf-stripe-size) * 6) 100%;
+  background-repeat: repeat-x, repeat-x;
+  background-position: 0 0, 0 0;
+  animation: sfv-segment-glow var(--sf-stripe-duration) linear infinite;
 }
 
 .sf-loader-label {
@@ -656,14 +703,58 @@ html[data-sf-start="landing"] body.sfv:not([data-viewer-mode]) .sf-topnav .sf-na
   color: var(--sf-muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sfv.sfv #landing-screen .enter-prompt,
-  .sfv.sfv #landing-screen .enter-prompt-label { transition: none; }
-  .sfv.sfv #landing-screen .enter-prompt-stripes { animation: none; }
-  .sf-progress-fill { animation: none; transition: none; }
-  .sf-progress-bar.is-indeterminate .sf-progress-fill { width: 100%; animation: none; }
+@keyframes sfv-segment-glow {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 0 0, calc(var(--sf-stripe-size) * 6) 0; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .sfv.sfv #landing-screen .enter-prompt { transition: none; }
+  .sf-progress-fill { animation: none; transition: none; }
+  .sf-progress-bar.is-indeterminate .sf-progress-fill {
+    width: 100%;
+    animation: none;
+    background-image:
+      repeating-linear-gradient(90deg, transparent 0 17px, var(--sf-stripe-track) 17px 20px),
+      linear-gradient(var(--sf-stripe-a), var(--sf-stripe-a));
+  }
+}
+
+/* ---- Replays loader only: scanner ----
+   A block of three lit segments steps across the inactive segments and back. The block is 57px (two segments, two gaps, one
+   segment) so it starts and ends on a lit segment; its position is rounded to whole 20px segments at every frame, and the
+   indeterminate bar's inner width (20N - 3px) makes the travel exactly 20(N - 3)px, so it never cuts a segment or meets an edge
+   mid-segment. Without @property the block jumps between the ends; without round() it stays at the left end. */
+@property --sf-replays-scan {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+#replays-loader .sf-progress-bar.is-indeterminate .sf-progress-fill {
+  width: calc(var(--sf-stripe-size) * 3 - 3px);
+  left: round(nearest, calc(var(--sf-replays-scan) * (100% - (var(--sf-stripe-size) * 3 - 3px))), var(--sf-stripe-size));
+  background-image: var(--sf-stripe-pattern);
+  background-size: var(--sf-stripe-size) var(--sf-stripe-size);
+  background-repeat: repeat;
+  background-position: 0 0;
+  transition: none;
+  animation: sfv-replays-scan var(--sf-stripe-duration) linear infinite alternate;
+}
+
+@keyframes sfv-replays-scan {
+  from { --sf-replays-scan: 0; }
+  to { --sf-replays-scan: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* static: every segment lit, as the other indeterminate bars show under reduced motion */
+  #replays-loader .sf-progress-bar.is-indeterminate .sf-progress-fill {
+    left: 0;
+    width: 100%;
+    animation: none;
+  }
+}
 /* ---- Minimal bottom-right GitHub link ---- */
 .sfv a.sf-github-link,
 a.sf-github-link {
