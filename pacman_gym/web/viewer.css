@@ -137,46 +137,27 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
 }
 .sfv.sfv #landing-screen .enter-prompt {
   position: relative;
-  display: inline-flex; align-items: stretch; justify-content: center;
-  max-width: 100%; padding: 0; border-radius: 0; overflow: hidden;
-  background: #ffffff; color: #111114; border: 1px solid #ffffff;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: min(270px, 78vw); max-width: 100%; padding: 0; border-radius: 0; overflow: hidden;
+  background: #ffff00; color: #111114; border: 1px solid #ffff00;
   font: bold clamp(12px, 2.4vw, 14px)/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
   box-shadow: none;
   cursor: pointer; user-select: none;
-  transition: border-color 140ms ease;
-}
-.sfv.sfv #landing-screen .enter-prompt-stripes {
-  flex: 0 0 clamp(32px, 8vw, 68px);
-  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
-  background-size: 32px 32px;
-  border-right: 1px solid #111114;
-  animation: sfv-stripes-slide 2.4s linear infinite;
-}
-.sfv.sfv #landing-screen .enter-prompt-stripes:last-child {
-  border-right: 0; border-left: 1px solid #111114;
-}
-@keyframes sfv-stripes-slide {
-  from { background-position: 0 0; }
-  to { background-position: -32px 0; }
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .sfv.sfv #landing-screen .enter-prompt-label {
+  display: block; width: 100%;
   padding: clamp(12px, 2vw, 14px) clamp(24px, 5vw, 40px);
-  background: #ffffff; color: #111114; white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
+  color: inherit; white-space: nowrap;
 }
-.sfv.sfv #landing-screen .enter-prompt:hover,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible {
-  border-color: #ffff00;
+.sfv.sfv #landing-screen .enter-prompt:hover {
+  background: #ffffff; color: #111114; border-color: #ffffff;
   box-shadow: none;
-  outline: none;
 }
-.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-.sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
-.sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
-  background: #ffff00; color: #111114;
+.sfv.sfv #landing-screen .enter-prompt:focus-visible {
+  background: #ffffff; color: #111114; border-color: #ffffff;
+  box-shadow: none;
+  outline: 2px solid #ffff00; outline-offset: 2px;
 }
 .sfv.sfv #landing-screen .enter-prompt-progress {
   position: absolute;
@@ -195,16 +176,16 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   border-color: var(--sf-stripe-border, #ffffff);
   background: var(--sf-stripe-track, #111114);
   cursor: progress;
+  transition: none;
   opacity: 1;
+  outline: none;
 }
-.sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-stripes,
 .sfv.sfv #landing-screen .enter-prompt.is-loading > .enter-prompt-label {
   visibility: hidden;
 }
+
 @media (prefers-reduced-motion: reduce) {
-  .sfv.sfv #landing-screen .enter-prompt,
-  .sfv.sfv #landing-screen .enter-prompt-label { transition: none; }
-  .sfv.sfv #landing-screen .enter-prompt-stripes { animation: none; }
+  .sfv.sfv #landing-screen .enter-prompt { transition: none; }
 }
 
 /* ---- standalone top-left SkillForge logo (only when rendered outside the shared .sf-topnav; hidden inside Lab) --------- */
@@ -212,7 +193,7 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   position: absolute; top: 14px; left: 18px; z-index: 20;
   color: var(--yellow); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-weight: 700; font-size: 16px; line-height: 1.45; letter-spacing: 0.2px;
-  text-decoration: none; text-shadow: 0 0 10px rgba(255, 255, 0, 0.22);
+  text-decoration: none; text-shadow: none;
 }
 /* white on hover in dark mode only; light mode keeps the black logo (public.css dims it) */
 :root:not([data-theme="light"]) .sfv a#brand-splash:is(:hover, :focus-visible) { color: #fff; }
@@ -1427,33 +1408,24 @@ html[data-sf-start="landing"] .sfv #replays-loader, html[data-sf-start="baseline
   color: #111114;
   border-color: #111114;
 }
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffff00 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt-label {
-  background: #ffff00;
-  color: #111114;
-}
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible {
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover {
   background: #111114;
   color: #ffffff;
   border-color: #111114;
 }
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-stripes,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-stripes {
-  background-image: repeating-linear-gradient(-45deg, #ffffff 0 11.3137px, #111114 11.3137px 22.6274px);
-}
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:hover .enter-prompt-label,
-:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible .enter-prompt-label {
+:root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt:focus-visible {
   background: #111114;
   color: #ffffff;
+  border-color: #111114;
+  outline-color: #111114;
 }
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading,
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:hover,
 :root[data-theme="light"] .sfv.sfv #landing-screen .enter-prompt.is-loading:focus-visible {
   border-color: var(--sf-stripe-border, #111114);
-  background: var(--sf-stripe-track, #ffffff);
+  background: var(--sf-stripe-track, #111114);
+  outline: none;
+  transition: none;
 }
 :root[data-theme="light"] .sfv .board-wrap {
   box-shadow: 0 0 24px rgba(38, 72, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 0, 0.08);

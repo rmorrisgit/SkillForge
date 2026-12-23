@@ -1,62 +1,54 @@
-// Level Progression card of the public Models page: how far the model's test games got in its final evaluation (else its latest one).
-// Data: /api/compare's episodes (evals.jsonl): the levels cleared by every test game of that evaluation, per suite.
+// Level Progression card: how far the test games got in one selected saved evaluation.
 // "Reached level k" = the share of the suite's games that cleared at least k - 1 levels, so level 1 is always 100%.
 // Plain HTML bars (no chart library); nothing is estimated.
 
 import { el } from "./ui.mjs";
 import { fmtInt } from "./training_chart.mjs";
+import { episodeEvaluations, evaluationControls, evaluationSuiteLabel, evaluationLabel, levelRangeControl } from "./evaluation_episode_selection.mjs";
 
-const SUITE_LABELS = {
-  det_fixed: "Deterministic, fixed start",
-  sto_fixed: "Stochastic, fixed start",
-  det_noop30: "Deterministic, random start delay",
-};
-const suiteLabel = (id) => SUITE_LABELS[id] || id;
-const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const modelPrefs = new Map();
 
-const prefs = { suite: null };
+export function levelsReached(games) {
+  const top = Math.max(0, ...games) + 1;
+  return Array.from({ length: top }, (_, i) => ({ level: i + 1, count: games.filter((g) => g >= i).length }));
+}
 
 // ctx: {compareRun (undefined while loading), lineage}
 export function buildLevelProgressSection(ctx) {
-  const { compareRun, lineage } = ctx;
+  const { compareRun, detail, lineage } = ctx;
   const heading = el("h3", { class: "sf-set-section-title sf-set-section-title-tight" }, "Level Progression");
   const section = el("div", { class: "sf-set-section sf-tp-section", id: "sf-model-level-progress" });
-  const offset = isNum(lineage?.inherited) ? lineage.inherited : 0;
-
-  if (compareRun === undefined) {
+  if (compareRun === undefined || detail === undefined) {
     section.replaceChildren(heading, el("div", { class: "sf-note", style: "margin-top: 8px;" }, "Loading level progression…"));
     return section;
   }
-  const ev = compareRun?.episodes;
-  const bySuite = {};
-  for (const [name, games] of Object.entries(ev?.suites || {})) {
-    const levels = (Array.isArray(games) ? games : []).map((g) => g?.levels_cleared).filter(isNum);
-    if (levels.length) bySuite[name] = levels;
-  }
-  const suites = Object.keys(bySuite);
-  if (!suites.length) {
+  const records = episodeEvaluations(detail, compareRun, (g) => Number.isInteger(g?.levels_cleared) && g.levels_cleared >= 0);
+  if (!records.length) {
     section.replaceChildren(heading, el("div", { class: "sf-tp-empty" }, "No per-game evaluation results were recorded for this model, so there is no level progression to show."));
     return section;
   }
+  const key = detail?.id ?? compareRun?.name;
+  const prefs = modelPrefs.get(key) || { suite: null, limit: null, record: null, page: 0 };
+  modelPrefs.set(key, prefs);
+  const offset = Number.isFinite(lineage?.inherited) ? lineage.inherited : 0;
 
-  const suiteSel = el("select", { class: "sf-select sf-tp-select", "aria-label": "Evaluation suite" },
-    suites.map((s) => el("option", { value: s }, suiteLabel(s))));
   const bars = el("div", { class: "sf-lp-bars", role: "list" });
   const help = el("div", { class: "sf-rew-sub sf-tp-help" });
   const notes = el("div", { class: "sf-tp-notes" });
   const rowsByLevel = new Map();       // level -> row parts: kept so bar widths animate when the suite changes
-  const which = `${ev.label === "final" ? "Final model" : "Latest evaluation"}${isNum(ev.timesteps) ? ` · ${fmtInt(offset + ev.timesteps)} ${offset > 0 ? "cumulative PPO steps" : "PPO steps"}` : ""}`;
+  const controls = evaluationControls(records, detail?.max_episode_steps ?? compareRun?.max_episode_steps, prefs, render, offset);
+  const range = levelRangeControl(prefs, render);
 
-  const render = () => {
-    const suite = prefs.suite && suites.includes(prefs.suite) ? prefs.suite : suites.includes("sto_fixed") ? "sto_fixed" : suites[0];
-    suiteSel.value = suite;
-    const games = bySuite[suite];
+  function render() {
+    const { record, suite } = controls.update();
+    const games = record.suites[suite].map((g) => g.levels_cleared);
     const n = games.length;
-    const top = Math.max(1, Math.min(99, Math.max(...games) + 1));   // up to the furthest level this suite's games reached
-    for (const [k, r] of rowsByLevel) if (k > top) { r.row.remove(); rowsByLevel.delete(k); }
+    const allRows = levelsReached(games);
+    const visible = range.update(allRows);
+    const shown = new Set(visible.map((r) => r.level));
+    for (const [k, r] of rowsByLevel) if (!shown.has(k)) { r.row.remove(); rowsByLevel.delete(k); }
 
-    for (let k = 1; k <= top; k++) {
-      const count = games.filter((g) => g >= k - 1).length;
+    for (const { level: k, count } of visible) {
       const share = count / n;
       let r = rowsByLevel.get(k);
       const fresh = !r;
@@ -81,17 +73,15 @@ export function buildLevelProgressSection(ctx) {
 
     const mean = games.reduce((a, b) => a + b, 0) / n;
     const best = Math.max(...games);
-    help.replaceChildren(`How far the test games got: the share of the ${n} game${n === 1 ? "" : "s"} that reached each level (${suiteLabel(suite)}).`);
-    const lines = [`${which}. Mean levels cleared ${mean.toFixed(2)}, best game cleared ${best} level${best === 1 ? "" : "s"}.`];
+    help.replaceChildren(`How far the test games got: the share of the ${n} game${n === 1 ? "" : "s"} that reached each level (${evaluationSuiteLabel(suite)}).`);
+    const lines = [`${evaluationLabel(record, offset)}. Mean levels cleared ${mean.toFixed(2)}, best game cleared ${best} level${best === 1 ? "" : "s"}.`];
+    if (visible.length < allRows.length) lines.push(`Showing levels ${fmtInt(visible[0].level)}–${fmtInt(visible.at(-1).level)} of ${fmtInt(allRows.length)} reached.`);
     if (n === 1) lines.push("This suite plays a single game, so each level is either 0% or 100%.");
     notes.replaceChildren(...lines.map((t) => el("p", {}, t)));
-  };
-
-  suiteSel.addEventListener("change", () => { prefs.suite = suiteSel.value; render(); });
+  }
 
   section.replaceChildren(
-    el("div", { class: "sf-tp-head" }, heading, el("div", { class: "sf-tp-controls" },
-      el("label", { class: "sf-tp-field" }, el("span", {}, "Suite"), suiteSel))),
+    el("div", { class: "sf-tp-head" }, heading, el("div", { class: "sf-tp-controls" }, ...controls.fields, range.field)),
     help,
     bars,
     notes

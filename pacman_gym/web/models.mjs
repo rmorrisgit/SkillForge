@@ -655,7 +655,7 @@ function renderModelDetail(m, compareRun, detail) {
           buildTrainingProgressSection(detail, detail ? lineage : null)),
         el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Evaluation performance" },
           buildEvaluationPerformanceSection(compareRun, detail, detail ? lineage : null)),
-        buildChartGrid(m, compareRun, detail, replays)
+        buildChartGrid(m, compareRun, detail)
       )
     );
     return;
@@ -690,7 +690,7 @@ function renderModelDetail(m, compareRun, detail) {
 
 // the chart cards at the bottom of the Training charts tab: Action Usage across the top, then two columns on wide screens, one on narrow ones
 // (public.css .sf-tp-grid)
-function buildChartGrid(m, compareRun, detail, replays) {
+function buildChartGrid(m, compareRun, detail) {
   return (
     el(
       "div",
@@ -700,7 +700,7 @@ function buildChartGrid(m, compareRun, detail, replays) {
         "section",
         { class: "sf-selected-card sf-tp-card sf-tp-wide", "aria-label": "Action usage" },
         buildActionUsageSection({
-          m, compareRun, replays: replays,
+          m, compareRun, detail,
           lineage: detail ? trainingLineage(m, detail, state.models) : trainingLineage(m, null, state.models),
           skillName: (key) => skillDisplayName(m, compareRun, key),
         })
@@ -709,10 +709,11 @@ function buildChartGrid(m, compareRun, detail, replays) {
       el(
         "section",
         { class: "sf-selected-card sf-tp-card", "aria-label": "Level progression" },
-        buildLevelProgressSection({ compareRun, lineage: trainingLineage(m, detail ?? null, state.models) })
+        buildLevelProgressSection({ compareRun, detail, lineage: trainingLineage(m, detail ?? null, state.models) })
       ),
       // average share of each level's pellets eaten, over the final evaluation's games that reached it
-      el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Pellets per level" }, buildPelletLevelSection({ compareRun }))
+      el("section", { class: "sf-selected-card sf-tp-card", "aria-label": "Pellets per level" },
+        buildPelletLevelSection({ compareRun, detail, lineage: trainingLineage(m, detail ?? null, state.models) }))
     )
   );
 }

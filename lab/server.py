@@ -1595,14 +1595,14 @@ def local_source(name, lib=None, entries=None):
     src = rinfo.get("source", "local")
     info = {**rinfo, "label": rinfo.get("display_name") or name, "display_name": rinfo.get("display_name") or name, "source": src, "replay_only": False}
     try:
-        replays = (lib or library()).get(f"{src}:{name}", entries=entries)["replays"]
+        replays = (lib or library()).get(f"{src}:{name}", entries=entries, include_chart_data=False)["replays"]
     except library_mod.LibraryError:
         replays = []                                   # a folder in runs/ that is not an experiment (no config.json)
     return {"info": info, "cfg": cfg, "meta": meta, "summary": trimmed_summary(summary), "history": hist, "replays": replays, "folder": d}
 
 
 def library_source(entry_id, lib=None, entries=None):
-    e = (lib or library()).get(entry_id, entries=entries)
+    e = (lib or library()).get(entry_id, entries=entries, include_chart_data=False)
     cfg = e["config"] or {}
     hist = e["history"] or {"columns": [], "rows": []}
     summary = e["summary"]
@@ -1870,7 +1870,7 @@ def run_replay_records(run_name):
     try:
         lib = library()
         owner = f"{'reference' if is_reference_run(run_name) else 'local'}:{run_name}"
-        cat_replays = lib.get(owner)["replays"]
+        cat_replays = lib.get(owner, include_chart_data=False)["replays"]
     except Exception:
         cat_replays = []
     for r in cat_replays:
@@ -2336,7 +2336,7 @@ def form_settings(entry_id, replay_file=None, budget="original"):
     scratch; nothing is queued. budget: 'original' (the experiment's own budget) or 'checkpoint' (the recorded checkpoint
     timestep of the chosen replay, which is a different experiment)."""
     lib = library()
-    e = lib.get(entry_id)
+    e = lib.get(entry_id, include_chart_data=False)
     cfg = e["config"]
     if cfg is None:
         raise ApiError(409, "this experiment has no configuration to load")

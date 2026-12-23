@@ -27,7 +27,7 @@ const LANDING_MARKUP = `
     <p id="landing-desc" class="landing-desc">A RESEARCH PLATFORM FOR LLM-DRIVEN CAPABILITY<br>DISCOVERY AND HYBRID REINFORCEMENT LEARNING.</p>
   </div>
   <div class="landing-cta">
-    <button type="button" id="enter-prompt" class="enter-prompt"><span class="enter-prompt-stripes" aria-hidden="true"></span><span class="enter-prompt-label">ENTER</span><span class="enter-prompt-stripes" aria-hidden="true"></span><span class="enter-prompt-progress sf-progress-bar is-indeterminate" role="progressbar" aria-label="Loading SkillForge" aria-valuemin="0" aria-valuemax="100" hidden><span class="sf-progress-fill" aria-hidden="true"></span></span></button>
+    <button type="button" id="enter-prompt" class="enter-prompt"><span class="enter-prompt-label">ENTER</span><span class="enter-prompt-progress sf-progress-bar is-indeterminate" role="progressbar" aria-label="Loading SkillForge" aria-valuemin="0" aria-valuemax="100" hidden><span class="sf-progress-fill" aria-hidden="true"></span></span></button>
     <div id="landing-error" class="landing-error" role="alert" hidden></div>
   </div>
 </section>`;
